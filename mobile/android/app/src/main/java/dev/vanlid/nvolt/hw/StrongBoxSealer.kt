@@ -67,6 +67,11 @@ class StrongBoxSealer private constructor(
         fun getOrCreate(machineId: String, auth: CipherAuthenticator): StrongBoxSealer {
             val alias = alias(machineId)
             val ks = androidKeyStore()
+            if (ks.containsAlias(alias) && isPermanentlyInvalidated(ks.getKey(alias, null) as SecretKey)) {
+                // New fingerprint enrolled: the old key can never be used again. Replace
+                // it so a re-join can seal a fresh seed (the old sealed blob is dead anyway).
+                ks.deleteEntry(alias)
+            }
             if (!ks.containsAlias(alias)) {
                 strongBoxKeygen("sealing key") {
                     KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).run {
@@ -92,5 +97,13 @@ class StrongBoxSealer private constructor(
         }
 
         fun delete(machineId: String) = androidKeyStore().deleteEntry(alias(machineId))
+
+        /** Cipher.init needs no auth for a per-use key, but fails once the key is invalidated. */
+        private fun isPermanentlyInvalidated(key: SecretKey): Boolean = try {
+            Cipher.getInstance(TRANSFORMATION).init(Cipher.ENCRYPT_MODE, key)
+            false
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            true
+        }
     }
 }

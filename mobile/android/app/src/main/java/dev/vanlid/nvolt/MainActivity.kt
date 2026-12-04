@@ -1,19 +1,39 @@
 package dev.vanlid.nvolt
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.fragment.app.FragmentActivity
+import dev.vanlid.nvolt.ui.NvoltRoot
+import java.lang.ref.WeakReference
 
 /**
- * Placeholder host. A FragmentActivity (not a plain ComponentActivity) so it
- * can host BiometricPrompt for [dev.vanlid.nvolt.hw.Biometric]; the Compose UI
- * replaces this content in task 3.
+ * The only activity. A FragmentActivity so it can host BiometricPrompt. The
+ * whole window is FLAG_SECURE (no screenshots, blank in recents); onStop
+ * zeroes the Client's master keys and drops any shown value.
  */
 class MainActivity : FragmentActivity() {
+    private val app get() = application as NvoltApplication
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Text("nvolt") } }
+        app.host = WeakReference(this)
+        setContent { NvoltRoot(app.state) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.host = WeakReference(this)
+    }
+
+    override fun onStop() {
+        app.state.onStop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (app.host?.get() === this) app.host = null
+        super.onDestroy()
     }
 }

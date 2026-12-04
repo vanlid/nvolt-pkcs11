@@ -13,6 +13,7 @@ class BiometricFailure(val kind: Kind) : Exception(kind.message) {
         NOT_ENROLLED("biometric: no strong biometric is enrolled on this phone"),
         UNAVAILABLE("biometric: sensor unavailable"),
         FAILED("biometric: authentication failed"),
+        TIMEOUT("biometric: timed out waiting for the fingerprint"),
     }
 
     companion object {

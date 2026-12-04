@@ -14,13 +14,15 @@ val nvoltAar: File = file(
     (findProperty("nvolt.aar") as String?)
         ?: "${System.getProperty("user.home")}/dev/work/out/nvoltcore.aar",
 )
-if (!nvoltAar.isFile) {
-    throw GradleException(
-        "nvoltcore.aar not found at $nvoltAar: build it with " +
-            "`gomobile bind -target android -androidapi 33 -o $nvoltAar ./pkg/mobile` " +
-            "from the repo root, or pass -Pnvolt.aar=<path>",
-    )
-}
+
+// Release signing (sideload only). The keystore lives outside git and is
+// generated on first use by :app:nvoltReleaseKeystore; override with
+// -Pnvolt.keystore=... -Pnvolt.keystorePassword=... -Pnvolt.keyAlias=... -Pnvolt.keyPassword=...
+val home: String = System.getProperty("user.home")
+val releaseKeystore: File = file((findProperty("nvolt.keystore") as String?) ?: "$home/dev/work/out/nvolt-android-release.keystore")
+val releaseStorePassword = (findProperty("nvolt.keystorePassword") as String?) ?: "android"
+val releaseKeyAlias = (findProperty("nvolt.keyAlias") as String?) ?: "nvolt"
+val releaseKeyPassword = (findProperty("nvolt.keyPassword") as String?) ?: releaseStorePassword
 
 android {
     namespace = "dev.vanlid.nvolt"
@@ -37,11 +39,23 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = releaseKeystore
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
+
     buildTypes {
         release {
+            // R8 off: the gomobile JNI classes (go.*, mobile.*) are looked up
+            // by name from native code and would need keep rules.
             isMinifyEnabled = false
-            // Sideload only: the release APK is debug-signed.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
+            // The Pixel is arm64; debug keeps every ABI (emulators).
+            ndk { abiFilters += "arm64-v8a" }
         }
     }
 
@@ -52,6 +66,10 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
 
     sourceSets {
@@ -75,8 +93,13 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.fragment:fragment-ktx:1.8.9")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
@@ -96,6 +119,42 @@ val hostJni by tasks.registering(Exec::class) {
     outputs.dir(hostJniDir)
     environment("JAVA_HOME", System.getProperty("java.home"))
     commandLine(rootDir.resolve("scripts/host-jni.sh").path, hostJniDir.get().asFile.path)
+}
+
+// The .aar check runs at build time, not configuration time, so tasks that do
+// not compile (clean, help, tasks) work without it.
+tasks.named("preBuild") {
+    doFirst {
+        if (!nvoltAar.isFile) {
+            throw GradleException(
+                "nvoltcore.aar not found at $nvoltAar: build it with " +
+                    "`gomobile bind -target android -androidapi 33 -o $nvoltAar ./pkg/mobile` " +
+                    "from the repo root, or pass -Pnvolt.aar=<path>",
+            )
+        }
+    }
+}
+
+// Generates the sideload release keystore if it is missing (never committed).
+val nvoltReleaseKeystore by tasks.registering(Exec::class) {
+    description = "Creates the release signing keystore if it does not exist"
+    onlyIf { !releaseKeystore.exists() }
+    doFirst { releaseKeystore.parentFile.mkdirs() }
+    commandLine(
+        File(System.getProperty("java.home"), "bin/keytool").path,
+        "-genkeypair", "-noprompt",
+        "-keystore", releaseKeystore.path,
+        "-storetype", "PKCS12",
+        "-storepass", releaseStorePassword,
+        "-keypass", releaseKeyPassword,
+        "-alias", releaseKeyAlias,
+        "-keyalg", "RSA", "-keysize", "3072",
+        "-validity", "10000",
+        "-dname", "CN=nvolt sideload",
+    )
+}
+tasks.matching { it.name == "preReleaseBuild" || it.name == "validateSigningRelease" }.configureEach {
+    dependsOn(nvoltReleaseKeystore)
 }
 
 tasks.withType<Test>().configureEach {

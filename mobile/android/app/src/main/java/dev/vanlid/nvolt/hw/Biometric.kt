@@ -5,10 +5,12 @@ import android.os.Looper
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 
 /** Authorizes one Keystore cipher operation (per-use auth, timeout 0). */
@@ -38,42 +40,60 @@ class Biometric(
         }
         val result = CompletableFuture<Cipher>()
         val main = Handler(Looper.getMainLooper())
-        var prompt: BiometricPrompt? = null
+        val prompt = AtomicReference<BiometricPrompt?>(null)
         main.post {
-            val activity = host()
-            if (activity == null || activity.isFinishing || activity.isDestroyed) {
-                result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.UNAVAILABLE))
-                return@post
-            }
-            val callback = object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
-                    val c = r.cryptoObject?.cipher
-                    if (c == null) {
-                        result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.FAILED))
-                    } else {
-                        result.complete(c)
+            try {
+                if (result.isDone) return@post // timed out or interrupted before we ran
+                val activity = host()
+                // BiometricPrompt commits a fragment: only on a resumed host whose state is not saved.
+                if (activity == null || activity.isFinishing || activity.isDestroyed ||
+                    !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                    activity.supportFragmentManager.isStateSaved
+                ) {
+                    result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.UNAVAILABLE))
+                    return@post
+                }
+                val callback = object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
+                        val c = r.cryptoObject?.cipher
+                        if (c == null) {
+                            result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.FAILED))
+                        } else {
+                            result.complete(c)
+                        }
                     }
-                }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    result.completeExceptionally(BiometricFailure.fromPromptError(errorCode))
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        result.completeExceptionally(BiometricFailure.fromPromptError(errorCode))
+                    }
+                    // onAuthenticationFailed (finger not recognized): the prompt stays up for a retry.
                 }
-                // onAuthenticationFailed (finger not recognized): the prompt stays up for a retry.
-            }
-            val info = BiometricPrompt.PromptInfo.Builder()
-                .setTitle(title)
-                .setAllowedAuthenticators(BIOMETRIC_STRONG)
-                .setNegativeButtonText("Cancel")
-                .build()
-            prompt = BiometricPrompt(activity, activity.mainExecutor, callback).also {
-                it.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title)
+                    .setAllowedAuthenticators(BIOMETRIC_STRONG)
+                    .setNegativeButtonText("Cancel")
+                    .build()
+                prompt.set(
+                    BiometricPrompt(activity, activity.mainExecutor, callback).also {
+                        it.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+                    },
+                )
+            } catch (e: Exception) {
+                // Never leave the Go thread waiting for a callback that cannot come.
+                result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.FAILED))
             }
         }
         try {
             return result.get(timeoutSeconds, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {
-            main.post { prompt?.cancelAuthentication() }
-            throw BiometricFailure(BiometricFailure.Kind.FAILED)
+            result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.TIMEOUT))
+            main.post { prompt.get()?.cancelAuthentication() }
+            throw BiometricFailure(BiometricFailure.Kind.TIMEOUT)
+        } catch (e: InterruptedException) {
+            result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.CANCELLED))
+            main.post { prompt.get()?.cancelAuthentication() }
+            Thread.currentThread().interrupt()
+            throw BiometricFailure(BiometricFailure.Kind.CANCELLED)
         } catch (e: ExecutionException) {
             throw e.cause as? BiometricFailure ?: BiometricFailure(BiometricFailure.Kind.FAILED)
         }
