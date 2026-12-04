@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 env:
-  GO_VERSION: "1.24.3"
+  GO_VERSION: "1.27.4"
   # llvm-mingw release used to cross-build the windows-arm64 embedded PKCS#11
   # module (clang-based mingw toolchain; ships its own aarch64-w64-mingw32-gcc
   # wrapper). Bump deliberately — this is the least-tested cross target.
