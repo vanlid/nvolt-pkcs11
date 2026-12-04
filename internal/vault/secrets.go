@@ -305,23 +305,24 @@ func (k decrypterKey) Recover(ct []byte) ([]byte, error) {
 // UnwrapMasterKey unwraps the master key for the current machine in a specific environment
 // Uses unified paths - works identically in both local and global modes.
 //
-// The decrypter is supplied by the caller rather than loaded here: this package
-// (vault) must NOT import internal/keyprovider, because keyprovider already
-// imports vault (LoadPrivateKey, machine info) and doing so would create an
-// import cycle. The cli layer owns keyprovider.LoadDecrypter() and passes the
-// resulting crypto.Decrypter (software *rsa.PrivateKey or a PKCS#11-backed
-// decrypter) down here, so pull/push transparently support hardware tokens.
+// The classical key is supplied by the caller rather than loaded here: this
+// package (vault) must NOT import internal/keyprovider, because keyprovider
+// already imports vault (LoadPrivateKey, machine info) and doing so would
+// create an import cycle. The cli layer owns keyprovider.LoadClassicalKey()
+// and passes the resulting hybrid.ClassicalKey (an RSA decrypter adapted with
+// ClassicalKeyFromDecrypter: software key or PKCS#11 token; or a P-256 Secure
+// Enclave key) down here, so pull/push transparently support hardware keys.
 //
 // v2 (hybrid) wraps also need the machine's PQ key. Like the decrypter it is
-// loaded by the cli (keyprovider.LoadPQKey, same import-cycle reason) and
+// loaded by the cli (keyprovider.LazyPQKey, same import-cycle reason) and
 // passed in; nil is fine for v1 wraps, a v2 wrap then fails with
 // vaultops.ErrNoPQKey.
-func UnwrapMasterKey(paths *Paths, environment string, dec stdcrypto.Decrypter, pq hybrid.PQKey) ([]byte, error) {
+func UnwrapMasterKey(paths *Paths, environment string, ck hybrid.ClassicalKey, pq hybrid.PQKey) ([]byte, error) {
 	machineID, err := GetCurrentMachineID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current machine ID: %w", err)
 	}
-	masterKey, err := coreVault(paths).Unwrap(environment, machineID, decrypterKey{dec}, pq)
+	masterKey, err := coreVault(paths).Unwrap(environment, machineID, ck, pq)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("access denied to '%s' environment: %w\nYou may need to request access from someone with push permissions", environment, err)
 	}

@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
@@ -84,7 +86,17 @@ enforced through wrapped key files.`,
 func Execute() error {
 	rootCmd.SilenceErrors = true
 	rootCmd.SilenceUsage = true
-	return rootCmd.Execute()
+	return userError(rootCmd.Execute())
+}
+
+// userError shortens errors that have one fixed user-facing message: a
+// locked login keychain is reported with exactly that message (the wrapping
+// "failed to unwrap ... pq decapsulate ..." chain says nothing useful).
+func userError(err error) error {
+	if errors.Is(err, keyprovider.ErrKeychainLocked) {
+		return keyprovider.ErrKeychainLocked
+	}
+	return err
 }
 
 func init() {

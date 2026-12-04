@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -25,6 +26,11 @@ const (
 // ErrSealerNotBuilt is returned for sealers this binary does not contain yet
 // (TPM and FIDO2 arrive with plan C).
 var ErrSealerNotBuilt = errors.New("sealer not built in this binary (plan C)")
+
+// ErrKeychainLocked is returned when the macOS login keychain is locked
+// (errSecInteractionNotAllowed, -25308; typically an ssh session). The CLI
+// prints exactly this text.
+var ErrKeychainLocked = errors.New("login keychain is locked (ssh session?) — run: security unlock-keychain ~/Library/Keychains/login.keychain-db")
 
 // SealedPath returns where this machine's sealed ML-KEM seed lives:
 // <nvolt root>/pq/<machineID>.sealed. The nvolt root is ~/.nvolt (or
@@ -49,7 +55,7 @@ func SealerFor(machineID string, src *types.KeySource) (seal.Sealer, error) {
 	case SealerSoftware:
 		return newSoftwareSealer()
 	case SealerKeychain:
-		return newKeychainSealer(machineID)
+		return keychainSealerFor(machineID)
 	case SealerTPM:
 		return nil, fmt.Errorf("tpm: %w", ErrSealerNotBuilt)
 	case SealerFIDO2:
@@ -139,4 +145,58 @@ func UnsealSeed(machineID string, src *types.KeySource) ([]byte, error) {
 		return nil, fmt.Errorf("pq key: unseal %s: %w", p, err)
 	}
 	return seed, nil
+}
+
+// LazyPQKey returns this machine's ML-KEM key without unsealing it yet: the
+// seed is unsealed (and the keychain/token touched) on the first
+// Decapsulate, which only happens when a v2 wrap is opened. v1-only work on
+// an upgraded machine therefore never needs the sealer, e.g. a pull over ssh
+// with the login keychain locked.
+//
+// Like LoadPQKey it returns nil, nil for a machine without
+// key_source.pq_sealer. Load errors surface from Decapsulate (and are not
+// cached, so a later call retries, e.g. after the keychain was unlocked).
+func LazyPQKey(machineID string) (hybrid.PQKey, error) {
+	hp, err := vault.GetHomePaths()
+	if err != nil {
+		return nil, err
+	}
+	if !vault.FileExists(hp.MachineInfo) {
+		return nil, nil
+	}
+	mi, err := vault.LoadMachineInfoFromFile(hp.MachineInfo)
+	if err != nil {
+		return nil, err
+	}
+	if mi.KeySource == nil || mi.KeySource.PQSealer == "" {
+		return nil, nil
+	}
+	if mi.ID != machineID {
+		return nil, fmt.Errorf("pq key: machine %q is not this machine (%q)", machineID, mi.ID)
+	}
+	return &lazyPQKey{machineID: machineID}, nil
+}
+
+type lazyPQKey struct {
+	machineID string
+	mu        sync.Mutex
+	key       hybrid.PQKey
+}
+
+func (l *lazyPQKey) Decapsulate(ct []byte) ([]byte, error) {
+	l.mu.Lock()
+	if l.key == nil {
+		k, err := LoadPQKey(l.machineID)
+		if err == nil && k == nil {
+			err = errors.New("pq key: machine has no pq sealer configured")
+		}
+		if err != nil {
+			l.mu.Unlock()
+			return nil, err
+		}
+		l.key = k
+	}
+	k := l.key
+	l.mu.Unlock()
+	return k.Decapsulate(ct)
 }

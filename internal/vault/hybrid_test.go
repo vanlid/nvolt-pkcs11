@@ -137,7 +137,7 @@ func TestWrapMasterKeyForMachinesV1UnwrapsWithOldCrypto(t *testing.T) {
 	if got, err := crypto.UnwrapKey(priv, ct); err != nil || !bytes.Equal(got, mk) {
 		t.Fatalf("old crypto.UnwrapKey: %v", err)
 	}
-	if got, err := UnwrapMasterKey(paths, "default", priv, nil); err != nil || !bytes.Equal(got, mk) {
+	if got, err := UnwrapMasterKey(paths, "default", ClassicalKeyFromDecrypter(priv), nil); err != nil || !bytes.Equal(got, mk) {
 		t.Fatalf("UnwrapMasterKey: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(paths.Machines, model.MarkerFileName)); !os.IsNotExist(err) {
@@ -149,7 +149,7 @@ func TestUnwrapMasterKeyAccessDenied(t *testing.T) {
 	paths, home := tempLocalVault(t)
 	m, priv := rsaInfo(t, "m1")
 	setCurrentMachine(t, home, m)
-	_, err := UnwrapMasterKey(paths, "default", priv, nil)
+	_, err := UnwrapMasterKey(paths, "default", ClassicalKeyFromDecrypter(priv), nil)
 	if err == nil || !strings.Contains(err.Error(), "access denied to 'default' environment") {
 		t.Fatalf("want access denied, got %v", err)
 	}
@@ -168,7 +168,7 @@ func TestUnwrapMasterKeyV2WithoutPQKey(t *testing.T) {
 	if err := WrapMasterKeyForExistingMachines(paths, "default", mk, "m1"); err != nil {
 		t.Fatalf("WrapMasterKeyForExistingMachines: %v", err)
 	}
-	_, err := UnwrapMasterKey(paths, "default", priv, nil)
+	_, err := UnwrapMasterKey(paths, "default", ClassicalKeyFromDecrypter(priv), nil)
 	if err == nil || !strings.Contains(err.Error(), "this machine has no PQ key loaded") {
 		t.Fatalf("want no-PQ-key error, got %v", err)
 	}
@@ -349,7 +349,7 @@ func TestUnwrapMasterKeyV2WithPQKey(t *testing.T) {
 	if err := WrapMasterKeyForExistingMachines(paths, "default", mk, "m1"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := UnwrapMasterKey(paths, "default", priv, pq)
+	got, err := UnwrapMasterKey(paths, "default", ClassicalKeyFromDecrypter(priv), pq)
 	if err != nil || !bytes.Equal(got, mk) {
 		t.Fatalf("UnwrapMasterKey v2: %v", err)
 	}

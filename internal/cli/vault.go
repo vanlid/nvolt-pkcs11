@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
@@ -208,7 +207,7 @@ func runVaultVerify() error {
 			// Load this machine's decrypter once for all environment checks.
 			// A failure here (e.g. no key / token unavailable) is a warning,
 			// not fatal: the rest of the vault report should still render.
-			dec, closeDec, derr := keyprovider.LoadDecrypter()
+			ck, closeDec, derr := loadClassicalKey()
 			if derr != nil {
 				warnings = append(warnings, fmt.Sprintf("Cannot load machine key to check environment access: %v", derr))
 			} else {
@@ -219,7 +218,7 @@ func runVaultVerify() error {
 				}
 				for _, envDir := range envDirs {
 					envName := vault.GetDirName(envDir)
-					_, err := vault.UnwrapMasterKey(paths, envName, dec, pq)
+					_, err := vault.UnwrapMasterKey(paths, envName, ck, pq)
 					if err != nil {
 						warnings = append(warnings, fmt.Sprintf("Current machine cannot unwrap master key for '%s': %v", envName, err))
 					} else {

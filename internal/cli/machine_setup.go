@@ -3,8 +3,10 @@ package cli
 import (
 	"fmt"
 
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/spf13/cobra"
 )
 
 // EnsureMachineInitialized ensures the machine is initialized with keypair and name
@@ -130,4 +132,91 @@ func ensurePKCS11MachineInitialized(opts *pkcs11EnrollOpts) error {
 		}
 		return nil
 	}
+}
+
+var (
+	machineInitKeyType       string
+	machineInitSecureEnclave bool
+	machineInitName          string
+)
+
+var machineInitCmd = &cobra.Command{
+	Use:   "init",
+	Short: "Create this machine's identity (key pair)",
+	Long: `Create this machine's nvolt identity without touching any vault.
+
+  nvolt machine init                                    software RSA key (~/.nvolt/private_key.pem)
+  nvolt machine init --key-type p256 --secure-enclave   macOS: P-256 key in the Secure Enclave
+                                                        + ML-KEM-768 seed in the login keychain
+
+The Secure Enclave variant needs the nvolt-se helper next to nvolt (make
+nvolt-se) and an unlocked login keychain. It creates a hybrid machine in one
+go (key_type p256, pq_sealer keychain); no 'nvolt machine upgrade' needed.
+Add it to a vault afterwards with 'nvolt init' / 'nvolt init --repo org/repo'
+and ask a machine with access to grant it.
+
+An existing identity is never replaced.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runMachineInit(machineInitKeyType, machineInitSecureEnclave, machineInitName)
+	},
+}
+
+// runMachineInit creates this machine's identity: a software RSA key, or a
+// P-256 Secure Enclave key with its ML-KEM seed in the login keychain.
+func runMachineInit(keyType string, secureEnclave bool, name string) error {
+	switch keyType {
+	case "", "rsa":
+		if secureEnclave {
+			return fmt.Errorf("--secure-enclave needs --key-type p256 (the Secure Enclave only holds P-256 keys)")
+		}
+	case "p256":
+		if !secureEnclave {
+			return fmt.Errorf("--key-type p256 needs --secure-enclave (software P-256 machine keys are not supported)")
+		}
+	default:
+		return fmt.Errorf("unknown --key-type %q (rsa or p256)", keyType)
+	}
+	initialized, err := vault.IsMachineInitialized()
+	if err != nil {
+		return err
+	}
+	hp, err := vault.GetHomePaths()
+	if err != nil {
+		return err
+	}
+	if initialized || vault.FileExists(hp.MachineInfo) {
+		return fmt.Errorf("machine already initialized (%s exists); an existing identity is never replaced", hp.MachineInfo)
+	}
+
+	if keyType == "p256" {
+		ui.Step("Creating a P-256 key in the Secure Enclave and an ML-KEM-768 seed in the login keychain")
+		mi, err := keyprovider.InitSecureEnclaveMachine(name)
+		if err != nil {
+			return err
+		}
+		blob, _ := keyprovider.SEBlobPath(mi.ID)
+		ui.Success("Machine initialized (Secure Enclave, hybrid)")
+		ui.PrintKeyValue("  Machine ID", mi.ID)
+		ui.PrintKeyValue("  Key type", "p256 (Secure Enclave)")
+		ui.PrintKeyValue("  PQ key", mi.PQ.Fingerprint+" (sealer keychain)")
+		ui.Verbose("  Key blob: %s", blob)
+		ui.Info("Add it to a vault with 'nvolt init' (or 'nvolt init --repo org/repo'), then ask a machine with access to run: nvolt machine grant %s -e <environment>", mi.ID)
+		return nil
+	}
+
+	mi, err := vault.InitializeMachine(name)
+	if err != nil {
+		return err
+	}
+	ui.Success("Machine initialized")
+	ui.PrintKeyValue("  Machine ID", mi.ID)
+	return nil
+}
+
+func init() {
+	machineInitCmd.Flags().StringVar(&machineInitKeyType, "key-type", "rsa", "Classical key type: rsa or p256")
+	machineInitCmd.Flags().BoolVar(&machineInitSecureEnclave, "secure-enclave", false, "Keep the P-256 key in the Mac's Secure Enclave (macOS, with --key-type p256)")
+	machineInitCmd.Flags().StringVar(&machineInitName, "name", "", "Machine name (default: hostname)")
+	machineCmd.AddCommand(machineInitCmd)
 }

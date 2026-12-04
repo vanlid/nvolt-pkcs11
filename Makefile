@@ -1,8 +1,15 @@
-.PHONY: build test lint fmt clean install module build-embedded install-embedded build-pkcs11 build-tpm
+.PHONY: build test lint fmt clean install module build-embedded install-embedded build-pkcs11 build-tpm nvolt-se
 
 # Build the binary
 build:
 	go build -o bin/nvolt ./cmd/nvolt
+
+# Build the macOS Secure Enclave helper (Swift 6, CryptoKit) to bin/nvolt-se.
+# nvolt looks for it next to its own executable, then in PATH, so install it
+# in the same directory as nvolt.
+nvolt-se:
+	@mkdir -p bin
+	swiftc -swift-version 6 -O -o bin/nvolt-se tools/nvolt-se/main.swift
 
 # Compile the self-contained wolfPKCS11 module to the //go:embed path.
 # Set TPM_INTERFACE=swtpm to build without TPM hardware (CI/testing).

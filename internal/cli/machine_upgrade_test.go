@@ -179,7 +179,7 @@ func assertUpgraded(t *testing.T, f *upgradeFixture) {
 		if v := wrapVersionOf(t, f.paths.GetWrappedKeyPath(env, f.other.ID)); v != 0 {
 			t.Fatalf("%s: other machine's wrap must stay v1, got version %d", env, v)
 		}
-		got, err := vault.UnwrapMasterKey(f.paths, env, priv, pq)
+		got, err := vault.UnwrapMasterKey(f.paths, env, vault.ClassicalKeyFromDecrypter(priv), pq)
 		if err != nil || !bytes.Equal(got, f.mk[env]) {
 			t.Fatalf("%s: unwrap after upgrade: %v", env, err)
 		}
@@ -304,7 +304,13 @@ func TestUpgradeForceReplacesKey(t *testing.T) {
 func TestUpgradeSealerNotBuilt(t *testing.T) {
 	f := newLocalUpgradeFixture(t)
 	before := snapshot(t, f.vaultPath)
-	for _, s := range []string{"tpm", "fido2", "keychain", "bogus"} {
+	// keychain is built on macOS (and would write to the real login keychain),
+	// so it is only expected to fail elsewhere.
+	sealers := []string{"tpm", "fido2", "bogus"}
+	if runtime.GOOS != "darwin" {
+		sealers = append(sealers, "keychain")
+	}
+	for _, s := range sealers {
 		if _, err := upgrade(t, s, false); err == nil {
 			t.Fatalf("--sealer %s must fail in this build", s)
 		}

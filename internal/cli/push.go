@@ -237,7 +237,7 @@ func getOrCreateMasterKey(paths *vault.Paths, environment string) ([]byte, bool,
 // token, plus the PQ key for v2 wraps) and unwraps the master key for the
 // environment.
 func unwrapMasterKey(paths *vault.Paths, environment string) ([]byte, error) {
-	dec, closeDec, err := keyprovider.LoadDecrypter()
+	ck, closeDec, err := loadClassicalKey()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load machine key: %w", err)
 	}
@@ -246,17 +246,24 @@ func unwrapMasterKey(paths *vault.Paths, environment string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to load machine pq key: %w", err)
 	}
-	return vault.UnwrapMasterKey(paths, environment, dec, pq)
+	return vault.UnwrapMasterKey(paths, environment, ck, pq)
 }
 
-// loadPQKey loads this machine's ML-KEM key (nil for a machine that was never
-// upgraded) for vault.UnwrapMasterKey.
+// loadClassicalKey loads this machine's classical key (RSA decrypter or
+// P-256 Secure Enclave key) for vault.UnwrapMasterKey. A variable so tests can
+// stand in a software P-256 key for the Secure Enclave.
+var loadClassicalKey = keyprovider.LoadClassicalKey
+
+// loadPQKey returns this machine's ML-KEM key (nil for a machine that was
+// never upgraded) for vault.UnwrapMasterKey. It is lazy: the sealed seed is
+// only unsealed when a v2 wrap is opened, so v1-only work never touches the
+// sealer (e.g. a locked login keychain over ssh).
 func loadPQKey() (hybrid.PQKey, error) {
 	id, err := vault.GetCurrentMachineID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current machine ID: %w", err)
 	}
-	return keyprovider.LoadPQKey(id)
+	return keyprovider.LazyPQKey(id)
 }
 
 func init() {

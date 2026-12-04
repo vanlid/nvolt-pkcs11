@@ -1,7 +1,6 @@
 package cli
 
 import (
-	stdcrypto "crypto"
 	"fmt"
 	"os"
 	"sort"
@@ -10,7 +9,6 @@ import (
 	"github.com/iluxav/nvolt/internal/config"
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/git"
-	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -121,7 +119,7 @@ func runRotate(project, env string, allEnvs bool) (err error) {
 		return fmt.Errorf("this machine (%s) has no access to environment(s) %s; nothing rotated", self, strings.Join(noAccess, ", "))
 	}
 
-	dec, closeDec, err := keyprovider.LoadDecrypter()
+	ck, closeDec, err := loadClassicalKey()
 	if err != nil {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
@@ -135,7 +133,7 @@ func runRotate(project, env string, allEnvs bool) (err error) {
 	var plans []*vaultops.RotatePlan
 	for _, e := range envs {
 		ui.Step("%s", fmt.Sprintf("Preparing new master key for environment '%s'", ui.Cyan(e)))
-		p, err := prepareRotation(paths, cv, e, dec, pq, self)
+		p, err := prepareRotation(paths, cv, e, ck, pq, self)
 		if err != nil {
 			return fmt.Errorf("environment %s: %w (nothing changed)", e, err)
 		}
@@ -187,8 +185,8 @@ func runRotate(project, env string, allEnvs bool) (err error) {
 // prepareRotation unwraps env's current key, generates the new one and
 // computes the rotation in memory. Both keys are zeroed before it returns
 // (the plan holds only ciphertexts and wraps).
-func prepareRotation(paths *vault.Paths, cv vaultops.Vault, env string, dec stdcrypto.Decrypter, pq hybrid.PQKey, self string) (*vaultops.RotatePlan, error) {
-	oldKey, err := vault.UnwrapMasterKey(paths, env, dec, pq)
+func prepareRotation(paths *vault.Paths, cv vaultops.Vault, env string, ck hybrid.ClassicalKey, pq hybrid.PQKey, self string) (*vaultops.RotatePlan, error) {
+	oldKey, err := vault.UnwrapMasterKey(paths, env, ck, pq)
 	if err != nil {
 		return nil, err
 	}

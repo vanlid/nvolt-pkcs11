@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
-	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
@@ -68,7 +67,7 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 	// Load this machine's decrypter ONCE for the whole run: for a PKCS#11
 	// machine this opens a single token session (one PIN entry) reused across
 	// every project's unwrap.
-	dec, closeDec, err := keyprovider.LoadDecrypter()
+	ck, closeDec, err := loadClassicalKey()
 	if err != nil {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
@@ -84,7 +83,7 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 		paths := vault.GetVaultPaths(projectInfo.VaultPath, projectInfo.ProjectName)
 
 		// Unwrap master key for this project
-		masterKey, err := vault.UnwrapMasterKey(paths, environment, dec, pq)
+		masterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)
 		if err != nil {
 			return fmt.Errorf("failed to unwrap master key for project '%s': %w", projectInfo.DisplayName, err)
 		}

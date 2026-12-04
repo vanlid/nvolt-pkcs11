@@ -64,10 +64,10 @@ Examples:
 }
 
 // isSecureEnclave reports whether the machine's classical key lives in the
-// macOS Secure Enclave. Plan B Task 4 adds that key source; until then no
-// key source qualifies and auto never picks the keychain.
+// macOS Secure Enclave (written by `nvolt machine init --key-type p256
+// --secure-enclave`).
 func isSecureEnclave(src *types.KeySource) bool {
-	return src != nil && src.Source == "secure-enclave"
+	return src != nil && src.Source == types.KeySourceSecureEnclave
 }
 
 // autoSealer picks the sealer for --sealer auto from the machine's key source.
@@ -215,6 +215,9 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		return fmt.Errorf("failed to load machine info: %w", err)
 	}
 	if mi.KeyType != "" && mi.KeyType != "rsa" {
+		if mi.PQ != nil {
+			return fmt.Errorf("machine %s is a %s machine that already has its ML-KEM key (created by `nvolt machine init`); nothing to upgrade", mi.ID, mi.KeyType)
+		}
 		return fmt.Errorf("machine upgrade for %s machines is not supported by this build", mi.KeyType)
 	}
 	src := types.KeySource{Source: "software"}

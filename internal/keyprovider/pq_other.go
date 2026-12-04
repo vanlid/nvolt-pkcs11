@@ -2,13 +2,9 @@
 
 package keyprovider
 
-import (
-	"errors"
-
-	"github.com/iluxav/nvolt/pkg/core/seal"
-)
+import "errors"
 
 // newKeychainSealer: the login keychain only exists on macOS.
-func newKeychainSealer(string) (seal.Sealer, error) {
-	return nil, errors.New("keychain sealer not built yet (macOS only)")
+func newKeychainSealer(string) (sealerWithDelete, error) {
+	return nil, errors.New("keychain sealer is only available on macOS")
 }

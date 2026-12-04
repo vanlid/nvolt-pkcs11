@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -185,8 +186,14 @@ func TestSealerForNotBuilt(t *testing.T) {
 			t.Fatalf("%s: want ErrSealerNotBuilt, got %v", name, err)
 		}
 	}
-	if _, err := SealerFor("m", &types.KeySource{PQSealer: "keychain"}); err == nil {
-		t.Fatal("keychain sealer is not built yet; want an error")
+	// Building the keychain sealer touches nothing; it exists on macOS only.
+	s, err := SealerFor("m", &types.KeySource{PQSealer: "keychain"})
+	if runtime.GOOS == "darwin" {
+		if err != nil || s.Name() != SealerKeychain {
+			t.Fatalf("keychain sealer on macOS: %v", err)
+		}
+	} else if err == nil {
+		t.Fatal("keychain sealer outside macOS; want an error")
 	}
 	for _, src := range []*types.KeySource{nil, {}, {PQSealer: "rot13"}} {
 		if _, err := SealerFor("m", src); err == nil {
