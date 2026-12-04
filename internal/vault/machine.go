@@ -4,15 +4,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/iluxav/nvolt/internal/crypto"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
 // InitializeMachine creates a new machine keypair and stores it in ~/.nvolt
 // customName is an optional custom name for the machine (empty string for auto-generated)
 func InitializeMachine(customName string) (*types.MachineInfo, error) {
+	if err := ValidateMachineName(customName); err != nil {
+		return nil, err
+	}
 	homePaths, err := GetHomePaths()
 	if err != nil {
 		return nil, err
@@ -147,6 +153,22 @@ func LoadPrivateKey() (*crypto.RSAPrivateKey, error) {
 	return privateKey, nil
 }
 
+// ValidateMachineName rejects a machine name that could escape the
+// directories its machine ID names files in (machines/<id>.json,
+// se/<id>.key, pq/<id>.sealed): path separators, "..", and control
+// characters. The empty name (auto-generated) is fine.
+func ValidateMachineName(name string) error {
+	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return fmt.Errorf("invalid machine name %q: must not contain '/', '\\' or '..'", name)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("invalid machine name %q: must not contain control characters", name)
+		}
+	}
+	return nil
+}
+
 // GenerateMachineID generates a machine ID from custom name, hostname, and fingerprint
 // If customName is provided, it uses: customName-{6char-unique-id}
 // Otherwise falls back to: m-hostname-{6char-unique-id}
@@ -249,4 +271,43 @@ func GetCurrentMachineID() (string, error) {
 		return "", err
 	}
 	return machineInfo.ID, nil
+}
+
+// PublishMachinePQ sets the pq block of machines/<machineID>.json (the
+// machine must already be in the vault). Other fields, including ones this
+// binary does not know, are kept as they are. The fail-closed hybrid marker
+// is written first, so old binaries never see a pq machine without it.
+func PublishMachinePQ(paths *Paths, machineID string, pq *types.PQInfo) error {
+	if pq == nil {
+		return fmt.Errorf("publish pq: no pq block")
+	}
+	p := paths.GetMachineInfoPath(machineID)
+	data, err := ReadFile(p)
+	if err != nil {
+		return fmt.Errorf("machine '%s' not found in vault: %w", machineID, err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("failed to parse %s: %w", p, err)
+	}
+	var id string
+	if err := json.Unmarshal(raw["id"], &id); err != nil || id != machineID {
+		return fmt.Errorf("%s does not describe machine '%s'", p, machineID)
+	}
+	pqJSON, err := json.Marshal(pq)
+	if err != nil {
+		return err
+	}
+	raw["pq"] = pqJSON
+	out, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := vaultops.EnsureMarker(paths.Machines); err != nil {
+		return fmt.Errorf("failed to write hybrid marker: %w", err)
+	}
+	if err := WriteFileAtomic(p, out, FilePerm); err != nil {
+		return fmt.Errorf("failed to write machine info: %w", err)
+	}
+	return nil
 }

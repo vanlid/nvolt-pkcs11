@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/iluxav/nvolt/pkg/types"
 )
 
 const (
@@ -222,7 +224,7 @@ func IsMachineInitialized() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to load machine info: %w", err)
 	}
-	if mi.KeySource != nil && mi.KeySource.Source == "pkcs11" {
+	if mi.KeySource != nil && (mi.KeySource.Source == "pkcs11" || mi.KeySource.Source == types.KeySourceSecureEnclave) {
 		return true, nil
 	}
 

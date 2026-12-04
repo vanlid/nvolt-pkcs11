@@ -11,7 +11,6 @@ import (
 	"github.com/iluxav/nvolt/internal/config"
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/git"
-	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -146,6 +145,9 @@ Examples:
 }
 
 func runMachineAdd(machineName string, addSource machineAddSource) error {
+	if err := vault.ValidateMachineName(machineName); err != nil {
+		return err
+	}
 	ui.Step("%s", fmt.Sprintf("Adding machine: %s", ui.Cyan(machineName)))
 
 	// Find vault path (local or global)
@@ -250,7 +252,7 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 		ui.Step("Committing and pushing changes to repository")
 
 		commitMsg := fmt.Sprintf("Add machine: %s", machineName)
-		if err := git.CommitAndPush(repoPath, commitMsg, ".nvolt"); err != nil {
+		if err := git.CommitAndPush(repoPath, commitMsg, vault.MachinesDir); err != nil {
 			return fmt.Errorf("failed to commit and push changes: %w", err)
 		}
 
@@ -329,6 +331,17 @@ func runMachineRm(machineName string) error {
 	if err := vault.RemoveMachineFromVault(paths, machineID); err != nil {
 		return fmt.Errorf("failed to remove machine: %w", err)
 	}
+	// Org vaults keep wraps per project (<project>/wrapped_keys/<env>/),
+	// which RemoveMachineFromVault (root paths) does not see.
+	var projects []string
+	if vault.IsGlobalMode(vaultPath) {
+		projects = orgProjects(vaultPath)
+		for _, project := range projects {
+			if err := removeProjectWraps(vault.GetVaultPaths(vaultPath, project), machineID); err != nil {
+				return err
+			}
+		}
+	}
 
 	ui.Success("%s", fmt.Sprintf("Machine %s removed successfully", machineID))
 	fmt.Println()
@@ -341,13 +354,26 @@ func runMachineRm(machineName string) error {
 		ui.Step("Committing and pushing changes to repository")
 
 		commitMsg := fmt.Sprintf("Remove machine: %s", machineID)
-		if err := git.CommitAndPush(repoPath, commitMsg, ".nvolt"); err != nil {
+		if err := git.CommitAndPush(repoPath, commitMsg, append([]string{vault.MachinesDir}, projects...)...); err != nil {
 			return fmt.Errorf("failed to commit and push changes: %w", err)
 		}
 
 		ui.Success("Changes committed and pushed")
 	}
 
+	return nil
+}
+
+// removeProjectWraps deletes machineID's wrap file in every environment of
+// one project.
+func removeProjectWraps(paths *vault.Paths, machineID string) error {
+	envDirs, _ := vault.ListDirs(paths.WrappedKeys)
+	for _, envDir := range envDirs {
+		wp := paths.GetWrappedKeyPath(vault.GetDirName(envDir), machineID)
+		if err := os.Remove(wp); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("failed to remove wrapped key %s: %w", wp, err)
+		}
+	}
 	return nil
 }
 
@@ -431,6 +457,17 @@ func runMachineGrant(machineID, environment, project string) error {
 		return fmt.Errorf("failed to load current machine info: %w", err)
 	}
 
+	if err := checkOwnPQPublished(paths); err != nil {
+		return err
+	}
+
+	// Refuse before asking: a machine the vault policy cannot wrap for
+	// (policy hybrid and no pq block) gets a clear error naming it and
+	// `nvolt machine upgrade`, and nothing is written.
+	if err := preflightGrant(paths, environment, machineID); err != nil {
+		return fmt.Errorf("cannot grant access: %w", err)
+	}
+
 	// Display grant details
 	fmt.Println()
 	if project != "" {
@@ -452,12 +489,16 @@ func runMachineGrant(machineID, environment, project string) error {
 
 	// Load master key for the environment
 	ui.Step("Loading master key")
-	dec, closeDec, err := keyprovider.LoadDecrypter()
+	ck, closeDec, err := loadClassicalKey()
 	if err != nil {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
 	defer func() { _ = closeDec() }()
-	masterKey, err := vault.UnwrapMasterKey(paths, environment, dec)
+	pq, err := loadPQKey()
+	if err != nil {
+		return fmt.Errorf("failed to load machine pq key: %w", err)
+	}
+	masterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)
 	if err != nil {
 		// Check if it's an access denied error
 		if strings.Contains(err.Error(), "access denied") || strings.Contains(err.Error(), "no such file or directory") {
@@ -510,6 +551,20 @@ func runMachineGrant(machineID, environment, project string) error {
 	}
 
 	return nil
+}
+
+// preflightGrant checks, without writing, that machineID exists and can be
+// wrapped for under the vault policy. A machine that already has a wrap in
+// environment needs no new wrap (the grant is a no-op) and is not checked.
+func preflightGrant(paths *vault.Paths, environment, machineID string) error {
+	if vault.FileExists(paths.GetWrappedKeyPath(environment, machineID)) {
+		return nil
+	}
+	m, err := findVaultMachine(paths, machineID)
+	if err != nil {
+		return err
+	}
+	return vault.CoreVault(paths).CheckWrappable(m)
 }
 
 // findVaultPath tries to find the vault in local or global mode

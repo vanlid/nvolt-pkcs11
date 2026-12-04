@@ -40,15 +40,24 @@ type PQInfo struct {
 	Sealer      string `json:"sealer"`
 }
 
+// KeySourceSecureEnclave is key_source.source for a machine whose classical
+// key is a P-256 key in the Mac's Secure Enclave (`nvolt machine init
+// --key-type p256 --secure-enclave`; key blob at ~/.nvolt/se/<id>.key).
+const KeySourceSecureEnclave = "secure-enclave"
+
 // KeySource describes where a machine's private key material lives: either
 // a local software (PEM) key, or a PKCS#11-backed hardware token (e.g. a
 // YubiKey). Absent/nil is treated as software for backward compatibility.
 type KeySource struct {
-	Source   string `json:"source,omitempty"` // "software" | "pkcs11"
+	Source   string `json:"source,omitempty"` // "software" | "pkcs11" | KeySourceSecureEnclave
 	Module   string `json:"module,omitempty"`
 	URI      string `json:"uri,omitempty"`
 	PinMode  string `json:"pin_mode,omitempty"`  // "prompt" | "env" | "none"
 	OAEPMode string `json:"oaep_mode,omitempty"` // "native" | "raw"
+	// PQSealer names the sealer protecting this machine's ML-KEM seed
+	// (~/.nvolt/pq/<id>.sealed): "software" | "keychain" | "tpm" | "fido2".
+	// Empty means the machine has no PQ key (not upgraded).
+	PQSealer string `json:"pq_sealer,omitempty"`
 }
 
 // KeyInfo represents metadata about the project master key

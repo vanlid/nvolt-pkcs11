@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -199,18 +200,10 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 		return fmt.Errorf("no machines found in vault")
 	}
 
-	needsPrompt := func(m *types.MachineInfo) bool {
-		return !autoGrant && m.ID != grantedBy && !FileExists(paths.GetWrappedKeyPath(environment, m.ID))
-	}
+	needsPrompt := promptNeeded(paths, environment, grantedBy, autoGrant)
 
 	// Preflight the machines that will be wrapped regardless of prompts.
-	var must []*types.MachineInfo
-	for _, m := range machines {
-		if !needsPrompt(m) {
-			must = append(must, m)
-		}
-	}
-	if err := v.CheckAll(must); err != nil {
+	if err := checkMustWrap(v, machines, needsPrompt); err != nil {
 		return err
 	}
 
@@ -242,6 +235,43 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 	return v.WrapAll(selected, environment, masterKey, grantedBy)
 }
 
+// PreflightWrapMasterKeyForMachines runs, without writing anything, the
+// check WrapMasterKeyForMachines does first: every machine that must be
+// wrapped (existing access in environment, grantedBy itself, or all machines
+// with autoGrant) passes the core's CheckWrappable (vault policy, pq block,
+// public key). Callers that change secrets before wrapping (sync --rotate)
+// call it before touching anything.
+func PreflightWrapMasterKeyForMachines(paths *Paths, environment, grantedBy string, autoGrant bool) error {
+	v := coreVault(paths)
+	machines, err := v.ListMachines()
+	if err != nil {
+		return fmt.Errorf("failed to list machines: %w", err)
+	}
+	if len(machines) == 0 {
+		return fmt.Errorf("no machines found in vault")
+	}
+	return checkMustWrap(v, machines, promptNeeded(paths, environment, grantedBy, autoGrant))
+}
+
+// promptNeeded reports whether wrapping for a machine needs the user's yes:
+// it has no access to environment yet, is not grantedBy and autoGrant is off.
+func promptNeeded(paths *Paths, environment, grantedBy string, autoGrant bool) func(*types.MachineInfo) bool {
+	return func(m *types.MachineInfo) bool {
+		return !autoGrant && m.ID != grantedBy && !FileExists(paths.GetWrappedKeyPath(environment, m.ID))
+	}
+}
+
+// checkMustWrap preflights every machine that needs no prompt to be wrapped.
+func checkMustWrap(v vaultops.Vault, machines []*types.MachineInfo, needsPrompt func(*types.MachineInfo) bool) error {
+	var must []*types.MachineInfo
+	for _, m := range machines {
+		if !needsPrompt(m) {
+			must = append(must, m)
+		}
+	}
+	return v.CheckAll(must)
+}
+
 // WrapMasterKeyForExistingMachines wraps the master key ONLY for machines that already have access
 // This is used during push to update existing keys without granting new access
 func WrapMasterKeyForExistingMachines(paths *Paths, environment string, masterKey []byte, grantedBy string) error {
@@ -255,6 +285,14 @@ func GrantMachineAccess(paths *Paths, environment, machineID string, masterKey [
 	return coreVault(paths).Grant(environment, machineID, masterKey, grantedBy)
 }
 
+// CoreVault exposes the shared core's view of paths, for cli commands that
+// drive vaultops directly (machine upgrade).
+func CoreVault(paths *Paths) vaultops.Vault { return coreVault(paths) }
+
+// ClassicalKeyFromDecrypter adapts an RSA crypto.Decrypter (software key or
+// PKCS#11 token) to the core's hybrid.ClassicalKey.
+func ClassicalKeyFromDecrypter(dec stdcrypto.Decrypter) hybrid.ClassicalKey { return decrypterKey{dec} }
+
 // decrypterKey adapts a crypto.Decrypter (software *rsa.PrivateKey or a
 // PKCS#11-backed decrypter) to the core's classical key: RSA-OAEP-SHA256.
 type decrypterKey struct{ dec stdcrypto.Decrypter }
@@ -267,21 +305,24 @@ func (k decrypterKey) Recover(ct []byte) ([]byte, error) {
 // UnwrapMasterKey unwraps the master key for the current machine in a specific environment
 // Uses unified paths - works identically in both local and global modes.
 //
-// The decrypter is supplied by the caller rather than loaded here: this package
-// (vault) must NOT import internal/keyprovider, because keyprovider already
-// imports vault (LoadPrivateKey, machine info) and doing so would create an
-// import cycle. The cli layer owns keyprovider.LoadDecrypter() and passes the
-// resulting crypto.Decrypter (software *rsa.PrivateKey or a PKCS#11-backed
-// decrypter) down here, so pull/push transparently support hardware tokens.
+// The classical key is supplied by the caller rather than loaded here: this
+// package (vault) must NOT import internal/keyprovider, because keyprovider
+// already imports vault (LoadPrivateKey, machine info) and doing so would
+// create an import cycle. The cli layer owns keyprovider.LoadClassicalKey()
+// and passes the resulting hybrid.ClassicalKey (an RSA decrypter adapted with
+// ClassicalKeyFromDecrypter: software key or PKCS#11 token; or a P-256 Secure
+// Enclave key) down here, so pull/push transparently support hardware keys.
 //
-// v2 (hybrid) wraps also need the machine's PQ key; until its loader exists
-// they fail with "this machine has no PQ key loaded".
-func UnwrapMasterKey(paths *Paths, environment string, dec stdcrypto.Decrypter) ([]byte, error) {
+// v2 (hybrid) wraps also need the machine's PQ key. Like the decrypter it is
+// loaded by the cli (keyprovider.LazyPQKey, same import-cycle reason) and
+// passed in; nil is fine for v1 wraps, a v2 wrap then fails with
+// vaultops.ErrNoPQKey.
+func UnwrapMasterKey(paths *Paths, environment string, ck hybrid.ClassicalKey, pq hybrid.PQKey) ([]byte, error) {
 	machineID, err := GetCurrentMachineID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current machine ID: %w", err)
 	}
-	masterKey, err := coreVault(paths).Unwrap(environment, machineID, decrypterKey{dec}, nil)
+	masterKey, err := coreVault(paths).Unwrap(environment, machineID, ck, pq)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("access denied to '%s' environment: %w\nYou may need to request access from someone with push permissions", environment, err)
 	}

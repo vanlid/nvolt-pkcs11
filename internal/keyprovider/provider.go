@@ -3,7 +3,12 @@
 // or on a PKCS#11-backed hardware token (e.g. a YubiKey).
 package keyprovider
 
-import "crypto"
+import (
+	"crypto"
+	"errors"
+
+	"github.com/iluxav/nvolt/pkg/types"
+)
 
 // sourcePKCS11 identifies a hardware-token-backed key source in machine.json's
 // key_source.source field (vs. the default software-file-backed source).
@@ -19,6 +24,9 @@ func LoadDecrypter() (crypto.Decrypter, func() error, error) {
 	switch src.Source {
 	case sourcePKCS11:
 		return loadPKCS11Decrypter(&src) // Task 6
+	case types.KeySourceSecureEnclave:
+		// Never fall back to a software RSA key for a P-256 machine.
+		return nil, nil, errors.New("this machine's key is a P-256 Secure Enclave key, not an RSA decrypter (use LoadClassicalKey)")
 	default:
 		return loadSoftwareDecrypter()
 	}

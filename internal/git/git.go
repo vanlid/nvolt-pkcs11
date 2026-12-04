@@ -314,3 +314,25 @@ func GetFileHistory(repoPath, filePath string) (FileHistory, error) {
 		ModifiedBy:   author,
 	}, nil
 }
+
+// HeadCommit returns the commit id HEAD points to.
+func HeadCommit(repoPath string) (string, error) {
+	cmd := exec.Command("git", "-C", repoPath, "rev-parse", "HEAD")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse HEAD failed: %w\nOutput: %s", err, string(output))
+	}
+	return strings.TrimSpace(string(output)), nil
+}
+
+// ResetHard aborts a rebase left over by a failed pull (if any) and resets
+// the work tree and current branch to rev. Untracked files are left alone.
+func ResetHard(repoPath, rev string) error {
+	_ = exec.Command("git", "-C", repoPath, "rebase", "--abort").Run() // no rebase in progress is fine
+	cmd := exec.Command("git", "-C", repoPath, "reset", "--hard", rev)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git reset --hard failed: %w\nOutput: %s", err, string(output))
+	}
+	return nil
+}
