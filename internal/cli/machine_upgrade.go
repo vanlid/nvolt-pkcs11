@@ -36,7 +36,9 @@ machines/<id>.json in every vault this machine belongs to, and rewrap this
 machine's own master-key wraps as v2 (hybrid).
 
 Vaults: every org vault under ~/.nvolt/orgs/<org>/<repo> that lists this
-machine, plus the project vault (.nvolt) in the current directory.
+machine, plus the project vault (.nvolt) in the current directory. Project
+vaults in other directories are not seen: run it there too (until then,
+push/grant/sync/rotate in such a vault refuse to write).
 
 Running it again is a no-op. If an earlier run was interrupted, the next run
 reuses the sealed seed it left behind; it never creates a second key, which
@@ -44,7 +46,12 @@ would orphan existing v2 wraps. --force creates a new key anyway (when the
 sealed seed is lost or unreadable); v2 wraps this machine can no longer open
 must then be granted again by another machine. While a --force run has not
 reached every vault, the replaced seed is kept in <id>.sealed.prev and a
-plain re-run finishes the switch.
+plain re-run finishes the switch. If a --force run reaches no vault, the old
+seed is put back and the new one is kept in <id>.sealed.new.
+
+Only RSA machines are upgraded. A Secure Enclave (p256) machine gets its
+ML-KEM key from 'nvolt machine init'; if its login-keychain seed is lost,
+--force cannot replace it: re-initialise the machine and have it granted again.
 
 Sealers (--sealer):
   auto      keychain on macOS with a Secure Enclave key, tpm for a PKCS#11
@@ -91,6 +98,10 @@ func autoSealer(src *types.KeySource) (string, error) {
 	}
 	return "", fmt.Errorf("cannot pick a pq sealer for PKCS#11 module %q; pass --sealer", src.Module)
 }
+
+// sealerFor builds a pq sealer (keyprovider.SealerFor); a variable so tests
+// can stand in a sealer that fails like a locked keychain.
+var sealerFor = keyprovider.SealerFor
 
 // sourcePKCS11 mirrors keyprovider's key_source.source value for tokens.
 const sourcePKCS11 = "pkcs11"
@@ -189,7 +200,7 @@ func readSealedState(machineID string, src types.KeySource, p string) (*sealedSt
 	}
 	st.sealerName = name
 	src.PQSealer = name
-	s, err := keyprovider.SealerFor(machineID, &src)
+	s, err := sealerFor(machineID, &src)
 	if err != nil {
 		st.unsealErr = err
 		return st, nil
@@ -249,6 +260,12 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	if force && prev.exists {
 		return fmt.Errorf("an earlier 'machine upgrade --force' is not finished (%s exists)\nRun 'nvolt machine upgrade' without --force to finish it, or delete %s if the old key is no longer needed", prevPath, prevPath)
 	}
+	// <id>.sealed.new holds the seed of a --force run that published nothing
+	// (as far as this client could tell). Never overwrite it with another one.
+	newPath := sealedPath + ".new"
+	if force && vault.FileExists(newPath) {
+		return fmt.Errorf("an earlier 'machine upgrade --force' failed and kept its new seed in %s\nIf no vault lists that key (check the pq fingerprint in machines/%s.json), delete %s and retry; if one does, move it to %s and run 'nvolt machine upgrade'", newPath, mi.ID, newPath, sealedPath)
+	}
 
 	sealerName := sealerFlag
 	if sealerName == "" {
@@ -266,7 +283,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}
 	newSrc := src
 	newSrc.PQSealer = sealerName
-	sealer, err := keyprovider.SealerFor(mi.ID, &newSrc)
+	sealer, err := sealerFor(mi.ID, &newSrc)
 	if err != nil {
 		return fmt.Errorf("pq sealer %q: %w", sealerName, err)
 	}
@@ -333,7 +350,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 			seed = st.seed
 		}
 	case st.exists && !force:
-		return fmt.Errorf("cannot open this machine's sealed pq seed %s: %v\nRestore it, or run 'nvolt machine upgrade --force' for a new key (another machine must then re-grant your v2 environments)", sealedPath, st.unsealErr)
+		return fmt.Errorf("cannot open this machine's sealed pq seed %s: %w\nRestore it, or run 'nvolt machine upgrade --force' for a new key (another machine must then re-grant your v2 environments)", sealedPath, st.unsealErr)
 	case !force && (len(published) > 0 || mi.PQ != nil || src.PQSealer != ""):
 		return fmt.Errorf("this machine's pq key is published but its sealed seed %s is missing\nRestore it, or run 'nvolt machine upgrade --force' for a new key (another machine must then re-grant your v2 environments)", sealedPath)
 	default:
@@ -359,7 +376,11 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	if !force {
 		for name, pub := range published {
 			if pub != pqInfo.PublicKey && (prevPub == "" || pub != prevPub) {
-				return fmt.Errorf("vault %s lists a different pq key for this machine than the sealed seed %s\nRestore the matching seed, or run 'nvolt machine upgrade --force'", name, sealedPath)
+				hint := ""
+				if vault.FileExists(newPath) {
+					hint = fmt.Sprintf(" (%s, kept by a failed --force run, may be it)", newPath)
+				}
+				return fmt.Errorf("vault %s lists a different pq key for this machine than the sealed seed %s\nRestore the matching seed%s, or run 'nvolt machine upgrade --force'", name, sealedPath, hint)
 			}
 		}
 	}
@@ -459,13 +480,17 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}
 
 	// --- seal first, so the seed is on disk before any vault references it ---
+	var newBlob []byte
 	if newKey || !st.exists {
 		blob, err := seal.SealSeed(sealer, seed)
 		if err != nil {
 			return fmt.Errorf("seal pq seed: %w", err)
 		}
 		if back, err := seal.UnsealSeed(sealer, blob); err != nil || !bytes.Equal(back, seed) {
-			return fmt.Errorf("sealer %q did not round-trip the seed: %v", sealerName, err)
+			if err == nil {
+				err = errors.New("seed mismatch")
+			}
+			return fmt.Errorf("sealer %q did not round-trip the seed: %w", sealerName, err)
 		}
 		if newKey && st.exists {
 			if err := seal.WriteSealed(prevPath, st.blob); err != nil {
@@ -475,17 +500,25 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		if err := seal.WriteSealed(sealedPath, blob); err != nil {
 			return fmt.Errorf("write %s: %w", sealedPath, err)
 		}
+		newBlob = blob
 	}
 	// undoForce puts back the seed a --force run replaced when no vault took
-	// the new key. A newly sealed seed that replaced nothing is kept: should a
-	// push have landed remotely despite a client-side error, the next run
-	// reuses it.
-	undoForce := func() {
-		if newKey && st.exists {
-			if err := seal.WriteSealed(sealedPath, st.blob); err == nil {
-				_ = os.Remove(prevPath)
-			}
+	// the new key, keeping the new seed in <id>.sealed.new: should a push have
+	// landed remotely despite a client-side error, that seed opens the wraps
+	// it published. A newly sealed seed that replaced nothing stays in place
+	// (the next run reuses it). It returns a note for the error message.
+	undoForce := func() string {
+		if !newKey || !st.exists {
+			return ""
 		}
+		if err := seal.WriteSealed(newPath, newBlob); err != nil {
+			return fmt.Sprintf("\nthe new seed is still in %s (could not copy it to %s: %v); the old one is in %s", sealedPath, newPath, err, prevPath)
+		}
+		if err := seal.WriteSealed(sealedPath, st.blob); err != nil {
+			return fmt.Sprintf("\nthe new seed is in %s and %s; restoring the old one from %s failed: %v", sealedPath, newPath, prevPath, err)
+		}
+		_ = os.Remove(prevPath)
+		return fmt.Sprintf("\nthe old seed is back in %s; the new seed is kept in %s in case a push landed remotely (delete it if no vault lists its key %s)", sealedPath, newPath, pqInfo.Fingerprint)
 	}
 
 	saveHome := func() error {
@@ -513,8 +546,8 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}
 
 	if done == 0 {
-		undoForce()
-		return fmt.Errorf("machine upgrade failed; no vault was changed:\n  %s", strings.Join(failures, "\n  "))
+		note := undoForce()
+		return fmt.Errorf("machine upgrade failed; no vault was changed:\n  %s%s", strings.Join(failures, "\n  "), note)
 	}
 	for _, s := range skipped {
 		ui.Warning("%s", fmt.Sprintf("Could not open %s with the old key; ask another machine to grant this environment again", s))
@@ -526,8 +559,14 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		_ = os.Remove(prevPath) // every vault is on the new key
 	}
 	ui.Success("%s", fmt.Sprintf("Machine %s upgraded: pq %s (sealer %s), %d wrap(s) rewritten as v2", mi.ID, pqInfo.Fingerprint, sealerName, pending-len(skipped)))
+	ui.Info("%s", otherVaultsNote)
 	return nil
 }
+
+// otherVaultsNote: upgrade only sees ./.nvolt and the org vaults; project
+// vaults in other directories still list this machine without its pq key
+// (push/grant/sync/rotate there refuse until it is upgraded there too).
+const otherVaultsNote = "Project vaults (.nvolt) in other directories are not upgraded: run 'nvolt machine upgrade' in each of them."
 
 func findVaultMachine(paths *vault.Paths, id string) (*types.MachineInfo, error) {
 	ms, err := vault.ListMachines(paths)
