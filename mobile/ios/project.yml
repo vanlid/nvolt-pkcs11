@@ -1,0 +1,74 @@
+# XcodeGen spec for the nvolt iOS app. Generate with `scripts/ios-build.sh project`
+# (never hand-edit or commit the generated Nvolt.xcodeproj).
+# build/NvoltCore.xcframework comes from `gomobile bind ./pkg/mobile`.
+name: Nvolt
+options:
+  bundleIdPrefix: com.vanlid
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: 1.0.25.2
+    CURRENT_PROJECT_VERSION: 1002502
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+targets:
+  Nvolt:
+    type: application
+    platform: iOS
+    sources:
+      - path: Nvolt
+    dependencies:
+      # gomobile frameworks are static: link, do not embed.
+      - framework: build/NvoltCore.xcframework
+        embed: false
+    info:
+      path: Nvolt/Info.plist
+      properties:
+        CFBundleDisplayName: Nvolt
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSFaceIDUsageDescription: Face ID unlocks your nvolt vault keys.
+    settings:
+      base:
+        PRODUCT_NAME: Nvolt
+        PRODUCT_BUNDLE_IDENTIFIER: com.vanlid.nvolt
+        # Keep every Go/ObjC symbol of the static NvoltCore in the app binary,
+        # so the hosted test bundle (BUNDLE_LOADER) can resolve them.
+        OTHER_LDFLAGS: ["$(inherited)", "-ObjC"]
+        DEAD_CODE_STRIPPING: NO
+  NvoltTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: NvoltTests
+      # Plan-A golden vectors, copied as the folder "vectors" into the bundle.
+      - path: ../../testdata/vectors
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: Nvolt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vanlid.nvolt.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Nvolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Nvolt
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  Nvolt:
+    build:
+      targets:
+        Nvolt: all
+        NvoltTests: [test]
+    test:
+      config: Debug
+      targets:
+        - NvoltTests
