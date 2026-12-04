@@ -31,6 +31,9 @@ type Session struct {
 	// (CKF_LOGIN_REQUIRED / CKF_PROTECTED_AUTHENTICATION_PATH) without a
 	// second C_GetTokenInfo round trip.
 	flags uintptr
+	// slot is the slot the session was opened on, so OpenSiblingRW can open
+	// a second session on the same token (sharing its login state).
+	slot uintptr
 }
 
 // Object is a PKCS#11 object handle.
@@ -85,7 +88,7 @@ func (m *Module) openSession(tokenLabel string, rw bool) (*Session, error) {
 	if rvOf(rv) != CKR_OK {
 		return nil, fmt.Errorf("C_OpenSession: %s", rvOf(rv))
 	}
-	return &Session{m: m, handle: handle.get(), flags: tokenFlags}, nil
+	return &Session{m: m, handle: handle.get(), flags: tokenFlags, slot: slot}, nil
 }
 
 // EnsureTokenInitialized brings a blank/uninitialized token up so it can be
@@ -332,8 +335,11 @@ func (s *Session) Login(pin string) error {
 	rv, _, _ := purego.SyscallN(s.m.fn(idxLogin), s.handle, CKU_USER,
 		uintptr(unsafe.Pointer(&pinB[0])), uintptr(len(pinB)))
 	runtime.KeepAlive(pinB)
-	if rvOf(rv) != CKR_OK {
-		return fmt.Errorf("C_Login: %s", rvOf(rv))
+	// CKR_USER_ALREADY_LOGGED_IN: login state is per token per application,
+	// so another session (e.g. the RSA decrypt path) already authenticated
+	// this token; that is success, not a reason to prompt again.
+	if code := rvOf(rv); code != CKR_OK && code != CKR_USER_ALREADY_LOGGED_IN {
+		return fmt.Errorf("C_Login: %s", code)
 	}
 	return nil
 }
@@ -359,7 +365,7 @@ func (s *Session) LoginRequired() bool {
 // out-of-band channel, cannot) supply a PIN itself.
 func (s *Session) LoginProtected() error {
 	rv, _, _ := purego.SyscallN(s.m.fn(idxLogin), s.handle, CKU_USER, 0, 0)
-	if rvOf(rv) != CKR_OK {
+	if code := rvOf(rv); code != CKR_OK && code != CKR_USER_ALREADY_LOGGED_IN {
 		return fmt.Errorf("C_Login (protected authentication path): %s", rvOf(rv))
 	}
 	return nil

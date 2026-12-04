@@ -33,8 +33,11 @@ const (
 	idxFindObjectsInit   = 26 // C_FindObjectsInit
 	idxFindObjects       = 27 // C_FindObjects
 	idxFindObjectsFinal  = 28 // C_FindObjectsFinal
+	idxEncryptInit       = 29 // C_EncryptInit
+	idxEncrypt           = 30 // C_Encrypt
 	idxDecryptInit       = 33 // C_DecryptInit
 	idxDecrypt           = 34 // C_Decrypt
+	idxGenerateKey       = 58 // C_GenerateKey
 	idxGenerateKeyPair   = 59 // C_GenerateKeyPair
 )
 

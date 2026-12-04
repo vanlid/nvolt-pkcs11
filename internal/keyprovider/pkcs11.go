@@ -64,27 +64,15 @@ func Enroll(module, uri, pinMode string, pin func() (string, error)) (types.KeyS
 	}
 	defer func() { _ = sess.Close() }()
 
-	switch {
-	case sess.ProtectedAuthPath():
-		// Pinpad/reader token: the reader collects the PIN itself. Never
-		// prompt in the app and ignore pin()/pinMode entirely — the app has
-		// no PIN to supply.
-		if err := sess.LoginProtected(); err != nil {
-			return types.KeySource{}, nil, err
-		}
-	case !sess.LoginRequired():
-		// Token declares no login needed at all; skip login entirely.
-	default:
-		// Normal case (e.g. YubiKey PIV): existing --pin-mode logic.
+	obtainPIN := func() (string, error) {
 		p, err := pin()
 		if err != nil {
-			return types.KeySource{}, nil, fmt.Errorf("obtain PIN: %w", err)
+			return "", fmt.Errorf("obtain PIN: %w", err)
 		}
-		if p != "" {
-			if err := sess.Login(p); err != nil {
-				return types.KeySource{}, nil, err
-			}
-		}
+		return p, nil
+	}
+	if err := loginSession(sess, obtainPIN); err != nil {
+		return types.KeySource{}, nil, err
 	}
 
 	priv, err := sess.FindRSAPrivateKey(id)
@@ -292,32 +280,10 @@ func loadPKCS11Decrypter(src *types.KeySource) (crypto.Decrypter, func() error, 
 		return nil, nil, err
 	}
 
-	switch {
-	case sess.ProtectedAuthPath():
-		// Pinpad/reader token: the reader collects the PIN itself. Never
-		// prompt in the app and ignore src.PinMode entirely.
-		if err := sess.LoginProtected(); err != nil {
-			_ = sess.Close()
-			_ = m.Close()
-			return nil, nil, err
-		}
-	case !sess.LoginRequired():
-		// Token declares no login needed at all; skip login entirely.
-	default:
-		// Normal case (e.g. YubiKey PIV): existing --pin-mode logic.
-		pin, err := resolvePIN(src.PinMode)
-		if err != nil {
-			_ = sess.Close()
-			_ = m.Close()
-			return nil, nil, err
-		}
-		if pin != "" {
-			if err := sess.Login(pin); err != nil {
-				_ = sess.Close()
-				_ = m.Close()
-				return nil, nil, err
-			}
-		}
+	if err := loginSession(sess, func() (string, error) { return resolvePIN(src.PinMode) }); err != nil {
+		_ = sess.Close()
+		_ = m.Close()
+		return nil, nil, err
 	}
 
 	priv, err := sess.FindRSAPrivateKey(id)
@@ -333,6 +299,34 @@ func loadPKCS11Decrypter(src *types.KeySource) (crypto.Decrypter, func() error, 
 		return m.Close()
 	}
 	return dec, closeFn, nil
+}
+
+// loginSession authenticates sess the way every PKCS#11 entry point does
+// (enroll, the RSA decrypt path, the tpm sealer):
+//   - CKF_PROTECTED_AUTHENTICATION_PATH: the reader/pinpad collects the PIN;
+//     never prompt in the app and never call pin().
+//   - !CKF_LOGIN_REQUIRED: no login at all.
+//   - otherwise (e.g. YubiKey PIV): pin() per the --pin-mode logic; an empty
+//     PIN (pin_mode=none) skips C_Login.
+//
+// A token another session of this process already logged in
+// (CKR_USER_ALREADY_LOGGED_IN) counts as success (Session.Login handles it).
+func loginSession(sess *pkcs11.Session, pin func() (string, error)) error {
+	switch {
+	case sess.ProtectedAuthPath():
+		return sess.LoginProtected()
+	case !sess.LoginRequired():
+		return nil
+	default:
+		p, err := pin()
+		if err != nil {
+			return err
+		}
+		if p != "" {
+			return sess.Login(p)
+		}
+		return nil
+	}
 }
 
 // resolvePIN returns the PIN for the given pin_mode. It delegates entirely to

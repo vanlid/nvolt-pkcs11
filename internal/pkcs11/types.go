@@ -56,7 +56,41 @@ const (
 	CKR_ARGUMENTS_BAD          CKRV = 0x00000007
 	CKR_FUNCTION_NOT_SUPPORTED CKRV = 0x00000054
 	CKR_MECHANISM_INVALID      CKRV = 0x00000070
+
+	CKR_ATTRIBUTE_TYPE_INVALID  CKRV = 0x00000012
+	CKR_ATTRIBUTE_VALUE_INVALID CKRV = 0x00000013
+	CKR_KEY_SIZE_RANGE          CKRV = 0x00000062
+	CKR_MECHANISM_PARAM_INVALID CKRV = 0x00000071
+	CKR_TEMPLATE_INCONSISTENT   CKRV = 0x000000D1
+	CKR_USER_ALREADY_LOGGED_IN  CKRV = 0x00000100
+	CKR_BUFFER_TOO_SMALL        CKRV = 0x00000150
 )
+
+// aesKeyGenUnsupported reports whether a C_GenerateKey(CKM_AES_KEY_GEN) failure
+// means "this token cannot make that AES key" (mechanism, key size or template
+// attribute rejected) rather than a device/session/PIN failure. Only the former
+// may drive the AES-256 -> AES-128 sealing fallback; anything else is surfaced.
+func aesKeyGenUnsupported(rv CKRV) bool {
+	switch rv {
+	case CKR_MECHANISM_INVALID, CKR_MECHANISM_PARAM_INVALID, CKR_KEY_SIZE_RANGE,
+		CKR_ATTRIBUTE_VALUE_INVALID, CKR_ATTRIBUTE_TYPE_INVALID,
+		CKR_TEMPLATE_INCONSISTENT, CKR_FUNCTION_NOT_SUPPORTED:
+		return true
+	}
+	return false
+}
+
+// aesGCMUnsupported reports whether a C_EncryptInit/C_DecryptInit(CKM_AES_GCM)
+// failure means the token lacks GCM (or our CK_GCM_PARAMS), mirroring the
+// OAEP classification (CKR_ARGUMENTS_BAD included, as for OAEP).
+func aesGCMUnsupported(rv CKRV) bool {
+	switch rv {
+	case CKR_MECHANISM_INVALID, CKR_MECHANISM_PARAM_INVALID, CKR_ARGUMENTS_BAD,
+		CKR_FUNCTION_NOT_SUPPORTED:
+		return true
+	}
+	return false
+}
 
 // Object classes, key types, session/user flags, mechanisms.
 const (
@@ -74,6 +108,19 @@ const (
 	CKM_SHA256         uintptr = 0x00000250
 
 	CKM_RSA_PKCS_KEY_PAIR_GEN uintptr = 0x00000000
+
+	// AES secret keys + AES-GCM, for the "tpm" seed sealer.
+	CKO_SECRET_KEY  uintptr = 4
+	CKK_AES         uintptr = 0x0000001F
+	CKM_AES_KEY_GEN uintptr = 0x00001080
+	CKM_AES_GCM     uintptr = 0x00001087
+)
+
+// AES-GCM parameters nvolt always uses: a 96-bit IV supplied by the caller
+// (CK_GCM_PARAMS.ulIvBits) and a 128-bit tag (ulTagBits).
+const (
+	gcmTagBits = 128
+	gcmTagSize = gcmTagBits / 8
 )
 
 // CK_TOKEN_INFO.flags bits (Cryptoki 2.40 SS9.5.1) that drive PIN-handling
@@ -132,6 +179,9 @@ const (
 	CKA_EXPONENT_1       uintptr = 0x00000126
 	CKA_EXPONENT_2       uintptr = 0x00000127
 	CKA_COEFFICIENT      uintptr = 0x00000128
+
+	CKA_VALUE_LEN   uintptr = 0x00000161
+	CKA_EXTRACTABLE uintptr = 0x00000162
 )
 
 func (r CKRV) String() string { return ckrvName(r) }
@@ -146,9 +196,16 @@ var ckrvNames = map[CKRV]string{
 	0x05:  "CKR_GENERAL_ERROR",
 	0x06:  "CKR_FUNCTION_FAILED",
 	0x07:  "CKR_ARGUMENTS_BAD",
+	0x12:  "CKR_ATTRIBUTE_TYPE_INVALID",
+	0x13:  "CKR_ATTRIBUTE_VALUE_INVALID",
 	0x30:  "CKR_DEVICE_ERROR",
 	0x54:  "CKR_FUNCTION_NOT_SUPPORTED",
+	0x40:  "CKR_ENCRYPTED_DATA_INVALID",
+	0x41:  "CKR_ENCRYPTED_DATA_LEN_RANGE",
 	0x60:  "CKR_KEY_HANDLE_INVALID",
+	0x62:  "CKR_KEY_SIZE_RANGE",
+	0x63:  "CKR_KEY_TYPE_INCONSISTENT",
+	0x68:  "CKR_KEY_FUNCTION_NOT_PERMITTED",
 	0x70:  "CKR_MECHANISM_INVALID",
 	0x71:  "CKR_MECHANISM_PARAM_INVALID",
 	0x82:  "CKR_OBJECT_HANDLE_INVALID",
@@ -167,6 +224,7 @@ var ckrvNames = map[CKRV]string{
 	0x101: "CKR_USER_NOT_LOGGED_IN",
 	0x102: "CKR_USER_PIN_NOT_INITIALIZED",
 	0x103: "CKR_USER_TYPE_INVALID",
+	0x150: "CKR_BUFFER_TOO_SMALL",
 }
 
 func ckrvName(r CKRV) string {
