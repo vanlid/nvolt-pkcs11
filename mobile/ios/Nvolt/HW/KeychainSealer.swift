@@ -17,6 +17,9 @@ public final class KeychainSealer: NSObject, MobileSealerProtocol, @unchecked Se
     static let prefix = "keychain:"
 
     public let machineID: String
+    /// Sendable invariant: evaluated by the caller before this sealer is
+    /// created and only read afterwards (passed to SecItemCopyMatching), never
+    /// re-evaluated or mutated, so sharing it across Go threads is safe.
     private let context: LAContext?
     private let errors = ErrorBox()
 
@@ -81,7 +84,8 @@ public final class KeychainSealer: NSObject, MobileSealerProtocol, @unchecked Se
         }
     }
 
-    /// Reads the seed the reference points at (fresh buffer; the core zeroes it).
+    /// Reads the seed the reference points at. The returned Data is a
+    /// CF-backed copy Swift cannot zero; the core zeroes only its own copy.
     public func unseal(_ blob: Data?) throws -> Data {
         try record { () throws(HWError) -> Data in
             let acct = try Self.parseReference(blob ?? Data(), machineID: machineID)

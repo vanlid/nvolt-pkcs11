@@ -16,7 +16,10 @@ import Security
 ///   public key (`HWIdentity.machineID(forSPKI:)`, ruling R4).
 ///
 /// gomobile calls it from Go threads: the state is immutable apart from
-/// `lastError`, which is lock-protected.
+/// `lastError`, which is lock-protected. Sendable invariant: the LAContext
+/// captured by `key` (via `load`) has already been evaluated by the caller and
+/// is only read afterwards (never re-evaluated or mutated), so sharing it
+/// across threads is safe.
 public final class SEClassicalKey: NSObject, MobileClassicalKeyProtocol, @unchecked Sendable {
     public let machineID: String
     /// SPKI DER of the public key (what the vault stores).
@@ -52,8 +55,8 @@ public final class SEClassicalKey: NSObject, MobileClassicalKeyProtocol, @unchec
             key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
         } catch {
             // Nothing to be "gone" yet: creation failures are never keyGone.
-            let hw = HWError.classify(error, machineID: "")
-            throw hw.offersRejoin ? .other(error.localizedDescription) : hw
+            throw HWError.resolveSEFailure(error, machineID: "", itemPresent: true,
+                                           storedHash: nil, currentHash: nil)
         }
         let id = HWIdentity.machineID(forSPKI: key.publicKey.derRepresentation)
         try Keychain.replace(account: account(id), data: key.dataRepresentation, access: nil,
@@ -77,8 +80,24 @@ public final class SEClassicalKey: NSObject, MobileClassicalKeyProtocol, @unchec
                 dataRepresentation: blob, authenticationContext: context)
             return SEClassicalKey(key: key, machineID: machineID)
         } catch {
-            throw HWError.classify(error, machineID: machineID)
+            throw seFailure(error, machineID: machineID)
         }
+    }
+
+    /// Re-checks the cause of a failed SE operation: keyGone only when the key
+    /// item is gone or Face ID was re-enrolled since creation (see
+    /// `HWError.resolveSEFailure`); e.g. an expired context is not keyGone.
+    static func seFailure(_ error: Error, machineID: String) -> HWError {
+        var present = true
+        var stored: Data?
+        do {
+            let attrs = try Keychain.attributes(account: account(machineID), machineID: machineID)
+            stored = attrs[kSecAttrGeneric as String] as? Data
+        } catch {
+            present = !error.offersRejoin
+        }
+        return HWError.resolveSEFailure(error, machineID: machineID, itemPresent: present,
+                                        storedHash: stored, currentHash: HWIdentity.biometryStateHash())
     }
 
     // MARK: MobileClassicalKeyProtocol
@@ -101,8 +120,12 @@ public final class SEClassicalKey: NSObject, MobileClassicalKeyProtocol, @unchec
             } catch {
                 throw HWError.other("p256 recover: invalid point: \(error.localizedDescription)")
             }
-            let shared = try key.sharedSecretFromKeyAgreement(with: peer)
-            return shared.withUnsafeBytes { Data($0) }
+            do {
+                let shared = try key.sharedSecretFromKeyAgreement(with: peer)
+                return shared.withUnsafeBytes { Data($0) }
+            } catch {
+                throw Self.seFailure(error, machineID: machineID)
+            }
         } catch {
             let hw = HWError.classify(error, machineID: machineID)
             errors.value = hw

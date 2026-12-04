@@ -60,13 +60,15 @@ public enum HWIdentity {
         let ctx = LAContext()
         ctx.localizedFallbackTitle = ""
         var err: NSError?
+        // No identity is involved yet: these failures are never keyGone.
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) else {
-            throw HWError.classify(err ?? HWError.unavailable("Face ID is not available"), machineID: "")
+            throw .unavailable(err?.localizedDescription ?? "Face ID is not available")
         }
         do {
             _ = try await ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
         } catch {
-            throw HWError.classify(error, machineID: "")
+            let hw = HWError.classify(error, machineID: "")
+            throw hw.offersRejoin ? .other(error.localizedDescription) : hw
         }
         return ctx
     }

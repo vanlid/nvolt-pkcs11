@@ -79,11 +79,11 @@ extension HWError {
         case NSOSStatusErrorDomain:
             return classify(status: OSStatus(ns.code), machineID: machineID)
         case TKError.errorDomain:
-            // The Secure Enclave refuses the key blob: invalidated by a
-            // biometry change, or not created on this device.
+            // Never keyGone here: a Secure Enclave refusal (corruptedData,
+            // badParameter, ...) also happens with a still-valid key, e.g. an
+            // expired/invalidated LAContext. Only `resolveSEFailure`, with
+            // evidence (item missing / Face ID changed), says keyGone.
             switch TKError.Code(rawValue: ns.code) {
-            case .objectNotFound, .corruptedData, .badParameter:
-                return .keyGone(machineID: machineID)
             case .canceledByUser:
                 return .cancelled
             case .authenticationFailed:
@@ -92,11 +92,25 @@ extension HWError {
                 return .other(ns.localizedDescription)
             }
         default:
-            if let ck = error as? CryptoKitError, case .underlyingCoreCryptoError = ck {
-                return .keyGone(machineID: machineID)
-            }
+            // CryptoKitError.underlyingCoreCryptoError lands here as .other
+            // for the same reason.
             return .other(ns.localizedDescription)
         }
+    }
+
+    /// Classifies a failure of a Secure Enclave operation (load / ECDH) on the
+    /// identity of `machineID`. `.keyGone` (which leads the UI to delete the
+    /// identity and re-join) only with evidence: the key item is missing, or
+    /// the Face ID enrolment hash stored at creation differs from the current
+    /// one. Anything else is the plain classification, downgraded from
+    /// keyGone to `.other`. Pure (unit-tested).
+    public static func resolveSEFailure(_ error: Error, machineID: String, itemPresent: Bool,
+                                        storedHash: Data?, currentHash: Data?) -> HWError {
+        if !itemPresent { return .keyGone(machineID: machineID) }
+        if let storedHash, let currentHash, storedHash != currentHash { return .keyGone(machineID: machineID) }
+        let hw = classify(error, machineID: machineID)
+        if hw.offersRejoin { return .other((error as NSError).localizedDescription) }
+        return hw
     }
 
     /// Maps a Keychain status code. Pure (unit-tested).

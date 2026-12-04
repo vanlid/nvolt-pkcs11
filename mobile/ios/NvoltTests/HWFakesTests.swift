@@ -1,4 +1,5 @@
 import CryptoKit
+import CryptoTokenKit
 import Foundation
 import LocalAuthentication
 import NvoltCore
@@ -174,19 +175,42 @@ final class HWFakesTests: XCTestCase {
         XCTAssertEqual(HWIdentity.diagnose(goErr, key: nil, sealer: nil), .other("unlock: ..."))
     }
 
-    /// The simulator reports a Secure Enclave but, without enrolled Face ID,
-    /// refuses a `biometryCurrentSet` key: create() must fail with a typed,
-    /// non-rejoin error (never crash, never "key gone").
-    func testSecureEnclaveCreateFailsCleanlyWithoutBiometry() {
-        #if targetEnvironment(simulator)
-        do {
-            let key = try SEClassicalKey.create()
-            // Simulated Face ID enrolled: creation is legitimately possible.
-            try? HWIdentity.deleteIdentity(machineID: key.machineID)
-        } catch {
-            XCTAssertFalse(error.offersRejoin, "create() failure must not read as key gone: \(error)")
+    /// SE refusals and corecrypto errors are never keyGone by themselves
+    /// (an expired LAContext also produces them): only missing item / changed
+    /// Face ID enrolment leads to the destructive re-join.
+    func testSEFailureNeedsEvidenceForKeyGone() {
+        let id = "wvanl-iphone-0123abcd"
+        let tk = [TKError.Code.corruptedData, .badParameter, .objectNotFound]
+            .map { NSError(domain: TKError.errorDomain, code: $0.rawValue) }
+        let cc: Error = CryptoKitError.underlyingCoreCryptoError(error: 1)
+        for e in tk + [cc as NSError] {
+            XCTAssertFalse(HWError.classify(e, machineID: id).offersRejoin, "classify(\(e))")
+            // Item present, same (or unknown) enrolment: not keyGone.
+            let same = Data([1, 2, 3])
+            XCTAssertFalse(HWError.resolveSEFailure(e, machineID: id, itemPresent: true,
+                                                    storedHash: same, currentHash: same).offersRejoin)
+            XCTAssertFalse(HWError.resolveSEFailure(e, machineID: id, itemPresent: true,
+                                                    storedHash: nil, currentHash: same).offersRejoin)
+            // Evidence: Face ID re-enrolled, or the item is gone.
+            XCTAssertEqual(HWError.resolveSEFailure(e, machineID: id, itemPresent: true,
+                                                    storedHash: Data([1]), currentHash: Data([2])),
+                           .keyGone(machineID: id))
+            XCTAssertEqual(HWError.resolveSEFailure(e, machineID: id, itemPresent: false,
+                                                    storedHash: nil, currentHash: nil),
+                           .keyGone(machineID: id))
         }
-        #endif
+        XCTAssertEqual(HWError.classify(NSError(domain: TKError.errorDomain,
+                                                code: TKError.Code.canceledByUser.rawValue), machineID: id), .cancelled)
+        // Even an errSecItemNotFound status from the SE op is downgraded while
+        // the item demonstrably exists.
+        let nf = NSError(domain: NSOSStatusErrorDomain, code: Int(errSecItemNotFound))
+        guard case .other = HWError.resolveSEFailure(nf, machineID: id, itemPresent: true,
+                                                     storedHash: nil, currentHash: nil) else {
+            return XCTFail("errSecItemNotFound with item present must not be keyGone")
+        }
+        // A cancel stays a cancel.
+        XCTAssertEqual(HWError.resolveSEFailure(LAErrorFor(.userCancel), machineID: id, itemPresent: true,
+                                                storedHash: nil, currentHash: nil), .cancelled)
     }
 }
 
