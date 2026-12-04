@@ -85,6 +85,12 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 	// Get vault paths with unified logic (projectName is ignored in local mode)
 	paths := vault.GetVaultPaths(vaultPath, project)
 
+	// Never write (or commit) next to the staged files of an interrupted
+	// `nvolt rotate`: recovery needs them and they must not be pushed.
+	if err := vault.CoreVault(paths).CheckNoRotationLeftovers(); err != nil {
+		return err
+	}
+
 	// Collect secrets from file and/or command line
 	secrets := make(map[string]string)
 

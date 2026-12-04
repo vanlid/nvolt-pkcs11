@@ -77,6 +77,9 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 	}
 
 	paths := vault.GetVaultPaths(vaultPath, project)
+	if err := vault.CoreVault(paths).CheckNoRotationLeftovers(); err != nil {
+		return err
+	}
 
 	var masterKey []byte
 

@@ -295,3 +295,32 @@ func TestSyncRotateUsesCoreRotate(t *testing.T) {
 		t.Fatalf("access list changed: %v -> %v", before, got)
 	}
 }
+
+// Leftovers of an interrupted rotation block rotate and push (recovery
+// needs them; a commit must not pick them up) until they are dealt with.
+func TestRotateAndPushRefuseRotationLeftovers(t *testing.T) {
+	f := newLocalUpgradeFixture(t)
+	left := f.paths.GetWrappedKeyPath("prod", f.self.ID) + ".rotate.tmp"
+	if err := os.WriteFile(left, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, f.vaultPath)
+	if _, err := rotate(t, "", "prod", false); err == nil || !strings.Contains(err.Error(), ".rotate.old") {
+		t.Fatalf("rotate with leftovers: want refusal with recovery hint, got %v", err)
+	}
+	if _, err := captureStdout(func() error { return runPush("", "prod", "", []string{"NEW=1"}, false) }); err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("push with leftovers: want refusal, got %v", err)
+	}
+	after := snapshot(t, f.vaultPath)
+	for p, b := range before {
+		if after[p] != b {
+			t.Fatalf("refused command changed %s", p)
+		}
+	}
+	if err := os.Remove(left); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := rotate(t, "", "prod", false); err != nil {
+		t.Fatalf("rotate after cleanup: %v\n%s", err, out)
+	}
+}

@@ -33,6 +33,10 @@ const secretSuffix = ".enc.json"
 // ApplyRotations).
 const rotateTmpSuffix = ".rotate.tmp"
 
+// rotateOldSuffix names the staged old contents of the files Rotate
+// replaces, used to restore them (see ApplyRotations).
+const rotateOldSuffix = ".rotate.old"
+
 // rename is os.Rename; tests swap it to inject failures.
 var rename = os.Rename
 
@@ -49,6 +53,7 @@ type fileWrite struct {
 	old      []byte
 	existed  bool
 	isSecret bool
+	isMarker bool
 }
 
 // RotatePlan is one environment's rotation, fully computed in memory by
@@ -108,6 +113,9 @@ func (v Vault) PrepareRotate(env string, oldKey, newKey []byte, grantedBy string
 	}
 	if string(oldKey) == string(newKey) {
 		return nil, errors.New("rotate: new master key equals the old one")
+	}
+	if err := v.CheckNoRotationLeftovers(); err != nil {
+		return nil, err
 	}
 	p := &RotatePlan{v: v, env: env, grantedBy: grantedBy}
 
@@ -196,21 +204,29 @@ func (v Vault) PrepareRotate(env string, oldKey, newKey []byte, grantedBy string
 // one rotation in keyinfo.json (version+1, last_rotated, one history entry
 // naming the envs and grantedBy).
 //
-// Phase 1 writes every new file to <path>.rotate.tmp; a failure removes the
-// temp files and leaves the vault unchanged. Phase 2 renames them into place:
-// the hybrid marker (if a v2 wrap needs it), then all secrets, then all
-// wraps, then keyinfo.json. A rename failure puts the replaced files' old
-// content back and removes the remaining temp files.
+// Phase 1 stages every file: the new content in <path>.rotate.tmp and, for a
+// file being replaced, its current content in <path>.rotate.old (a copy). A
+// failure removes the staged files and leaves the vault unchanged. Phase 2
+// renames the .rotate.tmp files into place: the hybrid marker (if a v2 wrap
+// needs it), then all secrets, then all wraps, then keyinfo.json. On success
+// the .rotate.old files are removed.
 //
-// A crash (power loss, kill) during phase 2 leaves a vault that git can
-// restore (nothing is committed before ApplyRotations returns) and, without
-// git, one where nothing is lost: while secrets are being renamed, the
-// not-yet-renamed secrets are still under the old key, which the old wraps
-// in place hold, and the renamed ones are under the new key, which the
-// <id>.json.rotate.tmp wraps hold; once the wraps are being renamed every
-// secret is new and each machine's new-key wrap is either in place or its
-// .rotate.tmp file. Recovery: rename the leftover *.rotate.tmp files over
-// their targets (or `git checkout` the vault).
+// A rename failure in phase 2 restores by renames only (no new disk space):
+// <path>.rotate.old back over each replaced file, secrets first, then wraps
+// and keyinfo, the marker last, stopping at the first restore that fails.
+// Staged files are removed only after a complete restore. When a restore
+// fails, everything still staged stays on disk and the error says how to
+// recover; the order guarantees that each secret stays readable: the old
+// key is held by each machine's wrap in place or in its .rotate.old, and a
+// secret still under the new key implies no wrap was restored, so the new
+// key is held by each machine's wrap in place or in its .rotate.tmp.
+//
+// A crash (power loss, kill) during phase 2 leaves the same kind of state.
+// Recovery in both cases (RecoveryHint): rename every *.rotate.old over its
+// target, then delete the *.rotate.tmp files; that is the vault before the
+// rotation (a new hybrid marker or keyinfo.json may remain, both harmless).
+// In git vaults `git checkout` works too: nothing is committed before
+// ApplyRotations returns.
 func ApplyRotations(plans ...*RotatePlan) error {
 	if len(plans) == 0 {
 		return nil
@@ -239,7 +255,7 @@ func ApplyRotations(plans ...*RotatePlan) error {
 	}
 	markerPath := filepath.Join(v.MachinesDir, model.MarkerFileName)
 	if needMarker && !exists(markerPath) {
-		writes = append(writes, fileWrite{path: markerPath, data: model.MarkerContent(isProjectVault(v.MachinesDir))})
+		writes = append(writes, fileWrite{path: markerPath, data: model.MarkerContent(isProjectVault(v.MachinesDir)), isMarker: true})
 	}
 	for _, p := range plans {
 		writes = append(writes, p.secrets...)
@@ -253,25 +269,133 @@ func ApplyRotations(plans ...*RotatePlan) error {
 	}
 	writes = append(writes, ki)
 
-	// Phase 1: temp files.
+	// Phase 1: stage new and old contents.
 	for i, w := range writes {
-		if err := writeTemp(w.path+rotateTmpSuffix, w.data); err != nil {
-			removeTemps(writes[:i+1])
+		if err := stage(w); err != nil {
+			removeStaged(writes[:i+1])
 			return fmt.Errorf("rotate: nothing changed: %w", err)
 		}
 	}
 	// Phase 2: rename into place.
 	for i, w := range writes {
 		if err := rename(w.path+rotateTmpSuffix, w.path); err != nil {
-			rerr := restore(writes[:i])
-			removeTemps(writes[i:])
-			if rerr != nil {
-				return fmt.Errorf("rotate: failed to replace %s: %w; restoring the old files failed too: %v", w.path, err, rerr)
+			if rerr := restore(writes[:i]); rerr != nil {
+				return fmt.Errorf("rotate: failed to replace %s: %w; restoring the old files failed too: %v; "+
+					"the vault is half rotated, do not push: %s", w.path, err, rerr, RecoveryHint)
 			}
+			removeStaged(writes[i:])
 			return fmt.Errorf("rotate: failed to replace %s (old files restored): %w", w.path, err)
 		}
 	}
+	for _, w := range writes {
+		_ = os.Remove(w.path + rotateOldSuffix) // best effort; see RotationLeftovers
+	}
 	return nil
+}
+
+// RecoveryHint tells the user how to undo an interrupted rotation.
+const RecoveryHint = "rename every *" + rotateOldSuffix + " file over its target (the same path without the suffix), " +
+	"then delete the *" + rotateTmpSuffix + " files (in a git vault `git checkout` + deleting both also works)"
+
+// stage writes w's new content to <path>.rotate.tmp and, if w replaces a
+// file, that file's content to <path>.rotate.old.
+func stage(w fileWrite) error {
+	if err := writeTemp(w.path+rotateTmpSuffix, w.data); err != nil {
+		return err
+	}
+	if !w.existed {
+		return nil
+	}
+	// A copy, not a hard link: rename(2) between two links of one inode
+	// is a no-op, which would break both restore and the recovery hint.
+	return writeTemp(w.path+rotateOldSuffix, w.old)
+}
+
+func removeStaged(ws []fileWrite) {
+	for _, w := range ws {
+		_ = os.Remove(w.path + rotateTmpSuffix)
+		_ = os.Remove(w.path + rotateOldSuffix)
+	}
+}
+
+// restore undoes the renames of ws (files already replaced) by renaming
+// <path>.rotate.old back, non-marker files in order first and the marker
+// last, stopping at the first failure (see ApplyRotations for why).
+func restore(ws []fileWrite) error {
+	order := make([]fileWrite, 0, len(ws))
+	for _, w := range ws {
+		if !w.isMarker {
+			order = append(order, w)
+		}
+	}
+	for _, w := range ws {
+		if w.isMarker {
+			order = append(order, w)
+		}
+	}
+	for _, w := range order {
+		var err error
+		if w.existed {
+			err = rename(w.path+rotateOldSuffix, w.path)
+		} else {
+			err = os.Remove(w.path)
+		}
+		if err != nil && !(errors.Is(err, os.ErrNotExist) && !w.existed) {
+			return fmt.Errorf("%s: %w", w.path, err)
+		}
+	}
+	return nil
+}
+
+// RotationLeftovers lists *.rotate.tmp / *.rotate.old files under the
+// project (the directory holding secrets/ and wrapped_keys/) and machines/,
+// left by an interrupted rotation. Writers refuse to run while any exist:
+// they hold staged wraps/secrets that recovery needs (RecoveryHint), and a
+// commit must not pick them up.
+func (v Vault) RotationLeftovers() ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, root := range []string{filepath.Dir(v.SecretsDir), v.MachinesDir} {
+		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return nil
+				}
+				return err
+			}
+			if d.IsDir() {
+				if d.Name() == ".git" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if (strings.HasSuffix(p, rotateTmpSuffix) || strings.HasSuffix(p, rotateOldSuffix)) && !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to scan %s: %w", root, err)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// CheckNoRotationLeftovers returns an error naming the leftovers of an
+// interrupted rotation and how to recover, or nil.
+func (v Vault) CheckNoRotationLeftovers() error {
+	left, err := v.RotationLeftovers()
+	if err != nil {
+		return err
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	return fmt.Errorf("an interrupted key rotation left %d staged file(s), e.g. %s; recover first: %s. "+
+		"If that rotation reported success, only *%s files remain: delete them",
+		len(left), left[0], RecoveryHint, rotateOldSuffix)
 }
 
 // nextKeyInfo reads keyinfo.json (absent: the project's first key, version
@@ -331,29 +455,6 @@ func writeTemp(path string, data []byte) error {
 		return err
 	}
 	return os.Chmod(path, filePerm)
-}
-
-func removeTemps(ws []fileWrite) {
-	for _, w := range ws {
-		_ = os.Remove(w.path + rotateTmpSuffix)
-	}
-}
-
-// restore puts back the old content of files already renamed into place.
-func restore(ws []fileWrite) error {
-	var errs []error
-	for _, w := range ws {
-		var err error
-		if w.existed {
-			err = writeAtomic(w.path, w.old)
-		} else {
-			err = os.Remove(w.path)
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("%s: %w", w.path, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // reencryptSecret opens an EncryptedSecret file (version 2: AES-256-GCM,

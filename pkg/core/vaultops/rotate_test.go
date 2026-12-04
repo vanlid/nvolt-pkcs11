@@ -205,6 +205,8 @@ func TestCoreRotateRenameFailureRestores(t *testing.T) {
 func TestCoreRotateCrashLeavesRecoverableState(t *testing.T) {
 	for crashAt := 1; crashAt <= 7; crashAt++ { // 3 secrets, 2 wraps, keyinfo, +1 = no crash
 		f := newRotFixture(t)
+		root := filepath.Dir(f.v.MachinesDir)
+		before := snapshot(t, root)
 		newKey := masterKey(t)
 		p, err := f.v.PrepareRotate("prod", f.oldKey, newKey, "a")
 		if err != nil {
@@ -225,7 +227,7 @@ func TestCoreRotateCrashLeavesRecoverableState(t *testing.T) {
 
 		for _, m := range []*fixture{f.a, f.b} {
 			keys := map[string][]byte{}
-			for _, suffix := range []string{"", rotateTmpSuffix} {
+			for _, suffix := range []string{"", rotateTmpSuffix, rotateOldSuffix} {
 				src := wrapPath(f.v, "prod", m.m.ID) + suffix
 				if !exists(src) {
 					continue
@@ -251,6 +253,15 @@ func TestCoreRotateCrashLeavesRecoverableState(t *testing.T) {
 				}
 				if !ok {
 					t.Fatalf("crash at rename %d: %s cannot open %s", crashAt, m.m.ID, name)
+				}
+			}
+		}
+		if crashAt <= 6 { // crashed: the recovery hint gives back the old vault
+			applyRecoveryHint(t, root)
+			after := snapshot(t, root)
+			for path, b := range before {
+				if after[path] != b {
+					t.Fatalf("crash %d: recovery did not restore %s", crashAt, path)
 				}
 			}
 		}
@@ -286,5 +297,125 @@ func TestCoreApplyRotationsSeveralEnvs(t *testing.T) {
 	json.Unmarshal(mustRead(t, f.v.KeyInfoPath()), &ki)
 	if ki.Version != 2 || len(ki.RotationHistory) != 1 || !strings.Contains(ki.RotationHistory[0], "envs=prod,dev") {
 		t.Fatalf("keyinfo %+v", ki)
+	}
+}
+
+// keysOnDisk unwraps every copy of m's wrap in env (in place, .rotate.tmp,
+// .rotate.old) and returns the master keys found.
+func keysOnDisk(t *testing.T, v Vault, env string, m *fixture) [][]byte {
+	t.Helper()
+	var keys [][]byte
+	for _, suffix := range []string{"", rotateTmpSuffix, rotateOldSuffix} {
+		src := wrapPath(v, env, m.m.ID) + suffix
+		if !exists(src) {
+			continue
+		}
+		tv := v
+		tv.WrappedKeysDir = t.TempDir()
+		os.MkdirAll(filepath.Join(tv.WrappedKeysDir, env), 0o755)
+		os.WriteFile(filepath.Join(tv.WrappedKeysDir, env, m.m.ID+".json"), mustRead(t, src), 0o644)
+		k, err := tv.Unwrap(env, m.m.ID, m.ck, m.pq)
+		if err != nil {
+			t.Fatalf("%s%s: %v", m.m.ID, suffix, err)
+		}
+		keys = append(keys, k)
+	}
+	return keys
+}
+
+// applyRecoveryHint does what RecoveryHint tells the user.
+func applyRecoveryHint(t *testing.T, root string) {
+	t.Helper()
+	var olds, tmps []string
+	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if strings.HasSuffix(p, rotateOldSuffix) {
+				olds = append(olds, p)
+			}
+			if strings.HasSuffix(p, rotateTmpSuffix) {
+				tmps = append(tmps, p)
+			}
+		}
+		return nil
+	})
+	for _, p := range olds {
+		if err := os.Rename(p, strings.TrimSuffix(p, rotateOldSuffix)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range tmps {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A phase-2 rename failure followed by a failing restore (ENOSPC, read-only
+// FS...) must not delete staged files: every secret stays readable by each
+// machine from some wrap on disk, writers refuse until recovery, and the
+// recovery hint gives back the vault as it was.
+func TestCoreRotateRestoreFailureKeepsSecretsReadable(t *testing.T) {
+	const nWrites = 6 // 3 secrets, 2 wraps, keyinfo (marker already present)
+	for failAt := 2; failAt <= nWrites; failAt++ {
+		for restoreFailAt := 1; restoreFailAt < failAt; restoreFailAt++ {
+			f := newRotFixture(t)
+			root := filepath.Dir(f.v.MachinesDir)
+			before := snapshot(t, root)
+			p, err := f.v.PrepareRotate("prod", f.oldKey, masterKey(t), "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, r := 0, 0
+			rename = func(a, b string) error {
+				if strings.HasSuffix(a, rotateOldSuffix) {
+					if r++; r >= restoreFailAt {
+						return errors.New("injected restore failure")
+					}
+					return os.Rename(a, b)
+				}
+				if n++; n == failAt {
+					return errors.New("injected")
+				}
+				return os.Rename(a, b)
+			}
+			err = ApplyRotations(p)
+			rename = os.Rename
+			if err == nil || !strings.Contains(err.Error(), rotateOldSuffix) {
+				t.Fatalf("fail %d/%d: want error with recovery hint, got %v", failAt, restoreFailAt, err)
+			}
+			for _, m := range []*fixture{f.a, f.b} {
+				keys := keysOnDisk(t, f.v, "prod", m)
+				for name, val := range f.values {
+					data := mustRead(t, filepath.Join(f.v.SecretsDir, "prod", name+".enc.json"))
+					ok := false
+					for _, k := range keys {
+						if got, err := openSecret(k, data); err == nil && got == val {
+							ok = true
+						}
+					}
+					if !ok {
+						t.Fatalf("fail %d/%d: %s cannot open %s from any wrap on disk", failAt, restoreFailAt, m.m.ID, name)
+					}
+				}
+			}
+			if _, err := f.v.PrepareRotate("prod", f.oldKey, masterKey(t), "a"); err == nil || !strings.Contains(err.Error(), "interrupted") {
+				t.Fatalf("fail %d/%d: rotate with leftovers must be refused, got %v", failAt, restoreFailAt, err)
+			}
+			applyRecoveryHint(t, root)
+			after := snapshot(t, root)
+			for path, b := range before {
+				if after[path] != b {
+					t.Fatalf("fail %d/%d: recovery did not restore %s", failAt, restoreFailAt, path)
+				}
+			}
+			for path := range after {
+				if _, ok := before[path]; !ok && filepath.Base(path) != KeyInfoFileName {
+					t.Fatalf("fail %d/%d: extra file after recovery: %s", failAt, restoreFailAt, path)
+				}
+			}
+			if err := f.v.CheckNoRotationLeftovers(); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
