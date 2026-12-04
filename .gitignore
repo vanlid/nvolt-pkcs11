@@ -5,6 +5,11 @@ bin/
 *.so
 *.dylib
 
+# gomobile bind outputs (pkg/mobile)
+*.aar
+*-sources.jar
+*.xcframework/
+
 # Embedded wolfPKCS11 module (produced by build/pkcs11/build-module.sh,
 # consumed by //go:embed under the wolfpkcs11_embed build tag)
 internal/pkcs11/dist/module.bin
