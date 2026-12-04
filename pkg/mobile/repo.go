@@ -1,0 +1,690 @@
+package mobile
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/model"
+	"github.com/iluxav/nvolt/pkg/core/seal"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
+	"github.com/iluxav/nvolt/pkg/types"
+)
+
+// Repo kinds reported by ListRepos.
+const (
+	kindOrg     = "org"     // machines/ at the root, one dir per project
+	kindProject = "project" // everything under .nvolt/ at the root
+)
+
+const reposFile = "repos.json"
+
+type repoEntry struct {
+	ID   string `json:"id"`
+	URL  string `json:"url"`
+	Kind string `json:"kind"`
+}
+
+func (c *Client) reposDir() string { return filepath.Join(c.dataDir, "repos") }
+
+func (c *Client) repoDir(id string) string { return filepath.Join(c.reposDir(), id) }
+
+func (c *Client) loadRepos() ([]repoEntry, error) {
+	b, err := os.ReadFile(filepath.Join(c.dataDir, reposFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var rs []repoEntry
+	if err := json.Unmarshal(b, &rs); err != nil {
+		return nil, fmt.Errorf("corrupt %s: %w", reposFile, err)
+	}
+	return rs, nil
+}
+
+func (c *Client) saveRepos(rs []repoEntry) error {
+	b, err := json.MarshalIndent(rs, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(c.dataDir, reposFile), b, 0o600)
+}
+
+func (c *Client) findRepo(id string) (*repoEntry, error) {
+	rs, err := c.loadRepos()
+	if err != nil {
+		return nil, err
+	}
+	for i := range rs {
+		if rs[i].ID == id {
+			return &rs[i], nil
+		}
+	}
+	return nil, fmt.Errorf("unknown repo %q", id)
+}
+
+var idUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// repoIDFromURL derives "<owner>_<repo>" from the last two path elements of
+// the URL (".git" stripped).
+func repoIDFromURL(raw string) (string, error) {
+	p := raw
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" {
+		p = u.Path
+	}
+	p = strings.TrimSuffix(strings.TrimRight(p, "/"), ".git")
+	parts := strings.Split(strings.Trim(filepath.ToSlash(p), "/"), "/")
+	if len(parts) == 0 || parts[len(parts)-1] == "" {
+		return "", fmt.Errorf("cannot derive a repo name from %q", raw)
+	}
+	name := parts[len(parts)-1]
+	if len(parts) >= 2 {
+		name = parts[len(parts)-2] + "_" + name
+	}
+	id := strings.Trim(idUnsafe.ReplaceAllString(name, "-"), ".-")
+	if id == "" {
+		return "", fmt.Errorf("cannot derive a repo name from %q", raw)
+	}
+	return id, nil
+}
+
+// sameURL compares repo URLs ignoring a trailing "/" or ".git" and case.
+func sameURL(a, b string) bool {
+	n := func(s string) string {
+		return strings.TrimSuffix(strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), "/"), ".git")
+	}
+	return n(a) == n(b)
+}
+
+// detectKind: a .nvolt/ dir at the root is a project vault; anything else
+// (machines/ at the root, or a repo with no vault yet) is an org vault.
+func detectKind(dir string) string {
+	if fi, err := os.Stat(filepath.Join(dir, vault.NvoltDir)); err == nil && fi.IsDir() {
+		return kindProject
+	}
+	return kindOrg
+}
+
+// AddRepo clones url into app storage and registers it. The vault kind (org
+// or project) is detected from the clone. Adding an already registered URL
+// returns its existing ID.
+func (c *Client) AddRepo(url string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return "", errors.New("empty repo URL")
+	}
+	if strings.HasPrefix(strings.ToLower(url), "http://") {
+		return "", errors.New("refusing http:// (the token would travel in cleartext): use https://")
+	}
+	rs, err := c.loadRepos()
+	if err != nil {
+		return "", err
+	}
+	id, err := repoIDFromURL(url)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range rs {
+		if sameURL(r.URL, url) {
+			return r.ID, nil
+		}
+		if r.ID == id {
+			return "", fmt.Errorf("repo id %q already used by %s", id, r.URL)
+		}
+	}
+	dir := c.repoDir(id)
+	if err := os.RemoveAll(dir); err != nil { // leftover of a failed clone
+		return "", err
+	}
+	if err := os.MkdirAll(c.reposDir(), 0o700); err != nil {
+		return "", err
+	}
+	if err := c.clone(url, dir); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	rs = append(rs, repoEntry{ID: id, URL: url, Kind: detectKind(dir)})
+	if err := c.saveRepos(rs); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return id, nil
+}
+
+// ListRepos returns JSON [{"id","url","kind"}]; kind is "org" or "project",
+// re-detected from the clone.
+func (c *Client) ListRepos() (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rs, err := c.loadRepos()
+	if err != nil {
+		return "", err
+	}
+	if rs == nil {
+		rs = []repoEntry{}
+	}
+	for i := range rs {
+		rs[i].Kind = detectKind(c.repoDir(rs[i].ID))
+	}
+	return jsonString(rs)
+}
+
+func jsonString(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// checkName refuses names that could escape their directory.
+func checkName(what, s string) error {
+	if s == "" || strings.ContainsAny(s, "/\\\x00") || strings.HasPrefix(s, ".") {
+		return fmt.Errorf("invalid %s %q", what, s)
+	}
+	return nil
+}
+
+var keyName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+
+// vaultFor resolves the vault view of project in repo. Project vaults only
+// have project ""; org vaults need a project dir name.
+func (c *Client) vaultFor(repoID, project string) (vaultops.Vault, string, error) {
+	r, err := c.findRepo(repoID)
+	if err != nil {
+		return vaultops.Vault{}, "", err
+	}
+	dir := c.repoDir(r.ID)
+	if detectKind(dir) == kindProject {
+		if project != "" {
+			return vaultops.Vault{}, "", fmt.Errorf("project vault %s has no project %q (use \"\")", repoID, project)
+		}
+		root := filepath.Join(dir, vault.NvoltDir)
+		return vaultops.Vault{
+			MachinesDir:    filepath.Join(root, vault.MachinesDir),
+			WrappedKeysDir: filepath.Join(root, vault.WrappedKeysDir),
+			SecretsDir:     filepath.Join(root, vault.SecretsDir),
+		}, dir, nil
+	}
+	if project != "" {
+		if err := checkName("project", project); err != nil {
+			return vaultops.Vault{}, "", err
+		}
+		if project == vault.MachinesDir {
+			return vaultops.Vault{}, "", fmt.Errorf("invalid project %q", project)
+		}
+	}
+	return vaultops.Vault{
+		MachinesDir:    filepath.Join(dir, vault.MachinesDir),
+		WrappedKeysDir: filepath.Join(dir, project, vault.WrappedKeysDir),
+		SecretsDir:     filepath.Join(dir, project, vault.SecretsDir),
+		Project:        project,
+	}, dir, nil
+}
+
+// envVault is vaultFor for an operation on one environment of a project.
+func (c *Client) envVault(repoID, project, environment string) (vaultops.Vault, string, error) {
+	if err := checkName("environment", environment); err != nil {
+		return vaultops.Vault{}, "", err
+	}
+	v, dir, err := c.vaultFor(repoID, project)
+	if err != nil {
+		return v, dir, err
+	}
+	if v.Project == "" && detectKind(dir) == kindOrg {
+		return v, dir, errors.New("org vault: a project is required")
+	}
+	return v, dir, nil
+}
+
+func subdirs(dir string) ([]string, error) {
+	es, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range es {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// ListProjects returns a JSON array of project names: [""] for a project
+// vault; for an org vault every root dir holding secrets/ or wrapped_keys/.
+func (c *Client) ListProjects(repoID string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, err := c.findRepo(repoID)
+	if err != nil {
+		return "", err
+	}
+	dir := c.repoDir(r.ID)
+	if detectKind(dir) == kindProject {
+		return `[""]`, nil
+	}
+	ds, err := subdirs(dir)
+	if err != nil {
+		return "", err
+	}
+	out := []string{}
+	for _, d := range ds {
+		if d == vault.MachinesDir {
+			continue
+		}
+		if isDir(filepath.Join(dir, d, vault.SecretsDir)) || isDir(filepath.Join(dir, d, vault.WrappedKeysDir)) {
+			out = append(out, d)
+		}
+	}
+	sort.Strings(out)
+	return jsonString(out)
+}
+
+// ListEnvs returns a JSON array of the environments of project (dirs under
+// wrapped_keys/ or secrets/).
+func (c *Client) ListEnvs(repoID, project string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, _, err := c.vaultFor(repoID, project)
+	if err != nil {
+		return "", err
+	}
+	set := map[string]bool{}
+	for _, d := range []string{v.WrappedKeysDir, v.SecretsDir} {
+		ds, err := subdirs(d)
+		if err != nil {
+			return "", err
+		}
+		for _, e := range ds {
+			set[e] = true
+		}
+	}
+	out := []string{}
+	for e := range set {
+		out = append(out, e)
+	}
+	sort.Strings(out)
+	return jsonString(out)
+}
+
+const secretSuffix = ".enc.json"
+
+// ListKeys returns a JSON array of the secret names (never values) in env.
+func (c *Client) ListKeys(repoID, project, environment string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return "", err
+	}
+	es, err := os.ReadDir(filepath.Join(v.SecretsDir, environment))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	out := []string{}
+	for _, e := range es {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), secretSuffix) {
+			out = append(out, strings.TrimSuffix(e.Name(), secretSuffix))
+		}
+	}
+	sort.Strings(out)
+	return jsonString(out)
+}
+
+func paths(v vaultops.Vault) *vault.Paths {
+	return &vault.Paths{Secrets: v.SecretsDir, WrappedKeys: v.WrappedKeysDir, Machines: v.MachinesDir}
+}
+
+// Reveal decrypts one secret. The environment must be unlocked.
+func (c *Client) Reveal(repoID, project, environment, key string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !keyName.MatchString(key) {
+		return "", fmt.Errorf("invalid key name %q", key)
+	}
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return "", err
+	}
+	mk, _, err := c.masterKey(repoID, project, environment)
+	if err != nil {
+		return "", err
+	}
+	defer clear(mk)
+	es, err := vault.LoadEncryptedSecret(paths(v), environment, key)
+	if err != nil {
+		return "", err
+	}
+	return vault.DecryptSecret(mk, es)
+}
+
+// Put encrypts value under key in the local clone (Push publishes it). The
+// environment must be unlocked.
+func (c *Client) Put(repoID, project, environment, key, value string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !keyName.MatchString(key) {
+		return fmt.Errorf("invalid key name %q", key)
+	}
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	mk, _, err := c.masterKey(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	defer clear(mk)
+	es, err := vault.EncryptSecret(mk, value)
+	if err != nil {
+		return err
+	}
+	return vault.SaveEncryptedSecret(paths(v), environment, key, es)
+}
+
+// Delete removes key from the local clone (Push publishes it).
+func (c *Client) Delete(repoID, project, environment, key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !keyName.MatchString(key) {
+		return fmt.Errorf("invalid key name %q", key)
+	}
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	p := paths(v).GetSecretFilePath(environment, key)
+	if err := os.Remove(p); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("no secret %q in %s", key, environment)
+		}
+		return err
+	}
+	return nil
+}
+
+type machineJSON struct {
+	ID       string `json:"id"`
+	Hostname string `json:"hostname"`
+	KeyType  string `json:"key_type"`
+	HasPQ    bool   `json:"has_pq"`
+}
+
+// ListMachines returns JSON [{"id","hostname","key_type","has_pq"}] of the
+// repo's machines (the hybrid marker is not a machine).
+func (c *Client) ListMachines(repoID string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, _, err := c.vaultFor(repoID, "")
+	if err != nil {
+		return "", err
+	}
+	ms, err := v.ListMachines()
+	if err != nil {
+		return "", err
+	}
+	out := []machineJSON{}
+	for _, m := range ms {
+		kt := m.KeyType
+		if kt == "" {
+			kt = "rsa"
+		}
+		out = append(out, machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil})
+	}
+	return jsonString(out)
+}
+
+// Join registers this device as machineID: it creates the ML-KEM seed, seals
+// it with s, writes machines/<machineID>.json (key_type from ck, pq block;
+// vaultops.AddMachine writes the fail-closed marker first) and pushes it. It
+// returns the sealed blob, which the caller must store; the repo never sees
+// it. Nothing is published if any step before the push fails; a failed push
+// restores the local machine files.
+//
+// Half-join recovery: if machines/<machineID>.json already exists with the
+// same classical public key (the app was killed after the push, before it
+// stored the blob, or the push reported an error after landing), Join
+// replaces its pq block with a fresh seed, as long as no wrap was made for the
+// old one yet. Any other existing machine with that ID is an error, so a
+// device never silently gets a second identity.
+func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sealer) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ck == nil || s == nil {
+		return nil, errors.New("join: classical key and sealer are required")
+	}
+	if err := checkName("machine id", machineID); err != nil {
+		return nil, err
+	}
+	v, dir, err := c.vaultFor(repoID, "")
+	if err != nil {
+		return nil, err
+	}
+	if err := c.sync(repoID); err != nil {
+		return nil, err
+	}
+	der, err := ck.PublicDER()
+	if err != nil {
+		return nil, fmt.Errorf("join: public key: %w", err)
+	}
+	ms, err := v.ListMachines()
+	if err != nil {
+		return nil, err
+	}
+	rejoin := false
+	for _, m := range ms {
+		if m.ID != machineID {
+			continue
+		}
+		if m.Fingerprint != hybrid.Fingerprint(der) {
+			return nil, fmt.Errorf("machine %s already exists in vault with another key", machineID)
+		}
+		wraps, err := wrapsFor(dir, machineID)
+		if err != nil {
+			return nil, err
+		}
+		if len(wraps) > 0 {
+			return nil, fmt.Errorf("machine %s already joined and was granted (%s); its sealed seed is not on this device: remove the machine from the vault first, then join again",
+				machineID, strings.Join(wraps, ", "))
+		}
+		rejoin = true
+	}
+	seed, err := hybrid.GenerateMLKEMSeed()
+	if err != nil {
+		return nil, err
+	}
+	defer clear(seed)
+	_, ek, err := hybrid.NewMLKEMKeyFromSeed(seed)
+	if err != nil {
+		return nil, err
+	}
+	m := &types.MachineInfo{
+		ID:          machineID,
+		PublicKey:   string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+		Fingerprint: hybrid.Fingerprint(der),
+		Hostname:    hostname,
+		Description: "Machine: " + hostname,
+		CreatedAt:   time.Now().UTC(),
+		KeyType:     ck.KeyType(),
+		PQ: &types.PQInfo{
+			Alg:         model.AlgMLKEM,
+			PublicKey:   base64.StdEncoding.EncodeToString(ek),
+			Fingerprint: hybrid.Fingerprint(ek),
+			Sealer:      s.Name(),
+		},
+	}
+	if err := v.CheckWrappable(m); err != nil {
+		return nil, fmt.Errorf("join: %w", err)
+	}
+	blob, err := seal.SealSeed(s, seed)
+	if err != nil {
+		return nil, fmt.Errorf("join: seal: %w", err)
+	}
+
+	markerPath := filepath.Join(v.MachinesDir, model.MarkerFileName)
+	hadMarker := fileExists(markerPath)
+	machinePath := filepath.Join(v.MachinesDir, machineID+".json")
+	var original []byte
+	if rejoin {
+		if original, err = os.ReadFile(machinePath); err != nil {
+			return nil, err
+		}
+		if err := os.Remove(machinePath); err != nil {
+			return nil, err
+		}
+	}
+	undo := func() {
+		if rejoin {
+			writeFileAtomic(machinePath, original, 0o644)
+		} else {
+			os.Remove(machinePath)
+		}
+		if !hadMarker {
+			os.Remove(markerPath)
+		}
+	}
+	if err := v.AddMachine(m); err != nil {
+		undo()
+		return nil, err
+	}
+	rel := []string{relPath(dir, machinePath)}
+	if !hadMarker {
+		rel = append(rel, relPath(dir, markerPath))
+	}
+	if err := c.push(repoID, "nvolt: join machine "+machineID, rel); err != nil {
+		undo()
+		return nil, err
+	}
+	return blob, nil
+}
+
+// Unlock unseals the device's ML-KEM seed from sealedBlob (the blob Join
+// returned) and unwraps env's master key for machineID into memory.
+func (c *Client) Unlock(repoID, project, environment, machineID string, ck ClassicalKey, s Sealer, sealedBlob []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ck == nil || s == nil {
+		return errors.New("unlock: classical key and sealer are required")
+	}
+	if err := checkName("machine id", machineID); err != nil {
+		return err
+	}
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	epoch := c.lockEpoch()
+	seed, err := seal.UnsealSeed(s, sealedBlob)
+	if err != nil {
+		return fmt.Errorf("unlock: %w", err)
+	}
+	pq, _, err := hybrid.NewMLKEMKeyFromSeed(seed)
+	clear(seed)
+	if err != nil {
+		return fmt.Errorf("unlock: %w", err)
+	}
+	mk, err := v.Unwrap(environment, machineID, ck, pq)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("machine %s has no access to %s yet: ask another machine to grant it", machineID, environment)
+		}
+		return err
+	}
+	return c.storeKey(epoch, repoID, project, environment, machineID, mk)
+}
+
+// Grant wraps env's master key for machineID (v2 for machines with a pq
+// block, per vault policy otherwise) in the local clone; Push publishes it.
+// The environment must be unlocked. Granting an existing grant is a no-op.
+func (c *Client) Grant(repoID, project, environment, machineID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := checkName("machine id", machineID); err != nil {
+		return err
+	}
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	mk, grantedBy, err := c.masterKey(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	defer clear(mk)
+	_, err = v.Grant(environment, machineID, mk, grantedBy)
+	return err
+}
+
+// wrapsFor lists the repo-relative wrap files of machineID
+// (<...>/wrapped_keys/<env>/<machineID>.json) anywhere in the clone.
+func wrapsFor(dir, machineID string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() == machineID+".json" && filepath.Base(filepath.Dir(filepath.Dir(p))) == vault.WrappedKeysDir {
+			out = append(out, relPath(dir, p))
+		}
+		return nil
+	})
+	return out, err
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+func relPath(base, p string) string {
+	r, err := filepath.Rel(base, p)
+	if err != nil {
+		return p
+	}
+	return filepath.ToSlash(r)
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
