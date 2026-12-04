@@ -20,7 +20,7 @@ func TestPKCS11GCMLazyRejectSuggestsSoftware(t *testing.T) {
 	tok := newFakeAESToken()
 	tok.gcmErr = tokenErr(fmt.Errorf("C_Encrypt: CKR_MECHANISM_PARAM_INVALID: %w", pkcs11.ErrMechanismUnsupported))
 	s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
-	if _, err := s.Seal(testSeed); err == nil || !strings.Contains(err.Error(), suggestSoftware) {
+	if _, err := s.Seal(pkcs11TestSeed); err == nil || !strings.Contains(err.Error(), suggestSoftware) {
 		t.Fatalf("err = %v, want a --sealer software suggestion", err)
 	}
 }

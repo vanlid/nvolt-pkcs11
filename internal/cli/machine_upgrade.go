@@ -58,8 +58,9 @@ Sealers (--sealer):
             wolfPKCS11/TPM module, fido2 for OpenSC (YubiKey), else software
   software  AES-256-GCM keyed from ~/.nvolt/private_key.pem
   keychain  macOS login keychain
-  tpm       TPM (plan C)
-  fido2     YubiKey FIDO2 hmac-secret (plan C)
+  tpm       TPM via the machine's PKCS#11 TPM token (AES-GCM, key never
+            leaves the TPM; Windows/Linux builds with PKCS#11)
+  fido2     YubiKey FIDO2 hmac-secret via Windows WebAuthn (Windows only)
 
 Examples:
   nvolt machine upgrade
@@ -70,38 +71,47 @@ Examples:
 	},
 }
 
-// isSecureEnclave reports whether the machine's classical key lives in the
-// macOS Secure Enclave (written by `nvolt machine init --key-type p256
-// --secure-enclave`).
-func isSecureEnclave(src *types.KeySource) bool {
-	return src != nil && src.Source == types.KeySourceSecureEnclave
-}
-
-// autoSealer picks the sealer for --sealer auto from the machine's key source.
-func autoSealer(src *types.KeySource) (string, error) {
-	if src == nil {
-		return keyprovider.SealerSoftware, nil
-	}
-	if isSecureEnclave(src) {
-		return keyprovider.SealerKeychain, nil
-	}
-	if src.Source != sourcePKCS11 {
-		return keyprovider.SealerSoftware, nil
-	}
-	mod := strings.ToLower(src.Module)
-	base := strings.ToLower(filepath.Base(strings.ReplaceAll(src.Module, `\`, "/")))
-	switch {
-	case mod == "embedded" || mod == "builtin" || strings.Contains(base, "wolf") || strings.Contains(base, "tpm"):
-		return keyprovider.SealerTPM, nil
-	case strings.Contains(base, "opensc"):
-		return keyprovider.SealerFIDO2, nil
-	}
-	return "", fmt.Errorf("cannot pick a pq sealer for PKCS#11 module %q; pass --sealer", src.Module)
-}
+// autoSealer picks the sealer for --sealer auto from the machine's key
+// source (keyprovider.AutoSealer).
+func autoSealer(src *types.KeySource) (string, error) { return keyprovider.AutoSealer(src) }
 
 // sealerFor builds a pq sealer (keyprovider.SealerFor); a variable so tests
 // can stand in a sealer that fails like a locked keychain.
 var sealerFor = keyprovider.SealerFor
+
+// upgradeSealers builds each sealer at most once per run and closes them all
+// at the end, so a token-backed sealer (tpm) opens its PKCS#11 session and
+// asks for the PIN once, however many sealed files the run reads and writes;
+// the RSA decrypter loaded later shares that session.
+type upgradeSealers struct {
+	machineID string
+	src       types.KeySource // the machine's key source; PQSealer is set per name
+	built     map[string]seal.Sealer
+}
+
+func (u *upgradeSealers) get(name string) (seal.Sealer, error) {
+	if s, ok := u.built[name]; ok {
+		return s, nil
+	}
+	src := u.src
+	src.PQSealer = name
+	s, err := sealerFor(u.machineID, &src)
+	if err != nil {
+		return nil, err
+	}
+	if u.built == nil {
+		u.built = map[string]seal.Sealer{}
+	}
+	u.built[name] = s
+	return s, nil
+}
+
+func (u *upgradeSealers) close() {
+	for _, s := range u.built {
+		keyprovider.CloseSealer(s)
+	}
+	u.built = nil
+}
 
 // sourcePKCS11 mirrors keyprovider's key_source.source value for tokens.
 const sourcePKCS11 = "pkcs11"
@@ -184,7 +194,7 @@ type sealedState struct {
 
 // readSealedState reads the sealed blob at p and unseals it with the sealer
 // named in its header.
-func readSealedState(machineID string, src types.KeySource, p string) (*sealedState, error) {
+func readSealedState(sealers *upgradeSealers, p string) (*sealedState, error) {
 	blob, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return &sealedState{}, nil
@@ -199,8 +209,7 @@ func readSealedState(machineID string, src types.KeySource, p string) (*sealedSt
 		return st, nil
 	}
 	st.sealerName = name
-	src.PQSealer = name
-	s, err := sealerFor(machineID, &src)
+	s, err := sealers.get(name)
 	if err != nil {
 		st.unsealErr = err
 		return st, nil
@@ -247,12 +256,14 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	// vault has switched to the new key (vaults that failed still list the
 	// old key and hold v2 wraps under it).
 	prevPath := sealedPath + ".prev"
-	st, err := readSealedState(mi.ID, src, sealedPath)
+	sealers := &upgradeSealers{machineID: mi.ID, src: src}
+	defer sealers.close()
+	st, err := readSealedState(sealers, sealedPath)
 	if err != nil {
 		return err
 	}
 	defer func() { clear(st.seed) }()
-	prev, err := readSealedState(mi.ID, src, prevPath)
+	prev, err := readSealedState(sealers, prevPath)
 	if err != nil {
 		return err
 	}
@@ -283,7 +294,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}
 	newSrc := src
 	newSrc.PQSealer = sealerName
-	sealer, err := sealerFor(mi.ID, &newSrc)
+	sealer, err := sealers.get(sealerName)
 	if err != nil {
 		return fmt.Errorf("pq sealer %q: %w", sealerName, err)
 	}

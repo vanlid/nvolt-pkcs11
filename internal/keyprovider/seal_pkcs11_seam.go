@@ -63,8 +63,9 @@ type aesToken interface {
 func tpmSealKeyLabel(machineID string) string { return tpmSealKeyLabelPrefix + machineID }
 
 // pkcs11Sealer implements seal.Sealer ("tpm"). It also implements io.Closer:
-// NewPKCS11Sealer owns a module + session that Close releases; a sealer built
-// on a borrowed session (newPKCS11SealerFromSession) closes nothing.
+// NewPKCS11Sealer holds a reference on the token's shared session
+// (acquireToken) that Close drops; a sealer built directly on a session
+// (newPKCS11SealerFromSession) closes nothing.
 type pkcs11Sealer struct {
 	tok     aesToken
 	label   string

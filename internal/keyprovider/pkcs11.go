@@ -256,49 +256,34 @@ func (d *pkcs11Decrypter) Decrypt(_ io.Reader, wrapped []byte, _ crypto.Decrypte
 	}
 }
 
-// loadPKCS11Decrypter opens the token, logs in, and returns a crypto.Decrypter
-// bound to the enrolled key plus a close func that finalizes the session and
-// module. The public key comes from the machine's stored PEM (not the token),
-// matching the software backend.
+// loadPKCS11Decrypter returns a crypto.Decrypter bound to the enrolled key on
+// the token's shared logged-in session (acquireToken: opened and logged in
+// here unless the tpm sealer already holds it) plus a close func that
+// releases it. The public key comes from the machine's stored PEM (not the
+// token), matching the software backend.
 func loadPKCS11Decrypter(src *types.KeySource) (crypto.Decrypter, func() error, error) {
 	pub, err := machinePublicKey()
 	if err != nil {
 		return nil, nil, err
 	}
-	token, id, err := parsePKCS11URI(src.URI)
+	_, id, err := parsePKCS11URI(src.URI)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	m, err := pkcs11.Open(src.Module)
+	sess, release, err := acquireToken(src)
 	if err != nil {
-		return nil, nil, err
-	}
-	sess, err := m.OpenSession(token)
-	if err != nil {
-		_ = m.Close()
-		return nil, nil, err
-	}
-
-	if err := loginSession(sess, func() (string, error) { return resolvePIN(src.PinMode) }); err != nil {
-		_ = sess.Close()
-		_ = m.Close()
 		return nil, nil, err
 	}
 
 	priv, err := sess.FindRSAPrivateKey(id)
 	if err != nil {
-		_ = sess.Close()
-		_ = m.Close()
+		_ = release()
 		return nil, nil, err
 	}
 
 	dec := &pkcs11Decrypter{src: *src, pub: pub, sess: sess, priv: priv}
-	closeFn := func() error {
-		_ = sess.Close()
-		return m.Close()
-	}
-	return dec, closeFn, nil
+	return dec, release, nil
 }
 
 // loginSession authenticates sess the way every PKCS#11 entry point does
