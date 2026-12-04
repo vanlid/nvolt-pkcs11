@@ -59,6 +59,9 @@ func SEBlobPath(machineID string) (string, error) {
 // Any failure undoes the earlier steps (keychain item, sealed file, SE blob),
 // so there is never a half machine. An existing identity is never replaced.
 func InitSecureEnclaveMachine(customName string) (mi *types.MachineInfo, err error) {
+	if err := vault.ValidateMachineName(customName); err != nil {
+		return nil, err
+	}
 	hp, err := vault.GetHomePaths()
 	if err != nil {
 		return nil, err

@@ -376,6 +376,9 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 		if err != nil {
 			return fmt.Errorf("failed to read machine name: %w", err)
 		}
+		if err := vault.ValidateMachineName(name); err != nil {
+			return err
+		}
 		customName = name
 	}
 

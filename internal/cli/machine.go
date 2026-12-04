@@ -145,6 +145,9 @@ Examples:
 }
 
 func runMachineAdd(machineName string, addSource machineAddSource) error {
+	if err := vault.ValidateMachineName(machineName); err != nil {
+		return err
+	}
 	ui.Step("%s", fmt.Sprintf("Adding machine: %s", ui.Cyan(machineName)))
 
 	// Find vault path (local or global)

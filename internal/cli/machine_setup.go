@@ -165,6 +165,10 @@ An existing identity is never replaced.`,
 // runMachineInit creates this machine's identity: a software RSA key, or a
 // P-256 Secure Enclave key with its ML-KEM seed in the login keychain.
 func runMachineInit(keyType string, secureEnclave bool, name string) error {
+	// Before any side effect: the name becomes part of file names.
+	if err := vault.ValidateMachineName(name); err != nil {
+		return err
+	}
 	switch keyType {
 	case "", "rsa":
 		if secureEnclave {

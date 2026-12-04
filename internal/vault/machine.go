@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
@@ -14,6 +16,9 @@ import (
 // InitializeMachine creates a new machine keypair and stores it in ~/.nvolt
 // customName is an optional custom name for the machine (empty string for auto-generated)
 func InitializeMachine(customName string) (*types.MachineInfo, error) {
+	if err := ValidateMachineName(customName); err != nil {
+		return nil, err
+	}
 	homePaths, err := GetHomePaths()
 	if err != nil {
 		return nil, err
@@ -146,6 +151,22 @@ func LoadPrivateKey() (*crypto.RSAPrivateKey, error) {
 	}
 
 	return privateKey, nil
+}
+
+// ValidateMachineName rejects a machine name that could escape the
+// directories its machine ID names files in (machines/<id>.json,
+// se/<id>.key, pq/<id>.sealed): path separators, "..", and control
+// characters. The empty name (auto-generated) is fine.
+func ValidateMachineName(name string) error {
+	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return fmt.Errorf("invalid machine name %q: must not contain '/', '\\' or '..'", name)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("invalid machine name %q: must not contain control characters", name)
+		}
+	}
+	return nil
 }
 
 // GenerateMachineID generates a machine ID from custom name, hostname, and fingerprint

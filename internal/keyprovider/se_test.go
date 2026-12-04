@@ -323,3 +323,29 @@ func TestKeychainLockedMessage(t *testing.T) {
 		t.Fatalf("ErrKeychainLocked = %q", ErrKeychainLocked.Error())
 	}
 }
+
+// M5: a bad --name is refused before the Secure Enclave or keychain is
+// touched (the name becomes part of se/<id>.key and pq/<id>.sealed).
+func TestInitSecureEnclaveMachineRejectsBadName(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("NVOLT_CONFIG", "")
+	oldNew, oldKC := newSEKey, keychainSealerFor
+	newSEKey = func(string) (hybrid.ClassicalKey, []byte, error) {
+		t.Fatal("Secure Enclave touched for a bad name")
+		return nil, nil, nil
+	}
+	keychainSealerFor = func(string) (sealerWithDelete, error) {
+		t.Fatal("keychain touched for a bad name")
+		return nil, nil
+	}
+	t.Cleanup(func() { newSEKey, keychainSealerFor = oldNew, oldKC })
+	for _, name := range []string{"../x", "a/b", `a\b`, "..", "x\ny"} {
+		if _, err := InitSecureEnclaveMachine(name); err == nil || !strings.Contains(err.Error(), "machine name") {
+			t.Fatalf("%q: want a machine name error, got %v", name, err)
+		}
+	}
+	hp, _ := vault.GetHomePaths()
+	if _, err := os.Stat(hp.Root); !os.IsNotExist(err) {
+		t.Fatalf("bad name created %s", hp.Root)
+	}
+}
