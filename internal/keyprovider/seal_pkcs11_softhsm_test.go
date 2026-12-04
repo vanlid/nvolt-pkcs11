@@ -71,11 +71,11 @@ func TestPKCS11SealerRoundTrip(t *testing.T) {
 			t.Fatalf("Name() = %q", s.Name())
 		}
 		var err error
-		if blob, err = seal.SealSeed(s, testSeed); err != nil {
+		if blob, err = seal.SealSeed(s, pkcs11TestSeed); err != nil {
 			t.Fatalf("SealSeed: %v", err)
 		}
 		got, err := seal.UnsealSeed(s, blob)
-		if err != nil || !bytes.Equal(got, testSeed) {
+		if err != nil || !bytes.Equal(got, pkcs11TestSeed) {
 			t.Fatalf("UnsealSeed (same session): %v", err)
 		}
 	})
@@ -83,7 +83,7 @@ func TestPKCS11SealerRoundTrip(t *testing.T) {
 	// persistent token object.
 	withSealer(t, src, "machine-rt", func(s seal.Sealer) {
 		got, err := seal.UnsealSeed(s, blob)
-		if err != nil || !bytes.Equal(got, testSeed) {
+		if err != nil || !bytes.Equal(got, pkcs11TestSeed) {
 			t.Fatalf("UnsealSeed (new session): %v", err)
 		}
 	})
@@ -97,7 +97,7 @@ func TestPKCS11SealerReusesKey(t *testing.T) {
 	var blobs [][]byte
 	for i := 0; i < 2; i++ {
 		withSealer(t, src, "machine-reuse", func(s seal.Sealer) {
-			b, err := seal.SealSeed(s, testSeed)
+			b, err := seal.SealSeed(s, pkcs11TestSeed)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,7 +109,7 @@ func TestPKCS11SealerReusesKey(t *testing.T) {
 	}
 	withSealer(t, src, "machine-reuse", func(s seal.Sealer) {
 		for i, b := range blobs {
-			if got, err := seal.UnsealSeed(s, b); err != nil || !bytes.Equal(got, testSeed) {
+			if got, err := seal.UnsealSeed(s, b); err != nil || !bytes.Equal(got, pkcs11TestSeed) {
 				t.Fatalf("blob %d: %v", i, err)
 			}
 		}
@@ -133,7 +133,7 @@ func TestPKCS11SealerWrongToken(t *testing.T) {
 	var blob []byte
 	withSealer(t, srcA, "machine-wt", func(s seal.Sealer) {
 		var err error
-		if blob, err = seal.SealSeed(s, testSeed); err != nil {
+		if blob, err = seal.SealSeed(s, pkcs11TestSeed); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -147,7 +147,7 @@ func TestPKCS11SealerWrongToken(t *testing.T) {
 			t.Fatalf("Unseal generated %d keys", n)
 		}
 		// Now give token B its own key under the same label.
-		if _, err := seal.SealSeed(s, testSeed); err != nil {
+		if _, err := seal.SealSeed(s, pkcs11TestSeed); err != nil {
 			t.Fatal(err)
 		}
 		got, err := seal.UnsealSeed(s, blob)
@@ -165,12 +165,12 @@ func TestPKCS11SealerTwoMachinesOneToken(t *testing.T) {
 	var b1 []byte
 	withSealer(t, src, "machine-one", func(s seal.Sealer) {
 		var err error
-		if b1, err = seal.SealSeed(s, testSeed); err != nil {
+		if b1, err = seal.SealSeed(s, pkcs11TestSeed); err != nil {
 			t.Fatal(err)
 		}
 	})
 	withSealer(t, src, "machine-two", func(s seal.Sealer) {
-		if _, err := seal.SealSeed(s, testSeed); err != nil {
+		if _, err := seal.SealSeed(s, pkcs11TestSeed); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := seal.UnsealSeed(s, b1); err == nil {
@@ -209,12 +209,12 @@ func TestPKCS11SealerFromLoggedInSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blob, err := seal.SealSeed(s, testSeed)
+	blob, err := seal.SealSeed(s, pkcs11TestSeed)
 	if err != nil {
 		t.Fatalf("seal on shared session: %v", err)
 	}
 	got, err := seal.UnsealSeed(s, blob)
-	if err != nil || !bytes.Equal(got, testSeed) {
+	if err != nil || !bytes.Equal(got, pkcs11TestSeed) {
 		t.Fatalf("unseal on shared session: %v", err)
 	}
 }
@@ -233,7 +233,7 @@ func TestPKCS11SealerRefusesWeakKeySoftHSM(t *testing.T) {
 		t.Fatalf("pkcs11-tool --keygen (weak AES key): %v\n%s", err, out)
 	}
 	withSealer(t, sealSrc(mod, hsmtest.TokenLabel), "machine-weak", func(s seal.Sealer) {
-		_, err := seal.SealSeed(s, testSeed)
+		_, err := seal.SealSeed(s, pkcs11TestSeed)
 		if err == nil {
 			t.Fatal("sealed under an extractable key")
 		}

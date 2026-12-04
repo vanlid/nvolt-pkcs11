@@ -94,7 +94,7 @@ func (f *fakeAESToken) DecryptAESGCM(key uintptr, iv, aad, ct []byte) ([]byte, e
 	return g.Open(nil, iv, ct, aad)
 }
 
-var testSeed = bytes.Repeat([]byte{0x5A}, 64)
+var pkcs11TestSeed = bytes.Repeat([]byte{0x5A}, 64)
 
 func unsupported(what string) error { return fmt.Errorf("fake %s: %w", what, errTokenUnsupported) }
 
@@ -127,7 +127,7 @@ func TestPKCS11SealerSeamRoundTrip(t *testing.T) {
 	tok := newFakeAESToken()
 	var warn bytes.Buffer
 	s := mustTokenSealer(t, tok, "m1", &warn)
-	blob, err := seal.SealSeed(s, testSeed)
+	blob, err := seal.SealSeed(s, pkcs11TestSeed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,8 +135,8 @@ func TestPKCS11SealerSeamRoundTrip(t *testing.T) {
 	if err != nil || name != "tpm" {
 		t.Fatalf("blob name %q err %v", name, err)
 	}
-	if len(payload) != 12+len(testSeed)+16 {
-		t.Fatalf("payload length %d, want %d", len(payload), 12+len(testSeed)+16)
+	if len(payload) != 12+len(pkcs11TestSeed)+16 {
+		t.Fatalf("payload length %d, want %d", len(payload), 12+len(pkcs11TestSeed)+16)
 	}
 	if !bytes.Equal(tok.lastIV, payload[:12]) {
 		t.Fatal("payload does not start with the IV passed to the token")
@@ -148,7 +148,7 @@ func TestPKCS11SealerSeamRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, testSeed) {
+	if !bytes.Equal(got, pkcs11TestSeed) {
 		t.Fatal("round trip mismatch")
 	}
 	if warn.Len() != 0 {
@@ -164,11 +164,11 @@ func TestPKCS11SealerSeamRoundTrip(t *testing.T) {
 
 func TestPKCS11SealerFreshIVPerSeal(t *testing.T) {
 	s := mustTokenSealer(t, newFakeAESToken(), "m1", &bytes.Buffer{})
-	a, err := s.Seal(testSeed)
+	a, err := s.Seal(pkcs11TestSeed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.Seal(testSeed)
+	b, err := s.Seal(pkcs11TestSeed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestPKCS11SealerSeamReusesKey(t *testing.T) {
 	tok := newFakeAESToken()
 	for i := 0; i < 3; i++ {
 		s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
-		if _, err := s.Seal(testSeed); err != nil {
+		if _, err := s.Seal(pkcs11TestSeed); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,7 +199,7 @@ func TestAES128FallbackWarns(t *testing.T) {
 	tok.reject[256] = unsupported("CKR_KEY_SIZE_RANGE")
 	var warn bytes.Buffer
 	s := mustTokenSealer(t, tok, "m1", &warn)
-	payload, err := s.Seal(testSeed)
+	payload, err := s.Seal(pkcs11TestSeed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,12 +211,12 @@ func TestAES128FallbackWarns(t *testing.T) {
 		t.Fatalf("warning %q does not contain %q", warn.String(), want)
 	}
 	got, err := s.Unseal(payload)
-	if err != nil || !bytes.Equal(got, testSeed) {
+	if err != nil || !bytes.Equal(got, pkcs11TestSeed) {
 		t.Fatalf("AES-128 round trip: %v", err)
 	}
 	// The key now exists: a later Seal reuses it and does not warn again.
 	warn.Reset()
-	if _, err := s.Seal(testSeed); err != nil {
+	if _, err := s.Seal(pkcs11TestSeed); err != nil {
 		t.Fatal(err)
 	}
 	if len(tok.genCalls) != 2 || warn.Len() != 0 {
@@ -232,7 +232,7 @@ func TestAESUnsupportedSuggestsSoftware(t *testing.T) {
 	tok.reject[128] = unsupported("CKR_MECHANISM_INVALID")
 	var warn bytes.Buffer
 	s := mustTokenSealer(t, tok, "m1", &warn)
-	_, err := s.Seal(testSeed)
+	_, err := s.Seal(pkcs11TestSeed)
 	if err == nil || !strings.Contains(err.Error(), "--sealer software") {
 		t.Fatalf("err = %v, want a --sealer software suggestion", err)
 	}
@@ -247,7 +247,7 @@ func TestAES256HardErrorDoesNotDowngrade(t *testing.T) {
 	tok := newFakeAESToken()
 	tok.reject[256] = errors.New("C_GenerateKey: CKR_DEVICE_ERROR")
 	s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
-	if _, err := s.Seal(testSeed); err == nil || !strings.Contains(err.Error(), "CKR_DEVICE_ERROR") {
+	if _, err := s.Seal(pkcs11TestSeed); err == nil || !strings.Contains(err.Error(), "CKR_DEVICE_ERROR") {
 		t.Fatalf("err = %v, want the device error", err)
 	}
 	if fmt.Sprint(tok.genCalls) != "[256]" {
@@ -259,7 +259,7 @@ func TestGCMUnsupportedSuggestsSoftware(t *testing.T) {
 	tok := newFakeAESToken()
 	tok.gcmErr = unsupported("CKR_MECHANISM_INVALID")
 	s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
-	if _, err := s.Seal(testSeed); err == nil || !strings.Contains(err.Error(), "--sealer software") {
+	if _, err := s.Seal(pkcs11TestSeed); err == nil || !strings.Contains(err.Error(), "--sealer software") {
 		t.Fatalf("err = %v, want a --sealer software suggestion", err)
 	}
 }
@@ -276,7 +276,7 @@ func TestPKCS11SealerRefusesWeakFoundKey(t *testing.T) {
 	tok.genCalls = nil
 	tok.weak[label] = errors.New("CKA_EXTRACTABLE is not false")
 	s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
-	_, err := s.Seal(testSeed)
+	_, err := s.Seal(pkcs11TestSeed)
 	if err == nil {
 		t.Fatal("sealed under a weak key")
 	}
@@ -315,11 +315,11 @@ func TestPKCS11SealerPerMachineLabels(t *testing.T) {
 	tok := newFakeAESToken()
 	s1 := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
 	s2 := mustTokenSealer(t, tok, "m2", &bytes.Buffer{})
-	p1, err := s1.Seal(testSeed)
+	p1, err := s1.Seal(pkcs11TestSeed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s2.Seal(testSeed); err != nil {
+	if _, err := s2.Seal(pkcs11TestSeed); err != nil {
 		t.Fatal(err)
 	}
 	if len(tok.genCalls) != 2 {
@@ -340,7 +340,7 @@ func TestPKCS11SealerPerMachineLabels(t *testing.T) {
 func TestPKCS11SealerTruncatedOrCorrupt(t *testing.T) {
 	tok := newFakeAESToken()
 	s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
-	good, err := s.Seal(testSeed)
+	good, err := s.Seal(pkcs11TestSeed)
 	if err != nil {
 		t.Fatal(err)
 	}
