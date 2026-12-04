@@ -1,0 +1,82 @@
+package dev.vanlid.nvolt.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.vanlid.nvolt.AppState
+import dev.vanlid.nvolt.UiMessage
+
+@Composable
+fun Header(state: AppState, title: String, subtitle: String? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        if (state.stack.size > 1) TextButton(onClick = { state.back() }) { Text("Back") }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+fun ActionRow(content: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+}
+
+@Composable
+fun <T> ItemList(items: List<T>, label: (T) -> String, detail: (T) -> String? = { null }, onClick: (T) -> Unit) {
+    LazyColumn(Modifier.fillMaxWidth()) {
+        items(items) { item ->
+            Column(Modifier.fillMaxWidth().clickable { onClick(item) }.padding(vertical = 12.dp)) {
+                Text(label(item), style = MaterialTheme.typography.bodyLarge)
+                detail(item)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+/** Errors, info and the sync-conflict way out (discard confirmed in place). */
+@Composable
+fun MessageBanner(msg: UiMessage, state: AppState) {
+    val colors = when (msg.kind) {
+        UiMessage.Kind.INFO -> CardDefaults.cardColors()
+        else -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+    }
+    var confirming by remember(msg) { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth().padding(vertical = 8.dp), colors = colors) {
+        Column(Modifier.padding(12.dp)) {
+            Text(msg.text)
+            val repo = msg.repoId
+            ActionRow {
+                if (msg.kind == UiMessage.Kind.CONFLICT && repo != null) {
+                    if (confirming) {
+                        Text("Discard all unpushed changes in $repo?", Modifier.weight(1f))
+                        TextButton(onClick = { state.discardLocal(repo) }) { Text("Yes, discard") }
+                        TextButton(onClick = { confirming = false }) { Text("Cancel") }
+                    } else {
+                        TextButton(onClick = { confirming = true }) { Text("Discard local changes") }
+                    }
+                }
+                if (!confirming) TextButton(onClick = { state.dismissMessage() }) { Text("OK") }
+            }
+        }
+    }
+}

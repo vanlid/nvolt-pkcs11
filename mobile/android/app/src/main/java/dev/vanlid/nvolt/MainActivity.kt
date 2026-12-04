@@ -1,0 +1,39 @@
+package dev.vanlid.nvolt
+
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.setContent
+import androidx.fragment.app.FragmentActivity
+import dev.vanlid.nvolt.ui.NvoltRoot
+import java.lang.ref.WeakReference
+
+/**
+ * The only activity. A FragmentActivity so it can host BiometricPrompt. The
+ * whole window is FLAG_SECURE (no screenshots, blank in recents); onStop
+ * zeroes the Client's master keys and drops any shown value.
+ */
+class MainActivity : FragmentActivity() {
+    private val app get() = application as NvoltApplication
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        super.onCreate(savedInstanceState)
+        app.host = WeakReference(this)
+        setContent { NvoltRoot(app.state) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.host = WeakReference(this)
+    }
+
+    override fun onStop() {
+        app.state.onStop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (app.host?.get() === this) app.host = null
+        super.onDestroy()
+    }
+}
