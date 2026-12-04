@@ -87,7 +87,7 @@ func rebindToHardware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 			"rebind only relocates the same key. To change to a different key, register it " +
 			"with 'nvolt machine add' and re-grant")
 	}
-	mi.KeySource = &src
+	mi.KeySource = rebindKeySource(mi.KeySource, src)
 	if err := vault.SaveMachineInfo(homePaths.MachineInfo, mi); err != nil {
 		return err
 	}
@@ -98,10 +98,38 @@ func rebindToHardware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 	ui.Verbose("  URI: %s", uri)
 	ui.Success("%s now backed by hardware (PKCS#11)", mi.ID)
 	if vault.FileExists(homePaths.PrivateKey) {
-		ui.Info("Your software private key is still at %s and can still decrypt your secrets.", homePaths.PrivateKey)
-		ui.Info("Remove it once you've confirmed the card works: rm %s", homePaths.PrivateKey)
+		for _, line := range softwareKeyAdvice(mi.KeySource, homePaths.PrivateKey) {
+			ui.Info("%s", line)
+		}
 	}
 	return nil
+}
+
+// rebindKeySource is the key_source a rebind writes: next (the new classical
+// key backing) with the machine's pq_sealer carried over. The pq sealer is
+// independent of where the classical key lives; dropping it would make every
+// v2 wrap of an upgraded machine unopenable.
+func rebindKeySource(old *types.KeySource, next types.KeySource) *types.KeySource {
+	if old != nil {
+		next.PQSealer = old.PQSealer
+	}
+	return &next
+}
+
+// softwareKeyAdvice is what rebind --pkcs11 says about the software private
+// key left at path. With pq_sealer software that PEM file keys the sealer of
+// the ML-KEM seed, so deleting it would lose the seed (and every v2 wrap).
+func softwareKeyAdvice(src *types.KeySource, path string) []string {
+	if src != nil && src.PQSealer == keyprovider.SealerSoftware {
+		return []string{
+			fmt.Sprintf("Your software private key is still at %s.", path),
+			fmt.Sprintf("do NOT remove %s: it seals your ML-KEM (post-quantum) seed (pq_sealer software); without it your v2 wraps cannot be opened.", path),
+		}
+	}
+	return []string{
+		fmt.Sprintf("Your software private key is still at %s and can still decrypt your secrets.", path),
+		fmt.Sprintf("Remove it once you've confirmed the card works: rm %s", path),
+	}
 }
 
 func rebindToSoftware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePaths *vault.HomePaths) error {
@@ -154,7 +182,7 @@ func rebindToSoftware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 				"with 'nvolt machine add' and re-grant", homePaths.PrivateKey)
 		}
 	}
-	mi.KeySource = &types.KeySource{Source: "software"}
+	mi.KeySource = rebindKeySource(mi.KeySource, types.KeySource{Source: "software"})
 	if err := vault.SaveMachineInfo(homePaths.MachineInfo, mi); err != nil {
 		return err
 	}
