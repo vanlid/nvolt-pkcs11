@@ -346,8 +346,20 @@ func TestJoinUnlockRevealPutPush(t *testing.T) {
 	if name, _, err := seal.DecodeBlob(pi.blob); err != nil || name != "software" {
 		t.Fatalf("blob: %q %v", name, err)
 	}
-	if _, err := e.phone.Join(e.phID, pi.id, "Pixel", pi.ck, pi.s); err == nil {
-		t.Fatal("second join with the same id succeeded")
+	// another key under the same id is refused
+	if _, err := e.phone.Join(e.phID, pi.id, "Pixel", newP256(t), pi.s); err == nil {
+		t.Fatal("join with another key under an existing id succeeded")
+	}
+	// half-join recovery: same key, blob lost, no grant yet -> fresh pq block
+	lost := pi.blob
+	if pi.blob, err = e.phone.Join(e.phID, pi.id, "Pixel", pi.ck, pi.s); err != nil {
+		t.Fatalf("rejoin: %v", err)
+	}
+	var m2 types.MachineInfo
+	b2, _ := os.ReadFile(filepath.Join(fresh(t, e.url), "machines", pi.id+".json"))
+	json.Unmarshal(b2, &m2)
+	if m2.PQ == nil || m2.PQ.PublicKey == m.PQ.PublicKey {
+		t.Fatal("rejoin did not publish a new pq key")
 	}
 	ms := e.phone
 	var list []machineJSON
@@ -388,6 +400,14 @@ func TestJoinUnlockRevealPutPush(t *testing.T) {
 	}
 	if v, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); err != nil || v != "v1" {
 		t.Fatalf("reveal %q %v", v, err)
+	}
+	// the blob from before the rejoin no longer opens the wrap
+	if err := e.phone.Unlock(e.phID, "demo", "default", pi.id, pi.ck, pi.s, lost); err == nil {
+		t.Fatal("stale blob unlocked")
+	}
+	// once granted, a rejoin is refused (it would orphan the grant)
+	if _, err := e.phone.Join(e.phID, pi.id, "Pixel", pi.ck, pi.s); err == nil || !strings.Contains(err.Error(), "granted") {
+		t.Fatalf("rejoin after grant: %v", err)
 	}
 
 	// put + delete + push; the laptop sees it
@@ -550,9 +570,11 @@ func TestGrantWritesV2(t *testing.T) {
 
 func TestLockZeroes(t *testing.T) {
 	e := setupOrg(t, true)
-	u, err := e.phone.masterKey(e.phID, "demo", "default")
-	if err != nil {
-		t.Fatal(err)
+	e.phone.keysMu.Lock()
+	u, ok := e.phone.keys[unlockKey(e.phID, "demo", "default")]
+	e.phone.keysMu.Unlock()
+	if !ok {
+		t.Fatal("not unlocked")
 	}
 	mk := u.masterKey
 	e.phone.Lock()
@@ -609,10 +631,157 @@ func TestGitErrMessages(t *testing.T) {
 
 func TestAuthOnlyForHTTPS(t *testing.T) {
 	c := NewClient(t.TempDir(), "tok")
-	if c.auth("file:///x") != nil {
-		t.Fatal("auth sent to file://")
+	for _, u := range []string{"file:///x", "http://github.com/a/b", "https://evil.example/a/b", "https://github.com.evil.example/a/b"} {
+		if c.auth(u) != nil {
+			t.Fatalf("token sent to %s", u)
+		}
+	}
+	if _, err := c.AddRepo("http://github.com/a/b"); err == nil {
+		t.Fatal("http:// accepted")
 	}
 	if c.auth("https://github.com/a/b") == nil {
 		t.Fatal("no auth for https")
+	}
+}
+
+// sealerHook runs fn inside Unseal (stands in for a biometric prompt).
+type sealerHook struct {
+	Sealer
+	fn func()
+}
+
+func (s sealerHook) Unseal(p []byte) ([]byte, error) { s.fn(); return s.Sealer.Unseal(p) }
+
+func TestLockDuringUnlockStoresNothing(t *testing.T) {
+	e := setupOrg(t, true)
+	pi := e.phoneI
+	e.phone.Lock()
+	done := make(chan struct{})
+	hook := sealerHook{pi.s, func() {
+		go func() { e.phone.Lock(); close(done) }() // must not wait for Unlock
+		<-done
+	}}
+	if err := e.phone.Unlock(e.phID, "demo", "default", pi.id, pi.ck, hook, pi.blob); err == nil {
+		t.Fatal("unlock succeeded although Lock ran meanwhile")
+	}
+	if _, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); !errors.Is(err, errLocked) {
+		t.Fatalf("key stored after Lock: %v", err)
+	}
+}
+
+func TestSyncInterruptedIsRecoverable(t *testing.T) {
+	e := setupOrg(t, true)
+	if err := e.lap.Put(e.lapID, "demo", "default", "API_KEY", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Push(e.lapID, "v2"); err != nil {
+		t.Fatal(err)
+	}
+	// a sync killed after writing the remote's files but before moving HEAD
+	rel := filepath.Join("demo", "secrets", "default", "API_KEY.enc.json")
+	b, _ := os.ReadFile(filepath.Join(fresh(t, e.url), rel))
+	if err := os.WriteFile(filepath.Join(e.phone.repoDir(e.phID), rel), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Sync(e.phID); err != nil {
+		t.Fatalf("sync after interruption: %v", err)
+	}
+	if v, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); err != nil || v != "v2" {
+		t.Fatalf("%q %v", v, err)
+	}
+	r, _ := git.PlainOpen(e.phone.repoDir(e.phID))
+	wt, _ := r.Worktree()
+	if st, _ := wt.Status(); !st.IsClean() {
+		t.Fatalf("worktree not clean: %v", st)
+	}
+}
+
+// rotate re-keys demo/default in the laptop's clone the way `nvolt rotate`
+// does: new master key, rewrap every machine, re-encrypt secrets.
+func rotate(t *testing.T, e *orgEnv) {
+	t.Helper()
+	dir := e.lap.repoDir(e.lapID)
+	v := vaultops.Vault{MachinesDir: filepath.Join(dir, "machines"),
+		WrappedKeysDir: filepath.Join(dir, "demo", "wrapped_keys"),
+		SecretsDir:     filepath.Join(dir, "demo", "secrets"), Project: "demo"}
+	mk := make([]byte, 32)
+	rand.Read(mk)
+	ms, _ := v.ListMachines()
+	if err := v.WrapAll(ms, "default", mk, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	es, _ := vault.EncryptSecret(mk, "rotated")
+	if err := vault.SaveEncryptedSecret(&vault.Paths{Secrets: v.SecretsDir}, "default", "API_KEY", es); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Push(e.lapID, "rotate"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoteRotationDropsKey(t *testing.T) {
+	e := setupOrg(t, true)
+	pi := e.phoneI
+	// local edit made with the old key + remote rotation = conflict
+	if err := e.phone.Put(e.phID, "demo", "default", "NEW_KEY", "old-key"); err != nil {
+		t.Fatal(err)
+	}
+	rotate(t, e)
+	if err := e.phone.Sync(e.phID); !errors.Is(err, errSyncConflict) || !strings.Contains(err.Error(), "master key") {
+		t.Fatalf("sync after rotation: %v", err)
+	}
+	if _, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); !errors.Is(err, errLocked) {
+		t.Fatalf("stale key kept: %v", err)
+	}
+	// without local edits the sync succeeds and a fresh unlock sees the new key
+	os.Remove(filepath.Join(e.phone.repoDir(e.phID), "demo", "secrets", "default", "NEW_KEY.enc.json"))
+	if err := e.phone.Sync(e.phID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Unlock(e.phID, "demo", "default", pi.id, pi.ck, pi.s, pi.blob); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); err != nil || v != "rotated" {
+		t.Fatalf("%q %v", v, err)
+	}
+}
+
+func TestPushRejectedAfterCommitUndoes(t *testing.T) {
+	e := setupOrg(t, true)
+	bare := strings.TrimPrefix(e.url, "file://")
+	if err := e.phone.Put(e.phID, "demo", "default", "Y", "2"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := git.PlainOpen(e.phone.repoDir(e.phID))
+	before, _ := r.Head()
+	ro := func(mode os.FileMode) {
+		filepath.WalkDir(filepath.Join(bare, "objects"), func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				os.Chmod(p, mode)
+			}
+			return nil
+		})
+	}
+	ro(0o555)
+	err := e.phone.Push(e.phID, "y")
+	ro(0o755)
+	if err == nil {
+		t.Fatal("push into a read-only remote succeeded")
+	}
+	after, _ := r.Head()
+	if before.Hash() != after.Hash() {
+		t.Fatal("local commit not undone")
+	}
+	if k := js(t)(e.phone.ListKeys(e.phID, "demo", "default")); strings.Join(k, ",") != "API_KEY,Y" {
+		t.Fatalf("edit lost: %v", k)
+	}
+	if err := e.phone.Push(e.phID, "y"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Sync(e.lapID); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := e.lap.Reveal(e.lapID, "demo", "default", "Y"); err != nil || v != "2" {
+		t.Fatalf("%q %v", v, err)
 	}
 }

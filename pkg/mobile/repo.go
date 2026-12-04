@@ -101,6 +101,14 @@ func repoIDFromURL(raw string) (string, error) {
 	return id, nil
 }
 
+// sameURL compares repo URLs ignoring a trailing "/" or ".git" and case.
+func sameURL(a, b string) bool {
+	n := func(s string) string {
+		return strings.TrimSuffix(strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), "/"), ".git")
+	}
+	return n(a) == n(b)
+}
+
 // detectKind: a .nvolt/ dir at the root is a project vault; anything else
 // (machines/ at the root, or a repo with no vault yet) is an org vault.
 func detectKind(dir string) string {
@@ -120,6 +128,9 @@ func (c *Client) AddRepo(url string) (string, error) {
 	if url == "" {
 		return "", errors.New("empty repo URL")
 	}
+	if strings.HasPrefix(strings.ToLower(url), "http://") {
+		return "", errors.New("refusing http:// (the token would travel in cleartext): use https://")
+	}
 	rs, err := c.loadRepos()
 	if err != nil {
 		return "", err
@@ -129,7 +140,7 @@ func (c *Client) AddRepo(url string) (string, error) {
 		return "", err
 	}
 	for _, r := range rs {
-		if r.URL == url {
+		if sameURL(r.URL, url) {
 			return r.ID, nil
 		}
 		if r.ID == id {
@@ -359,15 +370,16 @@ func (c *Client) Reveal(repoID, project, environment, key string) (string, error
 	if err != nil {
 		return "", err
 	}
-	u, err := c.masterKey(repoID, project, environment)
+	mk, _, err := c.masterKey(repoID, project, environment)
 	if err != nil {
 		return "", err
 	}
+	defer clear(mk)
 	es, err := vault.LoadEncryptedSecret(paths(v), environment, key)
 	if err != nil {
 		return "", err
 	}
-	return vault.DecryptSecret(u.masterKey, es)
+	return vault.DecryptSecret(mk, es)
 }
 
 // Put encrypts value under key in the local clone (Push publishes it). The
@@ -382,11 +394,12 @@ func (c *Client) Put(repoID, project, environment, key, value string) error {
 	if err != nil {
 		return err
 	}
-	u, err := c.masterKey(repoID, project, environment)
+	mk, _, err := c.masterKey(repoID, project, environment)
 	if err != nil {
 		return err
 	}
-	es, err := vault.EncryptSecret(u.masterKey, value)
+	defer clear(mk)
+	es, err := vault.EncryptSecret(mk, value)
 	if err != nil {
 		return err
 	}
@@ -450,7 +463,14 @@ func (c *Client) ListMachines(repoID string) (string, error) {
 // vaultops.AddMachine writes the fail-closed marker first) and pushes it. It
 // returns the sealed blob, which the caller must store; the repo never sees
 // it. Nothing is published if any step before the push fails; a failed push
-// removes the local machine files again.
+// restores the local machine files.
+//
+// Half-join recovery: if machines/<machineID>.json already exists with the
+// same classical public key (the app was killed after the push, before it
+// stored the blob, or the push reported an error after landing), Join
+// replaces its pq block with a fresh seed, as long as no wrap was made for the
+// old one yet. Any other existing machine with that ID is an error, so a
+// device never silently gets a second identity.
 func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sealer) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -464,22 +484,34 @@ func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sea
 	if err != nil {
 		return nil, err
 	}
-	if err := c.sync(dir); err != nil {
+	if err := c.sync(repoID); err != nil {
 		return nil, err
+	}
+	der, err := ck.PublicDER()
+	if err != nil {
+		return nil, fmt.Errorf("join: public key: %w", err)
 	}
 	ms, err := v.ListMachines()
 	if err != nil {
 		return nil, err
 	}
+	rejoin := false
 	for _, m := range ms {
-		if m.ID == machineID {
-			return nil, fmt.Errorf("machine %s already exists in vault", machineID)
+		if m.ID != machineID {
+			continue
 		}
-	}
-
-	der, err := ck.PublicDER()
-	if err != nil {
-		return nil, fmt.Errorf("join: public key: %w", err)
+		if m.Fingerprint != hybrid.Fingerprint(der) {
+			return nil, fmt.Errorf("machine %s already exists in vault with another key", machineID)
+		}
+		wraps, err := wrapsFor(dir, machineID)
+		if err != nil {
+			return nil, err
+		}
+		if len(wraps) > 0 {
+			return nil, fmt.Errorf("machine %s already joined and was granted (%s); its sealed seed is not on this device: remove the machine from the vault first, then join again",
+				machineID, strings.Join(wraps, ", "))
+		}
+		rejoin = true
 	}
 	seed, err := hybrid.GenerateMLKEMSeed()
 	if err != nil {
@@ -516,8 +548,21 @@ func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sea
 	markerPath := filepath.Join(v.MachinesDir, model.MarkerFileName)
 	hadMarker := fileExists(markerPath)
 	machinePath := filepath.Join(v.MachinesDir, machineID+".json")
+	var original []byte
+	if rejoin {
+		if original, err = os.ReadFile(machinePath); err != nil {
+			return nil, err
+		}
+		if err := os.Remove(machinePath); err != nil {
+			return nil, err
+		}
+	}
 	undo := func() {
-		os.Remove(machinePath)
+		if rejoin {
+			writeFileAtomic(machinePath, original, 0o644)
+		} else {
+			os.Remove(machinePath)
+		}
 		if !hadMarker {
 			os.Remove(markerPath)
 		}
@@ -530,7 +575,7 @@ func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sea
 	if !hadMarker {
 		rel = append(rel, relPath(dir, markerPath))
 	}
-	if err := c.push(dir, "nvolt: join machine "+machineID, rel); err != nil {
+	if err := c.push(repoID, "nvolt: join machine "+machineID, rel); err != nil {
 		undo()
 		return nil, err
 	}
@@ -552,6 +597,7 @@ func (c *Client) Unlock(repoID, project, environment, machineID string, ck Class
 	if err != nil {
 		return err
 	}
+	epoch := c.lockEpoch()
 	seed, err := seal.UnsealSeed(s, sealedBlob)
 	if err != nil {
 		return fmt.Errorf("unlock: %w", err)
@@ -568,12 +614,7 @@ func (c *Client) Unlock(repoID, project, environment, machineID string, ck Class
 		}
 		return err
 	}
-	k := unlockKey(repoID, project, environment)
-	if old, ok := c.keys[k]; ok {
-		clear(old.masterKey)
-	}
-	c.keys[k] = &unlocked{masterKey: mk, machineID: machineID}
-	return nil
+	return c.storeKey(epoch, repoID, project, environment, machineID, mk)
 }
 
 // Grant wraps env's master key for machineID (v2 for machines with a pq
@@ -589,12 +630,35 @@ func (c *Client) Grant(repoID, project, environment, machineID string) error {
 	if err != nil {
 		return err
 	}
-	u, err := c.masterKey(repoID, project, environment)
+	mk, grantedBy, err := c.masterKey(repoID, project, environment)
 	if err != nil {
 		return err
 	}
-	_, err = v.Grant(environment, machineID, u.masterKey, u.machineID)
+	defer clear(mk)
+	_, err = v.Grant(environment, machineID, mk, grantedBy)
 	return err
+}
+
+// wrapsFor lists the repo-relative wrap files of machineID
+// (<...>/wrapped_keys/<env>/<machineID>.json) anywhere in the clone.
+func wrapsFor(dir, machineID string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() == machineID+".json" && filepath.Base(filepath.Dir(filepath.Dir(p))) == vault.WrappedKeysDir {
+			out = append(out, relPath(dir, p))
+		}
+		return nil
+	})
+	return out, err
 }
 
 func fileExists(p string) bool {

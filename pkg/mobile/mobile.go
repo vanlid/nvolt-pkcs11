@@ -69,17 +69,22 @@ type unlocked struct {
 }
 
 // Client is the app's handle on its cloned vault repos. Safe for concurrent
-// use (all calls are serialized).
+// use: repo operations are serialized by mu; the unlocked keys have their own
+// lock, so Lock never waits behind a biometric prompt or a network call.
 type Client struct {
 	mu      sync.Mutex
 	dataDir string
 	token   string
-	keys    map[string]*unlocked // keyed by unlockKey(repoID, project, env)
+
+	keysMu sync.Mutex
+	epoch  uint64               // bumped by Lock; an Unlock that began before it stores nothing
+	keys   map[string]*unlocked // keyed by unlockKey(repoID, project, env)
 }
 
 // NewClient returns a client storing clones and its repo list under dataDir
 // (app-private storage). githubToken is a GitHub fine-grained token
-// (contents: read/write on the vault repos); "" means no authentication.
+// (contents: read/write on the vault repos), sent only to https://github.com;
+// "" means no authentication.
 func NewClient(dataDir, githubToken string) *Client {
 	return &Client{dataDir: dataDir, token: githubToken, keys: map[string]*unlocked{}}
 }
@@ -88,26 +93,61 @@ func unlockKey(repoID, project, env string) string {
 	return repoID + "\x00" + project + "\x00" + env
 }
 
-// Lock zeroes and forgets every unwrapped master key.
+// Lock zeroes and forgets every unwrapped master key (the master-key slices
+// this Client holds; transient copies inside crypto calls are not tracked).
+// An Unlock still running when Lock is called stores nothing.
 func (c *Client) Lock() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.lockAll()
-}
-
-func (c *Client) lockAll() {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
+	c.epoch++
 	for k, u := range c.keys {
 		clear(u.masterKey)
 		delete(c.keys, k)
 	}
 }
 
-func (c *Client) masterKey(repoID, project, env string) (*unlocked, error) {
+func (c *Client) lockEpoch() uint64 {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
+	return c.epoch
+}
+
+// storeKey keeps mk unless Lock ran since epoch was read (then mk is zeroed).
+func (c *Client) storeKey(epoch uint64, repoID, project, env, machineID string, mk []byte) error {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
+	if c.epoch != epoch {
+		clear(mk)
+		return errors.New("locked while unlocking: unlock again")
+	}
+	k := unlockKey(repoID, project, env)
+	if old, ok := c.keys[k]; ok {
+		clear(old.masterKey)
+	}
+	c.keys[k] = &unlocked{masterKey: mk, machineID: machineID}
+	return nil
+}
+
+func (c *Client) dropKey(repoID, project, env string) {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
+	k := unlockKey(repoID, project, env)
+	if u, ok := c.keys[k]; ok {
+		clear(u.masterKey)
+		delete(c.keys, k)
+	}
+}
+
+// masterKey returns a copy of env's unlocked key (the caller clears it), so
+// a concurrent Lock never zeroes a key while it is in use.
+func (c *Client) masterKey(repoID, project, env string) (mk []byte, machineID string, err error) {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
 	u, ok := c.keys[unlockKey(repoID, project, env)]
 	if !ok {
-		return nil, errLocked
+		return nil, "", errLocked
 	}
-	return u, nil
+	return bytes.Clone(u.masterKey), u.machineID, nil
 }
 
 // vector mirrors testdata/vectors/README.md (schema nvolt-vector/1).
@@ -186,6 +226,12 @@ func runVector(dir string, raw []byte) error {
 	}
 	if v.Schema != "nvolt-vector/1" || !v.TestOnly {
 		return fmt.Errorf("%s: not a test-only nvolt-vector/1", v.Name)
+	}
+	if err := checkName("environment", v.Context.Environment); err != nil {
+		return err
+	}
+	if err := checkName("machine id", v.Context.MachineID); err != nil {
+		return err
 	}
 	var ck hybrid.ClassicalKey
 	switch v.Classical.PrivateKeyFormat {
