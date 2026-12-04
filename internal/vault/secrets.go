@@ -200,18 +200,10 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 		return fmt.Errorf("no machines found in vault")
 	}
 
-	needsPrompt := func(m *types.MachineInfo) bool {
-		return !autoGrant && m.ID != grantedBy && !FileExists(paths.GetWrappedKeyPath(environment, m.ID))
-	}
+	needsPrompt := promptNeeded(paths, environment, grantedBy, autoGrant)
 
 	// Preflight the machines that will be wrapped regardless of prompts.
-	var must []*types.MachineInfo
-	for _, m := range machines {
-		if !needsPrompt(m) {
-			must = append(must, m)
-		}
-	}
-	if err := v.CheckAll(must); err != nil {
+	if err := checkMustWrap(v, machines, needsPrompt); err != nil {
 		return err
 	}
 
@@ -241,6 +233,43 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 	}
 
 	return v.WrapAll(selected, environment, masterKey, grantedBy)
+}
+
+// PreflightWrapMasterKeyForMachines runs, without writing anything, the
+// check WrapMasterKeyForMachines does first: every machine that must be
+// wrapped (existing access in environment, grantedBy itself, or all machines
+// with autoGrant) passes the core's CheckWrappable (vault policy, pq block,
+// public key). Callers that change secrets before wrapping (sync --rotate)
+// call it before touching anything.
+func PreflightWrapMasterKeyForMachines(paths *Paths, environment, grantedBy string, autoGrant bool) error {
+	v := coreVault(paths)
+	machines, err := v.ListMachines()
+	if err != nil {
+		return fmt.Errorf("failed to list machines: %w", err)
+	}
+	if len(machines) == 0 {
+		return fmt.Errorf("no machines found in vault")
+	}
+	return checkMustWrap(v, machines, promptNeeded(paths, environment, grantedBy, autoGrant))
+}
+
+// promptNeeded reports whether wrapping for a machine needs the user's yes:
+// it has no access to environment yet, is not grantedBy and autoGrant is off.
+func promptNeeded(paths *Paths, environment, grantedBy string, autoGrant bool) func(*types.MachineInfo) bool {
+	return func(m *types.MachineInfo) bool {
+		return !autoGrant && m.ID != grantedBy && !FileExists(paths.GetWrappedKeyPath(environment, m.ID))
+	}
+}
+
+// checkMustWrap preflights every machine that needs no prompt to be wrapped.
+func checkMustWrap(v vaultops.Vault, machines []*types.MachineInfo, needsPrompt func(*types.MachineInfo) bool) error {
+	var must []*types.MachineInfo
+	for _, m := range machines {
+		if !needsPrompt(m) {
+			must = append(must, m)
+		}
+	}
+	return v.CheckAll(must)
 }
 
 // WrapMasterKeyForExistingMachines wraps the master key ONLY for machines that already have access

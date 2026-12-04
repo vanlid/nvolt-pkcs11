@@ -92,6 +92,14 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 		return fmt.Errorf("failed to load machine pq key: %w", err)
 	}
 
+	// Refuse before anything changes: --rotate re-encrypts the secrets before
+	// wrapping, so a wrap refused afterwards (vault policy hybrid and a
+	// machine without pq, see `nvolt machine upgrade`) would leave them under
+	// a key no machine holds.
+	if err := vault.PreflightWrapMasterKeyForMachines(paths, environment, machineInfo.ID, autoGrant); err != nil {
+		return fmt.Errorf("cannot wrap the master key, nothing changed: %w", err)
+	}
+
 	if rotate {
 		ui.Step("%s", fmt.Sprintf("Rotating master key for environment '%s'", ui.Cyan(environment)))
 

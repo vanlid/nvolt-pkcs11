@@ -431,6 +431,13 @@ func runMachineGrant(machineID, environment, project string) error {
 		return fmt.Errorf("failed to load current machine info: %w", err)
 	}
 
+	// Refuse before asking: a machine the vault policy cannot wrap for
+	// (policy hybrid and no pq block) gets a clear error naming it and
+	// `nvolt machine upgrade`, and nothing is written.
+	if err := preflightGrant(paths, environment, machineID); err != nil {
+		return fmt.Errorf("cannot grant access: %w", err)
+	}
+
 	// Display grant details
 	fmt.Println()
 	if project != "" {
@@ -514,6 +521,20 @@ func runMachineGrant(machineID, environment, project string) error {
 	}
 
 	return nil
+}
+
+// preflightGrant checks, without writing, that machineID exists and can be
+// wrapped for under the vault policy. A machine that already has a wrap in
+// environment needs no new wrap (the grant is a no-op) and is not checked.
+func preflightGrant(paths *vault.Paths, environment, machineID string) error {
+	if vault.FileExists(paths.GetWrappedKeyPath(environment, machineID)) {
+		return nil
+	}
+	m, err := findVaultMachine(paths, machineID)
+	if err != nil {
+		return err
+	}
+	return vault.CoreVault(paths).CheckWrappable(m)
 }
 
 // findVaultPath tries to find the vault in local or global mode
