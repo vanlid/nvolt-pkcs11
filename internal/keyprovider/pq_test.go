@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/mlkem"
 	"encoding/base64"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -178,16 +177,27 @@ func TestSealerForSoftwareNeedsPrivateKey(t *testing.T) {
 	}
 }
 
-func TestSealerForNotBuilt(t *testing.T) {
+func TestSealerForTPMAndFIDO2InThisBuild(t *testing.T) {
 	newSoftwareMachine(t)
-	for _, name := range []string{"tpm", "fido2"} {
-		_, err := SealerFor("m", &types.KeySource{PQSealer: name})
-		if !errors.Is(err, ErrSealerNotBuilt) {
-			t.Fatalf("%s: want ErrSealerNotBuilt, got %v", name, err)
+	// tpm needs a PKCS#11 key source, in every build.
+	if _, err := SealerFor("m", &types.KeySource{PQSealer: SealerTPM}); err == nil ||
+		!strings.Contains(err.Error(), "--sealer software") {
+		t.Fatalf("tpm on a software machine: want an error suggesting --sealer software, got %v", err)
+	}
+	// fido2 is Windows-only; building it touches no security key.
+	s, err := SealerFor("m", &types.KeySource{PQSealer: SealerFIDO2})
+	if runtime.GOOS == "windows" {
+		if err != nil && !strings.Contains(err.Error(), "WebAuthn") {
+			t.Fatalf("fido2 on Windows: %v", err)
 		}
+		if err == nil && s.Name() != SealerFIDO2 {
+			t.Fatalf("fido2 sealer Name() = %q", s.Name())
+		}
+	} else if err == nil || !strings.Contains(err.Error(), "Windows-only") {
+		t.Fatalf("fido2 outside Windows: want a Windows-only error, got %v", err)
 	}
 	// Building the keychain sealer touches nothing; it exists on macOS only.
-	s, err := SealerFor("m", &types.KeySource{PQSealer: "keychain"})
+	s, err = SealerFor("m", &types.KeySource{PQSealer: "keychain"})
 	if runtime.GOOS == "darwin" {
 		if err != nil || s.Name() != SealerKeychain {
 			t.Fatalf("keychain sealer on macOS: %v", err)
@@ -199,6 +209,124 @@ func TestSealerForNotBuilt(t *testing.T) {
 		if _, err := SealerFor("m", src); err == nil {
 			t.Fatalf("want an error for %+v", src)
 		}
+	}
+}
+
+// fakeNamedSealer is a stand-in sealer that records Close.
+type fakeNamedSealer struct {
+	name   string
+	closed int
+}
+
+func (f *fakeNamedSealer) Name() string                    { return f.name }
+func (f *fakeNamedSealer) Seal(b []byte) ([]byte, error)   { return append([]byte(nil), b...), nil }
+func (f *fakeNamedSealer) Unseal(b []byte) ([]byte, error) { return append([]byte(nil), b...), nil }
+func (f *fakeNamedSealer) Close() error                    { f.closed++; return nil }
+
+// stubSealerConstructors replaces the tpm/fido2 constructors with fakes that
+// record their arguments.
+func stubSealerConstructors(t *testing.T) (tpmSrc **types.KeySource, tpmID, fidoID *string, tpm, fido *fakeNamedSealer) {
+	t.Helper()
+	oldT, oldF := newTPMSealer, newFIDO2SealerFn
+	t.Cleanup(func() { newTPMSealer, newFIDO2SealerFn = oldT, oldF })
+	tpm, fido = &fakeNamedSealer{name: SealerTPM}, &fakeNamedSealer{name: SealerFIDO2}
+	var gotSrc *types.KeySource
+	var gotTPMID, gotFIDOID string
+	newTPMSealer = func(src *types.KeySource, machineID string) (seal.Sealer, error) {
+		gotSrc, gotTPMID = src, machineID
+		return tpm, nil
+	}
+	newFIDO2SealerFn = func(machineID string) (seal.Sealer, error) {
+		gotFIDOID = machineID
+		return fido, nil
+	}
+	return &gotSrc, &gotTPMID, &gotFIDOID, tpm, fido
+}
+
+// TestSealerForPKCS11WolfIsTPM: --sealer auto on a machine whose key is on
+// the wolfPKCS11 TPM module picks tpm, and SealerFor builds the PKCS#11
+// sealer on that same key source.
+func TestSealerForPKCS11WolfIsTPM(t *testing.T) {
+	gotSrc, gotID, _, tpm, _ := stubSealerConstructors(t)
+	for _, mod := range []string{"embedded", `C:\Program Files\nvolt\wolfpkcs11.dll`, "/usr/lib/libwolfpkcs11.so"} {
+		src := types.KeySource{Source: sourcePKCS11, Module: mod, URI: "pkcs11:token=nvolt;id=%01", PinMode: "env"}
+		name, err := AutoSealer(&src)
+		if err != nil || name != SealerTPM {
+			t.Fatalf("%s: AutoSealer = %q, %v; want tpm", mod, name, err)
+		}
+		src.PQSealer = name
+		s, err := SealerFor("pc-1", &src)
+		if err != nil || s != tpm {
+			t.Fatalf("%s: SealerFor = %v, %v; want the tpm sealer", mod, s, err)
+		}
+		if *gotID != "pc-1" || (*gotSrc).Module != mod || (*gotSrc).URI != src.URI || (*gotSrc).PinMode != "env" {
+			t.Fatalf("%s: tpm sealer built with %q %+v", mod, *gotID, **gotSrc)
+		}
+	}
+}
+
+// TestSealerForPKCS11OpenSCIsFIDO2: --sealer auto on a YubiKey PIV machine
+// (OpenSC module) picks fido2, built with a fresh credential.
+func TestSealerForPKCS11OpenSCIsFIDO2(t *testing.T) {
+	_, _, gotID, _, fido := stubSealerConstructors(t)
+	for _, mod := range []string{`C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll`, "/usr/lib/opensc-pkcs11.so"} {
+		src := types.KeySource{Source: sourcePKCS11, Module: mod, URI: "pkcs11:token=PIV;id=%03"}
+		name, err := AutoSealer(&src)
+		if err != nil || name != SealerFIDO2 {
+			t.Fatalf("%s: AutoSealer = %q, %v; want fido2", mod, name, err)
+		}
+		src.PQSealer = name
+		s, err := SealerFor("pc-2", &src)
+		if err != nil || s != fido || *gotID != "pc-2" {
+			t.Fatalf("%s: SealerFor = %v, %v (id %q); want the fido2 sealer", mod, s, err, *gotID)
+		}
+	}
+}
+
+func TestAutoSealerOthers(t *testing.T) {
+	cases := []struct {
+		src  *types.KeySource
+		want string
+	}{
+		{nil, SealerSoftware},
+		{&types.KeySource{}, SealerSoftware},
+		{&types.KeySource{Source: "software"}, SealerSoftware},
+		{&types.KeySource{Source: types.KeySourceSecureEnclave}, SealerKeychain},
+	}
+	for _, c := range cases {
+		if got, err := AutoSealer(c.src); err != nil || got != c.want {
+			t.Fatalf("%+v: %q, %v; want %q", c.src, got, err, c.want)
+		}
+	}
+	if _, err := AutoSealer(&types.KeySource{Source: sourcePKCS11, Module: "/usr/lib/softhsm/libsofthsm2.so"}); err == nil {
+		t.Fatal("unknown PKCS#11 module: want an error asking for --sealer")
+	}
+}
+
+// TestUnsealSeedClosesSealer: UnsealSeed releases the sealer it built (the
+// tpm sealer's hold on the shared PKCS#11 session).
+func TestUnsealSeedClosesSealer(t *testing.T) {
+	mi, _ := newSoftwareMachine(t)
+	_, _, _, tpm, _ := stubSealerConstructors(t)
+	src := &types.KeySource{Source: sourcePKCS11, Module: "embedded", URI: "pkcs11:token=t;id=%01", PQSealer: SealerTPM}
+	seed := bytes.Repeat([]byte{7}, 64)
+	blob, err := seal.SealSeed(tpm, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := SealedPath(mi.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seal.WriteSealed(p, blob); err != nil {
+		t.Fatal(err)
+	}
+	got, err := UnsealSeed(mi.ID, src)
+	if err != nil || !bytes.Equal(got, seed) {
+		t.Fatalf("UnsealSeed: %v", err)
+	}
+	if tpm.closed != 1 {
+		t.Fatalf("sealer closed %d times, want 1", tpm.closed)
 	}
 }
 

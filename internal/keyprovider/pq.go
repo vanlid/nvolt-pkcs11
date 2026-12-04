@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/iluxav/nvolt/internal/vault"
@@ -22,10 +24,6 @@ const (
 	SealerTPM      = "tpm"
 	SealerFIDO2    = "fido2"
 )
-
-// ErrSealerNotBuilt is returned for sealers this binary does not contain yet
-// (TPM and FIDO2 arrive with plan C).
-var ErrSealerNotBuilt = errors.New("sealer not built in this binary (plan C)")
 
 // ErrKeychainLocked is returned when the macOS login keychain is locked
 // (errSecInteractionNotAllowed, -25308; typically an ssh session). The CLI
@@ -45,8 +43,8 @@ func SealedPath(machineID string) (string, error) {
 
 // SealerFor builds the sealer named by src.PQSealer for this machine.
 //
-// Each sealer is its own case so plan C can replace "tpm"/"fido2" without
-// touching the others.
+// A sealer may hold a hardware session (tpm: the token's shared PKCS#11
+// session); release it with CloseSealer when done.
 func SealerFor(machineID string, src *types.KeySource) (seal.Sealer, error) {
 	if src == nil || src.PQSealer == "" {
 		return nil, errors.New("no pq sealer configured for this machine (run `nvolt machine upgrade`)")
@@ -57,12 +55,64 @@ func SealerFor(machineID string, src *types.KeySource) (seal.Sealer, error) {
 	case SealerKeychain:
 		return keychainSealerFor(machineID)
 	case SealerTPM:
-		return nil, fmt.Errorf("tpm: %w", ErrSealerNotBuilt)
+		// The TPM is reached through the machine's PKCS#11 token (the
+		// wolfPKCS11 TPM module): AES-GCM under a non-extractable key on it.
+		if src.Source != sourcePKCS11 {
+			return nil, errors.New("the tpm sealer needs a machine whose key is on a PKCS#11 TPM token " +
+				"(nvolt init/rebind --pkcs11 with the built-in TPM module); " + suggestSoftware)
+		}
+		return newTPMSealer(src, machineID)
 	case SealerFIDO2:
-		return nil, fmt.Errorf("fido2: %w", ErrSealerNotBuilt)
+		// Always a fresh credential when sealing: after a YubiKey FIDO reset
+		// (the usual reason for `machine upgrade --force`) the old one is
+		// gone. Unseal takes the credential ID from the sealed payload.
+		return newFIDO2SealerFn(machineID)
 	default:
 		return nil, fmt.Errorf("unknown pq sealer %q", src.PQSealer)
 	}
+}
+
+// Sealer constructors, variables so tests can check which one SealerFor
+// picks without a token or security key. NewPKCS11Sealer/NewFIDO2Sealer
+// exist in every build; in a build without PKCS#11 (or off Windows for
+// fido2) they return an error suggesting the software sealer.
+var (
+	newTPMSealer     = NewPKCS11Sealer
+	newFIDO2SealerFn = NewFIDO2Sealer
+)
+
+// CloseSealer releases what a sealer from SealerFor holds (the tpm sealer's
+// PKCS#11 session); a no-op for sealers that hold nothing.
+func CloseSealer(s seal.Sealer) {
+	if c, ok := s.(io.Closer); ok && c != nil {
+		_ = c.Close()
+	}
+}
+
+// AutoSealer picks the sealer for `machine upgrade --sealer auto` from the
+// machine's key source: keychain for a macOS Secure Enclave key; for a
+// PKCS#11 key, tpm on the wolfPKCS11/TPM module (built-in "embedded" or a
+// wolf/tpm-named module) and fido2 on OpenSC (YubiKey PIV, whose FIDO2
+// application does the sealing); software otherwise.
+func AutoSealer(src *types.KeySource) (string, error) {
+	if src == nil {
+		return SealerSoftware, nil
+	}
+	if src.Source == types.KeySourceSecureEnclave {
+		return SealerKeychain, nil
+	}
+	if src.Source != sourcePKCS11 {
+		return SealerSoftware, nil
+	}
+	mod := strings.ToLower(src.Module)
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(src.Module, `\`, "/")))
+	switch {
+	case mod == "embedded" || mod == "builtin" || strings.Contains(base, "wolf") || strings.Contains(base, "tpm"):
+		return SealerTPM, nil
+	case strings.Contains(base, "opensc"):
+		return SealerFIDO2, nil
+	}
+	return "", fmt.Errorf("cannot pick a pq sealer for PKCS#11 module %q; pass --sealer", src.Module)
 }
 
 // newSoftwareSealer keys the software sealer with the machine's private key
@@ -140,6 +190,7 @@ func UnsealSeed(machineID string, src *types.KeySource) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer CloseSealer(s)
 	seed, err := seal.UnsealSeed(s, blob)
 	if err != nil {
 		return nil, fmt.Errorf("pq key: unseal %s: %w", p, err)

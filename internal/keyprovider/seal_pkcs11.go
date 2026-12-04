@@ -14,46 +14,28 @@ import (
 )
 
 // NewPKCS11Sealer returns the "tpm" seed sealer for machineID on the token of
-// the machine's PKCS#11 key source src (module + token from src.URI). It opens
-// the module and a session and logs in once, with the same PIN handling as the
-// RSA decrypt path (loginSession). The returned sealer implements io.Closer;
-// close it to release the session and module. The AES-128 fallback warning is
-// written to os.Stderr.
-//
-// When the RSA decrypt path already holds a logged-in session on the same
-// module, use newPKCS11SealerFromSession instead: a second pkcs11.Open of the
-// same module in one process would C_Initialize it twice.
+// the machine's PKCS#11 key source src (module + token from src.URI). It uses
+// the token's shared logged-in session (acquireToken): when the RSA decrypt
+// path already holds it, the sealer reuses it (no second C_Initialize, no
+// second PIN prompt); otherwise it opens the module and a session and logs in
+// once, with the same PIN handling as the RSA decrypt path (loginSession).
+// The returned sealer implements io.Closer; close it to release its hold (the
+// session and module close with the last holder). The AES-128 fallback
+// warning is written to os.Stderr.
 func NewPKCS11Sealer(src *types.KeySource, machineID string) (seal.Sealer, error) {
 	if src == nil {
 		return nil, errors.New("tpm sealer: no PKCS#11 key source")
 	}
-	token, _, err := parsePKCS11URI(src.URI)
+	sess, release, err := acquireToken(src)
 	if err != nil {
-		return nil, err
-	}
-	m, err := pkcs11.Open(src.Module)
-	if err != nil {
-		return nil, err
-	}
-	sess, err := m.OpenSession(token)
-	if err != nil {
-		_ = m.Close()
-		return nil, err
-	}
-	closeAll := func() error {
-		_ = sess.Close()
-		return m.Close()
-	}
-	if err := loginSession(sess, func() (string, error) { return resolvePIN(src.PinMode) }); err != nil {
-		_ = closeAll()
 		return nil, err
 	}
 	s, err := newPKCS11SealerFromSession(sess, machineID, os.Stderr)
 	if err != nil {
-		_ = closeAll()
+		_ = release()
 		return nil, err
 	}
-	s.closeFn = closeAll
+	s.closeFn = release
 	return s, nil
 }
 
