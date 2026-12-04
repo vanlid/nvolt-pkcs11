@@ -132,6 +132,17 @@ tasks.named("preBuild") {
                     "from the repo root, or pass -Pnvolt.aar=<path>",
             )
         }
+        // A stale .aar compiles fine but runs old Go code on the phone: warn.
+        val newer = fileTree(repoRoot.resolve("pkg/mobile")) {
+            include("*.go")
+            exclude("*_test.go")
+        }.files.filter { it.lastModified() > nvoltAar.lastModified() }
+        if (newer.isNotEmpty()) {
+            logger.warn(
+                "warning: nvoltcore.aar is older than ${newer.joinToString { it.name }}; rebuild it from the repo root: " +
+                    "gomobile bind -target android -androidapi 33 -o $nvoltAar ./pkg/mobile",
+            )
+        }
     }
 }
 

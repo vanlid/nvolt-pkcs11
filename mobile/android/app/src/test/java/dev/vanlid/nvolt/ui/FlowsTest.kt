@@ -1,6 +1,9 @@
 package dev.vanlid.nvolt.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -235,4 +238,86 @@ class FlowsTest {
         assertTrue("grant:laptop" in h.client.calls)
         seen("Granted laptop", substring = true)
     }
+
+    // --- final-review fixes ---------------------------------------------------
+
+    @Test
+    fun switchingRepoNeverShowsPreviousRepoJoinButtons() {
+        val io = ManualDispatcher()
+        val client = FakeVaultClient()
+        client.repos = """[{"id":"acme_vault","url":"https://github.com/acme/vault","kind":"org"},""" +
+            """{"id":"beta_vault","url":"https://github.com/beta/vault","kind":"org"}]"""
+        client.repoMachines["acme_vault"] = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
+        client.repoMachines["beta_vault"] = "[]"
+        val h = show(Harness(client = client, io = io))
+        io.runAll()
+        click("acme_vault"); io.runAll()
+        seen("Redo join")
+        click("Back"); io.runAll()
+        click("beta_vault") // B's sync/list still pending
+        rule.waitForIdle()
+        assertTrue(io.pending > 0)
+        absent("Redo join")
+        absent("Join this phone")
+        io.runAll()
+        seen("Join this phone")
+        absent("Redo join")
+        assertTrue(h.client.calls.none { it.startsWith("join") })
+    }
+
+    @Test
+    fun overlappingOpsKeepBusyUntilLastFinishes() {
+        val io = ManualDispatcher()
+        val client = FakeVaultClient().apply {
+            machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
+        }
+        val blobs = MemBlobStore().apply { this.blobs["acme_vault"] = byteArrayOf(9, 9) }
+        val h = show(Harness(client = client, blobs = blobs, io = io))
+        io.runAll()
+        click("acme_vault"); io.runAll()
+        click("web"); io.runAll()
+        click("prod"); io.runAll()
+        click("API_KEY"); io.runAll()
+        click("Reveal"); io.runAll() // unlocks; later reveals are one io call
+        assertTrue(!h.state.busy)
+        val s = h.state.screen as dev.vanlid.nvolt.Screen.Secret
+        h.state.reveal(s)          // 1 io step
+        h.state.push("acme_vault") // push + reload: several io steps
+        assertTrue(h.state.busy)
+        io.runOne() // reveal finishes
+        assertTrue("second op still running", h.state.busy)
+        io.runAll()
+        assertTrue(!h.state.busy)
+    }
+
+    @Test
+    fun stopDuringRevealDropsLateValue() {
+        val h = joined()
+        h.client.onReveal = { h.state.onStop() }
+        show(h)
+        openSecret()
+        click("Reveal")
+        rule.waitForIdle()
+        assertNull(h.state.revealed)
+        absent("s3cret-value")
+    }
+
+    @Test
+    fun failedSaveKeepsDraft() {
+        val h = joined()
+        h.client.unlockError = "unlock: biometric: cancelled"
+        show(h)
+        openSecret()
+        rule.onNodeWithText("New value").performTextInput("v2")
+        click("Save")
+        seen("Fingerprint: cancelled", substring = true)
+        assertEquals("draft kept", 2, draftLength())
+        h.client.unlockError = null
+        click("Save")
+        assertEquals("v2", h.client.values["API_KEY"])
+        assertEquals("draft cleared on success", 0, draftLength())
+    }
+
+    private fun draftLength(): Int = rule.onNode(hasSetTextAction() and hasText("New value"))
+        .fetchSemanticsNode().config[SemanticsProperties.EditableText].text.length
 }

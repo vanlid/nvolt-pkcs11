@@ -81,7 +81,7 @@ fun SecretScreen(state: AppState, s: Screen.Secret) {
         val key = s.key ?: name.trim()
         ActionRow {
             Button(
-                onClick = { state.save(s, key, value); value = "" },
+                onClick = { state.save(s, key, value) { value = "" } },
                 enabled = key.isNotEmpty() && value.isNotEmpty() && !state.busy,
             ) { Text("Save") }
             if (s.key != null && !confirmDelete) {

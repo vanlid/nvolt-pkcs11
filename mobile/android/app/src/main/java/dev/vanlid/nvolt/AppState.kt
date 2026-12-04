@@ -69,7 +69,9 @@ class AppState(
     val stack = mutableStateListOf<Screen>(Screen.Repos)
     val screen: Screen get() = stack.last()
 
-    var busy by mutableStateOf(false); private set
+    /** Ops in flight; buttons are disabled while any runs (overlapping ops never re-enable early). */
+    private var activeOps by mutableStateOf(0)
+    val busy: Boolean get() = activeOps > 0
     var message by mutableStateOf<UiMessage?>(null); private set
     /** Hardware error: the app cannot work on this phone (no fallback). */
     var fatal by mutableStateOf<String?>(null); private set
@@ -109,21 +111,26 @@ class AppState(
     // --- navigation --------------------------------------------------------
 
     fun open(s: Screen) {
-        dropSecrets()
-        message = null
-        grantHint = null
+        leave()
         stack.add(s)
         load(s)
     }
 
     fun back(): Boolean {
         if (stack.size <= 1) return false
-        dropSecrets()
-        message = null
-        grantHint = null
+        leave()
         stack.removeAt(stack.lastIndex)
         load(screen)
         return true
+    }
+
+    /** Screen change: drop values and per-repo status so no screen shows another repo's state. */
+    private fun leave() {
+        dropSecrets()
+        message = null
+        grantHint = null
+        joinStatus = JoinStatus.UNKNOWN
+        projects = emptyList()
     }
 
     private fun load(s: Screen) = launchOp(repoOf(s)) {
@@ -157,11 +164,14 @@ class AppState(
 
     private suspend fun loadRepo(repoId: String) {
         val c = requireClient()
-        projects = strings(withContext(io) { c.listProjects(repoId) })
-        machines = parseMachines(withContext(io) { c.listMachines(repoId) })
+        val ps = strings(withContext(io) { c.listProjects(repoId) })
+        val ms = parseMachines(withContext(io) { c.listMachines(repoId) })
         val id = machineId
-        val present = id != null && machines.any { it.id == id }
+        val present = id != null && ms.any { it.id == id }
         val haveBlob = withContext(io) { blobs.load(repoId) } != null
+        if (repoOf(screen) != repoId) return // the user moved on: never show this repo's state elsewhere
+        projects = ps
+        machines = ms
         joinStatus = when {
             present && haveBlob -> JoinStatus.JOINED
             present -> JoinStatus.INTERRUPTED
@@ -206,10 +216,12 @@ class AppState(
      * machine ID always comes from the device key: never a second identity.
      */
     fun join(repoId: String) = launchOp(repoId) {
+        val gen = stops
         val c = requireClient()
         val id = withContext(io) { device.machineId }
         val blob = withContext(io) { c.join(repoId, id, MachineId.HOSTNAME, device) }
-        withContext(io) { blobs.save(repoId, blob) }
+        withContext(io) { blobs.save(repoId, blob) } // always persisted, even if the user left meanwhile
+        if (stops != gen || repoOf(screen) != repoId) return@launchOp
         val orgVault = repos.firstOrNull { it.id == repoId }?.kind != "project"
         grantHint = "nvolt machine grant $id " + (if (orgVault) "-p <project> " else "") + "-e <environment>"
         if (screen != Screen.Join(repoId)) stack.add(Screen.Join(repoId))
@@ -220,7 +232,10 @@ class AppState(
 
     fun reveal(s: Screen.Secret) = launchOp(s.repoId) {
         val key = requireNotNull(s.key)
-        revealed = withUnlock(s.repoId, s.project, s.env) { it.reveal(s.repoId, s.project, s.env, key) }
+        val gen = stops
+        val value = withUnlock(s.repoId, s.project, s.env) { it.reveal(s.repoId, s.project, s.env, key) }
+        // Stopped or navigated away while Unlock/Reveal ran: the value must not appear later.
+        if (stops == gen && screen == s) revealed = value
     }
 
     fun hide() {
@@ -228,10 +243,14 @@ class AppState(
     }
 
     /** Put in the local clone (Push publishes it). */
-    fun save(s: Screen.Secret, key: String, value: String) = launchOp(s.repoId) {
+    /** [onSaved] runs only on success (the screen clears its draft then; a failed save keeps it). */
+    fun save(s: Screen.Secret, key: String, value: String, onSaved: () -> Unit = {}) = launchOp(s.repoId) {
+        val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.put(s.repoId, s.project, s.env, key, value) }
         revealed = null
         message = UiMessage("Saved $key locally: Push on the repo screen to publish", UiMessage.Kind.INFO)
+        if (stops != gen || screen != s) return@launchOp
+        onSaved()
         if (s.key == null) {
             stack[stack.lastIndex] = s.copy(key = key)
         }
@@ -239,8 +258,9 @@ class AppState(
 
     fun delete(s: Screen.Secret) = launchOp(s.repoId) {
         val key = requireNotNull(s.key)
+        val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.delete(s.repoId, s.project, s.env, key) }
-        back()
+        if (stops == gen && screen == s) back()
         message = UiMessage("Deleted $key locally: Push on the repo screen to publish", UiMessage.Kind.INFO)
     }
 
@@ -319,7 +339,7 @@ class AppState(
 
     private fun launchOp(repoId: String? = null, op: suspend () -> Unit) {
         scope.launch {
-            busy = true
+            activeOps++
             try {
                 op()
             } catch (e: HardwareUnavailable) {
@@ -327,7 +347,7 @@ class AppState(
             } catch (e: Exception) {
                 message = classify(e, repoId, machineId ?: "<machine-id>")
             } finally {
-                busy = false
+                activeOps--
             }
         }
     }

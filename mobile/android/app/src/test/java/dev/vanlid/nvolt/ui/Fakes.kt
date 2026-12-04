@@ -5,6 +5,8 @@ import dev.vanlid.nvolt.vault.BlobStore
 import dev.vanlid.nvolt.vault.Device
 import dev.vanlid.nvolt.vault.TokenStore
 import dev.vanlid.nvolt.vault.VaultClient
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import mobile.ClassicalKey
 import mobile.Sealer
@@ -19,6 +21,10 @@ class FakeVaultClient : VaultClient {
     var keys = """["API_KEY","DB_URL"]"""
     var machines = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false}]"""
     val values = mutableMapOf("API_KEY" to "s3cret-value")
+    /** Per-repo machine lists (default: [machines]). */
+    val repoMachines = mutableMapOf<String, String>()
+    /** Runs inside reveal, before it returns (e.g. to simulate onStop mid-call). */
+    var onReveal: () -> Unit = {}
 
     var syncError: String? = null
     var pushError: String? = null
@@ -42,6 +48,7 @@ class FakeVaultClient : VaultClient {
     override fun reveal(repoId: String, project: String, environment: String, key: String): String {
         requireUnlocked(repoId, project, environment)
         calls += "reveal"
+        onReveal()
         return values.getValue(key)
     }
     override fun put(repoId: String, project: String, environment: String, key: String, value: String) {
@@ -50,7 +57,7 @@ class FakeVaultClient : VaultClient {
     override fun delete(repoId: String, project: String, environment: String, key: String) {
         requireUnlocked(repoId, project, environment); calls += "delete"
     }
-    override fun listMachines(repoId: String) = machines
+    override fun listMachines(repoId: String) = repoMachines[repoId] ?: machines
     override fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray {
         calls += "join:$machineId"
         machines = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false},""" +
@@ -98,6 +105,7 @@ class Harness(
     device: Device = FakeDevice(),
     val blobs: MemBlobStore = MemBlobStore(),
     val tokens: MemTokenStore = MemTokenStore(),
+    io: CoroutineContext = Dispatchers.Unconfined,
 ) {
     val tokensSeen = mutableListOf<String>()
     val state = AppState(
@@ -106,6 +114,19 @@ class Harness(
         blobs = blobs,
         tokens = tokens,
         main = Dispatchers.Unconfined,
-        io = Dispatchers.Unconfined,
+        io = io,
     ).also { it.start() }
+}
+
+/** An io dispatcher the test drains by hand, one blocking call at a time. */
+class ManualDispatcher : CoroutineDispatcher() {
+    private val queue = ArrayDeque<Runnable>()
+    val pending: Int get() = queue.size
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        queue.addLast(block)
+    }
+    fun runOne() = queue.removeFirst().run()
+    fun runAll() {
+        while (queue.isNotEmpty()) runOne()
+    }
 }
