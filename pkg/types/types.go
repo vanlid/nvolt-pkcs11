@@ -49,6 +49,10 @@ type KeySource struct {
 	URI      string `json:"uri,omitempty"`
 	PinMode  string `json:"pin_mode,omitempty"`  // "prompt" | "env" | "none"
 	OAEPMode string `json:"oaep_mode,omitempty"` // "native" | "raw"
+	// PQSealer names the sealer protecting this machine's ML-KEM seed
+	// (~/.nvolt/pq/<id>.sealed): "software" | "keychain" | "tpm" | "fido2".
+	// Empty means the machine has no PQ key (not upgraded).
+	PQSealer string `json:"pq_sealer,omitempty"`
 }
 
 // KeyInfo represents metadata about the project master key

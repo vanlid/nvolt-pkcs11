@@ -457,7 +457,11 @@ func runMachineGrant(machineID, environment, project string) error {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
 	defer func() { _ = closeDec() }()
-	masterKey, err := vault.UnwrapMasterKey(paths, environment, dec)
+	pq, err := loadPQKey()
+	if err != nil {
+		return fmt.Errorf("failed to load machine pq key: %w", err)
+	}
+	masterKey, err := vault.UnwrapMasterKey(paths, environment, dec, pq)
 	if err != nil {
 		// Check if it's an access denied error
 		if strings.Contains(err.Error(), "access denied") || strings.Contains(err.Error(), "no such file or directory") {

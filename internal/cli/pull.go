@@ -78,6 +78,10 @@ func runPull(environment string, projects []string, write bool) error {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
 	defer func() { _ = closeDec() }()
+	pq, err := loadPQKey()
+	if err != nil {
+		return fmt.Errorf("failed to load machine pq key: %w", err)
+	}
 
 	// Load and merge secrets from all projects
 	allSecrets := make(map[string]string)
@@ -86,7 +90,7 @@ func runPull(environment string, projects []string, write bool) error {
 		paths := vault.GetVaultPaths(projectInfo.VaultPath, projectInfo.ProjectName)
 
 		// Unwrap master key for this project
-		masterKey, err := vault.UnwrapMasterKey(paths, environment, dec)
+		masterKey, err := vault.UnwrapMasterKey(paths, environment, dec, pq)
 		if err != nil {
 			return fmt.Errorf("failed to unwrap master key for project '%s': %w\nMake sure you have pushed secrets first", projectInfo.DisplayName, err)
 		}

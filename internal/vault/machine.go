@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/iluxav/nvolt/internal/crypto"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -249,4 +250,43 @@ func GetCurrentMachineID() (string, error) {
 		return "", err
 	}
 	return machineInfo.ID, nil
+}
+
+// PublishMachinePQ sets the pq block of machines/<machineID>.json (the
+// machine must already be in the vault). Other fields, including ones this
+// binary does not know, are kept as they are. The fail-closed hybrid marker
+// is written first, so old binaries never see a pq machine without it.
+func PublishMachinePQ(paths *Paths, machineID string, pq *types.PQInfo) error {
+	if pq == nil {
+		return fmt.Errorf("publish pq: no pq block")
+	}
+	p := paths.GetMachineInfoPath(machineID)
+	data, err := ReadFile(p)
+	if err != nil {
+		return fmt.Errorf("machine '%s' not found in vault: %w", machineID, err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("failed to parse %s: %w", p, err)
+	}
+	var id string
+	if err := json.Unmarshal(raw["id"], &id); err != nil || id != machineID {
+		return fmt.Errorf("%s does not describe machine '%s'", p, machineID)
+	}
+	pqJSON, err := json.Marshal(pq)
+	if err != nil {
+		return err
+	}
+	raw["pq"] = pqJSON
+	out, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := vaultops.EnsureMarker(paths.Machines); err != nil {
+		return fmt.Errorf("failed to write hybrid marker: %w", err)
+	}
+	if err := WriteFileAtomic(p, out, FilePerm); err != nil {
+		return fmt.Errorf("failed to write machine info: %w", err)
+	}
+	return nil
 }

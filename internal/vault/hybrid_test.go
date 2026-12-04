@@ -137,7 +137,7 @@ func TestWrapMasterKeyForMachinesV1UnwrapsWithOldCrypto(t *testing.T) {
 	if got, err := crypto.UnwrapKey(priv, ct); err != nil || !bytes.Equal(got, mk) {
 		t.Fatalf("old crypto.UnwrapKey: %v", err)
 	}
-	if got, err := UnwrapMasterKey(paths, "default", priv); err != nil || !bytes.Equal(got, mk) {
+	if got, err := UnwrapMasterKey(paths, "default", priv, nil); err != nil || !bytes.Equal(got, mk) {
 		t.Fatalf("UnwrapMasterKey: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(paths.Machines, model.MarkerFileName)); !os.IsNotExist(err) {
@@ -149,7 +149,7 @@ func TestUnwrapMasterKeyAccessDenied(t *testing.T) {
 	paths, home := tempLocalVault(t)
 	m, priv := rsaInfo(t, "m1")
 	setCurrentMachine(t, home, m)
-	_, err := UnwrapMasterKey(paths, "default", priv)
+	_, err := UnwrapMasterKey(paths, "default", priv, nil)
 	if err == nil || !strings.Contains(err.Error(), "access denied to 'default' environment") {
 		t.Fatalf("want access denied, got %v", err)
 	}
@@ -168,7 +168,7 @@ func TestUnwrapMasterKeyV2WithoutPQKey(t *testing.T) {
 	if err := WrapMasterKeyForExistingMachines(paths, "default", mk, "m1"); err != nil {
 		t.Fatalf("WrapMasterKeyForExistingMachines: %v", err)
 	}
-	_, err := UnwrapMasterKey(paths, "default", priv)
+	_, err := UnwrapMasterKey(paths, "default", priv, nil)
 	if err == nil || !strings.Contains(err.Error(), "this machine has no PQ key loaded") {
 		t.Fatalf("want no-PQ-key error, got %v", err)
 	}
@@ -325,5 +325,58 @@ func TestAddMachineToVaultWritesMarkerForV2Machines(t *testing.T) {
 	}
 	if m, err := LoadMachineInfoFromFile(filepath.Join(paths.Machines, "e1.json")); err != nil || m.KeyType != "p256" {
 		t.Fatalf("machine file: %v %v", m, err)
+	}
+}
+
+func TestUnwrapMasterKeyV2WithPQKey(t *testing.T) {
+	paths, home := tempLocalVault(t)
+	m, priv := rsaInfo(t, "m1")
+	seed, err := hybrid.GenerateMLKEMSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq, ek, err := hybrid.NewMLKEMKeyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.PQ = &types.PQInfo{Alg: model.AlgMLKEM, PublicKey: base64.StdEncoding.EncodeToString(ek), Fingerprint: hybrid.Fingerprint(ek), Sealer: "software"}
+	if err := AddMachineToVault(paths, m); err != nil {
+		t.Fatal(err)
+	}
+	setCurrentMachine(t, home, m)
+	mk := make([]byte, 32)
+	rand.Read(mk)
+	if err := WrapMasterKeyForExistingMachines(paths, "default", mk, "m1"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := UnwrapMasterKey(paths, "default", priv, pq)
+	if err != nil || !bytes.Equal(got, mk) {
+		t.Fatalf("UnwrapMasterKey v2: %v", err)
+	}
+}
+
+func TestPublishMachinePQ(t *testing.T) {
+	paths, _ := tempLocalVault(t)
+	m, _ := rsaInfo(t, "m1")
+	if err := AddMachineToVault(paths, m); err != nil {
+		t.Fatal(err)
+	}
+	pqm, _ := rsaInfo(t, "unused")
+	withPQ(t, pqm)
+	if err := PublishMachinePQ(paths, "m1", pqm.PQ); err != nil {
+		t.Fatalf("PublishMachinePQ: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(paths.Machines, model.MarkerFileName)); err != nil {
+		t.Fatalf("marker must be written before a pq machine: %v", err)
+	}
+	ms, err := ListMachines(paths)
+	if err != nil || len(ms) != 1 {
+		t.Fatalf("ListMachines: %v %d", err, len(ms))
+	}
+	if ms[0].PQ == nil || ms[0].PQ.PublicKey != pqm.PQ.PublicKey || ms[0].PublicKey != m.PublicKey {
+		t.Fatalf("pq not published / classical key changed: %+v", ms[0])
+	}
+	if err := PublishMachinePQ(paths, "nobody", pqm.PQ); err == nil {
+		t.Fatal("want an error for a machine not in the vault")
 	}
 }

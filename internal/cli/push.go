@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"encoding/base64"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"github.com/iluxav/nvolt/internal/config"
@@ -12,7 +12,7 @@ import (
 	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
-	"github.com/iluxav/nvolt/pkg/types"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/spf13/cobra"
 )
 
@@ -197,12 +197,18 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 	return nil
 }
 
-// getOrCreateMasterKey gets the existing master key or creates a new one for the specified environment
+// getOrCreateMasterKey gets the existing master key or creates a new one for
+// the specified environment. A new key is generated only when this machine
+// has no wrap file for the environment; any other unwrap failure (v2 wrap
+// without the PQ key, wrong key, token error) is returned, because replacing
+// the master key would orphan every secret already encrypted under it.
 func getOrCreateMasterKey(paths *vault.Paths, environment string) ([]byte, bool, error) {
-	// Try to unwrap existing master key
 	masterKey, err := unwrapMasterKey(paths, environment)
 	if err == nil {
 		return masterKey, false, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, false, err
 	}
 
 	// Generate new master key
@@ -214,48 +220,30 @@ func getOrCreateMasterKey(paths *vault.Paths, environment string) ([]byte, bool,
 	return masterKey, true, nil
 }
 
-// unwrapMasterKey attempts to load and unwrap the master key for the current machine in a specific environment
+// unwrapMasterKey loads this machine's keys (software PEM key or PKCS#11
+// token, plus the PQ key for v2 wraps) and unwraps the master key for the
+// environment. A missing wrap file yields an error wrapping fs.ErrNotExist.
 func unwrapMasterKey(paths *vault.Paths, environment string) ([]byte, error) {
-	// Get current machine ID
-	machineID, err := vault.GetCurrentMachineID()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get current machine ID: %w", err)
-	}
-
-	// Load wrapped key
-	wrappedKeyPath := paths.GetWrappedKeyPath(environment, machineID)
-	data, err := vault.ReadFile(wrappedKeyPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read wrapped key: %w (machine may not have access to '%s' environment)", err, environment)
-	}
-
-	var wrappedKeyData types.WrappedKey
-	if err := json.Unmarshal(data, &wrappedKeyData); err != nil {
-		return nil, fmt.Errorf("failed to parse wrapped key: %w", err)
-	}
-
-	// Load this machine's decrypter (software PEM key or PKCS#11-backed token).
-	// keyprovider.LoadDecrypter is used rather than vault.LoadPrivateKey so a
-	// hardware-backed machine can unwrap at push time; closeDec finalizes the
-	// token session (no-op for software).
 	dec, closeDec, err := keyprovider.LoadDecrypter()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load machine key: %w", err)
 	}
 	defer func() { _ = closeDec() }()
-
-	// Unwrap master key
-	wrappedKey, err := base64.StdEncoding.DecodeString(wrappedKeyData.WrappedKey)
+	pq, err := loadPQKey()
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode wrapped key: %w", err)
+		return nil, fmt.Errorf("failed to load machine pq key: %w", err)
 	}
+	return vault.UnwrapMasterKey(paths, environment, dec, pq)
+}
 
-	masterKey, err := crypto.UnwrapKey(dec, wrappedKey)
+// loadPQKey loads this machine's ML-KEM key (nil for a machine that was never
+// upgraded) for vault.UnwrapMasterKey.
+func loadPQKey() (hybrid.PQKey, error) {
+	id, err := vault.GetCurrentMachineID()
 	if err != nil {
-		return nil, fmt.Errorf("failed to unwrap master key: %w", err)
+		return nil, fmt.Errorf("failed to get current machine ID: %w", err)
 	}
-
-	return masterKey, nil
+	return keyprovider.LoadPQKey(id)
 }
 
 func init() {

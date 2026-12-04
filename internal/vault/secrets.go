@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -255,6 +256,14 @@ func GrantMachineAccess(paths *Paths, environment, machineID string, masterKey [
 	return coreVault(paths).Grant(environment, machineID, masterKey, grantedBy)
 }
 
+// CoreVault exposes the shared core's view of paths, for cli commands that
+// drive vaultops directly (machine upgrade).
+func CoreVault(paths *Paths) vaultops.Vault { return coreVault(paths) }
+
+// ClassicalKeyFromDecrypter adapts an RSA crypto.Decrypter (software key or
+// PKCS#11 token) to the core's hybrid.ClassicalKey.
+func ClassicalKeyFromDecrypter(dec stdcrypto.Decrypter) hybrid.ClassicalKey { return decrypterKey{dec} }
+
 // decrypterKey adapts a crypto.Decrypter (software *rsa.PrivateKey or a
 // PKCS#11-backed decrypter) to the core's classical key: RSA-OAEP-SHA256.
 type decrypterKey struct{ dec stdcrypto.Decrypter }
@@ -274,14 +283,16 @@ func (k decrypterKey) Recover(ct []byte) ([]byte, error) {
 // resulting crypto.Decrypter (software *rsa.PrivateKey or a PKCS#11-backed
 // decrypter) down here, so pull/push transparently support hardware tokens.
 //
-// v2 (hybrid) wraps also need the machine's PQ key; until its loader exists
-// they fail with "this machine has no PQ key loaded".
-func UnwrapMasterKey(paths *Paths, environment string, dec stdcrypto.Decrypter) ([]byte, error) {
+// v2 (hybrid) wraps also need the machine's PQ key. Like the decrypter it is
+// loaded by the cli (keyprovider.LoadPQKey, same import-cycle reason) and
+// passed in; nil is fine for v1 wraps, a v2 wrap then fails with
+// vaultops.ErrNoPQKey.
+func UnwrapMasterKey(paths *Paths, environment string, dec stdcrypto.Decrypter, pq hybrid.PQKey) ([]byte, error) {
 	machineID, err := GetCurrentMachineID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current machine ID: %w", err)
 	}
-	masterKey, err := coreVault(paths).Unwrap(environment, machineID, decrypterKey{dec}, nil)
+	masterKey, err := coreVault(paths).Unwrap(environment, machineID, decrypterKey{dec}, pq)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("access denied to '%s' environment: %w\nYou may need to request access from someone with push permissions", environment, err)
 	}

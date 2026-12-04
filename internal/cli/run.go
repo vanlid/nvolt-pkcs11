@@ -73,6 +73,10 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
 	defer func() { _ = closeDec() }()
+	pq, err := loadPQKey()
+	if err != nil {
+		return fmt.Errorf("failed to load machine pq key: %w", err)
+	}
 
 	// Load and merge secrets from all projects
 	allSecrets := make(map[string]string)
@@ -80,7 +84,7 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 		paths := vault.GetVaultPaths(projectInfo.VaultPath, projectInfo.ProjectName)
 
 		// Unwrap master key for this project
-		masterKey, err := vault.UnwrapMasterKey(paths, environment, dec)
+		masterKey, err := vault.UnwrapMasterKey(paths, environment, dec, pq)
 		if err != nil {
 			return fmt.Errorf("failed to unwrap master key for project '%s': %w", projectInfo.DisplayName, err)
 		}

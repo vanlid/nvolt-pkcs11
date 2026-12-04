@@ -213,9 +213,13 @@ func runVaultVerify() error {
 				warnings = append(warnings, fmt.Sprintf("Cannot load machine key to check environment access: %v", derr))
 			} else {
 				defer func() { _ = closeDec() }()
+				pq, perr := loadPQKey()
+				if perr != nil {
+					warnings = append(warnings, fmt.Sprintf("Cannot load machine pq key: %v", perr))
+				}
 				for _, envDir := range envDirs {
 					envName := vault.GetDirName(envDir)
-					_, err := vault.UnwrapMasterKey(paths, envName, dec)
+					_, err := vault.UnwrapMasterKey(paths, envName, dec, pq)
 					if err != nil {
 						warnings = append(warnings, fmt.Sprintf("Current machine cannot unwrap master key for '%s': %v", envName, err))
 					} else {

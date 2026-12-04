@@ -87,12 +87,16 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
 	defer func() { _ = closeDec() }()
+	pq, err := loadPQKey()
+	if err != nil {
+		return fmt.Errorf("failed to load machine pq key: %w", err)
+	}
 
 	if rotate {
 		ui.Step("%s", fmt.Sprintf("Rotating master key for environment '%s'", ui.Cyan(environment)))
 
 		// Load existing master key first to re-encrypt secrets
-		oldMasterKey, err := vault.UnwrapMasterKey(paths, environment, dec)
+		oldMasterKey, err := vault.UnwrapMasterKey(paths, environment, dec, pq)
 		if err != nil {
 			return fmt.Errorf("failed to unwrap old master key: %w", err)
 		}
@@ -113,7 +117,7 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 		ui.Step("%s", fmt.Sprintf("Re-wrapping master key for environment '%s'", ui.Cyan(environment)))
 
 		// Load existing master key
-		masterKey, err = vault.UnwrapMasterKey(paths, environment, dec)
+		masterKey, err = vault.UnwrapMasterKey(paths, environment, dec, pq)
 		if err != nil {
 			return fmt.Errorf("failed to unwrap master key: %w", err)
 		}
