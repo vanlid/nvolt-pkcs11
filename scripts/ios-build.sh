@@ -3,7 +3,12 @@
 #
 #   scripts/ios-build.sh bind      gomobile bind -> mobile/ios/build/NvoltCore.xcframework
 #   scripts/ios-build.sh project   bind + xcodegen -> mobile/ios/Nvolt.xcodeproj
-#   scripts/ios-build.sh test      project + xcodebuild test on the iOS simulator
+#   scripts/ios-build.sh test      project + vault fixture + xcodebuild test on the
+#                                  iOS simulator (scheme Nvolt)
+#   scripts/ios-build.sh device-build
+#                                  project + build-for-testing for generic iOS
+#                                  devices, unsigned (scheme NvoltDevice: the
+#                                  device-only hardware tests are built, not run)
 #
 # Env overrides:
 #   FORCE=1             rebind even if the xcframework is up to date
@@ -13,6 +18,8 @@
 #   SIM_UDID            use this simulator directly
 #   ONLY_TESTING        passed as -only-testing:<value> to xcodebuild test
 #   DERIVED_DATA        xcodebuild -derivedDataPath (keep it on the internal disk)
+#   FIXTURE_DIR         vault fixture for testSoftwareFakeJoinUnlockReveal
+#                       (internal/tools/iosfixture; recreated on every test run)
 #
 # Simulator processes cannot open files on the SSD volume (open() blocks), so
 # anything a simulator test reads from the host must live on the internal disk.
@@ -29,6 +36,9 @@ XCFW="$BUILD/NvoltCore.xcframework"
 # files (DerivedData) to symbolicate every assertion failure -> hung test run.
 DERIVED="${DERIVED_DATA:-$HOME/Library/Caches/nvolt-ios/DerivedData}"
 SCHEME="Nvolt"
+DEVICE_SCHEME="NvoltDevice"
+# Single-use (the test pushes to it): recreated by every `test` run.
+FIXTURE="${FIXTURE_DIR:-$HOME/Library/Caches/nvolt-ios/fixture}"
 SIM_NAME="${SIM_NAME:-iPhone 16}"
 IOS_MIN="18.0"
 
@@ -47,7 +57,9 @@ log() { printf '==> %s\n' "$*" >&2; }
 bind_stale() {
 	[ -d "$XCFW" ] || return 0
 	local newer
-	newer="$(find "$ROOT/pkg" "$ROOT/internal" -name '*.go' -newer "$XCFW" -print -quit 2>/dev/null)"
+	# internal/tools (host-only commands such as iosfixture) is not bound.
+	newer="$(find "$ROOT/pkg" "$ROOT/internal" -path "$ROOT/internal/tools" -prune -o \
+		-name '*.go' -newer "$XCFW" -print -quit 2>/dev/null)"
 	[ -n "$newer" ] && return 0
 	[ "$ROOT/go.mod" -nt "$XCFW" ] || [ "$ROOT/go.sum" -nt "$XCFW" ]
 }
@@ -118,10 +130,13 @@ cmd_test() {
 	local udid
 	udid="$(pick_simulator)"
 	[ -n "$udid" ] || { echo "no simulator" >&2; exit 1; }
+	log "vault fixture -> $FIXTURE"
+	(cd "$ROOT" && go run ./internal/tools/iosfixture -out "$FIXTURE" >/dev/null)
 	log "xcodebuild test on simulator $udid"
 	local extra=()
 	[ -n "${ONLY_TESTING:-}" ] && extra+=("-only-testing:$ONLY_TESTING")
-	xcodebuild test \
+	# xcodebuild hands TEST_RUNNER_<X> to the test process as <X>.
+	TEST_RUNNER_NVOLT_FIXTURE="$FIXTURE" xcodebuild test \
 		-project "$IOS/Nvolt.xcodeproj" \
 		-scheme "$SCHEME" \
 		-destination "id=$udid" \
@@ -130,6 +145,17 @@ cmd_test() {
 		-default-test-execution-time-allowance 120 \
 		CODE_SIGNING_ALLOWED=NO \
 		${extra[@]+"${extra[@]}"}
+}
+
+cmd_device_build() {
+	cmd_project
+	log "xcodebuild build-for-testing (generic iOS device, unsigned)"
+	xcodebuild build-for-testing \
+		-project "$IOS/Nvolt.xcodeproj" \
+		-scheme "$DEVICE_SCHEME" \
+		-destination "generic/platform=iOS" \
+		-derivedDataPath "$DERIVED" \
+		CODE_SIGNING_ALLOWED=NO
 }
 
 usage() {
@@ -144,6 +170,7 @@ main() {
 	bind) cmd_bind ;;
 	project) cmd_project ;;
 	test) cmd_test ;;
+	device-build) cmd_device_build ;;
 	*) usage ;;
 	esac
 }

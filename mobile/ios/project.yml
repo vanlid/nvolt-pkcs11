@@ -50,6 +50,8 @@ targets:
     platform: iOS
     sources:
       - path: NvoltTests
+      # Software stand-ins for the SE key / Keychain sealer (also in NvoltDeviceTests).
+      - path: TestSupport
       # Plan-A golden vectors, copied as the folder "vectors" into the bundle.
       - path: ../../testdata/vectors
         type: folder
@@ -62,7 +64,33 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Nvolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Nvolt
         BUNDLE_LOADER: $(TEST_HOST)
+  # Hardware tests (Secure Enclave, Keychain + Face ID): real iPhone only
+  # (ruling R11). Built by `scripts/ios-build.sh device-build`, never part of
+  # the simulator test run (scheme Nvolt).
+  NvoltDeviceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: NvoltDeviceTests
+      - path: TestSupport
+    dependencies:
+      - target: Nvolt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vanlid.nvolt.devicetests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Nvolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Nvolt
+        BUNDLE_LOADER: $(TEST_HOST)
 schemes:
+  NvoltDevice:
+    build:
+      targets:
+        Nvolt: all
+        NvoltDeviceTests: [test]
+    test:
+      config: Debug
+      targets:
+        - NvoltDeviceTests
   Nvolt:
     build:
       targets:
