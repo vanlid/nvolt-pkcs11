@@ -200,6 +200,8 @@ cmd_device_build() {
 cmd_ipa() {
 	cmd_project
 	local out="${IPA_OUT:-$HOME/dev/work/out/nvolt-ios.ipa}"
+	# Absolute: the zip runs inside the staging dir.
+	case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 	log "xcodebuild Release for iphoneos (unsigned)"
 	xcodebuild build \
 		-project "$IOS/Nvolt.xcodeproj" \

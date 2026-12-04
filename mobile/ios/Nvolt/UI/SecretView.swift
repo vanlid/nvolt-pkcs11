@@ -83,7 +83,9 @@ struct SecretView: View {
         if let value = revealed {
             Text(value)
                 .font(.body.monospaced())
-                .textSelection(.enabled)
+                // No .textSelection: system Copy would put the secret on the
+                // general pasteboard without localOnly/expiry. Copy below is
+                // the only copy path.
                 .privacySensitive()
                 .accessibilityIdentifier("secretValue")
             HStack {

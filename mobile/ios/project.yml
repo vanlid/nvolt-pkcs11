@@ -13,7 +13,6 @@ settings:
     MARKETING_VERSION: 1.0.25.2
     CURRENT_PROJECT_VERSION: 1002502
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
-    TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: ""
     DEVELOPMENT_TEAM: ""
@@ -41,6 +40,9 @@ targets:
       base:
         PRODUCT_NAME: Nvolt
         PRODUCT_BUNDLE_IDENTIFIER: com.vanlid.nvolt
+        # iPhone only (here, not at project level: XcodeGen's target default
+        # "1,2" would override it).
+        TARGETED_DEVICE_FAMILY: "1"
         # Keep every Go/ObjC symbol of the static NvoltCore in the app binary,
         # so the hosted test bundle (BUNDLE_LOADER) can resolve them.
         OTHER_LDFLAGS: ["$(inherited)", "-ObjC"]

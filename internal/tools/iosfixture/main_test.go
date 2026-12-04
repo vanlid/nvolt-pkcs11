@@ -68,3 +68,26 @@ func (p p256) PublicDER() ([]byte, error) {
 	return nil, nil // not needed by Unlock
 }
 func (p p256) Recover(ct []byte) ([]byte, error) { return hybrid.NewSoftwareP256Key(p.k).Recover(ct) }
+
+// A mistyped -out must never wipe an unrelated directory; a previous fixture
+// (or an empty dir) is replaced.
+func TestRefusesToClearForeignDir(t *testing.T) {
+	dir := t.TempDir()
+	keep := filepath.Join(dir, "important.txt")
+	if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(dir); err == nil {
+		t.Fatal("run cleared a directory without fixture.json")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("foreign file was removed: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "fixture")
+	if err := run(out); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(out); err != nil {
+		t.Fatalf("re-running over a fixture: %v", err)
+	}
+}

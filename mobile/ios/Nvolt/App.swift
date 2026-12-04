@@ -2,9 +2,17 @@ import SwiftUI
 
 @main
 struct NvoltApp: App {
-    @State private var model: AppModel = ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument)
-        ? AppModel.fake() : AppModel.live()
+    @State private var model: AppModel = Self.makeModel()
     @Environment(\.scenePhase) private var scenePhase
+
+    /// The UI tests (Debug builds) may ask for the fake client; Release
+    /// builds always use the real one.
+    private static func makeModel() -> AppModel {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) { return AppModel.fake() }
+        #endif
+        return AppModel.live()
+    }
 
     var body: some Scene {
         WindowGroup {

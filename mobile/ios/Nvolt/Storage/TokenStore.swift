@@ -34,12 +34,19 @@ struct KeychainTokenStore: TokenStore {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Updates in place (a failed add never loses the old token); adds when
+    /// there is none yet.
     func save(_ token: String) throws {
-        try clear()
-        var q = base
-        q[kSecValueData as String] = Data(token.utf8)
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let st = SecItemAdd(q as CFDictionary, nil)
+        let attrs: [String: Any] = [
+            kSecValueData as String: Data(token.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        var st = SecItemUpdate(base as CFDictionary, attrs as CFDictionary)
+        if st == errSecItemNotFound {
+            var q = base
+            q.merge(attrs) { _, new in new }
+            st = SecItemAdd(q as CFDictionary, nil)
+        }
         guard st == errSecSuccess else { throw VaultError(HWError.message(st)) }
     }
 

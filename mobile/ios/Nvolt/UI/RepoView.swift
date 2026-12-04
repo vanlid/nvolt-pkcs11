@@ -5,6 +5,7 @@ import SwiftUI
 struct RepoView: View {
     @Environment(AppModel.self) private var model
     let repo: String
+    @State private var confirmRejoin = false
 
     var body: some View {
         List {
@@ -52,8 +53,12 @@ struct RepoView: View {
             NavigationLink("Show grant instructions", value: Route.join(repo))
         case .missingRemote(let id):
             Text("\(id) is no longer in this repo (it was removed on another machine). Join again to get a new identity.")
-            Button("Re-join this iPhone") { Task { await model.rejoin(repo) } }
+            Button("Re-join this iPhone", role: .destructive) { confirmRejoin = true }
                 .accessibilityIdentifier("rejoinButton")
+                .confirmationDialog("Delete this iPhone's key for \(id) (Secure Enclave key and sealed seed) and join again "
+                                    + "with a new identity?", isPresented: $confirmRejoin, titleVisibility: .visible) {
+                    Button("Delete key and re-join", role: .destructive) { Task { await model.rejoin(repo) } }
+                }
         }
     }
 }

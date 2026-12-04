@@ -86,6 +86,25 @@ func main() {
 	}
 }
 
+// clearOut removes a previous fixture at out. It only deletes a directory
+// that is empty or holds this tool's fixture.json, so a mistyped -out (say
+// $HOME) is refused instead of wiped.
+func clearOut(out string) error {
+	entries, err := os.ReadDir(out)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		if _, err := os.Stat(filepath.Join(out, "fixture.json")); err != nil {
+			return fmt.Errorf("refusing to clear %s: not empty and holds no fixture.json", out)
+		}
+	}
+	return os.RemoveAll(out)
+}
+
 func run(out string) error {
 	out, err := filepath.Abs(out)
 	if err != nil {
@@ -94,7 +113,7 @@ func run(out string) error {
 	if strings.HasPrefix(out, "/Volumes/") {
 		return errors.New("refusing an output dir under /Volumes: simulator processes hang on it")
 	}
-	if err := os.RemoveAll(out); err != nil {
+	if err := clearOut(out); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(out, 0o700); err != nil {
