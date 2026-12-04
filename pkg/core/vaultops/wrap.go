@@ -1,0 +1,177 @@
+package vaultops
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/model"
+	"github.com/iluxav/nvolt/pkg/types"
+)
+
+func keyType(m *types.MachineInfo) string {
+	if m.KeyType == "" {
+		return "rsa"
+	}
+	return m.KeyType
+}
+
+func spkiFromPEM(s string) ([]byte, error) {
+	block, _ := pem.Decode([]byte(s))
+	if block == nil {
+		return nil, errors.New("failed to decode PEM block")
+	}
+	if block.Type != "PUBLIC KEY" {
+		return nil, fmt.Errorf("unexpected PEM block type: %s", block.Type)
+	}
+	return block.Bytes, nil
+}
+
+// WrapFor wraps masterKey for machine m in environment env and writes
+// wrapped_keys/<env>/<id>.json. A machine with a pq block gets a v2 (hybrid)
+// wrap and the vault gets the fail-closed marker; an RSA machine without pq
+// gets a v1 wrap as long as the vault policy is v1. Anything else is refused.
+func (v Vault) WrapFor(m *types.MachineInfo, env string, masterKey []byte, grantedBy string) error {
+	if m == nil || m.ID == "" {
+		return errors.New("wrap: machine without id")
+	}
+	var data []byte
+	var err error
+	if m.PQ != nil {
+		data, err = v.wrapV2(m, env, masterKey, grantedBy)
+		if err != nil {
+			return err
+		}
+		// Marker first: once a v2 file exists, old binaries must already fail closed.
+		if err := v.ensureMarker(); err != nil {
+			return fmt.Errorf("failed to write hybrid marker: %w", err)
+		}
+	} else {
+		pol, err := model.LoadPolicy(v.machinesParent())
+		if err != nil {
+			return err
+		}
+		switch {
+		case pol.MinScheme == "hybrid":
+			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (vault policy: hybrid)", m.ID)
+		case keyType(m) != "rsa":
+			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (%s key without a pq block)", m.ID, keyType(m))
+		}
+		data, err = wrapV1(m, masterKey, grantedBy)
+		if err != nil {
+			return err
+		}
+	}
+	if err := writeAtomic(v.wrapPath(env, m.ID), data); err != nil {
+		return fmt.Errorf("failed to save wrapped key for %s: %w", m.ID, err)
+	}
+	return nil
+}
+
+// wrapV1 is the unchanged v1 format: RSA-OAEP-SHA256 of the master key.
+func wrapV1(m *types.MachineInfo, masterKey []byte, grantedBy string) ([]byte, error) {
+	der, err := spkiFromPEM(m.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
+	}
+	pub, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
+	}
+	rpub, ok := pub.(*rsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("failed to decode public key for %s: not an RSA public key", m.ID)
+	}
+	ct, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, rpub, masterKey, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to wrap key for %s: %w", m.ID, err)
+	}
+	return json.MarshalIndent(&types.WrappedKey{
+		MachineID:            m.ID,
+		PublicKeyFingerprint: m.Fingerprint,
+		WrappedKey:           base64.StdEncoding.EncodeToString(ct),
+		GrantedBy:            grantedBy,
+		GrantedAt:            m.CreatedAt, // as v1 always did
+	}, "", "  ")
+}
+
+func (v Vault) wrapV2(m *types.MachineInfo, env string, masterKey []byte, grantedBy string) ([]byte, error) {
+	if m.PQ.Alg != model.AlgMLKEM {
+		return nil, fmt.Errorf("machine %s: unsupported pq.alg %q", m.ID, m.PQ.Alg)
+	}
+	der, err := spkiFromPEM(m.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
+	}
+	pqPub, err := base64.StdEncoding.DecodeString(m.PQ.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode pq public key for %s: %w", m.ID, err)
+	}
+	s, err := hybrid.Wrap(
+		hybrid.Recipient{KeyType: keyType(m), ClassicalPub: der, PQPub: pqPub},
+		hybrid.Context{MachineID: m.ID, Project: v.Project, Environment: env},
+		masterKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to wrap key for %s: %w", m.ID, err)
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	pqFP := m.PQ.Fingerprint
+	if pqFP == "" {
+		pqFP = hybrid.Fingerprint(pqPub)
+	}
+	return json.MarshalIndent(&model.WrappedKeyV2{
+		Version:    2,
+		Scheme:     model.SchemeV2,
+		MachineID:  m.ID,
+		Classical:  model.AlgCT{Alg: s.ClassicalAlg, PublicKeyFingerprint: hybrid.Fingerprint(der), CT: b64(s.ClassicalCT)},
+		PQ:         model.AlgCT{Alg: s.PQAlg, PublicKeyFingerprint: pqFP, CT: b64(s.PQCT)},
+		Nonce:      b64(s.Nonce),
+		WrappedKey: b64(s.Ciphertext),
+		GrantedBy:  grantedBy,
+		GrantedAt:  m.CreatedAt, // same convention as v1
+	}, "", "  ")
+}
+
+// Grant wraps masterKey for machineID unless it already has a wrap file in
+// env. It reports whether access was newly granted.
+func (v Vault) Grant(env, machineID string, masterKey []byte, grantedBy string) (bool, error) {
+	m, err := v.findMachine(machineID)
+	if err != nil {
+		return false, err
+	}
+	if exists(v.wrapPath(env, machineID)) {
+		return false, nil
+	}
+	if err := v.WrapFor(m, env, masterKey, grantedBy); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RewrapExisting rewraps masterKey for every machine that already has a wrap
+// file in env, plus grantedBy itself. No new access is granted.
+func (v Vault) RewrapExisting(env string, masterKey []byte, grantedBy string) error {
+	ms, err := v.ListMachines()
+	if err != nil {
+		return fmt.Errorf("failed to list machines: %w", err)
+	}
+	if len(ms) == 0 {
+		return errors.New("no machines found in vault")
+	}
+	for _, m := range ms {
+		if m.ID != grantedBy && !exists(v.wrapPath(env, m.ID)) {
+			continue
+		}
+		if err := v.WrapFor(m, env, masterKey, grantedBy); err != nil {
+			return err
+		}
+	}
+	return nil
+}

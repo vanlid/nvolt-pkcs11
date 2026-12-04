@@ -5,11 +5,15 @@ import (
 	stdcrypto "crypto"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -162,12 +166,29 @@ func LoadEncryptedSecret(paths *Paths, environment, key string) (*types.Encrypte
 	return &encrypted, nil
 }
 
+// coreVault maps the CLI's Paths onto the shared core's vault view. The
+// project name binds v2 wraps: it is the project dir name in org vaults, where
+// secrets/ sits under <project>/ next to the root machines/, and "" in project
+// (.nvolt) vaults, where everything shares one directory.
+func coreVault(paths *Paths) vaultops.Vault {
+	project := ""
+	if projDir := filepath.Dir(paths.Secrets); projDir != filepath.Dir(paths.Machines) {
+		project = filepath.Base(projDir)
+	}
+	return vaultops.Vault{
+		MachinesDir:    paths.Machines,
+		WrappedKeysDir: paths.WrappedKeys,
+		SecretsDir:     paths.Secrets,
+		Project:        project,
+	}
+}
+
 // WrapMasterKeyForMachines wraps the master key for machines with permission prompts
 // Uses unified paths - works identically in both local and global modes
 // If autoGrant is true, automatically grants access to all machines without prompting
 func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte, grantedBy string, autoGrant bool) error {
-	// Get all machines
-	machines, err := ListMachines(paths)
+	v := coreVault(paths)
+	machines, err := v.ListMachines()
 	if err != nil {
 		return fmt.Errorf("failed to list machines: %w", err)
 	}
@@ -176,23 +197,12 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 		return fmt.Errorf("no machines found in vault")
 	}
 
-	// Ensure wrapped keys environment directory exists
-	envDir := paths.GetWrappedKeysEnvPath(environment)
-	if err := ensureDir(envDir, DirPerm); err != nil {
-		return fmt.Errorf("failed to create wrapped keys directory: %w", err)
-	}
-
-	// Wrap key for each machine
 	for _, machine := range machines {
-		wrappedKeyPath := paths.GetWrappedKeyPath(environment, machine.ID)
-
-		// Check if wrapped key already exists
-		keyExists := FileExists(wrappedKeyPath)
+		keyExists := FileExists(paths.GetWrappedKeyPath(environment, machine.ID))
 
 		// If key doesn't exist and not auto-granting, prompt for permission
 		// Skip prompt for the current machine (self)
 		if !keyExists && !autoGrant && machine.ID != grantedBy {
-			// Prompt for permission
 			fmt.Printf("\nMachine '%s' (%s) does not have access to '%s' environment.\n",
 				machine.ID, machine.Hostname, environment)
 			fmt.Printf("Grant access? (y/n): ")
@@ -207,35 +217,8 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 			fmt.Printf("✓ Granting access to '%s'\n", machine.ID)
 		}
 
-		// Parse public key
-		publicKey, err := crypto.DecodePublicKeyPEM([]byte(machine.PublicKey))
-		if err != nil {
-			return fmt.Errorf("failed to decode public key for %s: %w", machine.ID, err)
-		}
-
-		// Wrap master key
-		wrappedKey, err := crypto.WrapKey(publicKey, masterKey)
-		if err != nil {
-			return fmt.Errorf("failed to wrap key for %s: %w", machine.ID, err)
-		}
-
-		// Create wrapped key metadata
-		wrappedKeyData := &types.WrappedKey{
-			MachineID:            machine.ID,
-			PublicKeyFingerprint: machine.Fingerprint,
-			WrappedKey:           base64.StdEncoding.EncodeToString(wrappedKey),
-			GrantedBy:            grantedBy,
-			GrantedAt:            machine.CreatedAt,
-		}
-
-		// Save wrapped key
-		data, err := json.MarshalIndent(wrappedKeyData, "", "  ")
-		if err != nil {
-			return fmt.Errorf("failed to marshal wrapped key: %w", err)
-		}
-
-		if err := WriteFileAtomic(wrappedKeyPath, data, FilePerm); err != nil {
-			return fmt.Errorf("failed to save wrapped key for %s: %w", machine.ID, err)
+		if err := v.WrapFor(machine, environment, masterKey, grantedBy); err != nil {
+			return err
 		}
 	}
 
@@ -245,133 +228,23 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 // WrapMasterKeyForExistingMachines wraps the master key ONLY for machines that already have access
 // This is used during push to update existing keys without granting new access
 func WrapMasterKeyForExistingMachines(paths *Paths, environment string, masterKey []byte, grantedBy string) error {
-	// Get all machines
-	machines, err := ListMachines(paths)
-	if err != nil {
-		return fmt.Errorf("failed to list machines: %w", err)
-	}
-
-	if len(machines) == 0 {
-		return fmt.Errorf("no machines found in vault")
-	}
-
-	// Ensure wrapped keys environment directory exists
-	envDir := paths.GetWrappedKeysEnvPath(environment)
-	if err := ensureDir(envDir, DirPerm); err != nil {
-		return fmt.Errorf("failed to create wrapped keys directory: %w", err)
-	}
-
-	// Wrap key ONLY for machines that already have access
-	for _, machine := range machines {
-		wrappedKeyPath := paths.GetWrappedKeyPath(environment, machine.ID)
-
-		// Only wrap if key already exists or if it's the current machine
-		if !FileExists(wrappedKeyPath) && machine.ID != grantedBy {
-			continue // Skip machines without existing access
-		}
-
-		// Parse public key
-		publicKey, err := crypto.DecodePublicKeyPEM([]byte(machine.PublicKey))
-		if err != nil {
-			return fmt.Errorf("failed to decode public key for %s: %w", machine.ID, err)
-		}
-
-		// Wrap master key
-		wrappedKey, err := crypto.WrapKey(publicKey, masterKey)
-		if err != nil {
-			return fmt.Errorf("failed to wrap key for %s: %w", machine.ID, err)
-		}
-
-		// Create wrapped key metadata
-		wrappedKeyData := &types.WrappedKey{
-			MachineID:            machine.ID,
-			PublicKeyFingerprint: machine.Fingerprint,
-			WrappedKey:           base64.StdEncoding.EncodeToString(wrappedKey),
-			GrantedBy:            grantedBy,
-			GrantedAt:            machine.CreatedAt,
-		}
-
-		// Save wrapped key
-		data, err := json.MarshalIndent(wrappedKeyData, "", "  ")
-		if err != nil {
-			return fmt.Errorf("failed to marshal wrapped key: %w", err)
-		}
-
-		if err := WriteFileAtomic(wrappedKeyPath, data, FilePerm); err != nil {
-			return fmt.Errorf("failed to save wrapped key for %s: %w", machine.ID, err)
-		}
-	}
-
-	return nil
+	return coreVault(paths).RewrapExisting(environment, masterKey, grantedBy)
 }
 
 // GrantMachineAccess grants a specific machine access to an environment
 // Returns (wasGranted, error) where wasGranted indicates if access was newly granted
 // Returns (false, nil) if machine already has access (not an error)
 func GrantMachineAccess(paths *Paths, environment, machineID string, masterKey []byte, grantedBy string) (bool, error) {
-	// Get all machines
-	machines, err := ListMachines(paths)
-	if err != nil {
-		return false, fmt.Errorf("failed to list machines: %w", err)
-	}
+	return coreVault(paths).Grant(environment, machineID, masterKey, grantedBy)
+}
 
-	// Find the machine
-	var targetMachine *types.MachineInfo
-	for _, m := range machines {
-		if m.ID == machineID {
-			targetMachine = m
-			break
-		}
-	}
+// decrypterKey adapts a crypto.Decrypter (software *rsa.PrivateKey or a
+// PKCS#11-backed decrypter) to the core's classical key: RSA-OAEP-SHA256.
+type decrypterKey struct{ dec stdcrypto.Decrypter }
 
-	if targetMachine == nil {
-		return false, fmt.Errorf("machine '%s' not found in vault", machineID)
-	}
-
-	// Check if machine already has access
-	wrappedKeyPath := paths.GetWrappedKeyPath(environment, machineID)
-	if FileExists(wrappedKeyPath) {
-		return false, nil // Already has access - not an error
-	}
-
-	// Ensure wrapped keys environment directory exists
-	envDir := paths.GetWrappedKeysEnvPath(environment)
-	if err := ensureDir(envDir, DirPerm); err != nil {
-		return false, fmt.Errorf("failed to create wrapped keys directory: %w", err)
-	}
-
-	// Parse public key
-	publicKey, err := crypto.DecodePublicKeyPEM([]byte(targetMachine.PublicKey))
-	if err != nil {
-		return false, fmt.Errorf("failed to decode public key for %s: %w", machineID, err)
-	}
-
-	// Wrap master key
-	wrappedKey, err := crypto.WrapKey(publicKey, masterKey)
-	if err != nil {
-		return false, fmt.Errorf("failed to wrap key for %s: %w", machineID, err)
-	}
-
-	// Create wrapped key metadata
-	wrappedKeyData := &types.WrappedKey{
-		MachineID:            targetMachine.ID,
-		PublicKeyFingerprint: targetMachine.Fingerprint,
-		WrappedKey:           base64.StdEncoding.EncodeToString(wrappedKey),
-		GrantedBy:            grantedBy,
-		GrantedAt:            targetMachine.CreatedAt,
-	}
-
-	// Save wrapped key
-	data, err := json.MarshalIndent(wrappedKeyData, "", "  ")
-	if err != nil {
-		return false, fmt.Errorf("failed to marshal wrapped key: %w", err)
-	}
-
-	if err := WriteFileAtomic(wrappedKeyPath, data, FilePerm); err != nil {
-		return false, fmt.Errorf("failed to save wrapped key for %s: %w", machineID, err)
-	}
-
-	return true, nil
+func (decrypterKey) KeyType() string { return "rsa" }
+func (k decrypterKey) Recover(ct []byte) ([]byte, error) {
+	return crypto.UnwrapKey(k.dec, ct)
 }
 
 // UnwrapMasterKey unwraps the master key for the current machine in a specific environment
@@ -383,34 +256,18 @@ func GrantMachineAccess(paths *Paths, environment, machineID string, masterKey [
 // import cycle. The cli layer owns keyprovider.LoadDecrypter() and passes the
 // resulting crypto.Decrypter (software *rsa.PrivateKey or a PKCS#11-backed
 // decrypter) down here, so pull/push transparently support hardware tokens.
+//
+// v2 (hybrid) wraps also need the machine's PQ key; until its loader exists
+// they fail with "this machine has no PQ key loaded".
 func UnwrapMasterKey(paths *Paths, environment string, dec stdcrypto.Decrypter) ([]byte, error) {
-
-	// Get current machine ID
 	machineID, err := GetCurrentMachineID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current machine ID: %w", err)
 	}
-
-	// Load wrapped key
-	wrappedKeyPath := paths.GetWrappedKeyPath(environment, machineID)
-	data, err := ReadFile(wrappedKeyPath)
-	if err != nil {
+	masterKey, err := coreVault(paths).Unwrap(environment, machineID, decrypterKey{dec}, nil)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("access denied to '%s' environment: %w\nYou may need to request access from someone with push permissions", environment, err)
 	}
-
-	var wrappedKeyData types.WrappedKey
-	if err := json.Unmarshal(data, &wrappedKeyData); err != nil {
-		return nil, fmt.Errorf("failed to parse wrapped key: %w", err)
-	}
-
-	// Decode wrapped key
-	wrappedKey, err := base64.StdEncoding.DecodeString(wrappedKeyData.WrappedKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode wrapped key: %w", err)
-	}
-
-	// Unwrap master key using the caller-supplied decrypter
-	masterKey, err := crypto.UnwrapKey(dec, wrappedKey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unwrap master key: %w", err)
 	}

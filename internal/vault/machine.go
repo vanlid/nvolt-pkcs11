@@ -235,23 +235,14 @@ func RemoveMachineFromVault(paths *Paths, machineID string) error {
 }
 
 // ListMachines lists all machines in the vault
-// Uses unified paths - works identically in both local and global modes
+// Uses unified paths - works identically in both local and global modes.
+// The hybrid marker and files that are not machines are skipped; RSA and
+// P-256 machines are both listed (no public-key parsing here).
 func ListMachines(paths *Paths) ([]*types.MachineInfo, error) {
-	files, err := ListFiles(paths.Machines)
+	machines, err := coreVault(paths).ListMachines()
 	if err != nil {
 		return nil, fmt.Errorf("failed to list machines: %w", err)
 	}
-
-	var machines []*types.MachineInfo
-	for _, file := range files {
-		machineInfo, err := LoadMachineInfoFromFile(file)
-		if err != nil {
-			// Skip invalid files
-			continue
-		}
-		machines = append(machines, machineInfo)
-	}
-
 	return machines, nil
 }
 
