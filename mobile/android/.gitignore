@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+*.aar
+*.jks
+*.keystore
+*.dylib
+*.so
+.idea/
+.kotlin/
+captures/

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Installs what the Android app build needs into $ANDROID_HOME, idempotently:
+# SDK platform 36, build-tools 36.0.0, platform-tools and the NDK gomobile
+# uses. Fast no-op when everything is present.
+#
+# Needs: sdkmanager on PATH (brew install --cask android-commandlinetools) or
+# under $ANDROID_HOME/cmdline-tools/latest/bin; a JDK (JAVA_HOME).
+set -eu
+
+: "${ANDROID_HOME:?set ANDROID_HOME (e.g. ~/dev/android-sdk)}"
+NDK_VERSION=28.2.13676358
+PACKAGES="platforms;android-36 build-tools;36.0.0 platform-tools ndk;$NDK_VERSION"
+
+if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+	sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+elif command -v sdkmanager >/dev/null 2>&1; then
+	sdkmanager=$(command -v sdkmanager)
+else
+	echo "android-env: sdkmanager not found (brew install --cask android-commandlinetools)" >&2
+	exit 1
+fi
+
+# A package is installed when its directory has a source.properties.
+dir_of() {
+	echo "$ANDROID_HOME/$(echo "$1" | tr ';' '/')"
+}
+
+missing=""
+for p in $PACKAGES; do
+	[ -f "$(dir_of "$p")/source.properties" ] || missing="$missing $p"
+done
+
+if [ -n "$missing" ]; then
+	mkdir -p "$ANDROID_HOME"
+	yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+	# shellcheck disable=SC2086 # word splitting intended: one arg per package
+	"$sdkmanager" --sdk_root="$ANDROID_HOME" $missing
+fi
+
+echo "android-env: ready in $ANDROID_HOME"
+echo "  export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION"
