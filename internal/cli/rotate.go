@@ -88,6 +88,9 @@ func runRotate(project, env string, allEnvs bool) (err error) {
 	}
 	paths := vault.GetVaultPaths(vaultPath, project)
 	cv := vault.CoreVault(paths)
+	if err := checkOwnPQPublished(paths); err != nil {
+		return err
+	}
 
 	self, err := vault.GetCurrentMachineID()
 	if err != nil {

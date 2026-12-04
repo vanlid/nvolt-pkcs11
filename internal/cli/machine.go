@@ -252,7 +252,7 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 		ui.Step("Committing and pushing changes to repository")
 
 		commitMsg := fmt.Sprintf("Add machine: %s", machineName)
-		if err := git.CommitAndPush(repoPath, commitMsg, ".nvolt"); err != nil {
+		if err := git.CommitAndPush(repoPath, commitMsg, vault.MachinesDir); err != nil {
 			return fmt.Errorf("failed to commit and push changes: %w", err)
 		}
 
@@ -331,6 +331,17 @@ func runMachineRm(machineName string) error {
 	if err := vault.RemoveMachineFromVault(paths, machineID); err != nil {
 		return fmt.Errorf("failed to remove machine: %w", err)
 	}
+	// Org vaults keep wraps per project (<project>/wrapped_keys/<env>/),
+	// which RemoveMachineFromVault (root paths) does not see.
+	var projects []string
+	if vault.IsGlobalMode(vaultPath) {
+		projects = orgProjects(vaultPath)
+		for _, project := range projects {
+			if err := removeProjectWraps(vault.GetVaultPaths(vaultPath, project), machineID); err != nil {
+				return err
+			}
+		}
+	}
 
 	ui.Success("%s", fmt.Sprintf("Machine %s removed successfully", machineID))
 	fmt.Println()
@@ -343,13 +354,26 @@ func runMachineRm(machineName string) error {
 		ui.Step("Committing and pushing changes to repository")
 
 		commitMsg := fmt.Sprintf("Remove machine: %s", machineID)
-		if err := git.CommitAndPush(repoPath, commitMsg, ".nvolt"); err != nil {
+		if err := git.CommitAndPush(repoPath, commitMsg, append([]string{vault.MachinesDir}, projects...)...); err != nil {
 			return fmt.Errorf("failed to commit and push changes: %w", err)
 		}
 
 		ui.Success("Changes committed and pushed")
 	}
 
+	return nil
+}
+
+// removeProjectWraps deletes machineID's wrap file in every environment of
+// one project.
+func removeProjectWraps(paths *vault.Paths, machineID string) error {
+	envDirs, _ := vault.ListDirs(paths.WrappedKeys)
+	for _, envDir := range envDirs {
+		wp := paths.GetWrappedKeyPath(vault.GetDirName(envDir), machineID)
+		if err := os.Remove(wp); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("failed to remove wrapped key %s: %w", wp, err)
+		}
+	}
 	return nil
 }
 
@@ -431,6 +455,10 @@ func runMachineGrant(machineID, environment, project string) error {
 	currentMachine, err := vault.LoadMachineInfo()
 	if err != nil {
 		return fmt.Errorf("failed to load current machine info: %w", err)
+	}
+
+	if err := checkOwnPQPublished(paths); err != nil {
+		return err
 	}
 
 	// Refuse before asking: a machine the vault policy cannot wrap for

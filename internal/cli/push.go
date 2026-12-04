@@ -90,6 +90,9 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 	if err := vault.CoreVault(paths).CheckNoRotationLeftovers(); err != nil {
 		return err
 	}
+	if err := checkOwnPQPublished(paths); err != nil {
+		return err
+	}
 
 	// Collect secrets from file and/or command line
 	secrets := make(map[string]string)
@@ -147,11 +150,19 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 
 	// Wrap master key for machines that already have access (and current machine)
 	// Use 'nvolt machine grant <machine-id>' to grant access to new machines
-	ui.Step("Wrapping master key for machines with access")
-	if err := vault.WrapMasterKeyForExistingMachines(paths, environment, masterKey, machineInfo.ID); err != nil {
-		return fmt.Errorf("failed to wrap master key: %w", err)
+	if dryRun {
+		// Same checks as the real wrap (policy, pq blocks), nothing written.
+		if err := vault.PreflightWrapMasterKeyForMachines(paths, environment, machineInfo.ID, false); err != nil {
+			return fmt.Errorf("failed to wrap master key: %w", err)
+		}
+		ui.Info(ui.Gray("  [DRY RUN] Would wrap master key for machines with access"))
+	} else {
+		ui.Step("Wrapping master key for machines with access")
+		if err := vault.WrapMasterKeyForExistingMachines(paths, environment, masterKey, machineInfo.ID); err != nil {
+			return fmt.Errorf("failed to wrap master key: %w", err)
+		}
+		ui.Success("Master key wrapped for machines with access")
 	}
-	ui.Success("Master key wrapped for machines with access")
 
 	// Encrypt and save each secret
 	ui.Step("%s", fmt.Sprintf("Encrypting %d secrets for environment '%s'", len(secrets), ui.Cyan(environment)))
@@ -204,11 +215,13 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 }
 
 // getOrCreateMasterKey gets the existing master key or creates a new one for
-// the specified environment. "New environment" is decided by this machine's
-// wrap file being absent, checked BEFORE any key is loaded: errors from
-// loading keys (a missing sealed seed or private key also wrap
-// fs.ErrNotExist) or from unwrapping are always fatal, because replacing the
-// master key would orphan every secret already encrypted under it.
+// the specified environment. "New environment" is decided BEFORE any key is
+// loaded, from the files alone: this machine has no wrap, no registered
+// machine has one and the env has no secrets. An env that exists without a
+// wrap for this machine is refused (a new key would overwrite everyone's
+// wrap and orphan the secrets). Errors from loading keys (a missing sealed
+// seed or private key also wrap fs.ErrNotExist) or from unwrapping are always
+// fatal for the same reason.
 func getOrCreateMasterKey(paths *vault.Paths, environment string) ([]byte, bool, error) {
 	machineID, err := vault.GetCurrentMachineID()
 	if err != nil {
@@ -218,6 +231,13 @@ func getOrCreateMasterKey(paths *vault.Paths, environment string) ([]byte, bool,
 	if _, err := os.Stat(wp); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return nil, false, fmt.Errorf("failed to check wrapped key %s: %w", wp, err)
+		}
+		exists, err := envExists(paths, environment)
+		if err != nil {
+			return nil, false, err
+		}
+		if exists {
+			return nil, false, fmt.Errorf("no access to %s: the environment already exists but holds no wrap for this machine (%s); ask a machine with access to grant you: nvolt machine grant %s -e %s", environment, machineID, machineID, environment)
 		}
 		masterKey, err := crypto.GenerateAESKey()
 		if err != nil {
@@ -231,6 +251,29 @@ func getOrCreateMasterKey(paths *vault.Paths, environment string) ([]byte, bool,
 		return nil, false, err
 	}
 	return masterKey, false, nil
+}
+
+// envExists reports whether environment already has a master key in use: a
+// wrap of a registered machine, or any secret. Wrap files of machines no
+// longer in machines/ do not count (nothing rewraps them).
+func envExists(paths *vault.Paths, environment string) (bool, error) {
+	secrets, err := os.ReadDir(paths.GetSecretsPath(environment))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("failed to read %s: %w", paths.GetSecretsPath(environment), err)
+	}
+	if len(secrets) > 0 {
+		return true, nil
+	}
+	machines, err := vault.ListMachines(paths)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range machines {
+		if vault.FileExists(paths.GetWrappedKeyPath(environment, m.ID)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // unwrapMasterKey loads this machine's keys (software PEM key or PKCS#11

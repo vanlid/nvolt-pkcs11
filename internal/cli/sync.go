@@ -32,7 +32,7 @@ Examples:
 	},
 }
 
-func runSync(rotate bool, environment string, autoGrant bool) error {
+func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 	// Ensure machine is initialized
 	if err := EnsureMachineInitialized(); err != nil {
 		return err
@@ -79,6 +79,9 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 	if err := vault.CoreVault(paths).CheckNoRotationLeftovers(); err != nil {
 		return err
 	}
+	if err := checkOwnPQPublished(paths); err != nil {
+		return err
+	}
 
 	var masterKey []byte
 
@@ -100,6 +103,24 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 	// a key no machine holds.
 	if err := vault.PreflightWrapMasterKeyForMachines(paths, environment, machineInfo.ID, autoGrant); err != nil {
 		return fmt.Errorf("cannot wrap the master key, nothing changed: %w", err)
+	}
+
+	// Org vaults: any failure from here on (a write, the commit or the push)
+	// puts the repo back on its previous commit, like `nvolt rotate`.
+	if vault.IsGlobalMode(vaultPath) {
+		repoPath := vault.GetRepoPathFromVault(vaultPath)
+		head, herr := git.HeadCommit(repoPath)
+		if herr != nil {
+			return herr
+		}
+		defer func() {
+			if err == nil {
+				return
+			}
+			if rerr := git.ResetHard(repoPath, head); rerr != nil {
+				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
+			}
+		}()
 	}
 
 	if rotate {
@@ -183,9 +204,10 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 			commitMsg = "Re-wrap master key for all machines"
 		}
 
-		// Commit and push
-		if err := git.CommitAndPush(repoPath, commitMsg, ".nvolt"); err != nil {
-			return fmt.Errorf("failed to commit and push changes: %w", err)
+		// Commit the project dir and the root machines/ (no .nvolt in org
+		// vaults), like push and rotate.
+		if err := git.CommitAndPush(repoPath, commitMsg, project, vault.MachinesDir); err != nil {
+			return fmt.Errorf("failed to commit and push changes (local changes rolled back): %w", err)
 		}
 
 		ui.Success("Changes committed and pushed")
