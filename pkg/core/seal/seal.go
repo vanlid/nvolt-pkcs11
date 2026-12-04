@@ -1,15 +1,30 @@
 // Package seal protects the 64-byte ML-KEM seed at rest. A Sealer turns the
-// seed into an opaque blob stored on the device (never in a repo).
+// seed into an opaque payload; the core frames it into a blob stored on the
+// device (never in a repo).
 //
 // Blob layout (shared by every sealer):
 //
 //	"NVPQ1" | uint16 big-endian len(name) | name | sealer payload
+//
+// Sealer contract:
+//   - Seal/Unseal handle ONLY the sealer's payload. The "NVPQ1"|name framing
+//     is added and checked by the core (SealSeed/UnsealSeed), never by a
+//     sealer, so hardware sealers implemented in Kotlin/Swift/PKCS#11 never
+//     parse or build the header.
+//   - Name() is a stable identifier ("software", "tpm", "fido2", "keychain",
+//     "strongbox"); UnsealSeed refuses a blob written under another name.
+//   - Anything a sealer must bind (machine ID, key handle, credential ID) is
+//     fixed when the sealer is constructed; the interface has no AAD
+//     parameter.
+//   - A sealer may authenticate its own name/context internally (the
+//     software sealer uses the blob header bytes as GCM AAD).
 package seal
 
 import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 )
 
@@ -19,25 +34,97 @@ const Magic = "NVPQ1"
 // FileMode is the permission a sealed blob file must be written with.
 const FileMode = 0o600
 
-// Sealer seals and unseals the ML-KEM seed.
+// dirMode is the permission of the directory holding sealed blobs.
+const dirMode = 0o700
+
+// Sealer seals and unseals the ML-KEM seed (payload only, see the package doc).
 type Sealer interface {
 	Name() string
 	Seal(seed []byte) ([]byte, error)
-	Unseal(blob []byte) ([]byte, error)
+	Unseal(payload []byte) ([]byte, error)
 }
 
-// SealedPath is <home>/.nvolt/pq/<machineID>.sealed (write it with FileMode).
+// SealSeed seals seed with s and frames the payload as a blob.
+func SealSeed(s Sealer, seed []byte) ([]byte, error) {
+	if s == nil {
+		return nil, errors.New("seal: no sealer")
+	}
+	payload, err := s.Seal(seed)
+	if err != nil {
+		return nil, err
+	}
+	return EncodeBlob(s.Name(), payload)
+}
+
+// UnsealSeed parses a blob, checks it was written by a sealer named s.Name()
+// and unseals its payload with s.
+func UnsealSeed(s Sealer, blob []byte) ([]byte, error) {
+	if s == nil {
+		return nil, errors.New("seal: no sealer")
+	}
+	name, payload, err := DecodeBlob(blob)
+	if err != nil {
+		return nil, err
+	}
+	if name != s.Name() {
+		return nil, fmt.Errorf("seal: blob sealed by %q, not %q", name, s.Name())
+	}
+	return s.Unseal(payload)
+}
+
+// SealedPath is <home>/.nvolt/pq/<machineID>.sealed (write it with WriteSealed).
 func SealedPath(home, machineID string) string {
 	return filepath.Join(home, ".nvolt", "pq", machineID+".sealed")
 }
 
-// EncodeBlob builds a blob from a sealer name and its payload.
-func EncodeBlob(name string, payload []byte) []byte {
+// WriteSealed writes blob to path atomically (temp file + rename) with
+// FileMode, creating the parent directory with mode 0700.
+func WriteSealed(path string, blob []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, dirMode); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".sealed-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	fail := func(err error) error {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Chmod(FileMode); err != nil {
+		return fail(err)
+	}
+	if _, err := f.Write(blob); err != nil {
+		return fail(err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// EncodeBlob builds a blob from a sealer name and its payload. The name must
+// be 1..65535 bytes.
+func EncodeBlob(name string, payload []byte) ([]byte, error) {
+	if name == "" || len(name) > 0xffff {
+		return nil, fmt.Errorf("seal: sealer name length %d out of range", len(name))
+	}
 	b := make([]byte, 0, len(Magic)+2+len(name)+len(payload))
 	b = append(b, Magic...)
 	b = binary.BigEndian.AppendUint16(b, uint16(len(name)))
 	b = append(b, name...)
-	return append(b, payload...)
+	return append(b, payload...), nil
 }
 
 // DecodeBlob splits a blob into the sealer name and its payload.

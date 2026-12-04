@@ -1,4 +1,7 @@
-# Golden vectors (schema `nvolt-vector/1`)
+# Golden vectors (schema `nvolt-vector/1`) — TEST ONLY — private keys are public
+
+Every private key and ML-KEM seed in these files is published. Never use them,
+or anything derived from them, to protect real data.
 
 Cross-platform contract for the v2 hybrid wrap (`hybrid-v1`). Produced once by
 `go run ./internal/tools/genvectors` and committed; the generator refuses to
@@ -25,7 +28,8 @@ All binary values are standard base64 (RFC 4648, with padding) unless noted.
 | Field | Meaning |
 |---|---|
 | `schema` | `"nvolt-vector/1"` |
-| `name`, `description` | human-readable |
+| `test_only` | always `true`: the keys are public |
+| `name`, `description` | human-readable; `description` starts with `TEST ONLY — private keys are public.` |
 | `classical.key_type` | `"rsa"` or `"p256"` |
 | `classical.private_key_format` | `"pem-pkcs1"`: `private_key` is a PEM `RSA PRIVATE KEY` (PKCS#1) string, RSA-2048. `"p256-scalar-b64"`: `private_key` is the 32-byte big-endian P-256 private scalar, base64 |
 | `classical.private_key` | the private key, encoded per the format above |
@@ -53,5 +57,6 @@ or `p256-ecdh` (ct = ephemeral uncompressed P-256 point, 65 bytes; share = ECDH 
 5. `KEK = HKDF-SHA256(ikm = c || ss, salt = none, info, 32 bytes)`.
 6. `master = AES-256-GCM-open(KEK, nonce, wrapped_key, aad = info)`; it must equal `expected_master_key`.
 
-Opening with a different `project`, `environment` or `machine_id` must fail (context binding).
+Opening with a different `project`, `environment` or `machine_id` must fail (context binding);
+the Go test checks all three.
 Go reference: `vaultops.Vault.Unwrap` and `hybrid.Unwrap`.

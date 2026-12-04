@@ -25,8 +25,13 @@ import (
 
 var b64 = base64.StdEncoding.EncodeToString
 
+// testOnlyNote starts every description: the private keys in the vectors are
+// published and must never protect anything.
+const testOnlyNote = "TEST ONLY — private keys are public. "
+
 type vector struct {
 	Schema      string `json:"schema"`
+	TestOnly    bool   `json:"test_only"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Classical   struct {
@@ -50,7 +55,7 @@ type vector struct {
 }
 
 func gen(keyType, project, env string) (*vector, error) {
-	v := &vector{Schema: "nvolt-vector/1"}
+	v := &vector{Schema: "nvolt-vector/1", TestOnly: true}
 	var der []byte
 	switch keyType {
 	case "rsa":
@@ -98,7 +103,7 @@ func gen(keyType, project, env string) (*vector, error) {
 		scope = "project"
 	}
 	v.Name = fmt.Sprintf("%s-%s", keyType, env)
-	v.Description = fmt.Sprintf("hybrid-v1 wrap, %s classical key, %s-vault context (project %q, environment %q)", keyType, scope, project, env)
+	v.Description = fmt.Sprintf(testOnlyNote+"hybrid-v1 wrap, %s classical key, %s-vault context (project %q, environment %q)", keyType, scope, project, env)
 	v.Context.MachineID = "vector-" + keyType
 	v.Context.Project = project
 	v.Context.Environment = env

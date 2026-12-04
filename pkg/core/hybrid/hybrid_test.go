@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"strings"
 	"testing"
 )
 
@@ -204,5 +205,37 @@ func TestFingerprint(t *testing.T) {
 	fp := Fingerprint([]byte("abc"))
 	if fp != "SHA256:ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=" {
 		t.Fatal(fp)
+	}
+}
+
+func TestMasterKeyLength(t *testing.T) {
+	f := newRSA(t)
+	for _, n := range []int{0, 16, 31, 33, 64} {
+		if _, err := Wrap(f.rec, testCtx, make([]byte, n)); err == nil {
+			t.Fatalf("master key of %d bytes accepted", n)
+		}
+	}
+}
+
+// shortShareKey returns a classical share of the wrong length.
+type shortShareKey struct{ ClassicalKey }
+
+func (k shortShareKey) Recover(ct []byte) ([]byte, error) {
+	c, err := k.ClassicalKey.Recover(ct)
+	if err != nil {
+		return nil, err
+	}
+	return c[:16], nil
+}
+
+func TestUnwrapRejectsShortClassicalShare(t *testing.T) {
+	f := newRSA(t)
+	s, err := Wrap(f.rec, testCtx, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Unwrap(s, testCtx, shortShareKey{f.ck}, f.pq)
+	if err == nil || !strings.Contains(err.Error(), "classical share must be 32 bytes") {
+		t.Fatalf("want share length error, got %v", err)
 	}
 }

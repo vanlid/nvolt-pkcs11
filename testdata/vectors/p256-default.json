@@ -1,7 +1,8 @@
 {
   "schema": "nvolt-vector/1",
+  "test_only": true,
   "name": "p256-default",
-  "description": "hybrid-v1 wrap, p256 classical key, org-vault context (project \"demo\", environment \"default\")",
+  "description": "TEST ONLY — private keys are public. hybrid-v1 wrap, p256 classical key, org-vault context (project \"demo\", environment \"default\")",
   "classical": {
     "key_type": "p256",
     "private_key_format": "p256-scalar-b64",

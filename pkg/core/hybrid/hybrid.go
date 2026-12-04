@@ -79,9 +79,17 @@ func buildInfo(ctx Context, classicalCT, pqCT []byte) ([]byte, error) {
 	return info, nil
 }
 
+// MasterKeySize is the only master key length Wrap accepts (AES-256).
+const MasterKeySize = 32
+
+// classicalShareSize is the classical share length: RSA's random share and
+// the P-256 ECDH x-coordinate are both 32 bytes.
+const classicalShareSize = 32
+
 func newGCM(c, ss, info []byte) (cipher.AEAD, error) {
 	ikm := append(append([]byte{}, c...), ss...)
 	kek, err := hkdf.Key(sha256.New, ikm, nil, string(info), 32)
+	clear(ikm)
 	if err != nil {
 		return nil, err
 	}
@@ -92,13 +100,17 @@ func newGCM(c, ss, info []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(blk)
 }
 
-// Wrap seals masterKey to the recipient, bound to ctx.
+// Wrap seals masterKey (MasterKeySize bytes) to the recipient, bound to ctx.
 func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
+	if len(masterKey) != MasterKeySize {
+		return nil, fmt.Errorf("hybrid: master key must be %d bytes, got %d", MasterKeySize, len(masterKey))
+	}
 	alg, err := algForKeyType(r.KeyType)
 	if err != nil {
 		return nil, err
 	}
 	var c, classicalCT []byte
+	defer func() { clear(c) }() // best effort
 	switch r.KeyType {
 	case "rsa":
 		pub, err := x509.ParsePKIXPublicKey(r.ClassicalPub)
@@ -152,6 +164,7 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 		return nil, fmt.Errorf("hybrid: parse ml-kem key: %w", err)
 	}
 	ss, pqCT := ek.Encapsulate()
+	defer clear(ss)
 	info, err := buildInfo(ctx, classicalCT, pqCT)
 	if err != nil {
 		return nil, err
@@ -196,10 +209,15 @@ func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hybrid: classical recover: %w", err)
 	}
+	defer clear(c) // best effort
+	if len(c) != classicalShareSize {
+		return nil, fmt.Errorf("hybrid: classical share must be %d bytes, got %d", classicalShareSize, len(c))
+	}
 	ss, err := pq.Decapsulate(s.PQCT)
 	if err != nil {
 		return nil, fmt.Errorf("hybrid: pq decapsulate: %w", err)
 	}
+	defer clear(ss)
 	info, err := buildInfo(ctx, s.ClassicalCT, s.PQCT)
 	if err != nil {
 		return nil, err

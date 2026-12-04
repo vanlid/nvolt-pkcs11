@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -18,6 +19,7 @@ import (
 // vector mirrors testdata/vectors/README.md.
 type vector struct {
 	Schema      string `json:"schema"`
+	TestOnly    bool   `json:"test_only"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Classical   struct {
@@ -89,6 +91,9 @@ func TestVectors(t *testing.T) {
 			if v.Schema != "nvolt-vector/1" {
 				t.Fatalf("schema %q", v.Schema)
 			}
+			if !v.TestOnly || !strings.HasPrefix(v.Description, "TEST ONLY") {
+				t.Fatal("vector must be marked test_only (its private keys are public)")
+			}
 			seed, err := base64.StdEncoding.DecodeString(v.PQ.SeedB64)
 			if err != nil {
 				t.Fatal(err)
@@ -128,12 +133,37 @@ func TestVectors(t *testing.T) {
 				t.Fatal("master key mismatch")
 			}
 
-			// context binding: a different environment or project must fail
+			// context binding: a different project, environment or machine ID
+			// must fail. The same wrap file is placed where each variant reads it.
 			ck := classicalKey(t, &v)
+			place := func(env, id string) {
+				t.Helper()
+				p := filepath.Join(dir, "wrapped_keys", env, id+".json")
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, v.WrapFile, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			bad := vault
 			bad.Project = v.Context.Project + "x"
 			if _, err := bad.Unwrap(v.Context.Environment, v.Context.MachineID, ck, pq); err == nil {
 				t.Fatal("unwrap succeeded under a different project")
+			}
+			otherEnv := v.Context.Environment + "x"
+			place(otherEnv, v.Context.MachineID)
+			if _, err := vault.Unwrap(otherEnv, v.Context.MachineID, ck, pq); err == nil {
+				t.Fatal("unwrap succeeded under a different environment")
+			}
+			otherID := v.Context.MachineID + "x"
+			place(v.Context.Environment, otherID)
+			if _, err := vault.Unwrap(v.Context.Environment, otherID, ck, pq); err == nil {
+				t.Fatal("unwrap succeeded under a different machine id")
+			}
+			// sanity: the placed copies are byte-identical, so only the context differs
+			if _, err := vault.Unwrap(v.Context.Environment, v.Context.MachineID, ck, pq); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
