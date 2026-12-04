@@ -546,3 +546,67 @@ func TestProjectVaultHasEmptyProjectContext(t *testing.T) {
 		t.Fatalf("marker must be in .nvolt/machines: %v", err)
 	}
 }
+
+// A machine refused during a multi-machine rewrap (e.g. key rotation) must
+// leave the vault untouched: no partial set of new wraps, no marker.
+func TestRewrapExistingRefusalWritesNothing(t *testing.T) {
+	for _, refusedID := range []string{"a-old", "z-old"} { // sorts before / after the writable machine
+		t.Run(refusedID, func(t *testing.T) {
+			v := newOrgVault(t, "proj")
+			old := rsaMachine(t, refusedID, false)
+			self := rsaMachine(t, "m-self", true)
+			saveMachine(t, v, old.m)
+			saveMachine(t, v, self.m)
+			if err := v.WrapFor(old.m, "prod", masterKey(t), "x"); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := os.ReadFile(wrapPath(v, "prod", refusedID))
+			if err := model.SavePolicy(filepath.Dir(v.MachinesDir), model.Policy{MinScheme: "hybrid"}); err != nil {
+				t.Fatal(err)
+			}
+			err := v.RewrapExisting("prod", masterKey(t), "m-self")
+			if err == nil || !strings.Contains(err.Error(), refusedID) {
+				t.Fatalf("want refusal naming %s, got %v", refusedID, err)
+			}
+			if after, _ := os.ReadFile(wrapPath(v, "prod", refusedID)); !bytes.Equal(before, after) {
+				t.Fatal("refused machine's wrap changed")
+			}
+			if _, err := os.Stat(wrapPath(v, "prod", "m-self")); !os.IsNotExist(err) {
+				t.Fatal("no wrap may be written when any target is refused")
+			}
+			if _, err := os.Stat(markerPath(v)); !os.IsNotExist(err) {
+				t.Fatal("marker must not be written when any target is refused")
+			}
+		})
+	}
+}
+
+func TestCheckWrappable(t *testing.T) {
+	v := newOrgVault(t, "proj")
+	ok := []*fixture{rsaMachine(t, "r", false), rsaMachine(t, "rp", true), p256Machine(t, "ep", true)}
+	for _, f := range ok {
+		if err := v.CheckWrappable(f.m); err != nil {
+			t.Fatalf("%s: %v", f.m.ID, err)
+		}
+	}
+	badPEM := rsaMachine(t, "bad-pem", true)
+	badPEM.m.PublicKey = "nope"
+	badPQ := rsaMachine(t, "bad-pq", true)
+	badPQ.m.PQ.PublicKey = base64.StdEncoding.EncodeToString([]byte("short"))
+	badAlg := rsaMachine(t, "bad-alg", true)
+	badAlg.m.PQ.Alg = "kyber"
+	mismatch := p256Machine(t, "mismatch", true)
+	mismatch.m.KeyType = "rsa"
+	for _, f := range []*fixture{p256Machine(t, "ec-nopq", false), badPEM, badPQ, badAlg, mismatch} {
+		err := v.CheckWrappable(f.m)
+		if err == nil || !strings.Contains(err.Error(), f.m.ID) {
+			t.Fatalf("%s: want refusal naming the machine, got %v", f.m.ID, err)
+		}
+		if err := v.WrapFor(f.m, "prod", masterKey(t), "x"); err == nil {
+			t.Fatalf("%s: WrapFor must refuse too", f.m.ID)
+		}
+	}
+	if _, err := os.Stat(markerPath(v)); !os.IsNotExist(err) {
+		t.Fatal("refused wraps must not write the marker")
+	}
+}

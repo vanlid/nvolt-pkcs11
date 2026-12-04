@@ -1,6 +1,10 @@
 package vaultops
 
 import (
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -34,13 +38,76 @@ func spkiFromPEM(s string) ([]byte, error) {
 	return block.Bytes, nil
 }
 
+// CheckWrappable reports, without writing anything, whether WrapFor would
+// accept m: vault policy, key type, public key (PEM/SPKI) and pq block.
+// Callers wrapping for several machines run it for all of them first, so a
+// refusal never leaves a vault where only some machines hold the new key.
+func (v Vault) CheckWrappable(m *types.MachineInfo) error {
+	if m == nil || m.ID == "" {
+		return errors.New("wrap: machine without id")
+	}
+	kt := keyType(m)
+	if m.PQ == nil {
+		pol, err := model.LoadPolicy(v.machinesParent())
+		if err != nil {
+			return err
+		}
+		if pol.MinScheme == "hybrid" {
+			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (vault policy: hybrid)", m.ID)
+		}
+		if kt != "rsa" {
+			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (%s key without a pq block)", m.ID, kt)
+		}
+	}
+	der, err := spkiFromPEM(m.PublicKey)
+	if err != nil {
+		return fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
+	}
+	pub, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
+	}
+	switch kt {
+	case "rsa":
+		if _, ok := pub.(*rsa.PublicKey); !ok {
+			return fmt.Errorf("machine %s: key_type rsa but public key is not RSA", m.ID)
+		}
+	case "p256":
+		var curveOK bool
+		switch p := pub.(type) {
+		case *ecdsa.PublicKey:
+			curveOK = p.Curve == elliptic.P256()
+		case *ecdh.PublicKey:
+			curveOK = p.Curve() == ecdh.P256()
+		}
+		if !curveOK {
+			return fmt.Errorf("machine %s: key_type p256 but public key is not P-256", m.ID)
+		}
+	default:
+		return fmt.Errorf("machine %s: unknown key_type %q", m.ID, kt)
+	}
+	if m.PQ != nil {
+		if m.PQ.Alg != model.AlgMLKEM {
+			return fmt.Errorf("machine %s: unsupported pq.alg %q", m.ID, m.PQ.Alg)
+		}
+		ek, err := base64.StdEncoding.DecodeString(m.PQ.PublicKey)
+		if err != nil {
+			return fmt.Errorf("failed to decode pq public key for %s: %w", m.ID, err)
+		}
+		if _, err := mlkem.NewEncapsulationKey768(ek); err != nil {
+			return fmt.Errorf("machine %s: bad pq public key: %w", m.ID, err)
+		}
+	}
+	return nil
+}
+
 // WrapFor wraps masterKey for machine m in environment env and writes
 // wrapped_keys/<env>/<id>.json. A machine with a pq block gets a v2 (hybrid)
 // wrap and the vault gets the fail-closed marker; an RSA machine without pq
 // gets a v1 wrap as long as the vault policy is v1. Anything else is refused.
 func (v Vault) WrapFor(m *types.MachineInfo, env string, masterKey []byte, grantedBy string) error {
-	if m == nil || m.ID == "" {
-		return errors.New("wrap: machine without id")
+	if err := v.CheckWrappable(m); err != nil {
+		return err
 	}
 	var data []byte
 	var err error
@@ -54,16 +121,6 @@ func (v Vault) WrapFor(m *types.MachineInfo, env string, masterKey []byte, grant
 			return fmt.Errorf("failed to write hybrid marker: %w", err)
 		}
 	} else {
-		pol, err := model.LoadPolicy(v.machinesParent())
-		if err != nil {
-			return err
-		}
-		switch {
-		case pol.MinScheme == "hybrid":
-			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (vault policy: hybrid)", m.ID)
-		case keyType(m) != "rsa":
-			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (%s key without a pq block)", m.ID, keyType(m))
-		}
 		data, err = wrapV1(m, masterKey, grantedBy)
 		if err != nil {
 			return err
@@ -165,13 +222,36 @@ func (v Vault) RewrapExisting(env string, masterKey []byte, grantedBy string) er
 	if len(ms) == 0 {
 		return errors.New("no machines found in vault")
 	}
+	var targets []*types.MachineInfo
 	for _, m := range ms {
-		if m.ID != grantedBy && !exists(v.wrapPath(env, m.ID)) {
-			continue
+		if m.ID == grantedBy || exists(v.wrapPath(env, m.ID)) {
+			targets = append(targets, m)
 		}
+	}
+	return v.WrapAll(targets, env, masterKey, grantedBy)
+}
+
+// WrapAll checks every machine with CheckWrappable before writing anything,
+// then wraps masterKey for each. A refusal writes nothing (no wrap, no marker).
+func (v Vault) WrapAll(ms []*types.MachineInfo, env string, masterKey []byte, grantedBy string) error {
+	if err := v.CheckAll(ms); err != nil {
+		return err
+	}
+	for _, m := range ms {
 		if err := v.WrapFor(m, env, masterKey, grantedBy); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// CheckAll runs CheckWrappable for every machine and joins the refusals.
+func (v Vault) CheckAll(ms []*types.MachineInfo) error {
+	var errs []error
+	for _, m := range ms {
+		if err := v.CheckWrappable(m); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

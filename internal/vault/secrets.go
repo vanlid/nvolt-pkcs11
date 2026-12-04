@@ -186,6 +186,13 @@ func coreVault(paths *Paths) vaultops.Vault {
 // WrapMasterKeyForMachines wraps the master key for machines with permission prompts
 // Uses unified paths - works identically in both local and global modes
 // If autoGrant is true, automatically grants access to all machines without prompting
+//
+// Nothing is written until every selected machine passed the core's
+// preflight: sync --rotate re-encrypts secrets before calling this, so a
+// partial rewrap would leave machines holding a key that decrypts nothing.
+// Machines that must be wrapped (existing access, self, or autoGrant) and are
+// refused abort the whole call; machines that would only be granted after a
+// prompt are skipped with a notice instead of being asked about.
 func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte, grantedBy string, autoGrant bool) error {
 	v := coreVault(paths)
 	machines, err := v.ListMachines()
@@ -197,12 +204,30 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 		return fmt.Errorf("no machines found in vault")
 	}
 
-	for _, machine := range machines {
-		keyExists := FileExists(paths.GetWrappedKeyPath(environment, machine.ID))
+	needsPrompt := func(m *types.MachineInfo) bool {
+		return !autoGrant && m.ID != grantedBy && !FileExists(paths.GetWrappedKeyPath(environment, m.ID))
+	}
 
+	// Preflight the machines that will be wrapped regardless of prompts.
+	var must []*types.MachineInfo
+	for _, m := range machines {
+		if !needsPrompt(m) {
+			must = append(must, m)
+		}
+	}
+	if err := v.CheckAll(must); err != nil {
+		return err
+	}
+
+	var selected []*types.MachineInfo
+	for _, machine := range machines {
 		// If key doesn't exist and not auto-granting, prompt for permission
 		// Skip prompt for the current machine (self)
-		if !keyExists && !autoGrant && machine.ID != grantedBy {
+		if needsPrompt(machine) {
+			if err := v.CheckWrappable(machine); err != nil {
+				fmt.Printf("⊘ Skipping machine '%s': %v\n", machine.ID, err)
+				continue
+			}
 			fmt.Printf("\nMachine '%s' (%s) does not have access to '%s' environment.\n",
 				machine.ID, machine.Hostname, environment)
 			fmt.Printf("Grant access? (y/n): ")
@@ -216,13 +241,10 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 			}
 			fmt.Printf("✓ Granting access to '%s'\n", machine.ID)
 		}
-
-		if err := v.WrapFor(machine, environment, masterKey, grantedBy); err != nil {
-			return err
-		}
+		selected = append(selected, machine)
 	}
 
-	return nil
+	return v.WrapAll(selected, environment, masterKey, grantedBy)
 }
 
 // WrapMasterKeyForExistingMachines wraps the master key ONLY for machines that already have access
