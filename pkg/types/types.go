@@ -28,6 +28,16 @@ type MachineInfo struct {
 	Description string     `json:"description"`
 	CreatedAt   time.Time  `json:"created_at"`
 	KeySource   *KeySource `json:"key_source,omitempty"`
+	KeyType     string     `json:"key_type,omitempty"` // "" or "rsa" | "p256"
+	PQ          *PQInfo    `json:"pq,omitempty"`
+}
+
+// PQInfo is the post-quantum (ML-KEM) public half of a hybrid machine key.
+type PQInfo struct {
+	Alg         string `json:"alg"`
+	PublicKey   string `json:"public_key"` // base64
+	Fingerprint string `json:"fingerprint"`
+	Sealer      string `json:"sealer"`
 }
 
 // KeySource describes where a machine's private key material lives: either
