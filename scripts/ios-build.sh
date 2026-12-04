@@ -4,7 +4,12 @@
 #   scripts/ios-build.sh bind      gomobile bind -> mobile/ios/build/NvoltCore.xcframework
 #   scripts/ios-build.sh project   bind + xcodegen -> mobile/ios/Nvolt.xcodeproj
 #   scripts/ios-build.sh test      project + vault fixture + xcodebuild test on the
-#                                  iOS simulator (scheme Nvolt)
+#                                  iOS simulator (scheme Nvolt: NvoltTests unit tests
+#                                  and the NvoltUITests XCUITests on the fake client)
+#   scripts/ios-build.sh ipa       project + Release build for iphoneos, unsigned
+#                                  (CODE_SIGNING_ALLOWED=NO) -> Payload/Nvolt.app zipped
+#                                  to $IPA_OUT (default ~/dev/work/out/nvolt-ios.ipa);
+#                                  Sideloadly signs and installs it
 #   scripts/ios-build.sh device-build
 #                                  project + build-for-testing for generic iOS
 #                                  devices, unsigned (scheme NvoltDevice: the
@@ -18,6 +23,7 @@
 #   SIM_UDID            use this simulator directly
 #   ONLY_TESTING        passed as -only-testing:<value> to xcodebuild test
 #   DERIVED_DATA        xcodebuild -derivedDataPath (keep it on the internal disk)
+#   IPA_OUT             where `ipa` writes the .ipa
 #   FIXTURE_DIR         vault fixture for testSoftwareFakeJoinUnlockReveal
 #                       (internal/tools/iosfixture; recreated on every test run)
 #
@@ -132,19 +138,52 @@ cmd_test() {
 	[ -n "$udid" ] || { echo "no simulator" >&2; exit 1; }
 	log "vault fixture -> $FIXTURE"
 	(cd "$ROOT" && go run ./internal/tools/iosfixture -out "$FIXTURE" >/dev/null)
-	log "xcodebuild test on simulator $udid"
-	local extra=()
-	[ -n "${ONLY_TESTING:-}" ] && extra+=("-only-testing:$ONLY_TESTING")
-	# xcodebuild hands TEST_RUNNER_<X> to the test process as <X>.
-	TEST_RUNNER_NVOLT_FIXTURE="$FIXTURE" xcodebuild test \
-		-project "$IOS/Nvolt.xcodeproj" \
-		-scheme "$SCHEME" \
-		-destination "id=$udid" \
-		-derivedDataPath "$DERIVED" \
-		-test-timeouts-enabled YES \
-		-default-test-execution-time-allowance 120 \
-		CODE_SIGNING_ALLOWED=NO \
-		${extra[@]+"${extra[@]}"}
+	local common=(
+		-project "$IOS/Nvolt.xcodeproj"
+		-scheme "$SCHEME"
+		-destination "id=$udid"
+		-derivedDataPath "$DERIVED"
+		CODE_SIGNING_ALLOWED=NO
+	)
+	# Boot and wait for SpringBoard first: a test launch while the simulator
+	# is still booting is refused ("Application failed preflight checks").
+	log "booting simulator $udid"
+	xcrun simctl boot "$udid" >/dev/null 2>&1 || true
+	xcrun simctl bootstatus "$udid" >/dev/null
+	log "xcodebuild build-for-testing (simulator $udid)"
+	xcodebuild build-for-testing "${common[@]}"
+	# One test bundle per run: run together, the hosted unit tests and the UI
+	# tests launch Nvolt.app at the same time and the simulator refuses one
+	# of them ("Application failed preflight checks", Busy).
+	local bundles=(NvoltTests NvoltUITests)
+	[ -n "${ONLY_TESTING:-}" ] && bundles=("$ONLY_TESTING")
+	local b try out rc
+	out="$(mktemp "${TMPDIR:-/tmp}/nvolt-test.XXXXXX")"
+	for b in "${bundles[@]}"; do
+		# Back-to-back launches also hit "Busy": settle, and retry that once.
+		for try in 1 2; do
+			xcrun simctl terminate "$udid" com.vanlid.nvolt >/dev/null 2>&1 || true
+			sleep 5
+			log "xcodebuild test-without-building -only-testing:$b (attempt $try)"
+			rc=0
+			# xcodebuild hands TEST_RUNNER_<X> to the test process as <X>.
+			TEST_RUNNER_NVOLT_FIXTURE="$FIXTURE" xcodebuild test-without-building "${common[@]}" \
+				-test-timeouts-enabled YES \
+				-default-test-execution-time-allowance 120 \
+				"-only-testing:$b" 2>&1 | tee "$out" || rc=$?
+			[ "$rc" -eq 0 ] && break
+			if [ "$try" -eq 1 ] && grep -q "Application failed preflight checks" "$out"; then
+				log "simulator was busy launching the app; rebooting it and retrying $b once"
+				xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+				xcrun simctl boot "$udid"
+				xcrun simctl bootstatus "$udid" >/dev/null
+				continue
+			fi
+			rm -f "$out"
+			exit "$rc"
+		done
+	done
+	rm -f "$out"
 }
 
 cmd_device_build() {
@@ -156,6 +195,31 @@ cmd_device_build() {
 		-destination "generic/platform=iOS" \
 		-derivedDataPath "$DERIVED" \
 		CODE_SIGNING_ALLOWED=NO
+}
+
+cmd_ipa() {
+	cmd_project
+	local out="${IPA_OUT:-$HOME/dev/work/out/nvolt-ios.ipa}"
+	log "xcodebuild Release for iphoneos (unsigned)"
+	xcodebuild build \
+		-project "$IOS/Nvolt.xcodeproj" \
+		-scheme "$SCHEME" \
+		-configuration Release \
+		-sdk iphoneos \
+		-destination "generic/platform=iOS" \
+		-derivedDataPath "$DERIVED" \
+		CODE_SIGNING_ALLOWED=NO
+	local app="$DERIVED/Build/Products/Release-iphoneos/Nvolt.app"
+	[ -d "$app" ] || { echo "no $app" >&2; exit 1; }
+	local stage
+	stage="$(mktemp -d "${TMPDIR:-/tmp}/nvolt-ipa.XXXXXX")"
+	mkdir -p "$stage/Payload" "$(dirname "$out")"
+	# ditto keeps symlinks and permissions; no AppleDouble files.
+	ditto "$app" "$stage/Payload/Nvolt.app"
+	rm -f "$out"
+	(cd "$stage" && zip -qry -X "$out" Payload)
+	rm -rf "$stage"
+	log "wrote $out"
 }
 
 usage() {
@@ -171,6 +235,7 @@ main() {
 	project) cmd_project ;;
 	test) cmd_test ;;
 	device-build) cmd_device_build ;;
+	ipa) cmd_ipa ;;
 	*) usage ;;
 	esac
 }

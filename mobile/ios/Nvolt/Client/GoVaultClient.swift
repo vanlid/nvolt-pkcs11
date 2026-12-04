@@ -1,0 +1,158 @@
+import Foundation
+import LocalAuthentication
+import NvoltCore
+
+/// `VaultClient` over the gomobile `MobileClient` and the hardware layer.
+///
+/// Every Go call runs on one serial dispatch queue, never on the main actor:
+/// they block on git, the network and the Secure Enclave, and pkg/mobile holds
+/// its repo mutex during Unlock. `lock()` bypasses the queue on purpose: Go's
+/// Lock only takes the key mutex, so it never waits behind a running call.
+final class GoVaultClient: VaultClient, @unchecked Sendable {
+    // @unchecked Sendable: `client` is immutable and the Go Client is safe for
+    // concurrent use (pkg/mobile serializes repo operations itself).
+    private let client: MobileClient
+    private let queue = DispatchQueue(label: "com.vanlid.nvolt.client", qos: .userInitiated)
+
+    init(dataDir: URL, token: String) throws {
+        guard let c = MobileNewClient(dataDir.path, token) else {
+            throw VaultError("could not create the vault client")
+        }
+        client = c
+    }
+
+    /// Runs `body` on the client queue; Go errors become `VaultError` (their
+    /// message), `HWError` stays typed.
+    private func run<T: Sendable>(_ body: @escaping @Sendable (MobileClient) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { cont in
+            queue.async {
+                do {
+                    cont.resume(returning: try body(self.client))
+                } catch let hw as HWError {
+                    cont.resume(throwing: hw)
+                } catch {
+                    cont.resume(throwing: VaultError((error as NSError).localizedDescription))
+                }
+            }
+        }
+    }
+
+    /// gomobile's String methods report errors through an NSError pointer
+    /// and return "" instead of throwing.
+    private static func string(_ body: (NSErrorPointer) -> String) throws -> String {
+        var err: NSError?
+        let s = body(&err)
+        if let err { throw VaultError(err.localizedDescription) }
+        return s
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(type, from: Data(json.utf8))
+    }
+
+    func addRepo(_ url: String) async throws -> String {
+        try await run { c in try Self.string { c.addRepo(url, error: $0) } }
+    }
+
+    func listRepos() async throws -> [RepoInfo] {
+        try await run { c in try Self.decode([RepoInfo].self, Self.string { c.listRepos($0) }) }
+    }
+
+    func listProjects(_ repoID: String) async throws -> [String] {
+        try await run { c in try Self.decode([String].self, Self.string { c.listProjects(repoID, error: $0) }) }
+    }
+
+    func listEnvs(_ repoID: String, project: String) async throws -> [String] {
+        try await run { c in
+            try Self.decode([String].self, Self.string { c.listEnvs(repoID, project: project, error: $0) })
+        }
+    }
+
+    func listKeys(_ repoID: String, project: String, environment: String) async throws -> [String] {
+        try await run { c in
+            try Self.decode([String].self, Self.string {
+                c.listKeys(repoID, project: project, environment: environment, error: $0)
+            })
+        }
+    }
+
+    func listMachines(_ repoID: String) async throws -> [MachineInfo] {
+        try await run { c in try Self.decode([MachineInfo].self, Self.string { c.listMachines(repoID, error: $0) }) }
+    }
+
+    func reveal(_ repoID: String, project: String, environment: String, key: String) async throws -> String {
+        try await run { c in
+            try Self.string { c.reveal(repoID, project: project, environment: environment, key: key, error: $0) }
+        }
+    }
+
+    func put(_ repoID: String, project: String, environment: String, key: String, value: String) async throws {
+        try await run { c in try c.put(repoID, project: project, environment: environment, key: key, value: value) }
+    }
+
+    func delete(_ repoID: String, project: String, environment: String, key: String) async throws {
+        try await run { c in try c.delete(repoID, project: project, environment: environment, key: key) }
+    }
+
+    func grant(_ repoID: String, project: String, environment: String, machineID: String) async throws {
+        try await run { c in try c.grant(repoID, project: project, environment: environment, machineID: machineID) }
+    }
+
+    func sync(_ repoID: String) async throws {
+        try await run { c in try c.sync(repoID) }
+    }
+
+    func discardLocal(_ repoID: String) async throws {
+        try await run { c in try c.discardLocal(repoID) }
+    }
+
+    func push(_ repoID: String, message: String) async throws {
+        try await run { c in try c.push(repoID, message: message) }
+    }
+
+    func join(_ repoID: String, hostname: String) async throws -> RepoIdentity {
+        try await run { c in
+            // No prompt: Join seals the seed but never unseals it.
+            let (key, sealer) = try HWIdentity.createForJoin()
+            do {
+                let blob = try c.join(repoID, machineID: key.machineID, hostname: hostname, ck: key, s: sealer)
+                return RepoIdentity(machineID: key.machineID, sealedBlob: blob)
+            } catch {
+                try? HWIdentity.deleteIdentity(machineID: key.machineID)
+                throw HWIdentity.diagnose(error, key: key, sealer: sealer)
+            }
+        }
+    }
+
+    func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
+                reason: String) async throws {
+        // Exactly one Face ID: the evaluated context serves the Secure Enclave
+        // key and the Keychain read of the sealed seed.
+        let ctx = UncheckedSendable(try await HWIdentity.authenticatedContext(reason: reason))
+        try await run { c in
+            let (key, sealer) = try HWIdentity.loadForUnlock(machineID: identity.machineID, context: ctx.value)
+            do {
+                try c.unlock(repoID, project: project, environment: environment, machineID: identity.machineID,
+                             ck: key, s: sealer, sealedBlob: identity.sealedBlob)
+            } catch {
+                throw HWIdentity.diagnose(error, key: key, sealer: sealer)
+            }
+        }
+    }
+
+    func forgetIdentity(machineID: String) async throws {
+        try await run { _ in try HWIdentity.deleteIdentity(machineID: machineID) }
+    }
+
+    func lock() {
+        client.lock()
+    }
+}
+
+/// Moves a value the compiler cannot prove Sendable across one hop. Used for
+/// the evaluated LAContext: it is only read after evaluation (see
+/// KeychainSealer's Sendable note).
+struct UncheckedSendable<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
+}
