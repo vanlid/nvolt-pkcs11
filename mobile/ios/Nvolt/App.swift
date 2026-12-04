@@ -1,0 +1,71 @@
+import SwiftUI
+
+@main
+struct NvoltApp: App {
+    @State private var model: AppModel = Self.makeModel()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The UI tests (Debug builds) may ask for the fake client; Release
+    /// builds always use the real one.
+    private static func makeModel() -> AppModel {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) { return AppModel.fake() }
+        #endif
+        return AppModel.live()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+                // Not in front (app switcher, background, Control Center):
+                // master keys zeroed, values dropped (Review Focus 3) ...
+                .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(phase) }
+                // ... and the app switcher snapshot shows only the cover.
+                .overlay {
+                    if scenePhase != .active { PrivacyCover() }
+                }
+        }
+    }
+}
+
+/// Navigation root: the repo list, every other screen pushed on top, the
+/// message banner below all of them.
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationStack(path: $model.path) {
+            ReposView()
+                .navigationDestination(for: Route.self) { route in
+                    switch route {
+                    case .repo(let repo): RepoView(repo: repo)
+                    case .envs(let repo, let project): EnvsView(repo: repo, project: project)
+                    case .keys(let ref): KeysView(ref: ref)
+                    case .secret(let ref, let key): SecretView(ref: ref, key: key)
+                    case .join(let repo): JoinView(repo: repo)
+                    case .grant(let ref): GrantView(ref: ref)
+                    case .settings: SettingsView()
+                    }
+                }
+        }
+        .safeAreaInset(edge: .bottom) { MessageBanner() }
+    }
+}
+
+/// Covers the whole window while the app is not active.
+struct PrivacyCover: View {
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.regularMaterial)
+            VStack(spacing: 12) {
+                Image(systemName: "lock.shield").font(.system(size: 56))
+                Text("nvolt").font(.title2.bold())
+            }
+            .foregroundStyle(.secondary)
+        }
+        .ignoresSafeArea()
+        .accessibilityIdentifier("privacyCover")
+    }
+}
