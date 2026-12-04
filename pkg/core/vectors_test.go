@@ -1,0 +1,140 @@
+package core
+
+import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
+)
+
+// vector mirrors testdata/vectors/README.md.
+type vector struct {
+	Schema      string `json:"schema"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Classical   struct {
+		KeyType          string `json:"key_type"`
+		PrivateKeyFormat string `json:"private_key_format"`
+		PrivateKey       string `json:"private_key"`
+		PublicKeySPKI    string `json:"public_key_spki_b64"`
+	} `json:"classical"`
+	PQ struct {
+		Alg              string `json:"alg"`
+		SeedB64          string `json:"seed_b64"`
+		EncapsulationKey string `json:"encapsulation_key_b64"`
+	} `json:"pq"`
+	Context struct {
+		MachineID   string `json:"machine_id"`
+		Project     string `json:"project"`
+		Environment string `json:"environment"`
+	} `json:"context"`
+	WrapFile       json.RawMessage `json:"wrap_file"`
+	ExpectedMaster string          `json:"expected_master_key"`
+}
+
+func classicalKey(t *testing.T, v *vector) hybrid.ClassicalKey {
+	t.Helper()
+	switch v.Classical.PrivateKeyFormat {
+	case "pem-pkcs1":
+		blk, _ := pem.Decode([]byte(v.Classical.PrivateKey))
+		if blk == nil {
+			t.Fatal("bad PEM")
+		}
+		k, err := x509.ParsePKCS1PrivateKey(blk.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hybrid.NewSoftwareRSAKey(k)
+	case "p256-scalar-b64":
+		raw, err := base64.StdEncoding.DecodeString(v.Classical.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := ecdh.P256().NewPrivateKey(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hybrid.NewSoftwareP256Key(k)
+	}
+	t.Fatalf("unknown private_key_format %q", v.Classical.PrivateKeyFormat)
+	return nil
+}
+
+func TestVectors(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "testdata", "vectors", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 4 {
+		t.Fatalf("want 4 vector files, found %d", len(files))
+	}
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v vector
+			if err := json.Unmarshal(data, &v); err != nil {
+				t.Fatal(err)
+			}
+			if v.Schema != "nvolt-vector/1" {
+				t.Fatalf("schema %q", v.Schema)
+			}
+			seed, err := base64.StdEncoding.DecodeString(v.PQ.SeedB64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pq, pub, err := hybrid.NewMLKEMKeyFromSeed(seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if base64.StdEncoding.EncodeToString(pub) != v.PQ.EncapsulationKey {
+				t.Fatal("encapsulation key does not match seed")
+			}
+			want, err := base64.StdEncoding.DecodeString(v.ExpectedMaster)
+			if err != nil || len(want) != 32 {
+				t.Fatalf("bad expected_master_key: %v", err)
+			}
+
+			// open the wrap file the way the CLI does: via a vault on disk
+			dir := t.TempDir()
+			wp := filepath.Join(dir, "wrapped_keys", v.Context.Environment, v.Context.MachineID+".json")
+			if err := os.MkdirAll(filepath.Dir(wp), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(wp, v.WrapFile, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			vault := vaultops.Vault{
+				MachinesDir:    filepath.Join(dir, "machines"),
+				WrappedKeysDir: filepath.Join(dir, "wrapped_keys"),
+				SecretsDir:     filepath.Join(dir, "secrets"),
+				Project:        v.Context.Project,
+			}
+			got, err := vault.Unwrap(v.Context.Environment, v.Context.MachineID, classicalKey(t, &v), pq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatal("master key mismatch")
+			}
+
+			// context binding: a different environment or project must fail
+			ck := classicalKey(t, &v)
+			bad := vault
+			bad.Project = v.Context.Project + "x"
+			if _, err := bad.Unwrap(v.Context.Environment, v.Context.MachineID, ck, pq); err == nil {
+				t.Fatal("unwrap succeeded under a different project")
+			}
+		})
+	}
+}
