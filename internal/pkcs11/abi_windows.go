@@ -66,3 +66,9 @@ func packMechanismOAEP(mechanism, hashAlg, mgf, source uintptr, packed bool) *ck
 }
 
 func (c *ckMech) ptr() unsafe.Pointer { return unsafe.Pointer(&c.buf[0]) }
+
+// packMechanismGCM builds a CK_MECHANISM with CK_GCM_PARAMS (IV, AAD, tag
+// bits); params, IV and AAD all live in the single anchored buffer.
+func packMechanismGCM(mechanism uintptr, iv, aad []byte, tagBits int, packed bool) *ckMech {
+	return &ckMech{buf: packMechGCMWindows(mechanism, iv, aad, tagBits, packed)}
+}

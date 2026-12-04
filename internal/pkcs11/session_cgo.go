@@ -37,6 +37,8 @@ type Session struct {
 	m      *Module
 	handle C.CK_SESSION_HANDLE
 	flags  C.CK_FLAGS
+	// slot is the slot the session was opened on (for OpenSiblingRW).
+	slot C.CK_SLOT_ID
 }
 
 // rvStr renders a CK_RV using the shared ckrvNames table so cgo errors read the
@@ -136,7 +138,7 @@ func (m *Module) openSession(tokenLabel string, rw bool) (*Session, error) {
 	if rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_OpenSession: %s", rvStr(rv))
 	}
-	return &Session{m: m, handle: handle, flags: tokenFlags}, nil
+	return &Session{m: m, handle: handle, flags: tokenFlags, slot: slot}, nil
 }
 
 // slotList returns the ids of all token-present slots.
@@ -361,7 +363,9 @@ func (s *Session) Login(pin string) error {
 	pinB := []byte(pin)
 	rv := C.C_Login(s.handle, C.CKU_USER, bptr(pinB), C.CK_ULONG(len(pinB)))
 	runtime.KeepAlive(pinB)
-	if rv != C.CKR_OK {
+	// CKR_USER_ALREADY_LOGGED_IN: another session of this process already
+	// authenticated the token (login state is per token); that is success.
+	if rv != C.CKR_OK && CKRV(rv) != CKR_USER_ALREADY_LOGGED_IN {
 		return fmt.Errorf("C_Login: %s", rvStr(rv))
 	}
 	return nil
@@ -382,7 +386,7 @@ func (s *Session) LoginRequired() bool {
 // calling C_Login with a NULL PIN so the reader/pinpad prompts the user.
 func (s *Session) LoginProtected() error {
 	rv := C.C_Login(s.handle, C.CKU_USER, nil, 0)
-	if rv != C.CKR_OK {
+	if rv != C.CKR_OK && CKRV(rv) != CKR_USER_ALREADY_LOGGED_IN {
 		return fmt.Errorf("C_Login (protected authentication path): %s", rvStr(rv))
 	}
 	return nil

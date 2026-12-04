@@ -179,3 +179,56 @@ func packOAEPWindows(hashAlg, mgf, source uintptr, packed bool) []byte {
 	// pSourceData and ulSourceDataLen stay zero in both ABIs.
 	return buf
 }
+
+// Windows CK_GCM_PARAMS (LLP64, Cryptoki 2.40 layout with ulIvBits):
+//
+//	pIv@0 (ptr8), ulIvLen@8 (u32), ulIvBits@12 (u32), pAAD@16 (ptr8), ulAADLen@24 (u32), ulTagBits@28 (u32)   size 32
+//
+// Unlike CK_MECHANISM/CK_ATTRIBUTE, this struct is the SAME under pack(1) and
+// natural alignment: both 8-byte pointers already sit on 8-byte boundaries and
+// the trailing two CK_ULONGs fill the last 8 bytes, so there is no padding to
+// remove. Only the enclosing CK_MECHANISM header (mechLayout) differs.
+const (
+	winGCMSize       = 32
+	winGCMIvOff      = 0
+	winGCMIvLenOff   = 8
+	winGCMIvBitsOff  = 12
+	winGCMAADOff     = 16
+	winGCMAADLenOff  = 24
+	winGCMTagBitsOff = 28
+)
+
+// packMechGCMWindows marshals a Windows-ABI CK_MECHANISM whose parameter is a
+// CK_GCM_PARAMS, in ONE buffer:
+//
+//	[CK_MECHANISM header][CK_GCM_PARAMS (32)][IV copy][AAD copy]
+//
+// pParameter points at the params, and the params' pIv/pAAD point at the IV and
+// AAD copies inside the same buffer. packMechWindows cannot be reused here: it
+// copies its param bytes, which would leave pIv/pAAD pointing at the caller's
+// original slices instead of memory anchored by the mechanism buffer. An empty
+// aad yields pAAD=NULL, ulAADLen=0. ulIvBits is len(iv)*8.
+func packMechGCMWindows(mechanism uintptr, iv, aad []byte, tagBits int, packed bool) []byte {
+	size, paramOff, lenOff := mechLayout(packed)
+	ivOff := size + winGCMSize
+	aadOff := ivOff + len(iv)
+	buf := make([]byte, aadOff+len(aad))
+	binary.LittleEndian.PutUint32(buf[winMechTypeOff:], uint32(mechanism))
+	binary.LittleEndian.PutUint64(buf[paramOff:], uint64(uintptr(unsafe.Pointer(&buf[size]))))
+	binary.LittleEndian.PutUint32(buf[lenOff:], winGCMSize)
+
+	g := buf[size : size+winGCMSize]
+	if len(iv) > 0 {
+		copy(buf[ivOff:], iv)
+		binary.LittleEndian.PutUint64(g[winGCMIvOff:], uint64(uintptr(unsafe.Pointer(&buf[ivOff]))))
+	}
+	binary.LittleEndian.PutUint32(g[winGCMIvLenOff:], uint32(len(iv)))
+	binary.LittleEndian.PutUint32(g[winGCMIvBitsOff:], uint32(len(iv)*8))
+	if len(aad) > 0 {
+		copy(buf[aadOff:], aad)
+		binary.LittleEndian.PutUint64(g[winGCMAADOff:], uint64(uintptr(unsafe.Pointer(&buf[aadOff]))))
+	}
+	binary.LittleEndian.PutUint32(g[winGCMAADLenOff:], uint32(len(aad)))
+	binary.LittleEndian.PutUint32(g[winGCMTagBitsOff:], uint32(tagBits))
+	return buf
+}
