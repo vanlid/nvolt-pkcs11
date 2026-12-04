@@ -454,15 +454,18 @@ func TestUpgradePushRejectedRollsBack(t *testing.T) {
 	if vaultMachine(t, f, f.self.ID).PQ != nil {
 		t.Fatal("pq block left in the vault")
 	}
+	// The new sealed seed is kept (a push that landed remotely despite a
+	// client-side error stays recoverable); nothing references it locally.
 	sp, _ := keyprovider.SealedPath(f.self.ID)
-	if vault.FileExists(sp) {
-		t.Fatal("sealed file left behind although nothing was published")
+	blob, err := os.ReadFile(sp)
+	if err != nil {
+		t.Fatalf("sealed seed must be kept for the retry: %v", err)
 	}
 	if mi, _ := vault.LoadMachineInfo(); mi.PQ != nil || (mi.KeySource != nil && mi.KeySource.PQSealer != "") {
 		t.Fatalf("machine-info.json changed: %+v %+v", mi.PQ, mi.KeySource)
 	}
 
-	// Push works again: the retry upgrades normally.
+	// Push works again: the retry publishes the SAME key.
 	if err := os.Remove(hook); err != nil {
 		t.Fatal(err)
 	}
@@ -470,4 +473,104 @@ func TestUpgradePushRejectedRollsBack(t *testing.T) {
 		t.Fatalf("retry: %v\n%s", err, out)
 	}
 	assertUpgraded(t, f)
+	s, _ := keyprovider.SealerFor(f.self.ID, &types.KeySource{PQSealer: keyprovider.SealerSoftware})
+	seed, err := seal.UnsealSeed(s, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ek, _ := hybrid.NewMLKEMKeyFromSeed(seed)
+	if got := vaultMachine(t, f, f.self.ID).PQ.Fingerprint; got != hybrid.Fingerprint(ek) {
+		t.Fatal("retry published a different key than the one sealed by the failed run")
+	}
+}
+
+// --force with one of two vaults rejecting the push: the vault that took the
+// new key and the one still on the old key must both stay openable, and a
+// plain re-run finishes the switch (old seed kept as <id>.sealed.prev).
+func TestUpgradeForcePartialFailureRecovers(t *testing.T) {
+	org, bare := newOrgUpgradeFixture(t)
+	local := &upgradeFixture{self: org.self}
+	cwd, _ := os.Getwd()
+	local.vaultPath = filepath.Join(cwd, ".nvolt")
+	if err := vault.InitializeVaultDirectory(local.vaultPath); err != nil {
+		t.Fatal(err)
+	}
+	populateVault(t, local, "")
+	if out, err := upgrade(t, "auto", false); err != nil {
+		t.Fatalf("upgrade: %v\n%s", err, out)
+	}
+	oldFP := vaultMachine(t, org, org.self.ID).PQ.Fingerprint
+
+	hook := filepath.Join(bare, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upgrade(t, "auto", true); err == nil {
+		t.Fatal("want an error: org vault rejected the push")
+	}
+	if vaultMachine(t, local, org.self.ID).PQ.Fingerprint == oldFP {
+		t.Fatal("local vault should hold the new key")
+	}
+	if vaultMachine(t, org, org.self.ID).PQ.Fingerprint != oldFP {
+		t.Fatal("org vault should still hold the old key")
+	}
+	sp, _ := keyprovider.SealedPath(org.self.ID)
+	if !vault.FileExists(sp + ".prev") {
+		t.Fatal("old seed must be kept while a vault still lists the old key")
+	}
+
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := upgrade(t, "auto", false); err != nil {
+		t.Fatalf("finishing re-run: %v\n%s", err, out)
+	}
+	assertUpgraded(t, org)
+	assertUpgraded(t, local)
+	if vault.FileExists(sp + ".prev") {
+		t.Fatal(".prev must be removed once every vault has the new key")
+	}
+}
+
+// Review fix: a push must never replace the master key because this
+// machine's keys failed to load (here: sealed seed missing after upgrade).
+func TestPushFailsWhenSealedSeedMissing(t *testing.T) {
+	f := newLocalUpgradeFixture(t)
+	if out, err := upgrade(t, "auto", false); err != nil {
+		t.Fatalf("upgrade: %v\n%s", err, out)
+	}
+	sp, _ := keyprovider.SealedPath(f.self.ID)
+	if err := os.Remove(sp); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, f.vaultPath)
+	if _, err := captureStdout(func() error { return runPush("", "prod", "", []string{"NEW=1"}, false) }); err == nil {
+		t.Fatal("push must fail when the pq key cannot be loaded")
+	}
+	after := snapshot(t, f.vaultPath)
+	if len(after) != len(before) {
+		t.Fatalf("push changed the vault file set: %d -> %d", len(before), len(after))
+	}
+	for p, b := range before {
+		if after[p] != b {
+			t.Fatalf("failed push changed %s", p)
+		}
+	}
+}
+
+func TestPushFreshEnvCreatesKey(t *testing.T) {
+	f := newLocalUpgradeFixture(t)
+	if out, err := upgrade(t, "auto", false); err != nil {
+		t.Fatalf("upgrade: %v\n%s", err, out)
+	}
+	if out, err := captureStdout(func() error { return runPush("", "staging", "", []string{"S=1"}, false) }); err != nil {
+		t.Fatalf("push to a fresh env: %v\n%s", err, out)
+	}
+	out, err := captureStdout(func() error { return runPull("staging", nil, false) })
+	if err != nil || !strings.Contains(out, "S=1") {
+		t.Fatalf("pull staging: %v\n%s", err, out)
+	}
+	if v := wrapVersionOf(t, f.paths.GetWrappedKeyPath("staging", f.self.ID)); v != 2 {
+		t.Fatalf("fresh env own wrap version %d, want 2", v)
+	}
 }

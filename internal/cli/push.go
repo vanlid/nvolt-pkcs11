@@ -198,31 +198,38 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 }
 
 // getOrCreateMasterKey gets the existing master key or creates a new one for
-// the specified environment. A new key is generated only when this machine
-// has no wrap file for the environment; any other unwrap failure (v2 wrap
-// without the PQ key, wrong key, token error) is returned, because replacing
-// the master key would orphan every secret already encrypted under it.
+// the specified environment. "New environment" is decided by this machine's
+// wrap file being absent, checked BEFORE any key is loaded: errors from
+// loading keys (a missing sealed seed or private key also wrap
+// fs.ErrNotExist) or from unwrapping are always fatal, because replacing the
+// master key would orphan every secret already encrypted under it.
 func getOrCreateMasterKey(paths *vault.Paths, environment string) ([]byte, bool, error) {
-	masterKey, err := unwrapMasterKey(paths, environment)
-	if err == nil {
-		return masterKey, false, nil
+	machineID, err := vault.GetCurrentMachineID()
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to get current machine ID: %w", err)
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	wp := paths.GetWrappedKeyPath(environment, machineID)
+	if _, err := os.Stat(wp); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, false, fmt.Errorf("failed to check wrapped key %s: %w", wp, err)
+		}
+		masterKey, err := crypto.GenerateAESKey()
+		if err != nil {
+			return nil, false, fmt.Errorf("failed to generate master key: %w", err)
+		}
+		return masterKey, true, nil
+	}
+
+	masterKey, err := unwrapMasterKey(paths, environment)
+	if err != nil {
 		return nil, false, err
 	}
-
-	// Generate new master key
-	masterKey, err = crypto.GenerateAESKey()
-	if err != nil {
-		return nil, false, fmt.Errorf("failed to generate master key: %w", err)
-	}
-
-	return masterKey, true, nil
+	return masterKey, false, nil
 }
 
 // unwrapMasterKey loads this machine's keys (software PEM key or PKCS#11
 // token, plus the PQ key for v2 wraps) and unwraps the master key for the
-// environment. A missing wrap file yields an error wrapping fs.ErrNotExist.
+// environment.
 func unwrapMasterKey(paths *vault.Paths, environment string) ([]byte, error) {
 	dec, closeDec, err := keyprovider.LoadDecrypter()
 	if err != nil {
