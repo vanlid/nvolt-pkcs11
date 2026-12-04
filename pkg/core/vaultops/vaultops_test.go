@@ -209,7 +209,7 @@ func TestWrapForPQMachineWritesV2AndMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marker not written: %v", err)
 	}
-	if string(mb) != model.MarkerContent {
+	if !bytes.Equal(mb, model.MarkerContent(false)) {
 		t.Fatalf("marker content = %q", mb)
 	}
 }
@@ -257,7 +257,7 @@ func TestWrapForP256WithoutPQRefused(t *testing.T) {
 func TestListMachinesSkipsMarker(t *testing.T) {
 	v := newOrgVault(t, "proj")
 	saveMachine(t, v, rsaMachine(t, "m1", false).m)
-	if err := os.WriteFile(markerPath(v), []byte(model.MarkerContent), 0o644); err != nil {
+	if err := os.WriteFile(markerPath(v), model.MarkerContent(false), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ms, err := v.ListMachines()
@@ -281,7 +281,7 @@ func TestListMachinesAcceptsP256(t *testing.T) {
 	v := newOrgVault(t, "proj")
 	saveMachine(t, v, rsaMachine(t, "r1", false).m)
 	saveMachine(t, v, p256Machine(t, "e1", true).m)
-	if err := os.WriteFile(markerPath(v), []byte(model.MarkerContent), 0o644); err != nil {
+	if err := os.WriteFile(markerPath(v), model.MarkerContent(false), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ms, err := v.ListMachines()

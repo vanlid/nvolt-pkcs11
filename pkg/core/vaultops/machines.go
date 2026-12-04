@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -78,13 +79,74 @@ func (v Vault) findMachine(id string) (*types.MachineInfo, error) {
 	return nil, fmt.Errorf("machine '%s' not found in vault", id)
 }
 
-// ensureMarker writes the fail-closed marker into MachinesDir if absent.
-func (v Vault) ensureMarker() error {
-	p := filepath.Join(v.MachinesDir, model.MarkerFileName)
-	if _, err := os.Stat(p); err == nil {
+// EnsureMarker writes the fail-closed marker into machinesDir if absent
+// (atomically). The marker content depends on the vault layout: a machines/
+// directory inside ".nvolt" is a project vault, anything else an org vault
+// (see model.MarkerContent).
+func EnsureMarker(machinesDir string) error {
+	p := filepath.Join(machinesDir, model.MarkerFileName)
+	if exists(p) {
 		return nil
 	}
-	return writeAtomic(p, []byte(model.MarkerContent))
+	return writeAtomic(p, model.MarkerContent(isProjectVault(machinesDir)))
+}
+
+func isProjectVault(machinesDir string) bool {
+	return filepath.Base(filepath.Dir(filepath.Clean(machinesDir))) == ".nvolt"
+}
+
+func (v Vault) ensureMarker() error { return EnsureMarker(v.MachinesDir) }
+
+func (v Vault) hasMarker() bool { return exists(filepath.Join(v.MachinesDir, model.MarkerFileName)) }
+
+// NeedsMarker reports whether adding m makes a vault v2-era: a pq block or a
+// p256 key.
+func NeedsMarker(m *types.MachineInfo) bool {
+	return m != nil && (m.PQ != nil || m.KeyType == "p256")
+}
+
+// AddMachine writes machines/<id>.json (refusing an existing one). For a
+// v2-era machine (NeedsMarker) the fail-closed marker is written first, so old
+// binaries never see the new machine without it.
+func (v Vault) AddMachine(m *types.MachineInfo) error {
+	if m == nil || m.ID == "" {
+		return errors.New("add machine: machine without id")
+	}
+	if strings.ContainsAny(m.ID, `/\`) || m.ID == "." || m.ID == ".." {
+		return fmt.Errorf("add machine: invalid machine id %q", m.ID)
+	}
+	p := filepath.Join(v.MachinesDir, m.ID+".json")
+	if model.IsMarker(p) {
+		return fmt.Errorf("add machine: invalid machine id %q", m.ID)
+	}
+	if exists(p) {
+		return fmt.Errorf("machine %s already exists in vault", m.ID)
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to marshal machine info: %w", err)
+	}
+	if NeedsMarker(m) {
+		if err := EnsureMarker(v.MachinesDir); err != nil {
+			return fmt.Errorf("failed to write hybrid marker: %w", err)
+		}
+	}
+	if err := writeAtomic(p, data); err != nil {
+		return fmt.Errorf("failed to write machine info: %w", err)
+	}
+	return nil
+}
+
+// ProjectFromPaths derives the project name that binds v2 wraps from a vault's
+// machines/ and secrets/ directories: the project dir name in org vaults,
+// where secrets/ sits under <project>/ next to the root machines/, and "" in
+// project (.nvolt) vaults, where both share one directory.
+func ProjectFromPaths(machinesDir, secretsDir string) string {
+	projDir := filepath.Dir(secretsDir)
+	if projDir == filepath.Dir(machinesDir) {
+		return ""
+	}
+	return filepath.Base(projDir)
 }
 
 func exists(path string) bool {

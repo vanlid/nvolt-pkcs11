@@ -190,20 +190,16 @@ func GenerateMachineID(customName, hostname, fingerprint string) string {
 
 // AddMachineToVault adds a new machine's public key to the vault
 // Uses unified paths - works identically in both local and global modes
+// (refuses an existing machine).
 func AddMachineToVault(paths *Paths, machineInfo *types.MachineInfo) error {
 	// Ensure machines directory exists
 	if err := ensureDir(paths.Machines, DirPerm); err != nil {
 		return fmt.Errorf("failed to create machines directory: %w", err)
 	}
 
-	machinePath := paths.GetMachineInfoPath(machineInfo.ID)
-
-	// Check if machine already exists
-	if FileExists(machinePath) {
-		return fmt.Errorf("machine %s already exists in vault", machineInfo.ID)
-	}
-
-	return SaveMachineInfo(machinePath, machineInfo)
+	// The core writes machines/<id>.json and, for a P-256 or pq machine, the
+	// fail-closed hybrid marker first.
+	return coreVault(paths).AddMachine(machineInfo)
 }
 
 // RemoveMachineFromVault removes a machine from the vault

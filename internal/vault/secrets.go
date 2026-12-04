@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
@@ -171,15 +170,11 @@ func LoadEncryptedSecret(paths *Paths, environment, key string) (*types.Encrypte
 // secrets/ sits under <project>/ next to the root machines/, and "" in project
 // (.nvolt) vaults, where everything shares one directory.
 func coreVault(paths *Paths) vaultops.Vault {
-	project := ""
-	if projDir := filepath.Dir(paths.Secrets); projDir != filepath.Dir(paths.Machines) {
-		project = filepath.Base(projDir)
-	}
 	return vaultops.Vault{
 		MachinesDir:    paths.Machines,
 		WrappedKeysDir: paths.WrappedKeys,
 		SecretsDir:     paths.Secrets,
-		Project:        project,
+		Project:        vaultops.ProjectFromPaths(paths.Machines, paths.Secrets),
 	}
 }
 

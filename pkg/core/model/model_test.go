@@ -2,8 +2,10 @@ package model
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -121,14 +123,70 @@ func TestPolicyDefaultV1(t *testing.T) {
 }
 
 func TestIsMarker(t *testing.T) {
-	if !IsMarker("~requires-nvolt-hybrid.json") || !IsMarker("machines/~requires-nvolt-hybrid.json") {
+	if !IsMarker("!requires-nvolt-hybrid.json") || !IsMarker("machines/!requires-nvolt-hybrid.json") {
 		t.Fatal("marker not recognised")
 	}
-	if IsMarker("mac-mini.json") || IsMarker("") {
+	if IsMarker("mac-mini.json") || IsMarker("") || IsMarker("~requires-nvolt-hybrid.json") {
 		t.Fatal("false positive")
 	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(MarkerContent), &m); err != nil || m["id"] != nil || m["public_key"] != nil {
-		t.Fatal("bad marker content")
+}
+
+// The marker must sort before any machine file name: machine IDs are made of
+// letters, digits, '-', '_' and '.' (GenerateMachineID), all > '!'.
+func TestMarkerSortsFirst(t *testing.T) {
+	names := []string{"0.json", "A.json", "a.json", "-x.json", "_x.json", ".DS_Store", "m-mac-AbC1234.json", MarkerFileName}
+	sort.Strings(names)
+	if names[0] != MarkerFileName {
+		t.Fatalf("marker sorts after %q", names[0])
+	}
+}
+
+// The marker parses as a machine (old binaries list it) whose id leads from
+// wrapped_keys/<env>/ back to the marker itself and whose public_key is a
+// non-"PUBLIC KEY" PEM block (old binaries fail to wrap for it).
+func TestMarkerContentLayouts(t *testing.T) {
+	for _, tc := range []struct {
+		project                bool
+		machinesDir, wrappedKy string
+	}{
+		{false, "/v/machines", "/v/proj/wrapped_keys"},
+		{true, "/r/.nvolt/machines", "/r/.nvolt/wrapped_keys"},
+	} {
+		var m types.MachineInfo
+		b := MarkerContent(tc.project)
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("marker must parse as a machine: %v", err)
+		}
+		for _, env := range []string{"default", "prod"} {
+			got := filepath.Join(tc.wrappedKy, env, m.ID+".json")
+			if want := filepath.Join(tc.machinesDir, MarkerFileName); got != want {
+				t.Fatalf("project=%v: wrap path of marker id = %s, want %s", tc.project, got, want)
+			}
+		}
+		blk, _ := pem.Decode([]byte(m.PublicKey))
+		if blk == nil || blk.Type == "PUBLIC KEY" || !strings.Contains(blk.Type, "UPGRADE NVOLT") {
+			t.Fatalf("marker public_key must be a foreign PEM block, got %+v", blk)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(b, &raw); err != nil || raw["error"] != MarkerMessage {
+			t.Fatal("marker must carry the readable error message")
+		}
+	}
+}
+
+func TestSavePolicyAtomic(t *testing.T) {
+	dir := t.TempDir()
+	if err := SavePolicy(dir, Policy{MinScheme: "hybrid"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SavePolicy(dir, Policy{MinScheme: "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	es, _ := os.ReadDir(dir)
+	if len(es) != 1 || es[0].Name() != PolicyFileName {
+		t.Fatalf("want only %s, got %v", PolicyFileName, es)
+	}
+	if p, err := LoadPolicy(dir); err != nil || p.MinScheme != "v1" {
+		t.Fatalf("%v %v", p, err)
 	}
 }

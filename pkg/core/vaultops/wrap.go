@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -39,7 +40,8 @@ func spkiFromPEM(s string) ([]byte, error) {
 }
 
 // CheckWrappable reports, without writing anything, whether WrapFor would
-// accept m: vault policy, key type, public key (PEM/SPKI) and pq block.
+// accept m: no downgrade of a v2-era machine, vault policy, key type, public
+// key (PEM/SPKI) and pq block.
 // Callers wrapping for several machines run it for all of them first, so a
 // refusal never leaves a vault where only some machines hold the new key.
 func (v Vault) CheckWrappable(m *types.MachineInfo) error {
@@ -48,6 +50,9 @@ func (v Vault) CheckWrappable(m *types.MachineInfo) error {
 	}
 	kt := keyType(m)
 	if m.PQ == nil {
+		if err := v.checkNoDowngrade(m); err != nil {
+			return err
+		}
 		pol, err := model.LoadPolicy(v.machinesParent())
 		if err != nil {
 			return err
@@ -254,4 +259,55 @@ func (v Vault) CheckAll(ms []*types.MachineInfo) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkNoDowngrade refuses a machine without a pq block that evidently was a
+// v2 machine: it holds a v2 wrap in some env of this vault, or it is a p256
+// machine in a vault with the hybrid marker. Its machines/<id>.json lost the
+// pq block (bad merge, hand edit, old binary rewrite); wrapping it v1 would
+// silently downgrade it.
+func (v Vault) checkNoDowngrade(m *types.MachineInfo) error {
+	had, err := v.hasV2Wrap(m.ID)
+	if err != nil {
+		return err
+	}
+	if had || (keyType(m) == "p256" && v.hasMarker()) {
+		return fmt.Errorf("machine %s previously had a v2 wrap but its pq block is missing; re-run `nvolt machine upgrade --force` or restore machines/%s.json", m.ID, m.ID)
+	}
+	return nil
+}
+
+// hasV2Wrap reports whether machineID has a v2 wrap file in any env of the
+// vault. Unparsable files are not counted (they prove nothing); unreadable
+// ones are an error.
+func (v Vault) hasV2Wrap(machineID string) (bool, error) {
+	envs, err := v.envs()
+	if err != nil {
+		return false, err
+	}
+	for _, env := range envs {
+		b, err := os.ReadFile(v.wrapPath(env, machineID))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("failed to read wrapped key for %s in %s: %w", machineID, env, err)
+		}
+		if wrapVersion(b) >= 2 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// wrapVersion returns the "version" field of a wrap file (0 if absent or
+// unparsable).
+func wrapVersion(b []byte) int {
+	var head struct {
+		Version int `json:"version"`
+	}
+	if json.Unmarshal(b, &head) != nil {
+		return 0
+	}
+	return head.Version
 }

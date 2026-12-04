@@ -93,7 +93,7 @@ func TestListMachinesSkipsMarkerAcceptsP256(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(paths.Machines, model.MarkerFileName), []byte(model.MarkerContent), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(paths.Machines, model.MarkerFileName), model.MarkerContent(true), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ms, err := ListMachines(paths)
@@ -259,7 +259,8 @@ func TestWrapMasterKeyForMachinesRefusalWritesNothing(t *testing.T) {
 			if after, _ := os.ReadFile(paths.GetWrappedKeyPath("default", refusedID)); !bytes.Equal(before, after) {
 				t.Fatal("refused machine's wrap changed")
 			}
-			if FileExists(paths.GetWrappedKeyPath("default", "m-self")) || FileExists(filepath.Join(paths.Machines, model.MarkerFileName)) {
+			// (the marker already exists: AddMachineToVault wrote it for m-self)
+			if FileExists(paths.GetWrappedKeyPath("default", "m-self")) {
 				t.Fatal("nothing may be written when a machine to rewrap is refused")
 			}
 		})
@@ -300,4 +301,29 @@ func TestWrapMasterKeyForMachinesNoPromptForRefused(t *testing.T) {
 func grantForTest(paths *Paths, id string, mk []byte) error {
 	_, err := GrantMachineAccess(paths, "default", id, mk, "test")
 	return err
+}
+
+func TestAddMachineToVaultWritesMarkerForV2Machines(t *testing.T) {
+	paths, _ := tempLocalVault(t)
+	marker := filepath.Join(paths.Machines, model.MarkerFileName)
+	r, _ := rsaInfo(t, "r1")
+	if err := AddMachineToVault(paths, r); err != nil {
+		t.Fatal(err)
+	}
+	if FileExists(marker) {
+		t.Fatal("plain RSA machine must not create the marker")
+	}
+	if err := AddMachineToVault(paths, r); err == nil {
+		t.Fatal("existing machine must be refused")
+	}
+	if err := AddMachineToVault(paths, p256Info(t, "e1")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(marker)
+	if err != nil || !bytes.Equal(b, model.MarkerContent(true)) {
+		t.Fatalf("project-vault marker not written: %v", err)
+	}
+	if m, err := LoadMachineInfoFromFile(filepath.Join(paths.Machines, "e1.json")); err != nil || m.KeyType != "p256" {
+		t.Fatalf("machine file: %v %v", m, err)
+	}
 }

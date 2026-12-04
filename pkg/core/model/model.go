@@ -3,6 +3,7 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,11 +92,55 @@ func (w *WrappedKeyV2) validate() error {
 }
 
 // MarkerFileName is written into machines/ once a vault holds v2-era machines.
-// It is deliberately not a valid machine, so old binaries fail closed.
-const MarkerFileName = "~requires-nvolt-hybrid.json"
+// The leading '!' sorts it before every machine ID, so directory-order loops
+// in old binaries meet it first.
+const MarkerFileName = "!requires-nvolt-hybrid.json"
 
-// MarkerContent is the exact content of the marker file.
-const MarkerContent = `{"error":"This vault uses hybrid (post-quantum) keys. Upgrade nvolt (vanlid/nvolt-pkcs11 >= hybrid release) to write to it."}`
+// MarkerMessage is the human-readable part of the marker.
+const MarkerMessage = "This vault uses hybrid (post-quantum) keys. Upgrade nvolt (vanlid/nvolt-pkcs11 >= hybrid release) to write to it."
+
+// markerPEMType is the PEM block type of the marker's public_key: old
+// binaries print it in their "unexpected PEM block type" error.
+const markerPEMType = "NVOLT HYBRID KEYS REQUIRED - UPGRADE NVOLT"
+
+// MarkerContent returns the marker file content for a vault layout.
+//
+// Old binaries (pre-hybrid) skip machine files that fail to parse, so an
+// unparsable marker would be invisible to them. Instead the marker parses as a
+// machine whose public_key is not a PUBLIC KEY PEM (old wrap loops error on
+// it) and whose id is the relative path from wrapped_keys/<env>/ back to the
+// marker itself: old code checks for an existing wrap at
+// wrapped_keys/<env>/<id>.json, finds the marker there for every env, and so
+// never prompts for it or skips it. Old push/sync therefore stop with an error
+// on the marker (the first machine in directory order) before writing a wrap.
+//
+// Layouts: org vault = <root>/machines + <root>/<project>/wrapped_keys;
+// project vault = .nvolt/machines + .nvolt/wrapped_keys.
+func MarkerContent(projectVault bool) []byte {
+	id := "../../../machines/" + markerStem
+	if projectVault {
+		id = "../../machines/" + markerStem
+	}
+	pemKey := "-----BEGIN " + markerPEMType + "-----\n-----END " + markerPEMType + "-----\n"
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	err := enc.Encode(struct {
+		Error       string `json:"error"`
+		ID          string `json:"id"`
+		Hostname    string `json:"hostname"`
+		Description string `json:"description"`
+		Fingerprint string `json:"fingerprint"`
+		PublicKey   string `json:"public_key"`
+	}{MarkerMessage, id, "UPGRADE-NVOLT-hybrid-keys-required", MarkerMessage, "none", pemKey})
+	if err != nil { // cannot happen for plain strings
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
+const markerStem = "!requires-nvolt-hybrid"
 
 // IsMarker reports whether a file name (or path) is the marker file.
 func IsMarker(filename string) bool {
@@ -139,7 +184,7 @@ func LoadPolicy(machinesParent string) (Policy, error) {
 	return p, nil
 }
 
-// SavePolicy writes policy.json into machinesParent.
+// SavePolicy writes policy.json into machinesParent atomically (temp + rename).
 func SavePolicy(machinesParent string, p Policy) error {
 	if p.MinScheme == "" {
 		p.MinScheme = "v1"
@@ -151,5 +196,14 @@ func SavePolicy(machinesParent string, p Policy) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(machinesParent, PolicyFileName), append(b, '\n'), 0o644)
+	path := filepath.Join(machinesParent, PolicyFileName)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
