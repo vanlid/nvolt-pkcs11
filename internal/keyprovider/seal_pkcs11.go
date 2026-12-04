@@ -43,7 +43,9 @@ func NewPKCS11Sealer(src *types.KeySource, machineID string) (seal.Sealer, error
 // already-logged-in session (e.g. the RSA decrypt path's), so sealing never
 // prompts for the PIN a second time (Review Focus 4). The session may be
 // read-only: key generation runs in a sibling RW session that shares the
-// login. The caller keeps ownership of sess; the sealer's Close is a no-op.
+// login. The caller keeps ownership of sess and the sealer's Close is a
+// no-op, unless the caller sets closeFn (NewPKCS11Sealer sets it to the
+// shared-session release).
 func newPKCS11SealerFromSession(sess *pkcs11.Session, machineID string, warn io.Writer) (*pkcs11Sealer, error) {
 	if sess == nil {
 		return nil, errors.New("tpm sealer: no PKCS#11 session")

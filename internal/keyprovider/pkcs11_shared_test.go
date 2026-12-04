@@ -119,7 +119,17 @@ func TestTPMSealerSharesDecrypterSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SealerFor tpm: %v", err)
 	}
-	unwrap("decrypter with the sealer open")
+	dec2, closeDec2, err := LoadDecrypter()
+	if err != nil {
+		t.Fatalf("LoadDecrypter with the sealer open: %v", err)
+	}
+	if s.(*pkcs11Sealer).tok.(sessionAESToken).sess != dec2.(*pkcs11Decrypter).sess {
+		t.Fatal("decrypter did not reuse the tpm sealer's session")
+	}
+	if got, err := nvcrypto.UnwrapKey(dec2, wrapped); err != nil || !bytes.Equal(got, aes) {
+		t.Fatalf("unwrap with the sealer open: %v", err)
+	}
+	_ = closeDec2()
 	if got, err := seal.UnsealSeed(s, blob); err != nil || !bytes.Equal(got, seed) {
 		t.Fatalf("unseal after the decrypter closed: %v", err)
 	}

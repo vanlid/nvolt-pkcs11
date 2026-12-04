@@ -21,6 +21,11 @@ import (
 // Each acquireToken returns a release func; the session and module close
 // when the last holder releases. Callers use the session one at a time (the
 // CLI is sequential).
+//
+// The registry key is (module, token label). Two different tokens on the
+// same module in one process would still Open the module twice; nvolt never
+// does that (the decrypter and the sealer both use the machine's one key
+// source). Share the Module per path if that ever changes.
 
 type tokenKey struct{ module, token string }
 
