@@ -141,10 +141,7 @@ func (s *Session) EncryptAESGCM(key Object, iv, aad, pt []byte) ([]byte, error) 
 	g := newGCMMech(iv, aad)
 	defer g.free()
 	if rv := C.C_EncryptInit(s.handle, g.mech, C.CK_OBJECT_HANDLE(key)); rv != C.CKR_OK {
-		if aesGCMUnsupported(CKRV(rv)) {
-			return nil, fmt.Errorf("C_EncryptInit(AES-GCM): %s: %w", rvStr(rv), ErrMechanismUnsupported)
-		}
-		return nil, fmt.Errorf("C_EncryptInit(AES-GCM): %s", rvStr(rv))
+		return nil, gcmCallErr("C_EncryptInit(AES-GCM)", CKRV(rv))
 	}
 	return s.cryptOnce(true, pt, len(pt)+gcmTagSize)
 }
@@ -157,10 +154,7 @@ func (s *Session) DecryptAESGCM(key Object, iv, aad, ct []byte) ([]byte, error) 
 	g := newGCMMech(iv, aad)
 	defer g.free()
 	if rv := C.C_DecryptInit(s.handle, g.mech, C.CK_OBJECT_HANDLE(key)); rv != C.CKR_OK {
-		if aesGCMUnsupported(CKRV(rv)) {
-			return nil, fmt.Errorf("C_DecryptInit(AES-GCM): %s: %w", rvStr(rv), ErrMechanismUnsupported)
-		}
-		return nil, fmt.Errorf("C_DecryptInit(AES-GCM): %s", rvStr(rv))
+		return nil, gcmCallErr("C_DecryptInit(AES-GCM)", CKRV(rv))
 	}
 	return s.cryptOnce(false, ct, len(ct))
 }
@@ -197,7 +191,7 @@ func (s *Session) cryptOnce(encrypt bool, in []byte, outCap int) ([]byte, error)
 		}
 		if rv != C.CKR_OK {
 			C.free(out)
-			return nil, fmt.Errorf("%s: %s", name, rvStr(rv))
+			return nil, gcmCallErr(name, CKRV(rv))
 		}
 		if int(n) > outCap {
 			C.free(out)
@@ -211,4 +205,28 @@ func (s *Session) cryptOnce(encrypt bool, in []byte, outCap int) ([]byte, error)
 		return res, nil
 	}
 	return nil, fmt.Errorf("%s: %s", name, CKR_BUFFER_TOO_SMALL)
+}
+
+// gcmCallErr classifies a failed CKM_AES_GCM *Init or crypt call; some
+// modules reject the GCM parameters only at C_Encrypt/C_Decrypt. See
+// session_aes.go.
+func gcmCallErr(name string, code CKRV) error {
+	if aesGCMUnsupported(code) {
+		return fmt.Errorf("%s: %s: %w", name, code, ErrMechanismUnsupported)
+	}
+	return fmt.Errorf("%s: %s", name, code)
+}
+
+// VerifySealingKey checks that key is an AES secret key with
+// CKA_SENSITIVE=true and CKA_EXTRACTABLE=false. See session_aes.go.
+func (s *Session) VerifySealingKey(key Object) error {
+	var vals [3][]byte
+	for i, typ := range []uintptr{CKA_KEY_TYPE, CKA_SENSITIVE, CKA_EXTRACTABLE} {
+		v, err := s.getAttribute(C.CK_OBJECT_HANDLE(key), C.CK_ATTRIBUTE_TYPE(typ))
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrWeakSecretKey, err)
+		}
+		vals[i] = v
+	}
+	return checkSealingKeyAttrs(vals[0], vals[1], vals[2])
 }

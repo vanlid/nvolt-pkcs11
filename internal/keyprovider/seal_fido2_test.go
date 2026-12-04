@@ -264,9 +264,9 @@ func TestFIDO2WrongMachineID(t *testing.T) {
 	}
 }
 
-// TestFIDO2ReuseCredential: the Task 3 hook. The credential ID read from an
-// existing payload is passed to a new sealer, which re-seals without
-// creating another credential.
+// TestFIDO2ReuseCredential: the credential ID read from a payload that has
+// just unsealed is passed to a new sealer, which re-seals without creating
+// another credential.
 func TestFIDO2ReuseCredential(t *testing.T) {
 	dev := newFakeHMACSecretDevice()
 	s, _ := newFIDO2Sealer(dev, "m-1", nil)
@@ -298,6 +298,53 @@ func TestFIDO2ReuseCredential(t *testing.T) {
 	}
 	if _, err := newFIDO2Sealer(dev, "m-1", make([]byte, 0x10000)); err == nil {
 		t.Fatal("accepted a credential ID longer than 65535 bytes")
+	}
+}
+
+// TestFIDO2SuppliedCredentialMissing: a caller-supplied credential that the
+// key no longer holds (YubiKey FIDO reset) makes Seal fail with an error
+// pointing at a fresh credential; it never silently creates one, and a
+// sealer built without a credential (the --force recovery path) still seals.
+func TestFIDO2SuppliedCredentialMissing(t *testing.T) {
+	dev := newFakeHMACSecretDevice()
+	s, _ := newFIDO2Sealer(dev, "m-1", nil)
+	old, err := s.Seal(fido2Seed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	credID, err := FIDO2CredentialID(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev.creds = map[string][]byte{} // YubiKey FIDO reset
+
+	r, _ := newFIDO2Sealer(dev, "m-1", credID)
+	_, err = r.Seal(fido2Seed())
+	if err == nil {
+		t.Fatal("Seal with a credential missing from the key succeeded")
+	}
+	if !errors.Is(err, errFIDO2CredentialMissing) {
+		t.Errorf("error does not wrap errFIDO2CredentialMissing: %v", err)
+	}
+	for _, want := range []string{"fresh credential", "NewFIDO2Sealer"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	if len(dev.createCalls) != 1 {
+		t.Fatalf("Seal silently created a credential (%d creates)", len(dev.createCalls))
+	}
+
+	fresh, _ := newFIDO2Sealer(dev, "m-1", nil)
+	p, err := fresh.Seal(fido2Seed())
+	if err != nil {
+		t.Fatalf("fresh-credential Seal after reset: %v", err)
+	}
+	if len(dev.createCalls) != 2 {
+		t.Fatalf("fresh sealer made %d creates in total, want 2", len(dev.createCalls))
+	}
+	if got, err := fresh.Unseal(p); err != nil || !bytes.Equal(got, fido2Seed()) {
+		t.Fatalf("Unseal after fresh Seal: %v", err)
 	}
 }
 

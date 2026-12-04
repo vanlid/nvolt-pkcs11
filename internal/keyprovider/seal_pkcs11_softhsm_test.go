@@ -218,3 +218,32 @@ func TestPKCS11SealerFromLoggedInSession(t *testing.T) {
 		t.Fatalf("unseal on shared session: %v", err)
 	}
 }
+
+// TestPKCS11SealerRefusesWeakKeySoftHSM: an AES key planted under the
+// machine's sealing label by another tool, extractable and not sensitive, is
+// refused (never sealed under, never deleted).
+func TestPKCS11SealerRefusesWeakKeySoftHSM(t *testing.T) {
+	mod := hsmtest.Provision(t)
+	t.Setenv("NVOLT_PKCS11_PIN", hsmtest.PIN)
+	label := "nvolt-pq-seal-machine-weak"
+	out, err := exec.Command("pkcs11-tool", "--module", mod, "--token-label", hsmtest.TokenLabel,
+		"--login", "--pin", hsmtest.PIN, "--keygen", "--key-type", "AES:32", "--label", label,
+		"--extractable").CombinedOutput()
+	if err != nil {
+		t.Fatalf("pkcs11-tool --keygen (weak AES key): %v\n%s", err, out)
+	}
+	withSealer(t, sealSrc(mod, hsmtest.TokenLabel), "machine-weak", func(s seal.Sealer) {
+		_, err := seal.SealSeed(s, testSeed)
+		if err == nil {
+			t.Fatal("sealed under an extractable key")
+		}
+		for _, want := range []string{label, "non-extractable", "CKA_EXTRACTABLE", "--sealer software"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q lacks %q", err, want)
+			}
+		}
+	})
+	if n := countSecretKeys(t, mod, hsmtest.TokenLabel, label); n != 1 {
+		t.Fatalf("token holds %d keys labeled %s after refusal, want the 1 planted key", n, label)
+	}
+}

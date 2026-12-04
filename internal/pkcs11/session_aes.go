@@ -58,8 +58,14 @@ func (s *Session) GenerateAESKey(label string, bits int) (Object, error) {
 	if bits != 128 && bits != 192 && bits != 256 {
 		return 0, fmt.Errorf("GenerateAESKey: unsupported AES key size %d", bits)
 	}
+	return s.generateSecretKey(aesKeyAttrs(label, bits), bits)
+}
+
+// generateSecretKey runs C_GenerateKey(CKM_AES_KEY_GEN) with template attrs
+// (tests use it to plant keys with other attributes).
+func (s *Session) generateSecretKey(attrs []attr, bits int) (Object, error) {
 	mech := packMechanismSimple(CKM_AES_KEY_GEN, s.packed())
-	tmpl := packTemplate(aesKeyAttrs(label, bits), s.packed())
+	tmpl := packTemplate(attrs, s.packed())
 	h := newCKULongOut()
 	rv, _, _ := purego.SyscallN(s.m.fn(idxGenerateKey), s.handle,
 		uintptr(mech.ptr()), uintptr(tmpl.ptr()), tmpl.count(), uintptr(h.ptr()))
@@ -112,8 +118,9 @@ func (s *Session) FindSecretKey(label string) (obj Object, found bool, err error
 
 // EncryptAESGCM encrypts pt under key with CKM_AES_GCM, the caller-supplied
 // iv (ulIvBits = 8*len(iv)), aad and a 128-bit tag; the result is
-// ciphertext || tag. A token that lacks GCM (or rejects the parameters) yields
-// an error wrapping ErrMechanismUnsupported.
+// ciphertext || tag. A token that lacks GCM (or rejects the parameters, at
+// C_EncryptInit or lazily at C_Encrypt) yields an error wrapping
+// ErrMechanismUnsupported.
 func (s *Session) EncryptAESGCM(key Object, iv, aad, pt []byte) ([]byte, error) {
 	if len(iv) == 0 || len(pt) == 0 {
 		return nil, fmt.Errorf("EncryptAESGCM: empty IV or plaintext")
@@ -122,10 +129,7 @@ func (s *Session) EncryptAESGCM(key Object, iv, aad, pt []byte) ([]byte, error) 
 	rv, _, _ := purego.SyscallN(s.m.fn(idxEncryptInit), s.handle, uintptr(mech.ptr()), key)
 	runtime.KeepAlive(mech)
 	if code := rvOf(rv); code != CKR_OK {
-		if aesGCMUnsupported(code) {
-			return nil, fmt.Errorf("C_EncryptInit(AES-GCM): %s: %w", code, ErrMechanismUnsupported)
-		}
-		return nil, fmt.Errorf("C_EncryptInit(AES-GCM): %s", code)
+		return nil, gcmCallErr("C_EncryptInit(AES-GCM)", code)
 	}
 	return s.cryptOnce(idxEncrypt, "C_Encrypt", pt, len(pt)+gcmTagSize)
 }
@@ -140,10 +144,7 @@ func (s *Session) DecryptAESGCM(key Object, iv, aad, ct []byte) ([]byte, error) 
 	rv, _, _ := purego.SyscallN(s.m.fn(idxDecryptInit), s.handle, uintptr(mech.ptr()), key)
 	runtime.KeepAlive(mech)
 	if code := rvOf(rv); code != CKR_OK {
-		if aesGCMUnsupported(code) {
-			return nil, fmt.Errorf("C_DecryptInit(AES-GCM): %s: %w", code, ErrMechanismUnsupported)
-		}
-		return nil, fmt.Errorf("C_DecryptInit(AES-GCM): %s", code)
+		return nil, gcmCallErr("C_DecryptInit(AES-GCM)", code)
 	}
 	return s.cryptOnce(idxDecrypt, "C_Decrypt", ct, len(ct))
 }
@@ -170,7 +171,7 @@ func (s *Session) cryptOnce(idx int, name string, in []byte, outCap int) ([]byte
 			continue
 		}
 		if code != CKR_OK {
-			return nil, fmt.Errorf("%s: %s", name, code)
+			return nil, gcmCallErr(name, code)
 		}
 		if int(n.get()) > len(out) {
 			return nil, fmt.Errorf("%s: token reported %d bytes for a %d-byte buffer", name, n.get(), len(out))
@@ -178,4 +179,32 @@ func (s *Session) cryptOnce(idx int, name string, in []byte, outCap int) ([]byte
 		return out[:n.get()], nil
 	}
 	return nil, fmt.Errorf("%s: %s", name, CKR_BUFFER_TOO_SMALL)
+}
+
+// gcmCallErr is the error for a failed C_{En,De}cryptInit or C_{En,De}crypt
+// with CKM_AES_GCM. Some modules accept the CK_GCM_PARAMS at *Init and only
+// reject them in the crypt call, so both are classified with
+// aesGCMUnsupported (wrapping ErrMechanismUnsupported => the sealer suggests
+// --sealer software). A tag/AAD mismatch (CKR_ENCRYPTED_DATA_INVALID) is not
+// a capability error.
+func gcmCallErr(name string, code CKRV) error {
+	if aesGCMUnsupported(code) {
+		return fmt.Errorf("%s: %s: %w", name, code, ErrMechanismUnsupported)
+	}
+	return fmt.Errorf("%s: %s", name, code)
+}
+
+// VerifySealingKey checks that key is an AES secret key with
+// CKA_SENSITIVE=true and CKA_EXTRACTABLE=false (what GenerateAESKey makes).
+// An attribute that cannot be read counts as a failure.
+func (s *Session) VerifySealingKey(key Object) error {
+	var vals [3][]byte
+	for i, typ := range []uintptr{CKA_KEY_TYPE, CKA_SENSITIVE, CKA_EXTRACTABLE} {
+		v, err := s.getAttribute(key, typ)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrWeakSecretKey, err)
+		}
+		vals[i] = v
+	}
+	return checkSealingKeyAttrs(vals[0], vals[1], vals[2])
 }

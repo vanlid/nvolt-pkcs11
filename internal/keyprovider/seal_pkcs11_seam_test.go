@@ -22,13 +22,14 @@ type fakeAESToken struct {
 	genCalls  []int             // bits of every GenerateAESKey call
 	reject    map[int]error     // bits -> generation error
 	gcmErr    error             // returned by Encrypt/Decrypt when set
+	weak      map[string]error  // label -> VerifySealingKey error
 	lastIV    []byte
 	lastAAD   []byte
 	findCalls int
 }
 
 func newFakeAESToken() *fakeAESToken {
-	return &fakeAESToken{keys: map[string][]byte{}, reject: map[int]error{}}
+	return &fakeAESToken{keys: map[string][]byte{}, reject: map[int]error{}, weak: map[string]error{}}
 }
 
 func (f *fakeAESToken) FindSecretKey(label string) (uintptr, bool, error) {
@@ -50,6 +51,13 @@ func (f *fakeAESToken) GenerateAESKey(label string, bits int) (uintptr, error) {
 	f.keys[label] = k
 	f.handles = append(f.handles, label)
 	return uintptr(len(f.handles)), nil
+}
+
+func (f *fakeAESToken) VerifySealingKey(key uintptr) error {
+	if key == 0 || int(key) > len(f.handles) {
+		return errors.New("fake: bad key handle")
+	}
+	return f.weak[f.handles[key-1]]
 }
 
 func (f *fakeAESToken) aead(key uintptr) (cipher.AEAD, error) {
@@ -253,6 +261,32 @@ func TestGCMUnsupportedSuggestsSoftware(t *testing.T) {
 	s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
 	if _, err := s.Seal(testSeed); err == nil || !strings.Contains(err.Error(), "--sealer software") {
 		t.Fatalf("err = %v, want a --sealer software suggestion", err)
+	}
+}
+
+// TestPKCS11SealerRefusesWeakFoundKey: an existing key under the label that
+// is extractable or not sensitive is refused (and not deleted, nothing new
+// generated); the error names the label and suggests the software sealer.
+func TestPKCS11SealerRefusesWeakFoundKey(t *testing.T) {
+	tok := newFakeAESToken()
+	label := tpmSealKeyLabel("m1")
+	if _, err := tok.GenerateAESKey(label, 256); err != nil {
+		t.Fatal(err)
+	}
+	tok.genCalls = nil
+	tok.weak[label] = errors.New("CKA_EXTRACTABLE is not false")
+	s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
+	_, err := s.Seal(testSeed)
+	if err == nil {
+		t.Fatal("sealed under a weak key")
+	}
+	for _, want := range []string{label, "non-extractable", "CKA_EXTRACTABLE is not false", suggestSoftware} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	if len(tok.genCalls) != 0 || len(tok.handles) != 1 {
+		t.Fatalf("weak key replaced: gens %v handles %v", tok.genCalls, tok.handles)
 	}
 }
 

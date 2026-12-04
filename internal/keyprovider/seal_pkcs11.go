@@ -107,6 +107,10 @@ func (t sessionAESToken) GenerateAESKey(label string, bits int) (uintptr, error)
 	return key, nil
 }
 
+func (t sessionAESToken) VerifySealingKey(key uintptr) error {
+	return t.sess.VerifySealingKey(key)
+}
+
 func (t sessionAESToken) EncryptAESGCM(key uintptr, iv, aad, pt []byte) ([]byte, error) {
 	ct, err := t.sess.EncryptAESGCM(key, iv, aad, pt)
 	return ct, tokenErr(err)

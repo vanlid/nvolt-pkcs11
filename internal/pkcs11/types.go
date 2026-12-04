@@ -2,6 +2,8 @@ package pkcs11
 
 import (
 	"crypto/rsa"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -81,7 +83,7 @@ func aesKeyGenUnsupported(rv CKRV) bool {
 }
 
 // aesGCMUnsupported reports whether a C_EncryptInit/C_DecryptInit(CKM_AES_GCM)
-// failure means the token lacks GCM (or our CK_GCM_PARAMS), mirroring the
+// or C_Encrypt/C_Decrypt failure means the token lacks GCM (or our CK_GCM_PARAMS), mirroring the
 // OAEP classification (CKR_ARGUMENTS_BAD included, as for OAEP).
 func aesGCMUnsupported(rv CKRV) bool {
 	switch rv {
@@ -90,6 +92,40 @@ func aesGCMUnsupported(rv CKRV) bool {
 		return true
 	}
 	return false
+}
+
+// ErrWeakSecretKey marks an existing secret key under the sealing-key label
+// that is not an AES key with CKA_SENSITIVE=true and CKA_EXTRACTABLE=false.
+// nvolt never creates such a key, so the sealer refuses to use it.
+var ErrWeakSecretKey = errors.New("pkcs11: secret key is not a sensitive, non-extractable AES key")
+
+// checkSealingKeyAttrs checks the raw CKA_KEY_TYPE (a native-endian CK_ULONG
+// of 4 or 8 bytes), CKA_SENSITIVE and CKA_EXTRACTABLE (CK_BBOOL) values of a
+// sealing key, shared by both loaders' Session.VerifySealingKey.
+func checkSealingKeyAttrs(keyType, sensitive, extractable []byte) error {
+	var kt uint64
+	switch len(keyType) {
+	case 4:
+		kt = uint64(binary.NativeEndian.Uint32(keyType))
+	case 8:
+		kt = binary.NativeEndian.Uint64(keyType)
+	default:
+		return fmt.Errorf("%w: CKA_KEY_TYPE is %d bytes", ErrWeakSecretKey, len(keyType))
+	}
+	var problems []string
+	if kt != uint64(CKK_AES) {
+		problems = append(problems, fmt.Sprintf("CKA_KEY_TYPE=%#x, not CKK_AES", kt))
+	}
+	if len(sensitive) != 1 || sensitive[0] == 0 {
+		problems = append(problems, "CKA_SENSITIVE is not true")
+	}
+	if len(extractable) != 1 || extractable[0] != 0 {
+		problems = append(problems, "CKA_EXTRACTABLE is not false")
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%w: %s", ErrWeakSecretKey, strings.Join(problems, ", "))
+	}
+	return nil
 }
 
 // Object classes, key types, session/user flags, mechanisms.

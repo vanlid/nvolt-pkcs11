@@ -3,6 +3,8 @@
 package keyprovider
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -133,13 +135,23 @@ func TestWebAuthnStructLayout(t *testing.T) {
 	}
 }
 
+// TestWebAuthnHRESULTClassification tests the production HRESULT mapping:
+// only NTE_NOT_FOUND is a missing credential; cancel, timeout, no device and
+// rejected/unsupported requests are not.
 func TestWebAuthnHRESULTClassification(t *testing.T) {
-	if !isCredentialMissingHR(hrNTENotFound) {
-		t.Error("NTE_NOT_FOUND not classified as credential missing")
+	if err := webauthnHRError("x", hrNTENotFound); !errors.Is(err, errFIDO2CredentialMissing) {
+		t.Errorf("NTE_NOT_FOUND: %v does not wrap errFIDO2CredentialMissing", err)
 	}
-	for _, hr := range []uint32{hrNTEUserCancelled, hrCancelled, hrTimeout, hrNTEDeviceNotFound} {
-		if isCredentialMissingHR(hr) {
-			t.Errorf("%#x classified as credential missing", hr)
+	for _, hr := range []uint32{hrNTEUserCancelled, hrCancelled, hrTimeout, hrNTEDeviceNotFound,
+		hrNTEInvalidParam, hrNTENotSupported, hrWin32NotSupported, hrNTEKeysetFull, 0x80004005} {
+		if err := webauthnHRError("x", hr); errors.Is(err, errFIDO2CredentialMissing) {
+			t.Errorf("%#x classified as credential missing: %v", hr, err)
+		}
+	}
+	err := webauthnHRError("x", hrNTEInvalidParam)
+	for _, want := range []string{"rejected the request", "or an nvolt bug", "0x80090027"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("NTE_INVALID_PARAMETER error %q lacks %q", err, want)
 		}
 	}
 }

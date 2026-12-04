@@ -48,6 +48,10 @@ type aesToken interface {
 	// key of bits labeled label. Capability rejections wrap
 	// errTokenUnsupported.
 	GenerateAESKey(label string, bits int) (uintptr, error)
+	// VerifySealingKey checks that an existing key is an AES key with
+	// CKA_SENSITIVE=true and CKA_EXTRACTABLE=false (what GenerateAESKey
+	// makes); a non-nil error means do not use it.
+	VerifySealingKey(key uintptr) error
 	// EncryptAESGCM returns ciphertext||128-bit tag.
 	EncryptAESGCM(key uintptr, iv, aad, pt []byte) ([]byte, error)
 	DecryptAESGCM(key uintptr, iv, aad, ct []byte) ([]byte, error)
@@ -100,7 +104,8 @@ func (s *pkcs11Sealer) Close() error {
 
 const suggestSoftware = "use `nvolt machine upgrade --sealer software` instead"
 
-// sealingKey returns the machine's sealing key, generating it if absent:
+// sealingKey returns the machine's sealing key, generating it if absent (an
+// existing key must pass VerifySealingKey):
 // AES-256 first; on a capability rejection AES-128 with AES128SealWarning;
 // if neither can be generated, an error suggesting the software sealer.
 func (s *pkcs11Sealer) sealingKey() (uintptr, error) {
@@ -109,6 +114,15 @@ func (s *pkcs11Sealer) sealingKey() (uintptr, error) {
 		return 0, fmt.Errorf("tpm sealer: find sealing key %q: %w", s.label, err)
 	}
 	if found {
+		// Something else may have created an object under our label: never
+		// seal under a key that can leave the token. Refuse; do not delete it
+		// (it is not ours to remove).
+		if err := s.tok.VerifySealingKey(key); err != nil {
+			return 0, fmt.Errorf("tpm sealer: an existing token key labeled %q is not a sensitive, "+
+				"non-extractable AES key, and nvolt never creates such a key, so it refuses to seal under it "+
+				"(%v); inspect it with your PKCS#11 tool and remove it if you know it is unused, or %s",
+				s.label, err, suggestSoftware)
+		}
 		return key, nil
 	}
 	key, err = s.tok.GenerateAESKey(s.label, 256)

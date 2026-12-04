@@ -4,6 +4,8 @@ package pkcs11
 
 import (
 	"bytes"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -154,5 +156,44 @@ func TestOpenSiblingRWSharesLogin(t *testing.T) {
 	// A repeated login (the RSA decrypt path already logged in) is not an error.
 	if err := ro.Login("1234"); err != nil {
 		t.Fatalf("second Login on an authenticated token: %v", err)
+	}
+}
+
+// TestVerifySealingKeyAES: a key made by GenerateAESKey passes
+// VerifySealingKey; a key planted under a sealing label that is extractable
+// and not sensitive is refused with ErrWeakSecretKey.
+func TestVerifySealingKeyAES(t *testing.T) {
+	sess := openAESTestSession(t)
+	good, err := sess.GenerateAESKey("nvolt-pq-seal-strong", 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.VerifySealingKey(good); err != nil {
+		t.Fatalf("VerifySealingKey(GenerateAESKey key): %v", err)
+	}
+	weak := aesKeyAttrs("nvolt-pq-seal-weak", 256)
+	for i := range weak {
+		switch weak[i].typ {
+		case CKA_SENSITIVE:
+			weak[i].val = []byte{0}
+		case CKA_EXTRACTABLE:
+			weak[i].val = []byte{1}
+		}
+	}
+	if _, err := sess.generateSecretKey(weak, 256); err != nil {
+		t.Fatalf("plant weak key: %v", err)
+	}
+	key, ok, err := sess.FindSecretKey("nvolt-pq-seal-weak")
+	if err != nil || !ok {
+		t.Fatalf("find weak key: ok=%v err=%v", ok, err)
+	}
+	err = sess.VerifySealingKey(key)
+	if !errors.Is(err, ErrWeakSecretKey) {
+		t.Fatalf("VerifySealingKey(weak) = %v, want ErrWeakSecretKey", err)
+	}
+	for _, want := range []string{"CKA_SENSITIVE", "CKA_EXTRACTABLE"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
 	}
 }

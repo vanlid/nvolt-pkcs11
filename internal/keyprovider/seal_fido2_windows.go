@@ -221,8 +221,6 @@ func webAuthnAPIVersion() (uint32, bool) {
 	return uint32(r), true
 }
 
-func isCredentialMissingHR(hr uint32) bool { return hr == hrNTENotFound }
-
 func webauthnHRError(op string, hr uint32) error {
 	switch hr {
 	case hrNTENotFound:
@@ -233,7 +231,10 @@ func webauthnHRError(op string, hr uint32) error {
 			"(re-run `nvolt machine upgrade --force` after another machine re-grants access)", op, hr)
 	case hrNTEDeviceNotFound:
 		return fmt.Errorf("%s: no security key found; insert the YubiKey and retry (HRESULT %#x)", op, hr)
-	case hrNTEInvalidParam, hrNTENotSupported, hrWin32NotSupported:
+	case hrNTEInvalidParam:
+		return fmt.Errorf("%s: rejected the request (unsupported by this key/Windows, "+
+			"or an nvolt bug) (HRESULT %#x)", op, hr)
+	case hrNTENotSupported, hrWin32NotSupported:
 		return fmt.Errorf("%s: the security key or Windows does not support this request "+
 			"(hmac-secret with PIN) (HRESULT %#x)", op, hr)
 	case hrNTEKeysetFull:
@@ -463,9 +464,12 @@ func NewFIDO2Sealer(machineID string) (seal.Sealer, error) {
 }
 
 // NewFIDO2SealerWithCredential is NewFIDO2Sealer reusing an existing
-// credential ID (from FIDO2CredentialID on the current blob's payload), so
-// a `machine upgrade --force` re-seal creates no second credential. A nil
-// credID behaves as NewFIDO2Sealer.
+// credential ID (from FIDO2CredentialID on the current blob's payload). Use
+// it only to re-seal when that blob has just unsealed successfully in the
+// same run, so the credential is known to be on the key. `machine upgrade
+// --force` recovery must use NewFIDO2Sealer (a fresh non-resident
+// credential): after a YubiKey FIDO reset the old credential is gone and
+// Seal with it fails. A nil credID behaves as NewFIDO2Sealer.
 func NewFIDO2SealerWithCredential(machineID string, credID []byte) (seal.Sealer, error) {
 	if err := checkWebAuthnAPIVersion(webAuthnAPIVersion()); err != nil {
 		return nil, err
