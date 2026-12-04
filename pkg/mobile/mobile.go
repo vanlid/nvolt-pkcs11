@@ -128,6 +128,17 @@ func (c *Client) storeKey(epoch uint64, repoID, project, env, machineID string, 
 	return nil
 }
 
+func (c *Client) dropRepoKeys(repoID string) {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
+	for k, u := range c.keys {
+		if strings.HasPrefix(k, repoID+"\x00") {
+			clear(u.masterKey)
+			delete(c.keys, k)
+		}
+	}
+}
+
 func (c *Client) dropKey(repoID, project, env string) {
 	c.keysMu.Lock()
 	defer c.keysMu.Unlock()

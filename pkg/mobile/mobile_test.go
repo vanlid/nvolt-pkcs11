@@ -733,8 +733,10 @@ func TestRemoteRotationDropsKey(t *testing.T) {
 	if _, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); !errors.Is(err, errLocked) {
 		t.Fatalf("stale key kept: %v", err)
 	}
-	// without local edits the sync succeeds and a fresh unlock sees the new key
-	os.Remove(filepath.Join(e.phone.repoDir(e.phID), "demo", "secrets", "default", "NEW_KEY.enc.json"))
+	// "keep remote" through the public API, then a fresh unlock sees the new key
+	if err := e.phone.DiscardLocal(e.phID); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.phone.Sync(e.phID); err != nil {
 		t.Fatal(err)
 	}
@@ -783,5 +785,54 @@ func TestPushRejectedAfterCommitUndoes(t *testing.T) {
 	}
 	if v, err := e.lap.Reveal(e.lapID, "demo", "default", "Y"); err != nil || v != "2" {
 		t.Fatalf("%q %v", v, err)
+	}
+}
+
+func TestDiscardLocalResolvesEditConflict(t *testing.T) {
+	e := setupOrg(t, true)
+	if err := e.lap.Put(e.lapID, "demo", "default", "API_KEY", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Push(e.lapID, "l"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Put(e.phID, "demo", "default", "API_KEY", "phone"); err != nil {
+		t.Fatal(err)
+	}
+	// a stray temp file from a killed atomic write is never committed
+	stray := filepath.Join(e.phone.repoDir(e.phID), "demo", "secrets", "default", "Z.enc.json.tmp")
+	os.WriteFile(stray, []byte("x"), 0o644)
+	if err := e.phone.Sync(e.phID); !errors.Is(err, errSyncConflict) {
+		t.Fatalf("want conflict: %v", err)
+	}
+	if err := e.phone.DiscardLocal(e.phID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stray); err == nil {
+		t.Fatal("untracked file survived DiscardLocal")
+	}
+	if err := e.phone.Sync(e.phID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); !errors.Is(err, errLocked) {
+		t.Fatalf("keys kept after discard: %v", err)
+	}
+	pi := e.phoneI
+	if err := e.phone.Unlock(e.phID, "demo", "default", pi.id, pi.ck, pi.s, pi.blob); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); v != "laptop" {
+		t.Fatalf("got %q", v)
+	}
+	// stray .tmp files are skipped by Push
+	os.WriteFile(stray, []byte("x"), 0o644)
+	if err := e.phone.Put(e.phID, "demo", "default", "W", "w"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Push(e.phID, "w"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(fresh(t, e.url), "demo", "secrets", "default", "Z.enc.json.tmp")); err == nil {
+		t.Fatal("temp file pushed")
 	}
 }

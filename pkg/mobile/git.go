@@ -60,6 +60,41 @@ func (c *Client) Sync(repoID string) error {
 	return c.sync(r.ID)
 }
 
+// DiscardLocal drops every local change not yet pushed (Put/Delete/Grant and
+// a failed Join's leftovers) and resets the clone to the remote head: the
+// "keep remote" way out of a sync conflict. Unlocked keys of the repo are
+// dropped (the remote may hold another master key).
+func (c *Client) DiscardLocal(repoID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, err := c.findRepo(repoID)
+	if err != nil {
+		return err
+	}
+	g, err := c.open(c.repoDir(r.ID))
+	if err != nil {
+		return err
+	}
+	if err := c.fetch(g); err != nil {
+		return err
+	}
+	target, err := g.r.Reference(g.remoteRef(), true)
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		target, err = g.r.Head()
+	}
+	if err != nil {
+		return err
+	}
+	if err := g.wt.Reset(&git.ResetOptions{Commit: target.Hash(), Mode: git.HardReset}); err != nil {
+		return err
+	}
+	if err := g.wt.Clean(&git.CleanOptions{Dir: true}); err != nil {
+		return err
+	}
+	c.dropRepoKeys(r.ID)
+	return nil
+}
+
 // Push commits every local change (Put/Delete/Grant) with message and pushes
 // it, after a Sync. A rejected push leaves the changes uncommitted locally.
 func (c *Client) Push(repoID, message string) error {
@@ -382,8 +417,24 @@ func (c *Client) push(repoID, message string, paths []string) error {
 		return err
 	}
 	if paths == nil {
-		if err := g.wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
+		// every change except temp files a killed atomic write left behind
+		st, err := g.wt.Status()
+		if err != nil {
 			return err
+		}
+		for p, fs := range st {
+			if strings.HasSuffix(p, ".tmp") || (fs.Worktree == git.Unmodified && fs.Staging == git.Unmodified) {
+				continue
+			}
+			if fs.Worktree == git.Deleted {
+				if _, err := g.wt.Remove(p); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := g.wt.Add(p); err != nil {
+				return err
+			}
 		}
 	} else {
 		for _, p := range paths {
