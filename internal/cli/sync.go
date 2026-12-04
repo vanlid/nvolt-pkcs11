@@ -108,6 +108,7 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 		if err != nil {
 			return fmt.Errorf("failed to unwrap old master key: %w", err)
 		}
+		defer crypto.ZeroBytes(oldMasterKey)
 
 		// Generate new master key
 		masterKey, err = crypto.GenerateAESKey()
@@ -115,9 +116,13 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 			return fmt.Errorf("failed to generate new master key: %w", err)
 		}
 
-		// Re-encrypt secrets in this environment with new key
-		if err := rotateSecretsEncryption(paths, environment, oldMasterKey, masterKey); err != nil {
-			return fmt.Errorf("failed to re-encrypt secrets: %w", err)
+		// Re-encrypt every secret and rewrap the new key for every machine
+		// that has access, all computed in memory before anything is written
+		// (shared with `nvolt rotate`). Machines without access are offered
+		// the new key below, as before.
+		err = vault.CoreVault(paths).Rotate(environment, oldMasterKey, masterKey, machineInfo.ID)
+		if err != nil {
+			return fmt.Errorf("failed to rotate master key (nothing changed): %w", err)
 		}
 
 		ui.Success("Generated new master key and re-encrypted all secrets")
@@ -132,6 +137,7 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 
 		ui.Success("Loaded existing master key")
 	}
+	defer func() { crypto.ZeroBytes(masterKey) }()
 
 	// Wrap master key for all machines
 	if autoGrant {
@@ -182,54 +188,6 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 
 		ui.Success("Changes committed and pushed")
 	}
-
-	return nil
-}
-
-// rotateSecretsEncryption re-encrypts all secrets in a specific environment with a new master key
-func rotateSecretsEncryption(paths *vault.Paths, environment string, oldKey, newKey []byte) error {
-	// List all secrets in this environment
-	secretFiles, err := vault.ListFiles(paths.GetSecretsPath(environment))
-	if err != nil {
-		return fmt.Errorf("failed to list secrets: %w", err)
-	}
-
-	if len(secretFiles) == 0 {
-		ui.Info(fmt.Sprintf("No secrets found in environment '%s' to re-encrypt", ui.Cyan(environment)))
-		return nil
-	}
-
-	ui.Step("%s", fmt.Sprintf("Re-encrypting %d secret(s) in environment '%s'", len(secretFiles), ui.Cyan(environment)))
-
-	for _, secretFile := range secretFiles {
-		// Extract key name from filename
-		key := vault.GetSecretKeyFromFilename(secretFile)
-
-		// Load encrypted secret
-		encrypted, err := vault.LoadEncryptedSecret(paths, environment, key)
-		if err != nil {
-			return fmt.Errorf("failed to load secret %s: %w", key, err)
-		}
-
-		// Decrypt with old key
-		plaintext, err := vault.DecryptSecret(oldKey, encrypted)
-		if err != nil {
-			return fmt.Errorf("failed to decrypt secret %s with old key: %w", key, err)
-		}
-
-		// Re-encrypt with new key
-		newEncrypted, err := vault.EncryptSecret(newKey, plaintext)
-		if err != nil {
-			return fmt.Errorf("failed to encrypt secret %s with new key: %w", key, err)
-		}
-
-		// Save re-encrypted secret
-		if err := vault.SaveEncryptedSecret(paths, environment, key, newEncrypted); err != nil {
-			return fmt.Errorf("failed to save re-encrypted secret %s: %w", key, err)
-		}
-	}
-
-	ui.Success("%s", fmt.Sprintf("Re-encrypted %d secret(s)", len(secretFiles)))
 
 	return nil
 }
