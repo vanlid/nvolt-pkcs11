@@ -5,7 +5,6 @@ package cli
 import (
 	"encoding/hex"
 	"fmt"
-	"strings"
 
 	"github.com/iluxav/nvolt/internal/pinentry"
 	"github.com/iluxav/nvolt/internal/pkcs11"
