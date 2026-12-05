@@ -58,71 +58,61 @@ func TestPKCS11ListShowsKeys(t *testing.T) {
 	}
 }
 
-// TestPrintTokenListingShowsEmptyTokenWithGenerateHint proves a token with no
-// RSA keys yet (e.g. a freshly-provisioned YubiKey's PIV_II slot) still
-// renders its label plus a short, actionable hint naming that exact token,
-// instead of vanishing from the output the way it did before this change
-// (which made a real card indistinguishable from "no card detected").
-func TestPrintTokenListingShowsEmptyTokenWithGenerateHint(t *testing.T) {
-	out, err := captureStdout(func() error {
-		printTokenListing(pkcs11.TokenListing{Label: "PIV_II"}, "embedded")
-		return nil
-	})
-	if err != nil {
+// The renderer itself (layout, hints, markers) is covered by the golden
+// tests in pkcs11_list_view_test.go, which need no PKCS#11 build.
+
+// TestSetupTPMCapsFile: `pkcs11 list` points NVOLT_TPM_CAPS_FILE at a temp
+// file for the built-in TPM module and removes it afterwards; an operator-set
+// value is left alone.
+func TestSetupTPMCapsFile(t *testing.T) {
+	t.Setenv("NVOLT_TPM_CAPS_FILE", "")
+	os.Unsetenv("NVOLT_TPM_CAPS_FILE")
+	done := setupTPMCapsFile()
+	p := os.Getenv("NVOLT_TPM_CAPS_FILE")
+	if p == "" || p != tpmCapsFile {
+		t.Fatalf("NVOLT_TPM_CAPS_FILE = %q, tpmCapsFile = %q", p, tpmCapsFile)
+	}
+	if _, err := os.Stat(p); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "PIV_II") {
-		t.Fatalf("expected the empty token's label in output:\n%s", out)
+	done()
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Errorf("caps file not removed: %v", err)
 	}
-	if !strings.Contains(out, "No RSA key yet") {
-		t.Fatalf("expected a 'no RSA key yet' hint in output:\n%s", out)
+	if v, ok := os.LookupEnv("NVOLT_TPM_CAPS_FILE"); ok || tpmCapsFile != "" {
+		t.Errorf("not cleaned up: env %q, var %q", v, tpmCapsFile)
 	}
-	if !strings.Contains(out, "pqvolt pkcs11 generate --pkcs11-module embedded --token PIV_II") {
-		t.Fatalf("expected the generate command naming the token in output:\n%s", out)
+
+	t.Setenv("NVOLT_TPM_CAPS_FILE", "/operator/file")
+	setupTPMCapsFile()()
+	if got := os.Getenv("NVOLT_TPM_CAPS_FILE"); got != "/operator/file" || tpmCapsFile != "" {
+		t.Errorf("operator value touched: %q / %q", got, tpmCapsFile)
 	}
 }
 
-// TestPrintTokenListingShowsKeysWhenPresent proves a token with keys renders,
-// at the default (Info) level, the concise "RSA-<bits>" summary per key and
-// never the empty-token hint; the key's full Label/ID are technical detail
-// that only appears once the level is raised to Verbose.
-func TestPrintTokenListingShowsKeysWhenPresent(t *testing.T) {
-	tok := pkcs11.TokenListing{
-		Label: "nvolt-test",
-		Keys: []pkcs11.KeyInfo{
-			{TokenLabel: "nvolt-test", Label: "my-key", ID: []byte{0x01}, Bits: 2048},
-		},
+// TestCurrentMachinePKCS11Key reads the token key from machine-info.json.
+func TestCurrentMachinePKCS11Key(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("NVOLT_CONFIG", "")
+	if got := currentMachinePKCS11Key(); got != nil {
+		t.Fatalf("no machine: got %+v", got)
 	}
-
-	ui.SetLevel(ui.LevelInfo)
-	defer ui.SetLevel(ui.LevelInfo)
-	out, err := captureStdout(func() error {
-		printTokenListing(tok, "embedded")
-		return nil
-	})
+	hp, err := vault.GetHomePaths()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "RSA-2048") {
-		t.Fatalf("expected the concise RSA-2048 summary in default output:\n%s", out)
-	}
-	if strings.Contains(out, "my-key") {
-		t.Fatalf("did not expect the key label at the default (Info) level:\n%s", out)
-	}
-	if strings.Contains(out, "No RSA key yet") {
-		t.Fatalf("did not expect the empty-token hint when keys are present:\n%s", out)
-	}
-
-	ui.SetLevel(ui.LevelVerbose)
-	vout, err := captureStdout(func() error {
-		printTokenListing(tok, "embedded")
-		return nil
-	})
-	if err != nil {
+	if err := os.MkdirAll(filepath.Dir(hp.MachineInfo), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(vout, "my-key") {
-		t.Fatalf("expected the key label at the Verbose level:\n%s", vout)
+	mi := `{"id":"m1","key_source":{"source":"pkcs11","module":"embedded","uri":"pkcs11:token=wolfPKCS11;id=%01;type=private"}}`
+	if err := os.WriteFile(hp.MachineInfo, []byte(mi), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := currentMachinePKCS11Key()
+	if got == nil || got.Module != "embedded" || got.Token != "wolfPKCS11" || string(got.ID) != "\x01" {
+		t.Fatalf("got %+v", got)
 	}
 }
 

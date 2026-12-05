@@ -12,70 +12,16 @@ import (
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/hsmtest"
-	"github.com/iluxav/nvolt/internal/pkcs11"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 )
 
-// TestPkcs11ModuleListingDefaultOmitsPathSource proves printModuleListing's
-// concise Info summary shows only the user-facing Name (never the technical
-// Label, filesystem Path, or discovery Source), and that the technical Label,
-// Path and Source all appear once the level is raised to Verbose. Uses a
-// synthetic pkcs11.DiscoveredModule, so no SoftHSM fixture is required.
-func TestPkcs11ModuleListingDefaultOmitsPathSource(t *testing.T) {
-	ui.SetLevel(ui.LevelInfo)
-	defer ui.SetLevel(ui.LevelInfo)
-
-	mod := pkcs11.DiscoveredModule{
-		Path:   "/usr/lib/softhsm/libsofthsm2.so",
-		Name:   "SoftHSM",
-		Label:  "libsofthsm2 (technical)",
-		Source: "path",
-	}
-
-	out, err := captureStdout(func() error {
-		printModuleListing(mod)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(out, ".so") {
-		t.Fatalf("default (Info) module listing leaked the module path:\n%s", out)
-	}
-	if strings.Contains(out, "technical") {
-		t.Fatalf("default (Info) module listing leaked the technical Label:\n%s", out)
-	}
-	if !strings.Contains(out, "SoftHSM") {
-		t.Fatalf("expected the concise module Name in default output:\n%s", out)
-	}
-
-	ui.SetLevel(ui.LevelVerbose)
-	vout, err := captureStdout(func() error {
-		printModuleListing(mod)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(vout, ".so") {
-		t.Fatalf("expected the module path at Verbose level:\n%s", vout)
-	}
-	if !strings.Contains(vout, "technical") {
-		t.Fatalf("expected the technical module Label at Verbose level:\n%s", vout)
-	}
-	if !strings.Contains(vout, "path") {
-		t.Fatalf("expected the module source at Verbose level:\n%s", vout)
-	}
-}
-
-// TestPkcs11ListDefaultOmitsKeyIDAndLabel drives runPKCS11List (the pkcs11
-// list command's RunE body) against a real SoftHSM fixture token
-// (hsmtest.Provision) and proves the default (Info) output shows only the
-// concise "RSA-<bits>" summary per key -- never the key's raw ID or full
-// Label -- while Verbose shows both. Skipped unless NVOLT_TEST_PKCS11_MODULE
-// is set.
-func TestPkcs11ListDefaultOmitsKeyIDAndLabel(t *testing.T) {
+// TestPkcs11ListDefaultOmitsKeyLabel drives runPKCS11List (the pkcs11 list
+// command's RunE body) against a real SoftHSM fixture token
+// (hsmtest.Provision): the default output shows the module heading with its
+// path and "RSA-<bits>  id <hex>" per key but not the key label; Verbose adds
+// the label. Skipped unless NVOLT_TEST_PKCS11_MODULE is set.
+func TestPkcs11ListDefaultOmitsKeyLabel(t *testing.T) {
 	mod := hsmtest.Provision(t)
 
 	ui.SetLevel(ui.LevelInfo)
@@ -84,14 +30,13 @@ func TestPkcs11ListDefaultOmitsKeyIDAndLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out, "ID:") {
-		t.Fatalf("default (Info) list output leaked the key ID:\n%s", out)
-	}
 	if strings.Contains(out, "Label: "+hsmtest.KeyLabel) {
 		t.Fatalf("default (Info) list output leaked the key label:\n%s", out)
 	}
-	if !strings.Contains(out, "RSA-2048") {
-		t.Fatalf("expected the concise RSA-2048 summary in default output:\n%s", out)
+	for _, want := range []string{"Module: ", "Path:  " + mod, "Token: " + hsmtest.TokenLabel, "RSA-2048  id "} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("default output lacks %q:\n%s", want, out)
+		}
 	}
 
 	ui.SetLevel(ui.LevelVerbose)
@@ -99,10 +44,7 @@ func TestPkcs11ListDefaultOmitsKeyIDAndLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(vout, "ID:") {
-		t.Fatalf("expected the key ID at Verbose level:\n%s", vout)
-	}
-	if !strings.Contains(vout, hsmtest.KeyLabel) {
+	if !strings.Contains(vout, "Label: "+hsmtest.KeyLabel) {
 		t.Fatalf("expected the key label at Verbose level:\n%s", vout)
 	}
 }

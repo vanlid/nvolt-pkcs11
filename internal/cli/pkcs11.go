@@ -113,20 +113,19 @@ var pkcs11ListCmd = &cobra.Command{
 	Short: "List RSA keys visible on a PKCS#11 token",
 	Long: `Enumerate tokens and RSA keys visible through a PKCS#11 module.
 
+One heading per module (name and full path; the built-in TPM also shows the
+TPM manufacturer and firmware), its tokens indented below with each RSA key
+("RSA-2048  id 03") or "no key yet", and a marker on the token and key this
+machine's config uses. Hints to create a key are shown only for the module
+they apply to. NVOLT_CONFIG / PQVOLT_CONFIG are printed when set.
+
 Discovery does not log in, so it reports whatever RSA key objects the token
 exposes without a PIN.
 
 Example:
   pqvolt pkcs11 list --pkcs11-module /usr/lib/softhsm/libsofthsm2.so`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// `pkcs11 list` is where the embedded wolfPKCS11 module's TPM device caps
-		// banner is wanted (it identifies the TPM behind the token), so enable it
-		// even at the default output level. build-module.sh gates that upstream
-		// printf behind NVOLT_TPM_CAPS; set it before any C_Initialize, only when
-		// unset so an operator-provided value still wins.
-		if os.Getenv("NVOLT_TPM_CAPS") == "" {
-			_ = os.Setenv("NVOLT_TPM_CAPS", "1")
-		}
+		defer setupTPMCapsFile()()
 
 		// An explicit --pkcs11-module or NVOLT_PKCS11_MODULE targets a single module.
 		// Otherwise, autodiscover and list every module we find.
@@ -142,67 +141,126 @@ Example:
 }
 
 // runPKCS11ListDiscovered enumerates PKCS#11 modules via pkcs11.DetectModules
-// and lists each one's tokens/keys under a header. A module that fails to open
-// or list (e.g. a p11-kit-client with no server) yields a warning and the scan
-// continues, so one bad provider never aborts the whole listing.
+// and lists each one's tokens/keys under its own heading. A module that fails
+// to open or list (e.g. a p11-kit-client with no server) is shown with its
+// error and the scan continues, so one bad provider never aborts the listing.
 func runPKCS11ListDiscovered() error {
-	mods := pkcs11.DetectModules()
-	if len(mods) == 0 {
-		ui.Warning("No PKCS#11 modules found (looked in common install locations); pass --pkcs11-module <path> or set NVOLT_PKCS11_MODULE")
-		return nil
-	}
-
-	for _, m := range mods {
-		printModuleListing(m)
-		if err := runPKCS11List(m.Path); err != nil {
-			ui.Warning("  Skipping %s: %s",
-				strings.ReplaceAll(m.Path, "%", "%%"),
-				strings.ReplaceAll(err.Error(), "%", "%%"))
+	v := newPKCS11ListView()
+	for _, m := range pkcs11.DetectModules() {
+		mv, err := collectModuleView(m.Path, m.Name, m.Source)
+		if err != nil {
+			mv.Err = err.Error()
 		}
+		v.Modules = append(v.Modules, mv)
 	}
-
+	renderPKCS11List(os.Stdout, v)
 	return nil
 }
 
-// printModuleListing renders one discovered module's header: the concise,
-// user-facing Name at Info (the default), and the technical Label/Path/Source
-// at Verbose. ui.Verbose is a single-pass Printf (format+args, no re-parse), so
-// a literal "%" in m.Label/m.Path/m.Source needs no escaping when passed as a
-// %s argument (unlike ui.PrintKeyValue -> ui.Info below, which double-formats).
-func printModuleListing(m pkcs11.DiscoveredModule) {
-	ui.Section(m.Name)
-	ui.Verbose("  Module: %s", m.Label)
-	ui.Verbose("  Path: %s", m.Path)
-	ui.Verbose("  Source: %s", m.Source)
-}
-
-// runPKCS11List renders every token found on module, and that token's RSA
-// keys. A token with zero RSA keys (e.g. a freshly-provisioned YubiKey PIV
-// slot) is still rendered with a "no keys yet" hint instead of disappearing:
-// previously a token with no keys produced no output at all, indistinguishable
-// from the module having no card in it whatsoever.
+// runPKCS11List lists one explicitly chosen module; failing to list it is an
+// error of the command.
 func runPKCS11List(module string) error {
-	tokens, err := pkcs11.ListTokensAndKeys(module)
+	mv, err := collectModuleView(module, "", "")
 	if err != nil {
 		return fmt.Errorf("failed to list PKCS#11 keys: %w", err)
 	}
+	v := newPKCS11ListView()
+	v.Modules = []moduleView{mv}
+	renderPKCS11List(os.Stdout, v)
+	return nil
+}
 
-	if len(tokens) == 0 {
-		ui.Warning("No PKCS#11 token detected on module %s", module)
+// newPKCS11ListView fills the parts of the view that do not depend on a
+// module: config-dir variables, the machine's current token key, verbosity.
+func newPKCS11ListView() pkcs11ListView {
+	v := pkcs11ListView{Verbose: ui.GetLevel() >= ui.LevelVerbose}
+	for _, name := range []string{"NVOLT_CONFIG", "PQVOLT_CONFIG"} {
+		if val := os.Getenv(name); val != "" {
+			v.Env = append(v.Env, envVar{name, val})
+		}
+	}
+	v.Current = currentMachinePKCS11Key()
+	return v
+}
+
+// currentMachinePKCS11Key returns the token key this machine's config uses,
+// or nil (no machine yet, software / Secure Enclave key, unparsable URI).
+func currentMachinePKCS11Key() *currentPKCS11Key {
+	hp, err := vault.GetHomePaths()
+	if err != nil {
 		return nil
 	}
+	mi, err := vault.LoadMachineInfoFromFile(hp.MachineInfo)
+	if err != nil || mi.KeySource == nil || mi.KeySource.Source != "pkcs11" {
+		return nil
+	}
+	token, id, err := keyprovider.ParsePKCS11URI(mi.KeySource.URI)
+	if err != nil {
+		return nil
+	}
+	return &currentPKCS11Key{Module: mi.KeySource.Module, Token: token, ID: id}
+}
 
-	ui.Section(fmt.Sprintf("Tokens (%d):", len(tokens)))
+// tpmCapsFile is where the built-in TPM module writes its caps line during
+// `pkcs11 list` ("" outside it).
+var tpmCapsFile string
+
+// setupTPMCapsFile points NVOLT_TPM_CAPS_FILE at a fresh temp file and
+// returns the cleanup. It runs before any module is loaded: a C runtime may
+// copy the environment once, on first use, and must already see the variable.
+// An operator-set NVOLT_TPM_CAPS_FILE is left alone (and not read here).
+func setupTPMCapsFile() func() {
+	if os.Getenv("NVOLT_TPM_CAPS_FILE") != "" {
+		return func() {}
+	}
+	f, err := os.CreateTemp("", "pqvolt-tpm-caps-*")
+	if err != nil {
+		return func() {}
+	}
+	_ = f.Close()
+	tpmCapsFile = f.Name()
+	_ = os.Setenv("NVOLT_TPM_CAPS_FILE", tpmCapsFile)
+	return func() {
+		_ = os.Unsetenv("NVOLT_TPM_CAPS_FILE")
+		_ = os.Remove(tpmCapsFile)
+		tpmCapsFile = ""
+	}
+}
+
+// collectModuleView opens module and reads its tokens and RSA keys. For the
+// built-in TPM module it also captures the TPM caps line (manufacturer,
+// firmware) that the module writes to $NVOLT_TPM_CAPS_FILE during
+// C_Initialize (see build/pkcs11/build-module.sh), so it is shown under the
+// module heading instead of being printed by C wherever stdout happens to be.
+// A token with zero RSA keys is still listed (rendered as "no key yet").
+func collectModuleView(module, name, source string) (moduleView, error) {
+	mv := moduleView{Kind: moduleKindOf(module, source), Name: name, Path: module, Source: source}
+	if mv.Name == "" && mv.Kind == moduleOther {
+		mv.Name = filepath.Base(module)
+	}
+
+	capsFile := ""
+	if mv.Kind == moduleTPM {
+		capsFile = tpmCapsFile
+	}
+
+	tokens, err := pkcs11.ListTokensAndKeys(module)
+	if capsFile != "" {
+		if b, rerr := os.ReadFile(capsFile); rerr == nil {
+			mv.TPMInfo = strings.TrimSpace(string(b))
+		}
+	}
+	if err != nil {
+		return mv, err
+	}
 	for _, tok := range tokens {
 		// In verbose mode on an interactive terminal, offer to log in and reveal
 		// the real size + fingerprint of any key whose modulus the token hid
 		// pre-login (Bits==0). Plain `list` and non-interactive runs are
 		// untouched; a token with nothing hidden never prompts.
-		tok = maybeRevealHiddenKeys(module, tok)
-		printTokenListing(tok, module)
+		mv.Tokens = append(mv.Tokens, maybeRevealHiddenKeys(module, tok))
 	}
-
-	return nil
+	return mv, nil
 }
 
 // hasHiddenKey reports whether any key in keys had its size hidden by the token
@@ -250,62 +308,6 @@ func maybeRevealHiddenKeys(module string, tok pkcs11.TokenListing) pkcs11.TokenL
 	}
 	tok.Keys = filled
 	return tok
-}
-
-// printTokenListing renders one token's header, then either its RSA keys or
-// (when it has none yet) a short, actionable hint for creating one on that
-// exact token so the card/token is always visibly detected, never silently
-// indistinguishable from "no card present". module is the path this token was
-// discovered on (e.g. the "embedded" sentinel for the built-in wolfPKCS11
-// module); it is baked into the generate hint so the command targets the right
-// provider — generate's own module resolution otherwise silently defaults to a
-// single installed module (often OpenSC) and would miss this token.
-func printTokenListing(tok pkcs11.TokenListing, module string) {
-	// ui.PrintKeyValue -> ui.Info double-formats (see enrollPKCS11Machine/
-	// runPKCS11Generate below): any "%" in card-derived token/key labels
-	// gets reinterpreted as a format verb on the second pass. Escape
-	// "%" -> "%%" for consistency with those sibling commands.
-	ui.PrintKeyValue("  Token", ui.Cyan(strings.ReplaceAll(tok.Label, "%", "%%")))
-
-	if len(tok.Keys) == 0 {
-		// ui.Info here is a plain single-pass Printf (format+args, no
-		// re-parse), so the raw (unescaped) token label is correct as a %s
-		// argument: escaping it would print a literal "%%" in the command
-		// example instead of "%".
-		ui.Info("    No RSA key yet. Create one on the card with:")
-		ui.Info("      pqvolt pkcs11 generate --pkcs11-module %s --token %s", module, tok.Label)
-		ui.Info("    (On a YubiKey you can instead use: ykman piv keys generate --algorithm RSA2048 9d pub.pem")
-		ui.Info("     && ykman piv certificates generate --subject \"CN=nvolt\" 9d pub.pem)")
-		fmt.Println()
-		return
-	}
-
-	for _, k := range tok.Keys {
-		// Concise default: just the key's size. ui.Verbose is single-pass, so
-		// the raw (unescaped) ID/Label are correct as %x/%s arguments here —
-		// unlike the ui.PrintKeyValue/Info double-format pattern used above
-		// for the token label.
-		//
-		// Bits==0 means the token hid CKA_MODULUS during no-login discovery
-		// (e.g. wolfPKCS11 before a PIN): print an honest "size hidden" line
-		// rather than a misleading "RSA-0". `list -v` on a terminal offers to
-		// log in and fill in the real size (see maybeRevealHiddenKeys).
-		if k.Bits > 0 {
-			ui.Info("    RSA-%d", k.Bits)
-		} else {
-			ui.Info("    RSA (size hidden — login to view)")
-		}
-		ui.Verbose("      ID: %x  Label: %s", k.ID, k.Label)
-		// The public-key fingerprint (same "SHA256:<base64>" shown as
-		// "Fingerprint:" during init) lets a user match a token key to a
-		// machine's identity. Verbose-only, and only when discovery could read
-		// the public half (empty otherwise). ui.Verbose is single-pass Printf,
-		// so the fingerprint (base64, no "%") is safe as a plain %s argument.
-		if k.Fingerprint != "" {
-			ui.Verbose("      Fingerprint: %s", k.Fingerprint)
-		}
-		fmt.Println()
-	}
 }
 
 // enrollPKCS11Machine enrolls the on-card key at uri (via module) as this

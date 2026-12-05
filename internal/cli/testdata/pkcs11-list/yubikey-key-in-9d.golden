@@ -1,0 +1,4 @@
+Module: OpenSC (YubiKey, smart cards)
+  Path:  /opt/homebrew/lib/opensc-pkcs11.so
+  Token: PIV_II   <- used by this machine
+    RSA-2048  id 03 (PIV slot 9d)   <- this machine's key

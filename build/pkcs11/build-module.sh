@@ -126,15 +126,22 @@ log() { printf '\n\033[1;32m== %s ==\033[0m\n' "$1" >&2; }
 # dumps the TPM caps banner ("Mfg AMD (0), Vendor AMD, Fw 6.32 ..., FIPS ...,
 # CC-EAL4 ...") on EVERY C_Initialize. Embedded in nvolt that spams the banner
 # on every command that touches the TPM. Gate the printf behind the
-# NVOLT_TPM_CAPS env var so it is silent by default; nvolt sets NVOLT_TPM_CAPS=1
-# only for `pkcs11 list` and when -v/--debug is on. getenv is already declared
-# here: wolfpkcs11/pkcs11.h (included by internal.c) pulls in <stdlib.h> unless
-# WOLFPKCS11_USER_ENV/NO_ENV is set, which this build never sets. Called right
-# after each wolfPKCS11 clone, before it is configured/built (both the Windows
-# cmake path and the Linux autotools path below share $WORK/wolfPKCS11).
+# NVOLT_TPM_CAPS env var so it is silent by default; pqvolt sets NVOLT_TPM_CAPS=1
+# when -v/--debug is on. `pkcs11 list` instead sets NVOLT_TPM_CAPS_FILE to a
+# temp file: the same line is then written to that file (and not printed), and
+# pqvolt shows it under the "Module: built-in TPM" heading. NVOLT_TPM_CAPS_FILE
+# wins over NVOLT_TPM_CAPS. getenv/fopen are already declared here:
+# wolfpkcs11/pkcs11.h (included by internal.c) pulls in <stdlib.h> unless
+# WOLFPKCS11_USER_ENV/NO_ENV is set, which this build never sets, and the
+# printf itself needs <stdio.h>. Called right after each wolfPKCS11 clone,
+# before it is configured/built (both the Windows cmake path and the Linux
+# autotools path below share $WORK/wolfPKCS11). Fails the build if the printf
+# is not found (upstream changed it), rather than silently shipping the spam.
 patch_tpm_caps_banner() {
-  perl -0pi -e 's/(\bprintf\("Mfg %s.*?cc_eal4\);)/if (getenv("NVOLT_TPM_CAPS") != NULL) { $1 }/s' \
-    "$WORK/wolfPKCS11/src/internal.c"
+  perl -0pi -e '
+    s{(\bprintf\(("Mfg %s.*?cc_eal4)\);)}{{ const char* nvCapsPath = getenv("NVOLT_TPM_CAPS_FILE"); FILE* nvCapsFp = (nvCapsPath != NULL) ? fopen(nvCapsPath, "w") : NULL; if (nvCapsFp != NULL) { fprintf(nvCapsFp, $2); fclose(nvCapsFp); } else if (getenv("NVOLT_TPM_CAPS") != NULL) { $1 } }}s
+      or die "patch_tpm_caps_banner: Mfg printf not found\n";
+  ' "$WORK/wolfPKCS11/src/internal.c"
 }
 
 # =============================================================================

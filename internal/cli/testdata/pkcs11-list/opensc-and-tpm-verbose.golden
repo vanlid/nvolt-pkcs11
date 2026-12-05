@@ -1,0 +1,37 @@
+NVOLT_CONFIG=/home/w/.nvolt-test
+PQVOLT_CONFIG=/home/w/.nvolt-test
+
+Module: OpenSC (YubiKey, smart cards)
+  Path:  /opt/homebrew/lib/opensc-pkcs11.so
+  Found: path
+  Token: PIV_II   <- used by this machine
+    RSA-2048  id 01 (PIV slot 9a)
+      Label: key-PIV_II
+      Fingerprint: SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG
+    RSA-2048  id 03 (PIV slot 9d)   <- this machine's key
+      Label: key-PIV_II
+      Fingerprint: SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG
+
+Module: p11-kit
+  Path:  /usr/lib/p11-kit-proxy.so
+  Found: p11-kit
+  Could not list this module: C_Initialize: CKR_GENERAL_ERROR
+
+Module: SoftHSM
+  Path:  /usr/lib/softhsm/libsofthsm2.so
+  Found: path
+  Token: dev
+    no key yet
+    Create one on the token with:
+      pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so --token dev
+  Token: hidden
+    RSA (size hidden until login)  id 0a0b
+
+Module: built-in TPM (wolfPKCS11)
+  Path:  embedded (compiled into pqvolt; --pkcs11-module embedded)
+  Found: embedded
+  TPM:   Mfg AMD (0), Vendor AMD, Fw 6.32 (0x20006), FIPS 140-2 0, CC-EAL4 0
+  Token: wolfPKCS11
+    no key yet
+    Create one on the TPM with:
+      pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
