@@ -106,7 +106,9 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 	}
 
 	// Org vaults: any failure from here on (a write, the commit or the push)
-	// puts the repo back on its previous commit, like `pqvolt rotate`.
+	// puts the repo back on its previous commit, like `pqvolt rotate`, and
+	// deletes the files created since (git.Checkpoint), so the new untracked
+	// wraps of machines granted by --auto-grant go too (rc2 item 25 E).
 	if vault.IsGlobalMode(vaultPath) {
 		repoPath := vault.GetRepoPathFromVault(vaultPath)
 		cp, herr := git.NewCheckpoint(repoPath)
