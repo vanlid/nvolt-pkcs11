@@ -144,7 +144,7 @@ func applyForget(st forgetState, p forgetPlan, force, yes, shown bool) error {
 		if p.Retired {
 			what = fmt.Sprintf("%s still list(s) an older post-quantum key of machine %s, whose wraps need the old seed", strings.Join(active, ", "), p.ID)
 		}
-		stale := "these are this computer's copies as last pulled; they may be stale"
+		stale := "These are this computer's copies as last pulled; they may be stale"
 		if len(repos) > 0 {
 			stale += fmt.Sprintf(" (git -C %s pull)", strings.Join(repos, " pull; git -C "))
 		}

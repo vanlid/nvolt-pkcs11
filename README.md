@@ -305,6 +305,22 @@ pqvolt machine rm old-laptop
 
 ---
 
+### `pqvolt machine forget`
+
+Delete what this computer holds of a machine identity's keys, so a key that left the vault (`machine rm`), was moved (`rebind`) or was replaced (post-quantum key rotation) cannot open old wraps from the vault's git history. Local only: vaults are not changed.
+
+```bash
+pqvolt machine forget old-laptop-3f2a1b   # an identity that is no longer in any vault
+pqvolt machine forget --retired           # only what this computer's identity no longer uses
+```
+
+- Deletes: the machine's key pair and post-quantum sealing keys on a TPM or SoftHSM-type PKCS#11 token (`C_DestroyObject`, only if the key has the machine's public key), its macOS keychain item and Secure Enclave key, `~/.nvolt/pq/<id>.sealed` (and `.prev`/`.new`), pqvolt's own `~/.nvolt/private_key.pem` copy, and `machine-info.json` if it is this computer's identity.
+- Never touched: YubiKey/PIV slots (only pqvolt's reference goes; the slot is yours to manage with `ykman`), an SSH key file referenced with `--privkey`, a FIDO2 credential, token store backups (`~/.nvolt/pkcs11.backup-*`, listed).
+- Refused while the machine is still in `./.nvolt` or an org vault under `~/.nvolt/orgs/` (local clones: `git pull` them if in doubt), unless `--force`. It lists exactly what it deletes and asks; `--yes` for scripts (required without a terminal).
+- `--retired`: the old backing a `rebind` left (the token copy after `rebind --software`, the software copy after `rebind --pkcs11`) and the leftovers of an unfinished post-quantum key rotation. `rebind`, `machine upgrade --rotate-pq` and `machine rm` offer it when there is something to delete (asked with pin mode `prompt`; `env`/`none` print the command). Token copies from rebinds made before this release were not recorded: delete them with the token's own tools.
+
+---
+
 ### `pqvolt vault show`
 
 Display vault information and machine access.
