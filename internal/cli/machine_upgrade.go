@@ -49,7 +49,7 @@ reached every vault, the replaced seed is kept in <id>.sealed.prev and a
 plain re-run finishes the switch. If a --force run reaches no vault, the old
 seed is put back and the new one is kept in <id>.sealed.new.
 
-Only RSA machines are upgraded. A Secure Enclave (p256) machine gets its
+RSA machines and SSH key-file machines (any key type) are upgraded. A Secure Enclave (p256) machine gets its
 ML-KEM key from 'pqvolt machine init'; if its login-keychain seed is lost,
 --force cannot replace it: re-initialise the machine and have it granted again.
 
@@ -57,7 +57,9 @@ Sealers (--sealer):
   auto      keychain on macOS with a Secure Enclave key, tpm for a PKCS#11
             wolfPKCS11/TPM module, fido2 for OpenSC (YubiKey), else software
   software  AES-256-GCM keyed from ~/.nvolt/private_key.pem (software-key
-            machines only)
+            machines only); for a machine whose key is an SSH key file
+            (machine init --privkey), keyed from that key (not the file's
+            bytes, so a passphrase change keeps the seed)
   keychain  macOS login keychain
   tpm       TPM via the machine's PKCS#11 TPM token (AES-GCM, key never
             leaves the TPM; Windows/Linux builds with PKCS#11)
@@ -241,7 +243,10 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to load machine info: %w", err)
 	}
-	if mi.KeyType != "" && mi.KeyType != "rsa" {
+	// Non-RSA machines: a key-file (SSH key) machine without its ML-KEM key
+	// is upgraded like an RSA one (any sealer that fits; software keyed from
+	// the key file). Secure Enclave machines got theirs from machine init.
+	if mi.KeyType != "" && mi.KeyType != "rsa" && !(vault.IsKeyFileRef(mi.KeySource) && mi.PQ == nil) {
 		if mi.PQ != nil {
 			return fmt.Errorf("machine %s is a %s machine that already has its ML-KEM key (created by `pqvolt machine init`); nothing to upgrade", mi.ID, mi.KeyType)
 		}
@@ -415,11 +420,11 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}()
 	classical := func() (hybrid.ClassicalKey, error) {
 		if ck == nil {
-			dec, c, err := keyprovider.LoadDecrypter()
+			k, c, err := loadClassicalKey()
 			if err != nil {
 				return nil, fmt.Errorf("failed to load machine key: %w", err)
 			}
-			closeDec, ck = c, vault.ClassicalKeyFromDecrypter(dec)
+			closeDec, ck = c, k
 		}
 		return ck, nil
 	}

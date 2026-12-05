@@ -12,6 +12,9 @@ import (
 const (
 	softwareName = "software"
 	softwareInfo = "nvolt/seal/software"
+	// softwareKeyInfo keys the sealer from canonical private key material
+	// (a machine whose key is an SSH key, referenced by path).
+	softwareKeyInfo = "nvolt/seal/software-ssh"
 )
 
 type softwareSealer struct{ key, aad []byte }
@@ -28,7 +31,26 @@ type softwareSealer struct{ key, aad []byte }
 // front ("NVPQ1"|len|"software") is the GCM AAD, so blobs are byte-identical
 // to the earlier header-in-sealer format and the name stays authenticated.
 func NewSoftwareSealer(rsaPrivPEM []byte) Sealer {
-	k, err := hkdf.Key(sha256.New, rsaPrivPEM, nil, softwareInfo, 32)
+	return newSoftware(rsaPrivPEM, softwareInfo)
+}
+
+// NewSoftwareKeySealer is the software sealer of a machine whose classical
+// key is an SSH private key referenced by path (rc2 item 20C): AES-256-GCM
+// under HKDF-SHA256(keyMaterial, info "nvolt/seal/software-ssh").
+//
+// keyMaterial is the canonical private key, not the file: the PKCS#8 DER of
+// the converted key (sshkey.Key.PKCS8: the RSA key, the ECDH key of an ECDSA
+// key, the X25519 key of an ssh-ed25519 key). A passphrase change, a new
+// comment or re-encoding the SSH file therefore keeps the sealing key. The
+// distinct info keeps it apart from NewSoftwareSealer even for equal input.
+// The blob name stays "software" (pq_sealer software): which constructor
+// applies follows from the machine's key source.
+func NewSoftwareKeySealer(keyMaterial []byte) Sealer {
+	return newSoftware(keyMaterial, softwareKeyInfo)
+}
+
+func newSoftware(ikm []byte, info string) Sealer {
+	k, err := hkdf.Key(sha256.New, ikm, nil, info, 32)
 	if err != nil { // cannot happen for a 32-byte output
 		panic(err)
 	}

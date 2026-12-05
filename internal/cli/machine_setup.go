@@ -138,7 +138,17 @@ var (
 	machineInitKeyType       string
 	machineInitSecureEnclave bool
 	machineInitName          string
+	machineInitPrivkey       string
 )
+
+// machineInitOpts are the `machine init` flags.
+type machineInitOpts struct {
+	keyType       string
+	keyTypeSet    bool // --key-type given explicitly
+	secureEnclave bool
+	name          string
+	privkey       string // existing key file (OpenSSH: referenced; PEM: installed)
+}
 
 var machineInitCmd = &cobra.Command{
 	Use:   "init",
@@ -148,6 +158,22 @@ var machineInitCmd = &cobra.Command{
   pqvolt machine init                                   software RSA key (~/.nvolt/private_key.pem)
   pqvolt machine init --key-type p256 --secure-enclave  macOS: P-256 key in the Secure Enclave
                                                        + ML-KEM-768 seed in the login keychain
+  pqvolt machine init --privkey ~/.ssh/id_ed25519       use an existing SSH key (see below)
+  pqvolt machine init --privkey key.pem                 use an existing RSA key (PEM, copied
+                                                       to ~/.nvolt/private_key.pem)
+
+--privkey with an OpenSSH private key (ssh-ed25519, ssh-rsa 2048-8192,
+ecdsa-sha2-nistp256/384/521): the key file is referenced by path and read on
+every use; it is never copied, moved or changed, and the same key is then
+used for SSH and the vault. The key type follows the key: ssh-ed25519 ->
+x25519, ssh-rsa -> rsa, ecdsa -> p256/p384/p521. A passphrase-protected key
+asks for its passphrase (hidden, 3 attempts) whenever pqvolt needs the key,
+once per command; NVOLT_SSH_KEY_PASSPHRASE supplies it non-interactively.
+FIDO2 keys (sk-ssh-ed25519, sk-ecdsa) are refused: they can only sign; use
+'pqvolt machine upgrade --sealer fido2' for a security key instead.
+In a v1 vault such a machine is granted without ML-KEM (classical only);
+'pqvolt machine upgrade' adds an ML-KEM key (--sealer software works).
+If the key file moves: pqvolt rebind --software --privkey <new path>.
 
 The Secure Enclave variant needs the pqvolt-se helper next to pqvolt (make
 pqvolt-se; an installed nvolt-se also works) and an unlocked login keychain.
@@ -159,8 +185,29 @@ and ask a machine with access to grant it.
 An existing identity is never replaced.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runMachineInit(machineInitKeyType, machineInitSecureEnclave, machineInitName)
+		return runMachineInitWith(machineInitOpts{
+			keyType:       machineInitKeyType,
+			keyTypeSet:    cmd.Flags().Changed("key-type"),
+			secureEnclave: machineInitSecureEnclave,
+			name:          machineInitName,
+			privkey:       machineInitPrivkey,
+		})
 	},
+}
+
+// runMachineInitWith dispatches `machine init`: --privkey imports an
+// existing key file, anything else creates a new key (runMachineInit).
+func runMachineInitWith(o machineInitOpts) error {
+	if o.privkey == "" {
+		return runMachineInit(o.keyType, o.secureEnclave, o.name)
+	}
+	if o.secureEnclave {
+		return fmt.Errorf("--privkey and --secure-enclave exclude each other (a Secure Enclave key cannot be imported)")
+	}
+	if o.keyTypeSet {
+		return fmt.Errorf("--key-type cannot be combined with --privkey: the key type follows the key")
+	}
+	return runMachineInitPrivkey(o.name, o.privkey)
 }
 
 // runMachineInit creates this machine's identity: a software RSA key, or a
@@ -223,5 +270,6 @@ func init() {
 	machineInitCmd.Flags().StringVar(&machineInitKeyType, "key-type", "rsa", "Classical key type: rsa or p256")
 	machineInitCmd.Flags().BoolVar(&machineInitSecureEnclave, "secure-enclave", false, "Keep the P-256 key in the Mac's Secure Enclave (macOS, with --key-type p256)")
 	machineInitCmd.Flags().StringVar(&machineInitName, "name", "", "Machine name (default: hostname)")
+	machineInitCmd.Flags().StringVar(&machineInitPrivkey, "privkey", "", "Use an existing private key: OpenSSH key (referenced in place, never copied) or RSA PEM")
 	machineCmd.AddCommand(machineInitCmd)
 }

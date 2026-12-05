@@ -42,6 +42,13 @@ func LoadClassicalKey() (hybrid.ClassicalKey, func() error, error) {
 			}
 			return ck, func() error { return nil }, nil
 		}
+		if vault.IsKeyFileRef(mi.KeySource) {
+			k, err := LoadMachineKeyFile(mi)
+			if err != nil {
+				return nil, nil, err
+			}
+			return k.Classical, func() error { return nil }, nil
+		}
 	}
 	dec, closeFn, err := LoadDecrypter()
 	if err != nil {

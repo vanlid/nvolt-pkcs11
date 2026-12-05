@@ -15,6 +15,23 @@ import (
 // InitializeMachine creates a new machine keypair and stores it in ~/.nvolt
 // customName is an optional custom name for the machine (empty string for auto-generated)
 func InitializeMachine(customName string) (*types.MachineInfo, error) {
+	return initializeMachine(customName, nil)
+}
+
+// InitializeMachineWithRSAKey creates this machine's identity from an
+// existing RSA private key (a PEM file given to `machine init --privkey`),
+// stored as ~/.nvolt/private_key.pem like a generated one.
+func InitializeMachineWithRSAKey(customName string, priv *crypto.RSAPrivateKey) (*types.MachineInfo, error) {
+	if priv == nil {
+		return nil, fmt.Errorf("no private key")
+	}
+	if err := crypto.ValidateRSAKey(priv); err != nil {
+		return nil, err
+	}
+	return initializeMachine(customName, priv)
+}
+
+func initializeMachine(customName string, privateKey *crypto.RSAPrivateKey) (*types.MachineInfo, error) {
 	if err := ValidateMachineName(customName); err != nil {
 		return nil, err
 	}
@@ -34,9 +51,11 @@ func InitializeMachine(customName string) (*types.MachineInfo, error) {
 	}
 
 	// Generate keypair
-	privateKey, err := crypto.GenerateRSAKeypair()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate keypair: %w", err)
+	if privateKey == nil {
+		privateKey, err = crypto.GenerateRSAKeypair()
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate keypair: %w", err)
+		}
 	}
 
 	publicKey := &privateKey.PublicKey
@@ -175,6 +194,15 @@ func AddMachineToVault(paths *Paths, machineInfo *types.MachineInfo) error {
 		return fmt.Errorf("failed to create machines directory: %w", err)
 	}
 
+	// key_source.path is a local file path (this machine's SSH key): it
+	// means nothing elsewhere and stays out of the shared vault.
+	if machineInfo != nil && machineInfo.KeySource != nil && machineInfo.KeySource.Path != "" {
+		m := *machineInfo
+		src := *machineInfo.KeySource
+		src.Path = ""
+		m.KeySource = &src
+		machineInfo = &m
+	}
 	// The core writes machines/<id>.json and, for a P-256 or pq machine, the
 	// fail-closed hybrid marker first.
 	return coreVault(paths).AddMachine(machineInfo)

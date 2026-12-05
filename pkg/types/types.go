@@ -58,6 +58,15 @@ type KeySource struct {
 	// (~/.nvolt/pq/<id>.sealed): "software" | "keychain" | "tpm" | "fido2".
 	// Empty means the machine has no PQ key (not upgraded).
 	PQSealer string `json:"pq_sealer,omitempty"`
+	// Path is set for a software machine whose classical key is an existing
+	// private key file referenced in place (an SSH key: `pqvolt machine init
+	// --privkey ~/.ssh/id_ed25519`, `rebind --software --privkey`). The file
+	// is read on every use and never copied, moved or rewritten. Absolute.
+	// Only in ~/.nvolt/machines/machine-info.json: vault records drop it.
+	// Older builds ignore the field; ~/.nvolt/private_key.pem is then a
+	// directory (vault.KeyRefReadme inside), so they stop with a read error
+	// instead of using or creating another key.
+	Path string `json:"path,omitempty"`
 }
 
 // KeyInfo represents metadata about the project master key
