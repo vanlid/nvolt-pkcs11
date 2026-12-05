@@ -69,6 +69,7 @@ func migrationBackup(store string, now time.Time) (string, error) {
 	if err := os.WriteFile(store+migrationPending, []byte(strings.Join(list, "\n")+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("%w: backup made at %s, but: %v", ErrMigrationBackup, dest, err)
 	}
+	syncDir(filepath.Dir(store))
 	return dest, nil
 }
 
