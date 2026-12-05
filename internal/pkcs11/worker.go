@@ -144,6 +144,26 @@ func (w *threadWorker) run(f func() error) error {
 	return err
 }
 
+// openOnWorker runs open (a module's dlopen + C_GetFunctionList) on the new
+// worker w and stops w when open fails or panics, so a failed Open never
+// leaves a goroutine holding a locked OS thread. A panic is re-raised after
+// the stop.
+func openOnWorker[T any](w *threadWorker, open func() (T, error)) (T, error) {
+	var v T
+	ok := false
+	defer func() {
+		if !ok {
+			w.stop()
+		}
+	}()
+	err := w.run(func() (err error) { v, err = open(); return err })
+	if err != nil {
+		return v, err
+	}
+	ok = true
+	return v, nil
+}
+
 // stop shuts the worker down: no new calls are accepted, the closure in
 // progress (if any) finishes, the goroutine unlocks its thread and returns.
 // stop waits for that unless it is called from the worker itself (then the
