@@ -4,11 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/iluxav/nvolt/internal/crypto"
+	"github.com/iluxav/nvolt/pkg/core/machineid"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -156,58 +155,15 @@ func LoadPrivateKey() (*crypto.RSAPrivateKey, error) {
 // ValidateMachineName rejects a machine name that could escape the
 // directories its machine ID names files in (machines/<id>.json,
 // se/<id>.key, pq/<id>.sealed): path separators, "..", and control
-// characters. The empty name (auto-generated) is fine.
-func ValidateMachineName(name string) error {
-	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
-		return fmt.Errorf("invalid machine name %q: must not contain '/', '\\' or '..'", name)
-	}
-	for _, r := range name {
-		if unicode.IsControl(r) {
-			return fmt.Errorf("invalid machine name %q: must not contain control characters", name)
-		}
-	}
-	return nil
-}
+// characters. The empty name (auto-generated) is fine. The rule lives in
+// pkg/core/machineid, shared with the mobile apps.
+func ValidateMachineName(name string) error { return machineid.Validate(name) }
 
-// GenerateMachineID generates a machine ID from custom name, hostname, and fingerprint
-// If customName is provided, it uses: customName-{6char-unique-id}
-// Otherwise falls back to: m-hostname-{6char-unique-id}
+// GenerateMachineID generates a machine ID from custom name, hostname and
+// fingerprint: customName-<7-char suffix>, else m-hostname-<suffix> (see
+// pkg/core/machineid.Generate, shared with the mobile apps).
 func GenerateMachineID(customName, hostname, fingerprint string) string {
-	// Generate unique suffix from fingerprint (6-7 characters)
-	uniqueSuffix := ""
-	if len(fingerprint) > 7 {
-		// Remove "SHA256:" prefix and get first 7 chars of the hash
-		fpHash := fingerprint[7:] // Skip "SHA256:"
-		if len(fpHash) >= 7 {
-			// Replace any characters that are invalid in filenames
-			safeFpHash := ""
-			for _, ch := range fpHash[:7] {
-				if ch == '/' || ch == '\\' || ch == ':' {
-					safeFpHash += "_"
-				} else {
-					safeFpHash += string(ch)
-				}
-			}
-			uniqueSuffix = safeFpHash
-		}
-	}
-
-	// If no unique suffix, use timestamp
-	if uniqueSuffix == "" {
-		uniqueSuffix = fmt.Sprintf("%d", time.Now().Unix()%1000000)
-	}
-
-	// If custom name provided, use it
-	if customName != "" {
-		return fmt.Sprintf("%s-%s", customName, uniqueSuffix)
-	}
-
-	// Otherwise use hostname-based default
-	if hostname == "" || hostname == "unknown" {
-		return fmt.Sprintf("m-%s", uniqueSuffix)
-	}
-
-	return fmt.Sprintf("m-%s-%s", hostname, uniqueSuffix)
+	return machineid.Generate(customName, hostname, fingerprint)
 }
 
 // AddMachineToVault adds a new machine's public key to the vault

@@ -458,7 +458,8 @@ func (c *Client) ListMachines(repoID string) (string, error) {
 	return jsonString(out)
 }
 
-// Join registers this device as machineID: it creates the ML-KEM seed, seals
+// Join registers this device as machineID, used unchanged (build it with
+// MachineID; it must be non-empty and pass ValidateMachineName): it creates the ML-KEM seed, seals
 // it with s, writes machines/<machineID>.json (key_type from ck, pq block;
 // vaultops.AddMachine writes the fail-closed marker first) and pushes it. It
 // returns the sealed blob, which the caller must store; the repo never sees
@@ -478,6 +479,9 @@ func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sea
 		return nil, errors.New("join: classical key and sealer are required")
 	}
 	if err := checkName("machine id", machineID); err != nil {
+		return nil, err
+	}
+	if err := ValidateMachineName(machineID); err != nil {
 		return nil, err
 	}
 	v, dir, err := c.vaultFor(repoID, "")
