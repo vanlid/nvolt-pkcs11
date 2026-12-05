@@ -81,7 +81,10 @@ Sealers (--sealer):
             leaves the TPM; Windows/Linux builds with PKCS#11)
   fido2     YubiKey FIDO2 hmac-secret (WebAuthn PRF): Windows WebAuthn, or
             libfido2 on macOS/Linux (brew install libfido2 / apt install
-            libfido2-1); a seed sealed on one OS opens on the others
+            libfido2-1); a seed sealed on one OS opens on the others.
+            On macOS/Linux with a YubiKey PIV key, the first FIDO2 PIN
+            prompt asks once whether the FIDO2 PIN equals the PIV PIN
+            (default no); see 'pqvolt machine set-fido2-pin'
 
 If no hardware sealer works: software-key machines can use --sealer software.
 A PKCS#11 machine (TPM or YubiKey PIV) has no ~/.nvolt/private_key.pem, so

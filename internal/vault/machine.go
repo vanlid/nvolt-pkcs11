@@ -139,6 +139,7 @@ func LoadMachineInfoFromFile(path string) (*types.MachineInfo, error) {
 
 // SaveMachineInfo saves machine info to a file
 func SaveMachineInfo(path string, machineInfo *types.MachineInfo) error {
+	machineInfo = withFIDO2PINDecision(path, machineInfo)
 	data, err := json.MarshalIndent(machineInfo, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal machine info: %w", err)
@@ -194,12 +195,14 @@ func AddMachineToVault(paths *Paths, machineInfo *types.MachineInfo) error {
 		return fmt.Errorf("failed to create machines directory: %w", err)
 	}
 
-	// key_source.path is a local file path (this machine's SSH key): it
-	// means nothing elsewhere and stays out of the shared vault.
-	if machineInfo != nil && machineInfo.KeySource != nil && machineInfo.KeySource.Path != "" {
+	// key_source.path is a local file path (this machine's SSH key) and
+	// key_source.fido2_pin a local PIN-entry preference: they mean nothing
+	// elsewhere and stay out of the shared vault.
+	if machineInfo != nil && machineInfo.KeySource != nil && (machineInfo.KeySource.Path != "" || machineInfo.KeySource.FIDO2PIN != "") {
 		m := *machineInfo
 		src := *machineInfo.KeySource
 		src.Path = ""
+		src.FIDO2PIN = ""
 		m.KeySource = &src
 		machineInfo = &m
 	}

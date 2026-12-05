@@ -100,7 +100,21 @@ type KeySource struct {
 	// directory (vault.KeyRefReadme inside), so they stop with a read error
 	// instead of using or creating another key.
 	Path string `json:"path,omitempty"`
+	// FIDO2PIN is a local preference of a PKCS#11 (YubiKey PIV) machine
+	// whose pq seed uses the fido2 sealer (rc2 UX3-a): FIDO2PINSameAsPKCS11
+	// lets one command pass the PIV PIN it just verified to the FIDO2 key
+	// once (one try) instead of asking; FIDO2PINAsk (or empty, or any other
+	// value) asks for the FIDO2 PIN as usual. Never the PIN itself. macOS and
+	// Linux only (Windows asks in its own dialog). Only in
+	// ~/.nvolt/machines/machine-info.json: vault records drop it.
+	FIDO2PIN string `json:"fido2_pin,omitempty"`
 }
+
+// key_source.fido2_pin values (KeySource.FIDO2PIN).
+const (
+	FIDO2PINSameAsPKCS11 = "same-as-pkcs11"
+	FIDO2PINAsk          = "ask"
+)
 
 // KeyInfo represents metadata about the project master key
 type KeyInfo struct {

@@ -35,6 +35,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+
+	"github.com/iluxav/nvolt/internal/vault"
 )
 
 // webauthnPRFLabel is the WebAuthn PRF extension's salt prefix (WebAuthn L3
@@ -149,6 +151,11 @@ type libfido2Device struct {
 	// once instead of once per Seal/Unseal. The real device uses
 	// processFIDO2PIN; nil (tests) keeps the per-operation behaviour.
 	procPIN *fido2PINCache
+	// shared, when set, may supply the PIV/PKCS#11 PIN this process just
+	// verified as the FIDO2 PIN, once (rc2 UX3-a, key_source.fido2_pin
+	// same-as-pkcs11). The real device uses processSharedPIN; nil (most
+	// tests) asks as before.
+	shared *sharedPINPolicy
 }
 
 // fido2PINCache holds a FIDO2 PIN in memory for one pqvolt process: never
@@ -189,9 +196,22 @@ func (c *fido2PINCache) forget() {
 // asks in its own Security dialog, which pqvolt does not see).
 var processFIDO2PIN fido2PINCache
 
-// ForgetFIDO2PIN wipes the FIDO2 PIN kept for this process. The CLI calls it
-// when a command ends, success or not.
-func ForgetFIDO2PIN() { processFIDO2PIN.forget() }
+// processPKCS11PIN is the PKCS#11 (YubiKey PIV) PIN this process logged in
+// with, kept only so the fido2 sealer can offer it to the FIDO2 key once when
+// key_source.fido2_pin is same-as-pkcs11 (rc2 UX3-a). Set by loginSession
+// after C_Login accepted a non-empty PIN; memory only, wiped by
+// ForgetFIDO2PIN.
+var processPKCS11PIN fido2PINCache
+
+// ForgetFIDO2PIN wipes the PINs kept for this process (the FIDO2 PIN and the
+// PKCS#11 PIN kept for the shared-PIN setting) and the process's shared-PIN
+// state. The CLI calls it when a command ends, success or not.
+func ForgetFIDO2PIN() {
+	processFIDO2PIN.forget()
+	processPKCS11PIN.forget()
+	processSharedPIN.reset()
+	vault.ForgetFIDO2PINDecision()
+}
 
 // fido2PINAttempts bounds the PIN prompts in one call: a YubiKey blocks
 // the PIN until it is re-inserted after 3 wrong PINs in a row.
@@ -270,6 +290,15 @@ func (d *libfido2Device) withPIN(op func(pin []byte) ([]byte, error)) ([]byte, e
 		if d.pin == nil && d.procPIN != nil {
 			d.pin = d.procPIN.get()
 		}
+		usingShared := false
+		if d.pin == nil && try == 0 && d.shared != nil {
+			// One try with the PIV PIN. It counts as one of the
+			// fido2PINAttempts, so the key never sees more wrong PINs in
+			// a row than without the setting.
+			if p := d.shared.candidate(d.notify); len(p) > 0 {
+				d.pin, usingShared = p, true
+			}
+		}
 		if d.pin == nil {
 			p, err := d.readPIN()
 			if err != nil {
@@ -287,10 +316,15 @@ func (d *libfido2Device) withPIN(op func(pin []byte) ([]byte, error)) ([]byte, e
 		if badPIN && d.procPIN != nil {
 			d.procPIN.forget()
 		}
+		if badPIN && usingShared {
+			d.shared.rejected(d.notify)
+		}
 		if badPIN && fe.code == fidoErrPINInvalid && try+1 < fido2PINAttempts {
 			clear(d.pin)
 			d.pin = nil
-			d.notify("Wrong FIDO2 PIN; try again.")
+			if !usingShared { // rejected already said why it asks
+				d.notify("Wrong FIDO2 PIN; try again.")
+			}
 			continue
 		}
 		if badPIN {

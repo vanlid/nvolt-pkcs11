@@ -391,7 +391,15 @@ func loginSession(sess *pkcs11.Session, pin func() (string, error)) error {
 		if err != nil {
 			return err
 		}
-		return sess.Login(p) // "" (pin_mode none): see above
+		if err := sess.Login(p); err != nil { // "" (pin_mode none): see above
+			return err
+		}
+		if p != "" {
+			// Kept in memory for this command only, for the fido2 sealer's
+			// shared-PIN setting (rc2 UX3-a); wiped by ForgetFIDO2PIN.
+			processPKCS11PIN.set([]byte(p))
+		}
+		return nil
 	}
 }
 

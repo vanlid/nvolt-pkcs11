@@ -99,6 +99,9 @@ func runStatus() error {
 		if p := machineKeyProtection(currentMachine.KeySource); p != "" {
 			fmt.Printf("%s %s\n", labelStyle.Render("Protection:"), valueStyle.Render(p))
 		}
+		if f := fido2PINStatus(currentMachine.KeySource); f != "" {
+			fmt.Printf("%s %s\n", labelStyle.Render("FIDO2 PIN:"), valueStyle.Render(f))
+		}
 	}
 	printPolicyStatus(vaultPath, isGlobal)
 	printRotationPending(vaultPath, isGlobal)

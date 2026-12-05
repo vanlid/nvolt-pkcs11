@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"golang.org/x/term"
 )
@@ -93,6 +94,41 @@ func ReadFIDO2PIN() ([]byte, error) {
 		return nil, errors.New("the FIDO2 PIN must not be empty: the fido2 sealer always uses the PIN")
 	}
 	return pin, nil
+}
+
+// StdinIsTerminal reports whether stdin is a terminal (questions are only
+// asked there).
+func StdinIsTerminal() bool { return stdinIsTerminal(int(os.Stdin.Fd())) }
+
+// Confirm prints prompt to stderr and reads a yes/no answer from the
+// terminal; only "y" or "yes" (any case) is yes, anything else (Enter
+// included) is no. It refuses when stdin is not a terminal.
+func Confirm(prompt string) (bool, error) {
+	if !StdinIsTerminal() {
+		return false, errors.New("a yes/no answer is needed but stdin is not a terminal")
+	}
+	fmt.Fprint(os.Stderr, prompt)
+	// One byte at a time up to the newline, so nothing after the answer is
+	// read away from a later prompt.
+	var line []byte
+	b := make([]byte, 1)
+	for len(line) < 64 {
+		n, err := os.Stdin.Read(b)
+		if n == 1 {
+			if b[0] == '\n' {
+				break
+			}
+			line = append(line, b[0])
+		}
+		if err != nil {
+			break
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(string(line))) {
+	case "y", "yes":
+		return true, nil
+	}
+	return false, nil
 }
 
 // readSecret reads one line without echo (a test seam).
