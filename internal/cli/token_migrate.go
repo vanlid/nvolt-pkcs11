@@ -174,6 +174,18 @@ func rotatePQKey(mi *types.MachineInfo) error {
 	if mi.KeySource == nil {
 		return fmt.Errorf("machine %s has no key source", mi.ID)
 	}
+	// One rotation at a time per token store (review 3); re-entrant when
+	// the migrated login already holds it. Another process may have rotated
+	// while we waited: then there is nothing to do.
+	unlock, err := pkcs11.LockTokenStore()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if cur, err := vault.LoadMachineInfo(); err == nil && cur.PQ != nil && mi.PQ != nil && cur.PQ.Fingerprint != mi.PQ.Fingerprint {
+		ui.Info("%s", "The post-quantum key was rotated by another pqvolt process meanwhile; nothing to do.")
+		return nil
+	}
 	src := *mi.KeySource
 	sealer := src.PQSealer
 	if err := clearUnpublishedNewSeed(mi, &src); err != nil {

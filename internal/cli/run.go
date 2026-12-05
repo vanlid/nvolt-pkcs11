@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/ui"
@@ -76,7 +77,9 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 	if err != nil {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
-	defer func() { _ = closeDec() }()
+	var closeOnce sync.Once
+	releaseKey := func() { closeOnce.Do(func() { _ = closeDec() }) }
+	defer releaseKey()
 	pq, err := loadPQKey()
 	if err != nil {
 		return fmt.Errorf("failed to load machine pq key: %w", err)
@@ -144,6 +147,11 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 
 	ui.Success("%s", fmt.Sprintf("Loaded %d secrets from environment '%s'", len(allSecrets), ui.Cyan(environment)))
 	ui.Info(fmt.Sprintf("Running: %s\n", ui.Gray(strings.Join(cmdArgs, " "))))
+
+	// Release the token before the child runs: the built-in TPM module holds
+	// the token store lock until it is closed (rc2 item 24 review 3), and
+	// other pqvolt processes must not wait for the child.
+	releaseKey()
 
 	// Prepare environment (without pqvolt's own credentials)
 	env := childEnv(os.Environ(), allSecrets)

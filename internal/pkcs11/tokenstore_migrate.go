@@ -173,3 +173,66 @@ func TakeMigration() *Migration {
 	lastMigration = nil
 	return m
 }
+
+// Cross-process lock of nvolt's TPM token store (rc2 item 24 review 3).
+// wolfPKCS11 writes the whole store at every C_Finalize (and its store passes
+// are last-writer-wins), so two pqvolt processes using the built-in module at
+// once overwrite each other's changes: a migration, a new sealing key from a
+// rotation. The built-in module holds this lock from Open to Close (C_Finalize
+// included); the migration and the rotation take it too. <store>.migrate.lock
+// (file lock); re-entrant inside the process.
+var (
+	storeLockMu    sync.Mutex
+	storeLockDepth int
+	storeUnlock    func()
+)
+
+// LockTokenStore takes the lock of the store named by WOLFPKCS11_TOKEN_PATH
+// (a no-op without one) and returns its release.
+func LockTokenStore() (func(), error) {
+	store := os.Getenv("WOLFPKCS11_TOKEN_PATH")
+	if store == "" {
+		return func() {}, nil
+	}
+	storeLockMu.Lock()
+	defer storeLockMu.Unlock()
+	if storeLockDepth == 0 {
+		if err := os.MkdirAll(filepath.Dir(filepath.Clean(store)), 0o700); err != nil {
+			return nil, err
+		}
+		unlock, err := lockFile(filepath.Clean(store) + ".migrate.lock")
+		if err != nil {
+			return nil, fmt.Errorf("lock the TPM token store: %w", err)
+		}
+		storeUnlock = unlock
+	}
+	storeLockDepth++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			storeLockMu.Lock()
+			defer storeLockMu.Unlock()
+			if storeLockDepth--; storeLockDepth == 0 && storeUnlock != nil {
+				storeUnlock()
+				storeUnlock = nil
+			}
+		})
+	}, nil
+}
+
+// lockTokenStoreSession is LockTokenStore for a module's Open..Close, with
+// one line on stderr when another pqvolt process holds the store for more
+// than two seconds.
+func lockTokenStoreSession() (func(), error) {
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			fmt.Fprintln(tokenStoreNotice, "Waiting for another pqvolt process that is using the TPM token store ...")
+		}
+	}()
+	unlock, err := LockTokenStore()
+	close(done)
+	return unlock, err
+}

@@ -52,7 +52,15 @@ func acquireToken(src *types.KeySource) (*pkcs11.Session, func() error, error) {
 	// the CLI rotate the pq key, outside tokensMu (the rotation acquires the
 	// token again, which only adds a reference now).
 	if mig := pkcs11.TakeMigration(); mig != nil && AfterTokenMigration != nil {
+		// Under the token store lock (review 3; the built-in module already
+		// holds it from Open to Close, this is re-entrant).
+		unlock, err := pkcs11.LockTokenStore()
+		if err != nil {
+			_ = release()
+			return nil, nil, err
+		}
 		AfterTokenMigration(src, mig)
+		unlock()
 	}
 	return sess, release, nil
 }

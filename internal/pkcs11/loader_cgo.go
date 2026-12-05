@@ -60,6 +60,9 @@ type Module struct {
 	// w is the shared library worker (cgoWorker) this Module dispatches its
 	// calls to; nil once closed.
 	w *threadWorker
+
+	// storeUnlock releases the token store lock held from Open to Close.
+	storeUnlock func()
 }
 
 // staticWolfVersion is the linked wolfPKCS11's version, from its headers.
@@ -82,10 +85,16 @@ func Open(_ string) (*Module, error) {
 	if err := prepareWolfTokenStore(staticWolfVersion); err != nil {
 		return nil, err
 	}
+	// One pqvolt process at a time on the token store (review 3; see
+	// loader.go), held until Close.
+	unlock, err := lockTokenStoreSession()
+	if err != nil {
+		return nil, err
+	}
 	if cgoWorker == nil {
 		cgoWorker = newThreadWorker()
 	}
-	m := &Module{w: cgoWorker}
+	m := &Module{w: cgoWorker, storeUnlock: unlock}
 	var list C.CK_FUNCTION_LIST_PTR
 	rv := m.c(func() C.CK_RV { return C.C_GetFunctionList(&list) })
 	if rv != C.CKR_OK || list == nil {
@@ -93,6 +102,7 @@ func Open(_ string) (*Module, error) {
 			cgoWorker.stop()
 			cgoWorker = nil
 		}
+		unlock()
 		if rv != C.CKR_OK {
 			return nil, fmt.Errorf("C_GetFunctionList: 0x%X", uint(rv))
 		}
@@ -152,6 +162,10 @@ func (m *Module) Close() error {
 	if openCount--; openCount == 0 && cgoWorker != nil {
 		cgoWorker.stop()
 		cgoWorker = nil
+	}
+	if m.storeUnlock != nil {
+		m.storeUnlock()
+		m.storeUnlock = nil
 	}
 	return nil
 }

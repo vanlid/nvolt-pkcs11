@@ -34,6 +34,10 @@ type Module struct {
 	// error messages that name the module (rc2 item 24 F).
 	name string
 
+	// storeUnlock releases the token store lock the built-in module holds
+	// from Open to Close (nil for other modules).
+	storeUnlock func()
+
 	initOnce    sync.Once
 	initErr     error
 	initialized bool
@@ -159,7 +163,33 @@ func Open(path string) (*Module, error) {
 			return nil, err
 		}
 		path = extracted
+		// One pqvolt process at a time on nvolt's token store (review 3):
+		// wolfPKCS11 writes the whole store at C_Finalize, so two processes
+		// would overwrite each other's changes (a migration, a new sealing
+		// key). Held until Close (after C_Finalize).
+		unlock, err := lockTokenStoreSession()
+		if err != nil {
+			return nil, err
+		}
+		m, err := openModule(path)
+		if err != nil {
+			unlock()
+			return nil, err
+		}
+		m.name = name
+		m.storeUnlock = unlock
+		return m, nil
 	}
+	m, err := openModule(path)
+	if err != nil {
+		return nil, err
+	}
+	m.name = name
+	return m, nil
+}
+
+// openModule dlopens path on a thread worker (Open's body).
+func openModule(path string) (*Module, error) {
 	w := newThreadWorker()
 	m, err := openOnWorker(w, func() (*Module, error) { return openOnThread(path) })
 	if err != nil {
@@ -176,7 +206,6 @@ func Open(path string) (*Module, error) {
 	lw.refs++
 	m.lib = lw
 	libWorkersMu.Unlock()
-	m.name = name
 	return m, nil
 }
 
@@ -285,5 +314,10 @@ func (m *Module) Close() error {
 		delete(libWorkers, handle)
 		lw.w.stop()
 	}
+	if m.storeUnlock != nil {
+		m.storeUnlock()
+		m.storeUnlock = nil
+	}
 	return err
 }
+

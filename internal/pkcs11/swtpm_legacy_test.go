@@ -320,6 +320,28 @@ func TestSwtpmLegacyRc1Migration(t *testing.T) {
 	}
 	t.Logf("after the kills: %v (legacy=true: the kill came before the migration committed)", states)
 
+	// 3b. Review 3: two processes start the first login at the same time.
+	// The built-in module holds the token store lock from Open to Close, so
+	// the second waits before its C_Initialize, then loads the migrated store
+	// and logs in on the new scheme: exactly one migration, same key.
+	for round := 0; round < 3; round++ {
+		st := fresh("pkcs11")
+		c1, out1, _ := startLegacyHelper(t, "check", cur, st)
+		c2, out2, _ := startLegacyHelper(t, "check", cur, st)
+		e1, e2 := c1.Wait(), c2.Wait()
+		o1, o2 := parseHelper(out1.String()), parseHelper(out2.String())
+		if e1 != nil || e2 != nil || o1["CT"] != ctRC1 || o2["CT"] != ctRC1 {
+			t.Fatalf("concurrent first logins (round %d): %v %v\n%s\n%s", round, e1, e2, out1, out2)
+		}
+		if n := strings.Count(o1["MIGRATED"]+o2["MIGRATED"], "true"); n != 1 {
+			t.Fatalf("concurrent first logins (round %d): %d migrations, want exactly 1", round, n)
+		}
+		o, err := runLegacyHelper(t, "check", cur, st)
+		if err != nil || o["LEGACY"] != "false" || o["CT"] != ctRC1 {
+			t.Fatalf("after the concurrent logins (round %d): %v %v", round, err, o)
+		}
+	}
+
 	// 4. The migration: same objects, then the sealed scheme.
 	o, err = runLegacyHelper(t, "check", cur, legacy)
 	if err != nil {

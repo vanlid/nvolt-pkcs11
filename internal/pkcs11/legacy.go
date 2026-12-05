@@ -46,9 +46,22 @@ func (s *Session) migrateLegacyLogin(pin string) (done bool, err error) {
 		return false, nil
 	}
 	id, err := s.identity()
-	if err != nil {
+	if err != nil || (!id.LegacySOPINOnly() && !id.LegacyPINScheme()) {
 		return false, nil
 	}
+	if id.LegacySOPINOnly() && soSkipped(os.Getenv("WOLFPKCS11_TOKEN_PATH")) {
+		return false, nil // SO PIN left on the old scheme on purpose
+	}
+	// One process at a time (review 3): the built-in module holds the token
+	// store lock from Open to Close (LockTokenStore in Open), so the state it
+	// loaded at C_Initialize is the store's current state and no other
+	// pqvolt process writes the store meanwhile. Taken again here
+	// (re-entrant) for modules opened without it.
+	unlock, err := LockTokenStore()
+	if err != nil {
+		return true, err
+	}
+	defer unlock()
 	if id.LegacySOPINOnly() {
 		s.finishLegacySO(pin)
 		return false, nil // the caller logs in with pin as usual
