@@ -124,10 +124,12 @@ func nextPending(v Vault, cleared []string, add map[string][]Removal) (fileWrite
 }
 
 // HoldersAfter lists the registered machines (sorted) that still have a wrap
-// file in env once the machines in remove are gone. Empty means nobody could
-// decrypt env any more.
+// file in env they can open once the machines in remove are gone. Empty
+// means nobody could decrypt env any more. A v1 or classical-v1 wrap that
+// Unwrap would refuse (policy hybrid, or a pq machine in a marker vault; rc2
+// item 25) does not count: its holder cannot open the environment.
 func (v Vault) HoldersAfter(env string, remove []string) ([]string, error) {
-	vers, err := v.WrapVersions(env)
+	schemes, err := v.WrapSchemes(env)
 	if err != nil {
 		return nil, err
 	}
@@ -141,9 +143,23 @@ func (v Vault) HoldersAfter(env string, remove []string) ([]string, error) {
 	}
 	var out []string
 	for _, m := range ms {
-		if _, ok := vers[m.ID]; ok && !gone[m.ID] {
-			out = append(out, m.ID)
+		sch, ok := schemes[m.ID]
+		if !ok || gone[m.ID] {
+			continue
 		}
+		if sch != WrapSchemeHybrid {
+			scheme := "v1"
+			if sch == WrapSchemeClassical {
+				scheme = model.SchemeClassical
+			}
+			if err := v.checkHybridRequired(env, m.ID, scheme, nil); err != nil {
+				if errors.Is(err, ErrNonHybridWrap) {
+					continue
+				}
+				return nil, err
+			}
+		}
+		out = append(out, m.ID)
 	}
 	sort.Strings(out)
 	return out, nil

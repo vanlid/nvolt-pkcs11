@@ -113,3 +113,28 @@ func TestMachineRmWriteFailureChangesNothing(t *testing.T) {
 		t.Fatalf("leftovers %v %v", left, err)
 	}
 }
+
+// rc2 item 25 review 3: under policy hybrid, `machine rm --no-rotate` of the
+// only machine with a hybrid wrap is refused even though v1 wraps remain
+// (their holders can no longer open the environment); --force retires it.
+func TestMachineRmNoRotateLastHybridHolderNeedsForce(t *testing.T) {
+	f := newLocalUpgradeFixture(t) // self + other: v1 wraps in default and prod
+	h := addTestMachine(t, f, "hyb-1")
+	givePQ(t, f, h)
+	if err := vault.CoreVault(f.paths).WrapFor(h.info, "prod", f.mk["prod"], f.self.ID); err != nil {
+		t.Fatal(err)
+	}
+	setPolicy(t, f, "hybrid")
+	before := snapshot(t, f.vaultPath)
+	_, err := machineRm(t, true, "hyb-1")
+	if err == nil || !strings.Contains(err.Error(), "no machine holding the key of prod") {
+		t.Fatalf("want refusal for prod, got %v", err)
+	}
+	assertUnchanged(t, "refused rm", before, snapshot(t, f.vaultPath))
+	if out, err := rmForce(t, true, "hyb-1"); err != nil {
+		t.Fatalf("rm --force --no-rotate: %v\n%s", err, out)
+	}
+	if vault.FileExists(f.paths.GetWrappedKeyPath("prod", "hyb-1")) {
+		t.Fatal("hyb-1 wrap kept")
+	}
+}

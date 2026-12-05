@@ -128,3 +128,30 @@ func TestListMachinesRefusesUnsafeID(t *testing.T) {
 		}
 	}
 }
+
+// rc2 item 25 review 3: a holder whose only wrap Unwrap would refuse does not
+// count in HoldersAfter.
+func TestHoldersAfterIgnoresRefusedWraps(t *testing.T) {
+	v := newOrgVault(t, "proj")
+	h := rsaMachine(t, "h1", true)
+	r := rsaMachine(t, "r1", false)
+	for _, f := range []*fixture{h, r} {
+		saveMachine(t, v, f.m)
+	}
+	mk := masterKey(t)
+	for _, f := range []*fixture{h, r} {
+		if err := v.WrapFor(f.m, "prod", mk, "h1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := v.HoldersAfter("prod", []string{"h1"}); err != nil || len(got) != 1 || got[0] != "r1" {
+		t.Fatalf("policy v1: %v %v", got, err)
+	}
+	setPolicy(t, v, "hybrid")
+	if got, err := v.HoldersAfter("prod", []string{"h1"}); err != nil || len(got) != 0 {
+		t.Fatalf("policy hybrid: v1 holder counted: %v %v", got, err)
+	}
+	if got, err := v.HoldersAfter("prod", []string{"r1"}); err != nil || len(got) != 1 || got[0] != "h1" {
+		t.Fatalf("policy hybrid, hybrid holder: %v %v", got, err)
+	}
+}
