@@ -185,17 +185,28 @@ func TestSealerForTPMAndFIDO2InThisBuild(t *testing.T) {
 		!strings.Contains(err.Error(), "--sealer software") {
 		t.Fatalf("tpm on a software machine: want an error suggesting --sealer software, got %v", err)
 	}
-	// fido2 is Windows-only; building it touches no security key.
+	// fido2: Windows (webauthn.dll) or libfido2 (macOS/Linux); building it
+	// touches no security key.
 	s, err := SealerFor("m", &types.KeySource{PQSealer: SealerFIDO2})
-	if runtime.GOOS == "windows" {
+	switch {
+	case runtime.GOOS == "windows":
 		if err != nil && !strings.Contains(err.Error(), "WebAuthn") {
 			t.Fatalf("fido2 on Windows: %v", err)
 		}
 		if err == nil && s.Name() != SealerFIDO2 {
 			t.Fatalf("fido2 sealer Name() = %q", s.Name())
 		}
-	} else if err == nil || !strings.Contains(err.Error(), "Windows-only") {
-		t.Fatalf("fido2 outside Windows: want a Windows-only error, got %v", err)
+	case fido2Available() == nil:
+		if err != nil || s.Name() != SealerFIDO2 {
+			t.Fatalf("fido2 with libfido2 loadable: %v", err)
+		}
+	default:
+		if err == nil || !(strings.Contains(err.Error(), "libfido2") || strings.Contains(err.Error(), "no FIDO2 support")) {
+			t.Fatalf("fido2 without libfido2: want a libfido2 error, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "--sealer software") {
+			t.Fatalf("fido2 without libfido2 on a software machine: want the --sealer software suggestion, got %v", err)
+		}
 	}
 	// Building the keychain sealer touches nothing; it exists on macOS only.
 	s, err = SealerFor("m", &types.KeySource{PQSealer: "keychain"})

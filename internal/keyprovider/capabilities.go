@@ -17,6 +17,12 @@ package keyprovider
 //	Secure Enclave                P-256                            P-256
 //	other PKCS#11 tokens          RSA, P-256, P-384, P-521         RSA-2048
 //
+// The ML-KEM seed's sealer (machine upgrade --sealer auto, sealer_choice.go)
+// is hardware-limited too: tpm needs a token that holds AES-GCM keys; a PIV
+// card (YubiKey) cannot, so its seed is sealed by the key's FIDO2
+// application (fido2: Windows webauthn.dll, macOS/Linux libfido2, rc2 item
+// 29; byte-compatible, so a seed sealed on one OS opens on the others).
+//
 // On a PKCS#11 token the table is intersected with what the module reports
 // (C_GetMechanismInfo for CKM_ECDH1_DERIVE, CKM_EC_KEY_PAIR_GEN,
 // CKM_RSA_PKCS_KEY_PAIR_GEN; pkcs11.TokenListing.Mechs). A module that cannot

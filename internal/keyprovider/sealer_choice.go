@@ -8,8 +8,8 @@ package keyprovider
 // (when the machine has a key file), with one line saying why.
 
 import (
+	"errors"
 	"fmt"
-	"runtime"
 
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -25,8 +25,12 @@ const (
 
 // SealerCaps is what the auto choice may use besides the key source.
 type SealerCaps struct {
-	// FIDO2: the fido2 sealer can work here (Windows WebAuthn).
+	// FIDO2: the fido2 sealer can work here (Windows WebAuthn, or libfido2
+	// on macOS/Linux).
 	FIDO2 bool
+	// FIDO2Missing says why it cannot and what to install (for messages;
+	// "" gives a generic reason).
+	FIDO2Missing string
 	// Software: the software sealer can work here (a PKCS#11 machine that
 	// references a key file, key_source.path).
 	Software bool
@@ -78,7 +82,7 @@ func ChooseAutoSealer(src *types.KeySource, caps SealerCaps) (name, note string,
 			return SealerFIDO2, "", nil
 		}
 		if probe() == TriYes {
-			return SealerTPM, "the fido2 sealer needs Windows; sealing the ML-KEM seed with AES-GCM on " + tok + " instead (--sealer tpm)", nil
+			return SealerTPM, "the fido2 sealer is not available here (" + fido2MissingReason(caps) + "); sealing the ML-KEM seed with AES-GCM on " + tok + " instead (--sealer tpm)", nil
 		}
 		return sealerFallback(tok+" cannot hold AES-GCM secret keys", caps)
 	}
@@ -93,9 +97,33 @@ func sealerFallback(reason string, caps SealerCaps) (name, note string, err erro
 	case caps.Software:
 		return SealerSoftware, reason + ": sealing the ML-KEM seed with the software sealer (your key file) instead", nil
 	}
-	return "", "", fmt.Errorf("%s, the fido2 sealer needs Windows (WebAuthn), and the software sealer needs a key file, "+
-		"which this PKCS#11 machine does not have: this machine stays v1 (keep the vault policy at v1) or use another machine", reason)
+	return "", "", fmt.Errorf("%s, the fido2 sealer is not available here (%s), and the software sealer needs a key file, "+
+		"which this PKCS#11 machine does not have: this machine stays v1 (keep the vault policy at v1) or use another machine", reason, fido2MissingReason(caps))
 }
+
+func fido2MissingReason(caps SealerCaps) string {
+	if caps.FIDO2Missing != "" {
+		return caps.FIDO2Missing
+	}
+	return "it needs Windows WebAuthn, or libfido2 on macOS/Linux"
+}
+
+// fido2AvailableFn is fido2Available, a variable so tests do not depend on
+// whether libfido2 is installed where they run.
+var fido2AvailableFn = fido2Available
+
+// SetFIDO2AvailableForTest makes DefaultSealerCaps see the fido2 sealer as
+// available (err nil) or not (err says why) in tests of other packages.
+func SetFIDO2AvailableForTest(err error) (restore func()) {
+	old := fido2AvailableFn
+	fido2AvailableFn = func() error { return err }
+	return func() { fido2AvailableFn = old }
+}
+
+// FIDO2Available reports whether the fido2 sealer can work on this
+// computer: Windows (webauthn.dll), or macOS/Linux with libfido2 loadable.
+// The error says what is missing and how to install it.
+func FIDO2Available() error { return fido2AvailableFn() }
 
 // DefaultSealerCaps fills the OS/key-file part of SealerCaps for src (the
 // token probe is the caller's: it needs the PKCS#11 build). For a PKCS#11
@@ -103,10 +131,24 @@ func sealerFallback(reason string, caps SealerCaps) (name, note string, err erro
 // (key_source.path, an SSH key kept after rebind --pkcs11): a leftover
 // ~/.nvolt/private_key.pem is not this machine's key and is never used.
 func DefaultSealerCaps(src *types.KeySource) SealerCaps {
-	caps := SealerCaps{FIDO2: runtime.GOOS == "windows"}
+	caps := SealerCaps{FIDO2: true}
+	if err := fido2AvailableFn(); err != nil {
+		caps.FIDO2 = false
+		caps.FIDO2Missing = fido2MissingText(err)
+	}
 	if src != nil {
 		caps.Token = sealerTokenLabel(src.URI)
 		caps.Software = src.Path != ""
 	}
 	return caps
+}
+
+// fido2MissingText is the reason in err without a fallbackError's sealer
+// suggestion (the auto choice adds its own).
+func fido2MissingText(err error) string {
+	var fe *fallbackError
+	if errors.As(err, &fe) {
+		return fe.reason
+	}
+	return err.Error()
 }

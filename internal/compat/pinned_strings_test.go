@@ -9,7 +9,10 @@
 package compat
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -83,6 +86,10 @@ func TestPinnedSourceLiterals(t *testing.T) {
 		{"internal/keyprovider/seal_pkcs11_seam.go", `tpmSealAADPrefix      = "nvolt/seal/tpm|"`},
 		{"internal/keyprovider/seal_fido2.go", `fido2InfoPrefix    = "nvolt/seal/fido2|"`},
 		{"internal/keyprovider/seal_fido2_windows.go", `"nvolt/fido2/user|"`},
+		// fido2 on macOS/Linux (rc2 item 29): same user handle and the
+		// WebAuthn PRF salt label webauthn.dll uses (byte compatibility)
+		{"internal/keyprovider/seal_fido2_ctap.go", `"nvolt/fido2/user|"`},
+		{"internal/keyprovider/seal_fido2_ctap.go", `webauthnPRFLabel = "WebAuthn PRF"`},
 		// FIDO2 relying party
 		{"internal/keyprovider/seal_fido2.go", `fido2RPID          = "nvolt.local"`},
 		// PKCS#11 sealing-key label
@@ -101,6 +108,48 @@ func TestPinnedSourceLiterals(t *testing.T) {
 	} {
 		if !strings.Contains(readSource(t, c.file), c.literal) {
 			t.Errorf("%s no longer contains %s: this name is shared with existing vaults/keys and must not be renamed", c.file, c.literal)
+		}
+	}
+}
+
+// TestPinnedFIDO2CrossVectors pins the fido2 cross-platform vectors (rc2
+// item 29, testdata/fido2/cross-v1.json): a blob sealed on Windows must
+// open on macOS/Linux and the reverse; internal/keyprovider checks the
+// content, this test that nobody regenerated it. Line endings are
+// normalised so a CRLF checkout hashes the same.
+func TestPinnedFIDO2CrossVectors(t *testing.T) {
+	b := []byte(strings.ReplaceAll(readSource(t, "testdata/fido2/cross-v1.json"), "\r\n", "\n"))
+	const want = "0f1ad9b24692364a0d98759923d8a1f311f1aa3395ddbefd7eb083f3733afd0b"
+	if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != want {
+		t.Fatalf("testdata/fido2/cross-v1.json changed (sha256 %s, pinned %s): existing fido2 sealed seeds "+
+			"depend on this format; never regenerate it", got, want)
+	}
+}
+
+// TestReleaseBinaryHasNoTestingPackage: the hardware guards
+// (internal/testguard) use an environment marker, not testing.Testing(), so
+// pqvolt does not link package testing or the test helpers (user ruling,
+// rc2 item 29). Checked for the release tag sets on every shipped OS.
+func TestReleaseBinaryHasNoTestingPackage(t *testing.T) {
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go tool not in PATH")
+	}
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		for _, tags := range []string{"", "pkcs11"} {
+			cmd := exec.Command(gobin, "list", "-deps", "-tags", tags, "./cmd/pqvolt")
+			cmd.Dir = repoRoot(t)
+			cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("go list (%s, tags %q): %v", goos, tags, err)
+			}
+			for _, p := range strings.Fields(string(out)) {
+				if p == "testing" || strings.HasPrefix(p, "testing/") ||
+					strings.HasSuffix(p, "/internal/testhome") || strings.HasSuffix(p, "/internal/hsmtest") || strings.HasSuffix(p, "/internal/sshtest") {
+					t.Errorf("pqvolt (%s, tags %q) links %s", goos, tags, p)
+				}
+			}
 		}
 	}
 }

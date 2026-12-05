@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/iluxav/nvolt/internal/testguard"
 )
@@ -86,6 +87,18 @@ type fido2Sealer struct {
 	machineID string
 	credID    []byte // known credential; nil => the first Seal creates one
 	supplied  bool   // credID came from the caller, not from this sealer's Create
+	// rand is the source of salts and nonces (nil: crypto/rand). Only the
+	// fixed cross-platform vectors (testdata/fido2) set it.
+	rand io.Reader
+}
+
+func (s *fido2Sealer) random(b []byte) error {
+	if s.rand == nil {
+		_, err := rand.Read(b)
+		return err
+	}
+	_, err := io.ReadFull(s.rand, b)
+	return err
 }
 
 // newFIDO2Sealer binds the sealer logic to dev for machineID. credID, when
@@ -173,7 +186,7 @@ func (s *fido2Sealer) seal(seed []byte, version byte, outer []byte) ([]byte, err
 	header = binary.BigEndian.AppendUint16(header, uint16(len(s.credID)))
 	header = append(header, s.credID...)
 	salt := make([]byte, fido2SaltSize)
-	if _, err := rand.Read(salt); err != nil {
+	if err := s.random(salt); err != nil {
 		return nil, err
 	}
 	header = append(header, salt...)
@@ -192,7 +205,7 @@ func (s *fido2Sealer) seal(seed []byte, version byte, outer []byte) ([]byte, err
 		return nil, err
 	}
 	nonce := make([]byte, fido2NonceSize)
-	if _, err := rand.Read(nonce); err != nil {
+	if err := s.random(nonce); err != nil {
 		return nil, err
 	}
 	out := append(header, nonce...)

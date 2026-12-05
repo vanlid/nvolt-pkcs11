@@ -1,0 +1,53 @@
+{
+  "cred_random_b64": "1DHT//pACbjAclTAmIkwHfps7xnyUEwC49g8QiRMTEU=",
+  "credential_id_b64": "jwN9BmOGur0iO3agH3QmrQ5rJBBc8rBIOJJYtm03+f74DPAFy71bj1tT/o732Mpi361sFFp7kgk98+PuArtUkQ==",
+  "description": "TEST ONLY — the authenticator secret and seed are public. fido2 sealer blobs sealed by the Windows path (webauthn.dll PRF mode, emulated) and by the libfido2 path (macOS/Linux) over one fake authenticator; each must open with the other. See testdata/fido2/README.md.",
+  "machine_id": "a1b2c3d4-fido2-vector",
+  "pq_fingerprint": "SHA256:bRTNqD0POVFERULkvEEoZnxvPzOiyia2dj0CD+P02EY=",
+  "rp_id": "nvolt.local",
+  "schema": "nvolt-fido2-cross/1",
+  "seed_b64": "Hbai0ol4l/XxzZRE6ZapYmeafW9KoHX+HW3dcQiP2J3MQkrnu+XfTfrebfo4eNqql1DPA4Irydjjmv5ineLF+A==",
+  "test_only": true,
+  "vectors": [
+    {
+      "blob_b64": "TlZQUTEABWZpZG8yAQBAjwN9BmOGur0iO3agH3QmrQ5rJBBc8rBIOJJYtm03+f74DPAFy71bj1tT/o732Mpi361sFFp7kgk98+PuArtUkcQ9XqsgmcNAgMi7EJBaL3ByUMNptyy7B8lnL67wZ2OejYPdBIhQZwyuGOqYnTiN7bopLLYD/j/lC7QIkxtSSHsuIBji7EYKFWG5RwHdlGqb0u81xiAn7FRxEFKwtqenatE8pVteIDoQYvQ3FjuvWYempTDp3SmuiWoiwpA=",
+      "bound": false,
+      "hmac_secret_output_b64": "9pDpKMSSECSzfqtPVuf6tbOs39RbUfd3kHzARptEAro=",
+      "hmac_secret_salt_b64": "hjjNZHkqtfQjmWkvQ2VPqnuibF0/5McSJKqgi17Nx8U=",
+      "name": "windows-unbound",
+      "nonce_b64": "jYPdBIhQZwyuGOqY",
+      "salt_b64": "xD1eqyCZw0CAyLsQkFovcHJQw2m3LLsHyWcvrvBnY54=",
+      "sealed_by": "windows-webauthn-prf"
+    },
+    {
+      "blob_b64": "TlZQUTEABWZpZG8yAQBAjwN9BmOGur0iO3agH3QmrQ5rJBBc8rBIOJJYtm03+f74DPAFy71bj1tT/o732Mpi361sFFp7kgk98+PuArtUkaJhngga7HyqceFER3ze3cNMVigIjWhHrnl03VcmoBiWOuGJ7fhH+OHkQ4Th9g9FLJggWHf8GrW5v/XMUO65uXhairE+r2Zs1dY9v8n086vAXUKyOENcHs2z5tjCnW5P3R2e6JgplQynTMzbtBdy8gvzM20BHngJvgDuQgg=",
+      "bound": false,
+      "hmac_secret_output_b64": "PvHJuWwvrlgkpKUFVncmByNUXILBlk2MUpqcVV50yjU=",
+      "hmac_secret_salt_b64": "ETIagyOeEAChzXZnrfyViKOwiUqqfv/+0CQzS9pnD4M=",
+      "name": "libfido2-unbound",
+      "nonce_b64": "OuGJ7fhH+OHkQ4Th",
+      "salt_b64": "omGeCBrsfKpx4URHfN7dw0xWKAiNaEeueXTdVyagGJY=",
+      "sealed_by": "libfido2"
+    },
+    {
+      "blob_b64": "TlZQUTIABWZpZG8yAF5udm9sdC9zZWFsL2JpbmQvdjEAFWExYjJjM2Q0LWZpZG8yLXZlY3RvcgAzU0hBMjU2OmJSVE5xRDBQT1ZGRVJVTGt2RUVvWm54dlB6T2l5aWEyZGowQ0QrUDAyRVk9AgBAjwN9BmOGur0iO3agH3QmrQ5rJBBc8rBIOJJYtm03+f74DPAFy71bj1tT/o732Mpi361sFFp7kgk98+PuArtUkVnU8WDtzibAEVofpKhKFgLVGMFxmPdPG9FnJIDdePxeFLihmkWvGoU5r3Qv0cv88tB9vJKQVzhbyPTwS7MhDmdv5En3edlUvboTQi0scguhoKCIB0Yavu/vBApsG/X1MwWlRUEF8uNe8wAOtLRB95ux6NPENfQfmE8AzvI=",
+      "bound": true,
+      "hmac_secret_output_b64": "EoDV/KHHiZQCKz7cqpfZ26IbJxHyqO7XGwBJVG/oZhY=",
+      "hmac_secret_salt_b64": "cKUt49nFXGUhW60AzKIdG6lJUtedFORbm9rT5oUw8LQ=",
+      "name": "windows-bound",
+      "nonce_b64": "FLihmkWvGoU5r3Qv",
+      "salt_b64": "WdTxYO3OJsARWh+kqEoWAtUYwXGY908b0WckgN14/F4=",
+      "sealed_by": "windows-webauthn-prf"
+    },
+    {
+      "blob_b64": "TlZQUTIABWZpZG8yAF5udm9sdC9zZWFsL2JpbmQvdjEAFWExYjJjM2Q0LWZpZG8yLXZlY3RvcgAzU0hBMjU2OmJSVE5xRDBQT1ZGRVJVTGt2RUVvWm54dlB6T2l5aWEyZGowQ0QrUDAyRVk9AgBAjwN9BmOGur0iO3agH3QmrQ5rJBBc8rBIOJJYtm03+f74DPAFy71bj1tT/o732Mpi361sFFp7kgk98+PuArtUkaDAFWE5JjXwQ67OsQZhxjSy2CfKXH/eWnTKT5+tRMKH2E2Xtbd3FPAwwUoiDGAEWKjMVcV/B2IGPFYqdIcDOOY1OkSkfLAHbzRaUFPcBm6KELmMUibBSPv0wc8fl5ubueYKuN2aBEbsz4bCVdG/WoLFlAAx3+jW+KLWW9Q=",
+      "bound": true,
+      "hmac_secret_output_b64": "vQ7OBQcwtm5PY0wB2MRsB3GvvAoLrkEeMurOucu+TSI=",
+      "hmac_secret_salt_b64": "F54PDh2FpQ1gyAgHF3Jq6fm83jLKpoGddQ3PtG1nFF4=",
+      "name": "libfido2-bound",
+      "nonce_b64": "2E2Xtbd3FPAwwUoi",
+      "salt_b64": "oMAVYTkmNfBDrs6xBmHGNLLYJ8pcf95adMpPn61Ewoc=",
+      "sealed_by": "libfido2"
+    }
+  ]
+}

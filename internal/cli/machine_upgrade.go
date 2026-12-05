@@ -69,8 +69,8 @@ Sealers (--sealer):
   auto      keychain on macOS with a Secure Enclave key, tpm for a PKCS#11
             wolfPKCS11/TPM module, fido2 for OpenSC (YubiKey), else software;
             a token that cannot hold AES-GCM keys (PIV/OpenPGP cards) gets
-            fido2 (Windows) or, with an SSH key file, software (one line
-            says so)
+            fido2 (Windows, or macOS/Linux with libfido2) or, with an
+            SSH key file, software (one line says so)
   software  AES-256-GCM keyed from ~/.nvolt/private_key.pem (software-key
             machines only); for a machine whose key is an SSH key file
             (machine init --privkey), keyed from that key (not the file's
@@ -78,7 +78,9 @@ Sealers (--sealer):
   keychain  macOS login keychain
   tpm       TPM via the machine's PKCS#11 TPM token (AES-GCM, key never
             leaves the TPM; Windows/Linux builds with PKCS#11)
-  fido2     YubiKey FIDO2 hmac-secret via Windows WebAuthn (Windows only)
+  fido2     YubiKey FIDO2 hmac-secret (WebAuthn PRF): Windows WebAuthn, or
+            libfido2 on macOS/Linux (brew install libfido2 / apt install
+            libfido2-1); a seed sealed on one OS opens on the others
 
 If no hardware sealer works: software-key machines can use --sealer software.
 A PKCS#11 machine (TPM or YubiKey PIV) has no ~/.nvolt/private_key.pem, so

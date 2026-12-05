@@ -306,13 +306,13 @@ func TestUpgradeSealerNotBuilt(t *testing.T) {
 	f := newLocalUpgradeFixture(t)
 	before := snapshot(t, f.vaultPath)
 	// keychain is built on macOS (and would write to the real login keychain),
-	// fido2 on Windows (and would prompt for the real security key), so each
-	// is only expected to fail elsewhere.
+	// fido2 on Windows and wherever libfido2 loads (and would prompt for the
+	// real security key), so each is only expected to fail elsewhere.
 	sealers := []string{"tpm", "bogus"}
 	if runtime.GOOS != "darwin" {
 		sealers = append(sealers, "keychain")
 	}
-	if runtime.GOOS != "windows" {
+	if keyprovider.FIDO2Available() != nil {
 		sealers = append(sealers, "fido2")
 	}
 	for _, s := range sealers {
