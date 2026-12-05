@@ -43,6 +43,26 @@ final class AccessSyncTests: XCTestCase {
         XCTAssertNotEqual(model.message?.text, "Up to date")
     }
 
+    /// rc2 UX: the toolbar Push of the lower screens shows only while local
+    /// changes wait (count from the sync summary, unknown after a local edit).
+    func testUnpushedDrivesToolbarPush() async {
+        let model = makeModel()
+        await model.sync(repo)
+        XCTAssertEqual(model.unpushedCount(repo), 0)
+        XCTAssertNil(model.unpushedHint(repo))
+        await model.reveal(ref, key: "API_KEY") // unlock
+        _ = await model.save(ref, key: "NEW", value: "v")
+        XCTAssertEqual(model.unpushedCount(repo), AppModel.unpushedUnknown)
+        XCTAssertEqual(model.unpushedHint(repo), "Local changes not pushed")
+        await model.sync(repo)
+        XCTAssertEqual(model.unpushedCount(repo), 1)
+        XCTAssertEqual(model.unpushedHint(repo), "1 local change(s) not pushed")
+        await model.push(repo)
+        XCTAssertEqual(model.message?.text, "Pushed")
+        XCTAssertEqual(model.unpushedCount(repo), 0)
+        XCTAssertNil(model.unpushedHint(repo))
+    }
+
     func testOpeningARepoShowsTheSyncMessage() async {
         let model = makeModel()
         await model.openRepo(repo)

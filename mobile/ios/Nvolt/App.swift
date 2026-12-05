@@ -51,11 +51,12 @@ struct RootView: View {
                     Group {
                         switch route {
                         case .repo(let repo): RepoView(repo: repo)
-                        case .envs(let repo, let project): EnvsView(repo: repo, project: project)
-                        case .keys(let ref): KeysView(ref: ref)
-                        case .secret(let ref, let key): SecretView(ref: ref, key: key)
+                        // Below the repo screen: its Sync / Push in the toolbar too.
+                        case .envs(let repo, let project): EnvsView(repo: repo, project: project).repoActionsToolbar(repo)
+                        case .keys(let ref): KeysView(ref: ref).repoActionsToolbar(ref.repo)
+                        case .secret(let ref, let key): SecretView(ref: ref, key: key).repoActionsToolbar(ref.repo)
                         case .join(let repo): JoinView(repo: repo)
-                        case .grant(let ref): GrantView(ref: ref)
+                        case .grant(let ref): GrantView(ref: ref).repoActionsToolbar(ref.repo)
                         case .settings: SettingsView()
                         case .license: LicenseView()
                         }

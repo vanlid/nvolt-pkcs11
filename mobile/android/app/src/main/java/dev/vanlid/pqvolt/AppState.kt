@@ -2,6 +2,7 @@ package dev.vanlid.pqvolt
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.vanlid.pqvolt.hw.HardwareUnavailable
@@ -21,6 +22,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 
 /** Where the user is. A back stack of these drives the UI. */
 sealed interface Screen {
@@ -128,6 +130,23 @@ class AppState(
     var suggestedName by mutableStateOf<String?>(null); private set
     var hasToken by mutableStateOf(false); private set
 
+    /**
+     * Local changes per repo waiting for Push: the count from the last sync
+     * summary (local_unpushed), [UNPUSHED_UNKNOWN] after a local edit since
+     * (Go has no cheap count), 0 / absent = nothing to push.
+     */
+    private val unpushed = mutableStateMapOf<String, Int>()
+
+    /** > 0: that many local changes; [UNPUSHED_UNKNOWN]: some; 0: none known. */
+    fun unpushedCount(repoId: String): Int = unpushed[repoId] ?: 0
+
+    /** The repo whose Sync/Push the screen header offers: only the screens below the repo screen. */
+    val headerRepo: String?
+        get() = when (val s = screen) {
+            is Screen.Envs, is Screen.Keys, is Screen.Secret, is Screen.Grant -> repoOf(s)
+            else -> null
+        }
+
     var repos by mutableStateOf<List<RepoInfo>>(emptyList()); private set
     var projects by mutableStateOf<List<String>>(emptyList()); private set
     var envs by mutableStateOf<List<String>>(emptyList()); private set
@@ -225,6 +244,7 @@ class AppState(
                 // a failed sync still shows the local clone.
                 try {
                     val summary = withContext(io) { c.syncWithSummary(s.repoId) }
+                    noteSummary(s.repoId, summary)
                     if (screen == s) message = UiMessage(naming.syncMessage(summary), UiMessage.Kind.INFO)
                 } finally {
                     loadRepo(s.repoId)
@@ -305,24 +325,46 @@ class AppState(
         loadRepos()
     }
 
+    /** The repo screen's Sync, also offered in the header of the screens below it (no fingerprint). */
     fun sync(repoId: String) = launchOp(repoId) {
         try {
             val summary = withContext(io) { requireClient().syncWithSummary(repoId) }
+            noteSummary(repoId, summary)
             message = UiMessage(naming.syncMessage(summary), UiMessage.Kind.INFO)
         } finally {
-            loadRepo(repoId)
+            refreshAfterGit(repoId)
         }
     }
 
+    /** The repo screen's Push, also in the header below it while [unpushedCount] is not 0. */
     fun push(repoId: String) = launchOp(repoId) {
         withContext(io) { requireClient().push(repoId, "pqvolt mobile: update from ${deviceName.ifBlank { "phone" }}") }
+        unpushed.remove(repoId)
         message = UiMessage("Pushed", UiMessage.Kind.INFO)
+        refreshAfterGit(repoId)
+    }
+
+    /** After Sync/Push: the repo state, plus the lower screen the user is on (its list may have changed). */
+    private suspend fun refreshAfterGit(repoId: String) {
         loadRepo(repoId)
+        val s = screen
+        if (s !is Screen.Repo && repoOf(s) == repoId) load(s)
+    }
+
+    private fun noteSummary(repoId: String, summary: String) {
+        val n = try { JSONObject(summary).optInt("local_unpushed", -1) } catch (e: Exception) { -1 }
+        if (n >= 0) unpushed[repoId] = n
+    }
+
+    /** A local edit happened in [repoId]: Push has something to publish. */
+    private fun markUnpushed(repoId: String) {
+        unpushed[repoId] = UNPUSHED_UNKNOWN
     }
 
     /** The conflict way out: drop local edits, keep the remote. Confirmed in the UI first. */
     fun discardLocal(repoId: String) = launchOp(repoId) {
         withContext(io) { requireClient().discardLocal(repoId) }
+        unpushed.remove(repoId)
         unlocked = unlocked.filterTo(mutableSetOf()) { it.repoId != repoId } // Go dropped the repo's keys
         message = UiMessage("Local changes discarded", UiMessage.Kind.INFO)
         reloadCurrent()
@@ -382,6 +424,7 @@ class AppState(
         val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.put(s.repoId, s.project, s.env, key, value) }
         revealed = null
+        markUnpushed(s.repoId)
         message = UiMessage("Saved $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
         if (stops != gen || screen != s) return@launchOp
         onSaved()
@@ -395,11 +438,13 @@ class AppState(
         val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.delete(s.repoId, s.project, s.env, key) }
         if (stops == gen && screen == s) back()
+        markUnpushed(s.repoId)
         message = UiMessage("Deleted $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
     }
 
     fun grant(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
         withUnlock(s.repoId, s.project, s.env) { it.grant(s.repoId, s.project, s.env, machine) }
+        markUnpushed(s.repoId)
         message = UiMessage("Granted $machine on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
         if (screen == s) loadAccess(s)
     }
@@ -407,6 +452,7 @@ class AppState(
     /** Explicit "re-wrap as v2" for a machine whose wrap is v1 (Go Rewrap; needs the env unlocked, like Grant). */
     fun rewrap(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
         withUnlock(s.repoId, s.project, s.env) { it.rewrap(s.repoId, s.project, s.env, machine) }
+        markUnpushed(s.repoId)
         message = UiMessage("Re-wrapped $machine as hybrid v2 on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
         if (screen == s) loadAccess(s)
     }
@@ -425,8 +471,10 @@ class AppState(
             if (rotate) " and rotated its key" else " without rotating (rotation pending)"
         try {
             withContext(io) { requireClient().push(s.repoId, "pqvolt mobile: revoke ${machines.joinToString(" ")} from ${s.project}/${s.env}") }
+            unpushed.remove(s.repoId)
             message = UiMessage("$what; pushed", UiMessage.Kind.INFO)
         } catch (e: Exception) {
+            markUnpushed(s.repoId)
             val m = classify(e, s.repoId, machineId ?: "<machine-id>")
             message = if (m.kind == UiMessage.Kind.CONFLICT) m else m.copy(text = "$what locally, push failed: ${m.text}", pushRepo = s.repoId)
         }
@@ -605,6 +653,9 @@ class AppState(
     }
 
     companion object {
+        /** [unpushedCount] after a local edit: some change waits for Push, how many is unknown. */
+        const val UNPUSHED_UNKNOWN = -1
+
         /** Maps a Go/Kotlin error to what the UI shows. Messages never carry secret values. */
         fun classify(e: Throwable, repoId: String?, machineId: String): UiMessage {
             val text = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName

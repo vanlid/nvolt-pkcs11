@@ -95,6 +95,11 @@ final class AppModel {
     /// Environments unlocked in this session (the Go client holds the keys).
     private(set) var unlocked: Set<EnvRef> = []
     private(set) var revealed: RevealedValue?
+    /// Local changes per repo waiting for Push: the count from the last sync
+    /// summary (local_unpushed), `unpushedUnknown` after a local edit since
+    /// (Go has no cheap count); absent = nothing to push.
+    private(set) var unpushed: [String: Int] = [:]
+    static let unpushedUnknown = -1
     /// Bumped whenever the app leaves the foreground: screens drop typed drafts.
     private(set) var privacyEpoch = 0
     /// Bumped when the app goes to the background. An unlock or reveal that
@@ -244,9 +249,45 @@ final class AppModel {
                 try? await self.loadRepo(repo)
                 throw error
             }
+            self.noteSummary(repo, summary)
             try await self.loadRepo(repo)
             await self.refreshPending(repo: repo)
             self.message = UIMessage(text: SyncText.message(summary), kind: .info)
+        }
+    }
+
+    // MARK: - Local changes (Push in the toolbar of the screens below the repo)
+
+    /// > 0: that many local changes; `unpushedUnknown`: some; 0: none known.
+    func unpushedCount(_ repo: String) -> Int { unpushed[repo] ?? 0 }
+
+    /// "1 local change(s) not pushed" / "Local changes not pushed"; nil when nothing waits.
+    func unpushedHint(_ repo: String) -> String? {
+        let n = unpushedCount(repo)
+        if n > 0 { return "\(n) local change(s) not pushed" }
+        return n == Self.unpushedUnknown ? "Local changes not pushed" : nil
+    }
+
+    private func noteSummary(_ repo: String, _ summary: String) {
+        guard let data = summary.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let n = obj["local_unpushed"] as? Int else { return }
+        unpushed[repo] = n > 0 ? n : nil
+    }
+
+    private func markUnpushed(_ repo: String) { unpushed[repo] = Self.unpushedUnknown }
+
+    /// After Sync/Push from a lower screen: re-read the list that screen shows.
+    private func refreshShown(_ repo: String) async {
+        switch path.last {
+        case .envs(let r, let project) where r == repo:
+            if let e = try? await client.listEnvs(repo, project: project) { envs[Self.envsKey(repo, project)] = e }
+        case .keys(let ref) where ref.repo == repo:
+            if let k = try? await client.listKeys(ref.repo, project: ref.project, environment: ref.env) { keys[ref] = k }
+        case .grant(let ref) where ref.repo == repo:
+            try? await refreshAccess(ref)
+        default:
+            break
         }
     }
 
@@ -318,8 +359,10 @@ final class AppModel {
                 self.unlocked = self.unlocked.filter { $0.repo != repo }
                 throw error
             }
+            self.noteSummary(repo, summary)
             try await self.loadRepo(repo)
             await self.refreshPending(repo: repo)
+            await self.refreshShown(repo)
             // Go's wording, verbatim: "Updated: N new change(s) …" / "Already up to date" [+ unpushed].
             self.message = UIMessage(text: SyncText.message(summary), kind: .info)
         }
@@ -328,7 +371,9 @@ final class AppModel {
     func push(_ repo: String) async {
         await perform(repo) {
             try await self.client.push(repo, message: self.commitMessage(repo, "update"))
+            self.unpushed[repo] = nil
             try await self.loadRepo(repo)
+            await self.refreshShown(repo)
             self.message = UIMessage(text: "Pushed", kind: .info)
         }
     }
@@ -337,6 +382,7 @@ final class AppModel {
     func discardLocal(_ repo: String) async {
         await perform(repo) {
             try await self.client.discardLocal(repo)
+            self.unpushed[repo] = nil
             self.unlocked = self.unlocked.filter { $0.repo != repo }
             try await self.loadRepo(repo)
             self.message = UIMessage(text: "Local changes discarded", kind: .info)
@@ -451,6 +497,7 @@ final class AppModel {
                 try await $0.put(ref.repo, project: ref.project, environment: ref.env, key: key, value: value)
             }
             self.revealed = nil
+            self.markUnpushed(ref.repo)
             self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
             // A new secret: back to the key list (before the message: navigation clears it).
             if case .secret(let r, nil) = self.path.last, r == ref { self.path.removeLast() }
@@ -465,6 +512,7 @@ final class AppModel {
             try await self.withUnlock(ref) {
                 try await $0.delete(ref.repo, project: ref.project, environment: ref.env, key: key)
             }
+            self.markUnpushed(ref.repo)
             self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
             if case .secret = self.path.last { self.path.removeLast() }
             self.message = UIMessage(text: "Deleted \(key) locally. Push to publish it.", kind: .pushHint(repo: ref.repo))
@@ -477,7 +525,13 @@ final class AppModel {
             try await self.withUnlock(ref) {
                 try await $0.grant(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
             }
-            try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "grant \(machineID) on \(ref.title)"))
+            do {
+                try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "grant \(machineID) on \(ref.title)"))
+            } catch {
+                self.markUnpushed(ref.repo) // the change stays local: Push in the toolbar
+                throw error
+            }
+            self.unpushed[ref.repo] = nil
             self.message = UIMessage(text: "Granted \(machineID) on \(ref.title) and pushed", kind: .info)
             try? await self.refreshAccess(ref)
         }
@@ -499,8 +553,10 @@ final class AppModel {
             do {
                 try await self.client.push(ref.repo, message: self.commitMessage(
                     ref.repo, "revoke \(ids) on \(ref.title)" + (rotate ? " and rotate" : " (rotation pending)")))
+                self.unpushed[ref.repo] = nil
                 self.message = UIMessage(text: what + " and pushed", kind: .info)
             } catch {
+                self.markUnpushed(ref.repo)
                 self.message = UIMessage(text: what + " locally, but the push failed: " + error.localizedDescription,
                                          kind: .pushHint(repo: ref.repo))
             }
@@ -514,7 +570,13 @@ final class AppModel {
             try await self.withUnlock(ref) {
                 try await $0.rewrap(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
             }
-            try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "re-wrap \(machineID) as v2 on \(ref.title)"))
+            do {
+                try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "re-wrap \(machineID) as v2 on \(ref.title)"))
+            } catch {
+                self.markUnpushed(ref.repo) // the change stays local: Push in the toolbar
+                throw error
+            }
+            self.unpushed[ref.repo] = nil
             self.message = UIMessage(text: "Re-wrapped \(machineID) as v2 on \(ref.title) and pushed", kind: .info)
             try? await self.refreshAccess(ref)
         }

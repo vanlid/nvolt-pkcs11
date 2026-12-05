@@ -87,6 +87,36 @@ final class NvoltUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [upToDate], timeout: timeout), .completed, "message was \(message.label)")
     }
 
+    /// rc2 UX: Sync in the toolbar of the screens below the repo screen,
+    /// Push there only once a local change waits.
+    func testToolbarSyncAndPushBelowRepo() {
+        openKeys()
+        let sync = app.buttons["headerSyncButton"]
+        XCTAssertTrue(sync.waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["headerPushButton"].exists, "nothing to push yet")
+        sync.tap()
+        let message = app.staticTexts["messageText"]
+        let upToDate = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Already up to date"),
+                                                 object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [upToDate], timeout: timeout), .completed, "message was \(message.label)")
+        tap(app.buttons["addSecretListButton"])
+        XCTAssertTrue(app.buttons["headerSyncButton"].waitForExistence(timeout: timeout))
+        let key = app.textFields["newKeyField"]
+        tap(key)
+        key.typeText("TOOLBAR_KEY")
+        // A vertical-axis TextField: a text view, not a text field.
+        let value = app.descendants(matching: .any).matching(identifier: "valueField").firstMatch
+        tap(value)
+        value.typeText("v")
+        tap(app.buttons["saveButton"])
+        let push = app.buttons["headerPushButton"]
+        XCTAssertTrue(push.waitForExistence(timeout: timeout))
+        push.tap()
+        let pushed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Pushed"), object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [pushed], timeout: timeout), .completed, "message was \(message.label)")
+        XCTAssertFalse(app.buttons["headerPushButton"].exists)
+    }
+
     /// Grant lists machines without access first (selectable), refused ones
     /// with their reason, granted ones greyed with their scheme and, for v1,
     /// an explicit re-wrap.

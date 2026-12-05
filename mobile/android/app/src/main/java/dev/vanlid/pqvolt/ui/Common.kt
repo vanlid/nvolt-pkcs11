@@ -20,20 +20,56 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.UiMessage
 
 @Composable
 fun Header(state: AppState, title: String, subtitle: String? = null) {
+    val repo = state.headerRepo
     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         if (state.stack.size > 1) TextButton(onClick = { state.back() }) { Text("Back") }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall)
+            if (repo != null) unpushedHint(state.unpushedCount(repo))?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
         }
+        if (repo != null) GitActions(state, repo)
     }
 }
+
+/** Header hint under the subtitle; null when nothing waits for Push. */
+fun unpushedHint(count: Int): String? = when {
+    count > 0 -> "$count local change(s) not pushed"
+    count == AppState.UNPUSHED_UNKNOWN -> "Local changes not pushed"
+    else -> null
+}
+
+/**
+ * Sync (always) and Push (only with local changes) on the screens below the
+ * repo screen: the repo screen's own actions, same messages, disabled while busy.
+ */
+@Composable
+private fun GitActions(state: AppState, repo: String) {
+    TextButton(
+        onClick = { state.sync(repo) },
+        enabled = !state.busy,
+        modifier = Modifier.testTag(HEADER_SYNC_TAG),
+    ) { Text("Sync", maxLines = 1, softWrap = false) }
+    if (state.unpushedCount(repo) != 0) {
+        TextButton(
+            onClick = { state.push(repo) },
+            enabled = !state.busy,
+            modifier = Modifier.testTag(HEADER_PUSH_TAG),
+        ) { Text("Push", maxLines = 1, softWrap = false) }
+    }
+}
+
+const val HEADER_SYNC_TAG = "headerSync"
+const val HEADER_PUSH_TAG = "headerPush"
 
 @Composable
 fun ActionRow(content: @Composable () -> Unit) {
