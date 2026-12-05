@@ -1,7 +1,7 @@
 # pqvolt docs site
 
 This directory holds the landing page and the documentation of pqvolt (an unofficial fork of
-[nvolt](https://github.com/iluxav/nvolt) by iluxav). The site design comes from upstream nvolt.
+[nvolt](https://github.com/iluxav/nvolt) by iluxav). The site design comes from upstream nvolt; the logo is pqvolt's own icon.
 
 ## Files
 
@@ -10,10 +10,11 @@ This directory holds the landing page and the documentation of pqvolt (an unoffi
 - `styles.css` - main stylesheet
 - `docs.css` - documentation styles
 - `script.js` - copy buttons, tabs
-- `assets/logo.png` - logo (upstream nvolt's)
+- `assets/pqvolt-icon.svg` - pqvolt icon (copy of `mobile/design/pqvolt-icon.svg`); `assets/logo.png` (256 px), favicons, `apple-touch-icon.png`, `og-image.png` rendered from it with rsvg-convert
+- `assets/lucide-1.77.0.min.js` - vendored Lucide icons (ISC, `assets/lucide.LICENSE`)
 - `pkcs11-yubikey-runbook.md` - YubiKey / PKCS#11 runbook
 
-Icons: [Lucide](https://lucide.dev), loaded from a CDN.
+Icons: [Lucide](https://lucide.dev), vendored (pinned version, see the ledger section "rc2 item 28 docs assets").
 
 ## Preview locally
 
