@@ -1,13 +1,19 @@
 # PKCS#11 / YubiKey setup runbook — WSL + p11-kit forwarding
 
 This is the operator runbook for the target environment: a YubiKey plugged into a
-**local Windows machine**, with `nvolt` running on a **remote Linux box** that you
+**local Windows machine**, with `pqvolt` running on a **remote Linux box** that you
 reach via **VS Code Remote-SSH**. It walks through attaching the YubiKey to WSL2,
 exposing it over a p11-kit socket, forwarding that socket to the remote over a
-second SSH session, and enrolling the on-card key with `nvolt pkcs11`.
+second SSH session, and enrolling the on-card key with `pqvolt init --pkcs11`
+(or `join --pkcs11` / `machine init --pkcs11`).
+
+Commands below use `pqvolt`; the old command name `nvolt` is an alias of the
+same binary and accepts the same arguments. PKCS#11 support is in the release
+binaries (built with `-tags pkcs11`); a plain `go build` has no `pkcs11`
+commands.
 
 For the design rationale (why purego + no cgo, why WSL+p11-kit over the USB/IP
-fallback, the validation/OAEP self-test nvolt runs at enroll time, etc.), see the
+fallback, the validation/OAEP self-test pqvolt runs at enroll time, etc.), see the
 design spec: [`docs/superpowers/specs/2026-07-11-nvolt-pkcs11-yubikey-design.md`](superpowers/specs/2026-07-11-nvolt-pkcs11-yubikey-design.md).
 
 ## 1. Overview / topology
@@ -43,7 +49,7 @@ design spec: [`docs/superpowers/specs/2026-07-11-nvolt-pkcs11-yubikey-design.md`
 │                     │               │  p11-kit-client.so           │
 │                     │               │       │                      │
 │                     │               │       ▼                      │
-│                     │               │  nvolt pkcs11 / init / pull  │
+│                     │               │  pqvolt init / pull / push   │
 │                     │               └──────────────────────────────┘
 └─────────────────────┘
 ```
@@ -62,29 +68,29 @@ socket tunnel. This keeps the tunnel's lifecycle (which you may want to restart
 independently, e.g. after replugging the YubiKey) decoupled from your VS Code
 connection.
 
-`nvolt` itself is **module-agnostic** — it only ever sees "a PKCS#11 module at
+`pqvolt` itself is **module-agnostic** — it only ever sees "a PKCS#11 module at
 path X" on the remote filesystem. The forwarding mechanism (WSL+p11-kit here, or
-the USB/IP-straight-to-remote fallback in §7) never enters nvolt's code.
+the USB/IP-straight-to-remote fallback in §7) never enters pqvolt's code.
 
-### Alternative topology: YubiKey and nvolt both on Windows
+### Alternative topology: YubiKey and pqvolt both on Windows
 
 If the YubiKey is plugged into the **same Windows machine** where you'll run
-`nvolt` (e.g. a Windows build of `nvolt.exe`), none of the above applies — skip
-WSL, p11-kit, and USB/IP entirely. `nvolt` loads PKCS#11 modules natively on
-Windows via `LoadLibraryEx`, so just point `--module` at the Windows `.dll`
-directly:
+`pqvolt` (the Windows build `pqvolt.exe`), none of the above applies — skip
+WSL, p11-kit, and USB/IP entirely. `pqvolt` loads PKCS#11 modules natively on
+Windows via `LoadLibraryEx`, so just point `--pkcs11-module` at the Windows
+`.dll` directly:
 
 ```powershell
-nvolt pkcs11 use `
-  --module "C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll" `
-  --uri 'pkcs11:token=<TOKEN>;id=%01;type=private'
+pqvolt init --pkcs11 `
+  --pkcs11-module "C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll" `
+  --pkcs11-uri 'pkcs11:token=<TOKEN>;id=%01;type=private'
 ```
 
 (or Yubico's own `ykcs11.dll`, typically under `C:\Program Files\Yubico\Yubico
 PIV Tool\bin\`). The rest of this runbook — enrollment flags, PIN modes, OAEP
 fallback, touch policy — behaves the same; only the module path and forwarding
 machinery differ. The WSL/p11-kit-forwarding sections below remain the primary
-path for the "YubiKey on Windows, nvolt on a remote Linux box" topology.
+path for the "YubiKey on Windows, pqvolt on a remote Linux box" topology.
 
 ## 2. Windows steps (as Administrator)
 
@@ -192,82 +198,84 @@ sessions on the remote.
 ### Discover the key
 
 ```bash
-nvolt pkcs11 list --module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so
+pqvolt pkcs11 list --pkcs11-module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so
 ```
 
-This enumerates RSA private-key objects visible on the token (label, hex id,
-modulus bits) without a PIN — discovery does not log in.
+This lists the tokens of the module and the keys visible on each without a
+PIN (discovery does not log in), with a marker on the token and key this
+machine's config uses. With `-v` it can ask for the PIN to show key sizes a
+token hides.
 
 ### Enroll the on-card key as this machine's identity
 
-```bash
-nvolt pkcs11 use \
-  --module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so \
-  --uri 'pkcs11:token=<TOKEN>;id=%01;type=private' \
-  --pin-mode prompt
-```
-
-Or fold enrollment into `init`/`join` directly:
+Create a new vault with the token key, or join an existing one:
 
 ```bash
-nvolt init --pkcs11 \
-  --module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so \
-  --uri 'pkcs11:token=<TOKEN>;id=%01;type=private'
+pqvolt init --pkcs11 \
+  --pkcs11-module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so \
+  --pkcs11-uri 'pkcs11:token=<TOKEN>;id=%01;type=private'
 
 # or, to join an existing vault:
-nvolt join --pkcs11 \
-  --module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so \
-  --uri 'pkcs11:token=<TOKEN>;id=%01;type=private'
+pqvolt join --pkcs11 \
+  --pkcs11-module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so \
+  --pkcs11-uri 'pkcs11:token=<TOKEN>;id=%01;type=private'
 ```
 
-`nvolt pkcs11 use` and `init|join --pkcs11` run the identical enroll flow: they
-open a session, log in, validate the key (RSA, `>= 2048` bits, decrypt-capable),
-run an OAEP-SHA256 self-test round-trip, and — only if all of that succeeds —
-write the module path, URI, PIN mode, and the OAEP mode it proved (`native` or
-`raw`) into this machine's `machine-info.json`, replacing the software keypair.
-If a machine identity already exists, `nvolt pkcs11 use` accepts `--force` to
-overwrite it (this also deletes any orphaned software private key left on
-disk); `init --pkcs11` and `join --pkcs11` have no `--force` flag and always
-error out if a machine identity is already initialized.
+`pqvolt machine init --pkcs11` (same flags) creates the identity without
+touching any vault; add it to a vault afterwards with `pqvolt init` or
+`pqvolt join`.
 
-Flags (all under `nvolt pkcs11 use` and the `--pkcs11` branch of `init`/`join`):
+All three run the same enroll flow: they open a session, log in, validate the
+key (RSA `>= 2048` bits, or EC P-256/P-384 as the hardware allows), check that
+it works (for RSA an OAEP-SHA256 self-test round-trip), and only if all of that
+succeeds write the module path, URI, PIN mode and (RSA) the OAEP mode it proved
+(`native` or `raw`) into this machine's `machine-info.json`. The key is never
+generated here: it must already be on the token (see §6).
+
+An existing identity is never replaced. To move an existing machine from a
+software key file to the token key (the same key, e.g. one you imported), use
+`pqvolt rebind --pkcs11 --pkcs11-module ... --pkcs11-uri ...`; `pqvolt rebind
+--software` goes the other way.
+
+Flags (the `--pkcs11` branch of `init`, `join`, `machine init` and `rebind`):
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `--module` | Path to the PKCS#11 module (`.so`) | `$NVOLT_PKCS11_MODULE` |
-| `--uri` | RFC 7512 `pkcs11:` URI naming the token + key (required) | — |
-| `--pin-mode` | `prompt` \| `env` \| `none` | `prompt` |
-| `--force` | Overwrite an existing machine identity (`nvolt pkcs11 use` only) | `false` |
+| `--pkcs11-module` | Path to the PKCS#11 module (`.so` / `.dll`) | `$NVOLT_PKCS11_MODULE` (or `$PQVOLT_PKCS11_MODULE`), else autodetected |
+| `--pkcs11-uri` | RFC 7512 `pkcs11:` URI naming the token + key | — |
+| `--pkcs11-pin-mode` | `prompt` \| `env` \| `none` | `prompt` |
 
 PIN modes:
 - `prompt` (default) — no-echo TTY prompt at unwrap time.
-- `env` — reads `NVOLT_PKCS11_PIN` (useful for automation; weaker than a
-  TTY prompt since the PIN sits in the environment).
+- `env` — reads `NVOLT_PKCS11_PIN` (or its alias `PQVOLT_PKCS11_PIN`; useful
+  for automation; weaker than a TTY prompt since the PIN sits in the
+  environment).
 - `none` — no PIN sent (pinpad-authenticated tokens that don't take a
   software PIN).
 
+`pqvolt pkcs11 set-pin` changes the token's user PIN (current PIN, then the new
+one twice).
+
 ### Normal use after enrollment
 
-Once enrolled, use `nvolt` exactly as with a software identity — `pull`/`push`
+Once enrolled, use `pqvolt` exactly as with a software identity — `pull`/`push`
 transparently open a PKCS#11 session and unwrap the vault's master AES key
 on-card instead of reading `private_key.pem`:
 
 ```bash
-nvolt pull
-nvolt push
+pqvolt pull
+pqvolt push
 ```
 
-Each of these prompts for the PIN per the enrolled `--pin-mode` (or reads
-`NVOLT_PKCS11_PIN` under `env` mode). If the YubiKey's PIV slot has a touch
-policy set, you'll also be prompted to touch the key (see §7).
+Each of these prompts for the PIN per the enrolled `--pkcs11-pin-mode` (or
+reads `NVOLT_PKCS11_PIN` under `env` mode). If the YubiKey's PIV slot has a
+touch policy set, you'll also be prompted to touch the key (see §7).
 
 ## 6. PIV key provisioning (if the token has no suitable key yet)
 
-`nvolt pkcs11 list` only shows what's already on the card. If there's no RSA
-key in the PIV slot you want to use, provision one first — either manually with
-Yubico's own tooling, or via nvolt's on-card generation:
-
-**Manual (Yubico tooling), e.g. slot `9d` (key management):**
+`pqvolt pkcs11 list` only shows what's already on the card. If there's no key
+in the PIV slot you want to use, provision one with Yubico's own tooling, e.g.
+slot `9d` (key management):
 
 ```bash
 ykman piv keys generate 9d pub.pem
@@ -275,25 +283,31 @@ ykman piv keys generate 9d pub.pem
 yubico-piv-tool -a generate -s 9d
 ```
 
-**Via nvolt** (works against any token/module that supports `C_GenerateKeyPair`,
-e.g. SoftHSM2 always, real YubiKey PIV via OpenSC/ykcs11 depending on
-firmware/module support):
+pqvolt never generates a key on a PIV card (YubiKey): `pqvolt pkcs11 generate`
+refuses there and points to ykman. To put an existing key on the card, use
+`ykman piv keys import <slot> <your-key.pem>` (a YubiKey via OpenSC refuses
+PKCS#11 key import, so `pqvolt pkcs11 import` does not work there either).
+
+On other tokens (SoftHSM2, the built-in TPM module), `pqvolt pkcs11 generate`
+creates a key, only on an EMPTY token:
 
 ```bash
-nvolt pkcs11 generate \
-  --module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so \
-  --token '<TOKEN>' --label my-key --id 03 --bits 2048 --pin-mode prompt
+pqvolt pkcs11 generate \
+  --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
+  --token '<TOKEN>' --label my-key --key-type p256
 ```
 
-`--token`, `--label`, and `--id` are required; `--bits` defaults to 2048 (the
-nvolt minimum). The private key is generated on-card and never leaves the
-device. After generating, run `nvolt pkcs11 use` (or `init --pkcs11`) with a
+`--token` is required; `--id` is auto-assigned (next free id) if omitted, and
+`--key-type` is one of rsa2048, rsa3072, rsa4096, p256, p384 or p521 as far as
+the token supports it. `pqvolt pkcs11 import --token '<TOKEN>' --privkey <file>`
+copies an existing RSA PEM or OpenSSH key onto such a token instead. Then run
+`pqvolt init --pkcs11` (or `join --pkcs11` / `machine init --pkcs11`) with a
 `pkcs11:` URI pointing at the new `id`/`token` to enroll it.
 
 ## 7. Troubleshooting
 
-**"module not found" / `dlopen` failure.** `nvolt pkcs11 list|use|generate`
-fails to open the `.so` at the given `--module` path. Check:
+**"module not found" / `dlopen` failure.** `pqvolt pkcs11 list`, `init|join
+--pkcs11` etc. fail to open the `.so` at the given `--pkcs11-module` path. Check:
 - Is the path correct for this distro (see §8)?
 - **Is the p11-kit tunnel up?** — if you're pointed at `p11-kit-client.so`, that
   module only works while (a) the WSL-side `p11-kit server` from §3 is still
@@ -301,15 +315,15 @@ fails to open the `.so` at the given `--module` path. Check:
   `P11_KIT_SERVER_ADDRESS` on the remote points at the live forwarded socket. A
   closed SSH session or a WSL reboot silently breaks the chain; restart from §3.
 
-**OAEP mode surprises.** At enroll time nvolt runs an OAEP-SHA256 self-test and
+**OAEP mode surprises.** At enroll time pqvolt runs (for an RSA key) an OAEP-SHA256 self-test and
 records `oaep_mode: native` or `oaep_mode: raw` in `machine-info.json`. Real
 YubiKeys (and SoftHSM2, depending on version) frequently do **not** support
-native `CKM_RSA_PKCS_OAEP`; nvolt automatically falls back to raw RSA
+native `CKM_RSA_PKCS_OAEP`; pqvolt automatically falls back to raw RSA
 (`CKM_RSA_X_509`) on the card plus a software OAEP-SHA256 unpad in that case —
 this is expected and not a misconfiguration. Do not assume native OAEP works
 everywhere; if enrollment fails outright with "token cannot perform OAEP-SHA256
 unwrap", neither mode round-tripped and the key/module combination cannot back
-nvolt's wrap scheme.
+pqvolt's wrap scheme.
 
 **Touch policy.** If the PIV slot's key was generated with a touch policy
 ("always" or "cached"), `pull`/`push` will hang waiting for a physical touch on
@@ -331,7 +345,7 @@ happy path in §2, which needs no `usbip` binary on the Linux side at all.
 Don't expect `usbip` to be installed (or needed) in the normal WSL flow.
 
 In that topology there's no p11-kit server/socket forward at all — `pcscd` +
-`opensc-pkcs11.so` run directly on the remote, and `nvolt` points `--module` at
+`opensc-pkcs11.so` run directly on the remote, and `pqvolt` points `--pkcs11-module` at
 `opensc-pkcs11.so` there instead of `p11-kit-client.so`. This avoids the SSH
 socket-forward step entirely but requires low-latency, stable network access
 from the remote box straight to Windows over USB/IP, and loses the "just
@@ -352,9 +366,10 @@ find / -name 'opensc-pkcs11.so' -o -name 'p11-kit-client.so' 2>/dev/null
 Note: `opensc-pkcs11.so` ships in the `opensc-pkcs11` package (a dependency of
 `opensc`, not `opensc` itself), so `dpkg -L opensc` will not find it.
 
-and pass whatever it reports as `--module` (or set `NVOLT_PKCS11_MODULE`, which
-every `nvolt pkcs11 *` subcommand and `init|join --pkcs11` fall back to when
-`--module` is omitted).
+and pass whatever it reports as `--pkcs11-module` (or set `NVOLT_PKCS11_MODULE`,
+or its alias `PQVOLT_PKCS11_MODULE`, which every `pqvolt pkcs11` subcommand and
+`init|join|machine init --pkcs11` fall back to when `--pkcs11-module` is
+omitted).
 
 ## See also
 
