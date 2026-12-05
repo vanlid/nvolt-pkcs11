@@ -5,6 +5,11 @@ on:
     branches: [main, dist, feat/hybrid-mobile]
   pull_request: {}
 
+# Read-only token for every job (fork PRs get read-only tokens and no secrets
+# anyway; same-repo pushes should not get more). No job here signs anything.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Build, vet, and test (incl. SoftHSM2 PKCS#11 integration)
@@ -68,7 +73,10 @@ jobs:
       # actually runs.
       - name: PKCS#11 integration tests (pkcs11 build + SoftHSM)
         run: |
-          MODULE=$(ls /usr/lib/softhsm/libsofthsm2.so /usr/lib/*/softhsm/libsofthsm2.so 2>/dev/null | head -1)
+          MODULE=
+          for m in /usr/lib/softhsm/libsofthsm2.so /usr/lib/*/softhsm/libsofthsm2.so; do
+            if [ -e "$m" ]; then MODULE=$m; break; fi
+          done
           export NVOLT_TEST_PKCS11_MODULE="$MODULE" NVOLT_PKCS11_PIN=1234
           CGO_ENABLED=0 go test -tags pkcs11 -vet=off ./...
 
@@ -117,7 +125,7 @@ jobs:
           mkdir -p internal/pkcs11/dist
           cp "$RUNNER_TEMP/swtpm-module/libwolfpkcs11.so" internal/pkcs11/dist/module.bin
           rm -rf internal/pkcs11/dist/static
-          cp -r "$RUNNER_TEMP/swtpm-module/static" internal/pkcs11/dist/static
+          cp -R "$RUNNER_TEMP/swtpm-module/static" internal/pkcs11/dist/static
 
       - name: Start swtpm
         run: |
@@ -149,3 +157,142 @@ jobs:
       - name: swtpm log
         if: failure()
         run: cat "$RUNNER_TEMP/swtpm.log" || true
+
+  # rc2 item 23 A: the Android app, built + unit-tested on every push/PR.
+  # gomobile bind (androidapi 33, the app's minSdk) -> assembleDebug +
+  # testDebugUnitTest (Robolectric; VectorsTest loads a host libgojni.so that
+  # the gradle hostJni task builds with mobile/android/scripts/host-jni.sh).
+  # No signing, no secrets. Not a required check; nothing depends on it.
+  android:
+    name: Android app (gomobile bind, assembleDebug, unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The runner image also sets ANDROID_NDK_HOME (to its default NDK):
+      # pin the NDK the app and scripts/android-env.sh use.
+      NDK_VERSION: "28.2.13676358"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+
+      # JDK 21: gradle's jvmToolchain(21); gomobile needs javac too. The
+      # gradle cache is keyed on the *.gradle* files + wrapper properties.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      # The preinstalled SDK usually has these packages already; the cache
+      # holds only what scripts/android-env.sh had to download (saved below
+      # only when it installed something).
+      - name: Android SDK location
+        id: sdk
+        run: |
+          echo "home=$ANDROID_HOME" >> "$GITHUB_OUTPUT"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Restore Android SDK packages
+        id: sdk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.sdk.outputs.home }}/platforms/android-36
+            ${{ steps.sdk.outputs.home }}/build-tools/36.0.0
+            ${{ steps.sdk.outputs.home }}/ndk/${{ env.NDK_VERSION }}
+          key: android-sdk-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/android-env.sh') }}
+
+      # Same package list as the local flow (platform 36, build-tools 36.0.0,
+      # platform-tools, NDK 28.2.13676358).
+      - name: Android SDK packages
+        id: sdk-install
+        run: scripts/android-env.sh
+
+      - name: Save Android SDK packages
+        if: steps.sdk-install.outputs.installed == 'true' && steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.sdk.outputs.home }}/platforms/android-36
+            ${{ steps.sdk.outputs.home }}/build-tools/36.0.0
+            ${{ steps.sdk.outputs.home }}/ndk/${{ env.NDK_VERSION }}
+          key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
+
+      # Robolectric downloads its android-all runtime jars into ~/.m2 at test
+      # time (not covered by the gradle cache).
+      - name: Cache Robolectric runtime jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('mobile/android/app/build.gradle.kts') }}
+
+      # Version from go.mod (golang.org/x/mobile, kept there by
+      # pkg/mobile/tools.go): no @version, so CI cannot drift from the module.
+      # gobind is also what the hostJni task runs.
+      - name: Install gomobile + gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+
+      - name: gomobile bind (android, API 33)
+        run: gomobile bind -target android -androidapi 33 -o "$RUNNER_TEMP/nvoltcore.aar" ./pkg/mobile
+
+      - name: assembleDebug + unit tests
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" assembleDebug testDebugUnitTest
+
+      - name: Upload unit test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-reports
+          path: mobile/android/app/build/reports/tests/
+          retention-days: 7
+
+  # rc2 item 23 A: the iOS app, built + unit-tested on the simulator on every
+  # push/PR. xcodegen -> gomobile bind ios,iossimulator -> build-for-testing ->
+  # NvoltTests (hosted unit tests incl. the golden vectors). Unit tests only:
+  # the NvoltUITests XCUITests drive the app UI and need the app launched
+  # twice back to back, which hits the simulator's "Application failed
+  # preflight checks" busy race (scripts/ios-build.sh retries it locally);
+  # they stay in the local `scripts/ios-build.sh test` run. Secure Enclave /
+  # Face ID stay in the manual device test. The runner path has no spaces,
+  # so scripts/ios-build.sh skips its xcrun shim. Not a required check.
+  ios:
+    name: iOS app (gomobile bind, simulator unit tests)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun simctl list runtimes
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Install gomobile + gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+
+      # bind + xcodegen + simulator + NvoltTests. "iPhone 17" is preinstalled
+      # on the macOS 26 image (Xcode 26.6, iOS 26.x runtimes); the script
+      # creates it on the newest runtime if missing, else takes the first iPhone.
+      - name: Build + unit tests (simulator)
+        env:
+          SIM_NAME: iPhone 17
+          ONLY_TESTING: NvoltTests
+          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+          FIXTURE_DIR: ${{ runner.temp }}/ios-fixture
+        run: scripts/ios-build.sh test

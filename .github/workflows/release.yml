@@ -9,8 +9,20 @@ on:
       - "v*"
   workflow_dispatch:
 
+# Least privilege: every job gets a read-only token unless it says otherwise
+# (github-release: contents write; attest: id-token + attestations write).
+permissions:
+  contents: read
+
 env:
   GO_VERSION: "1.27.4"
+  # The repo the attestations are issued for. It is github.repository, never
+  # a literal, so a rename/transfer (vanlid/nvolt-pkcs11 -> pqvolt/pqvolt is
+  # still open) needs no workflow edit. The one literal lives in the signer
+  # (deploy/signer), which must name the same slug for `gh attestation verify
+  # --repo`. NDK: the one scripts/android-env.sh installs and the app pins.
+  ATTEST_REPO: ${{ github.repository }}
+  NDK_VERSION: "28.2.13676358"
   # llvm-mingw release used to cross-build the windows-arm64 embedded PKCS#11
   # module (clang-based mingw toolchain; ships its own aarch64-w64-mingw32-gcc
   # wrapper). Bump deliberately — this is the least-tested cross target.
@@ -196,6 +208,7 @@ jobs:
             musl-native) PKGS="$PKGS musl-tools" ;;
             *) ;; # darwin / native: toolchain installed by a later step (or none needed)
           esac
+          # shellcheck disable=SC2086 # one word per package
           sudo apt-get install -y $PKGS
 
       - name: Install llvm-mingw (windows-arm64 pkcs11 cross toolchain)
@@ -289,7 +302,7 @@ jobs:
         run: |
           set -euo pipefail
           file "$OUTPUT"
-          file "$OUTPUT" | grep -q "statically linked"
+          grep -q "statically linked" <<<"$(file "$OUTPUT")"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -364,6 +377,195 @@ jobs:
           path: ${{ env.DEBUG_MODULE_ARTIFACT }}
           retention-days: 1
 
+  # ---------------------------------------------------------------------
+  # rc2 item 23 A: UNSIGNED app builds attached to every release.
+  # pqvolt-android-unsigned.apk: release variant built with -Pnvolt.unsigned=true
+  # (no signing config -> AGP's app-release-unsigned.apk; no zipalign/apksigner
+  # here). The signer (deploy/signer) verifies its attestation, zipaligns,
+  # signs it with the nvolt-android-signing key and uploads pqvolt-android.apk.
+  # pqvolt-ios.ipa: Release iphoneos build with CODE_SIGNING_ALLOWED=NO
+  # (Sideloadly re-signs at install). OS minimums unchanged: Android minSdk 33,
+  # iOS 18.0. Neither job holds more than a read-only token.
+  # ---------------------------------------------------------------------
+  android-release:
+    name: Build pqvolt-android-unsigned.apk
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      # No gradle cache on the release path: a release build starts clean.
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Android SDK packages
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          scripts/android-env.sh
+
+      # gomobile/gobind at the go.mod pin of golang.org/x/mobile.
+      - name: Install gomobile + gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+
+      # The release APK keeps only arm64-v8a (abiFilters), so bind just that.
+      - name: gomobile bind (android/arm64, API 33)
+        run: gomobile bind -target android/arm64 -androidapi 33 -o "$RUNNER_TEMP/nvoltcore.aar" ./pkg/mobile
+
+      - name: assembleRelease (unsigned)
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          # Never let a keystore from the environment reach this build.
+          unset NVOLT_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS
+          ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" -Pnvolt.unsigned=true assembleRelease
+
+      # Refuse to publish anything that carries a signature: apksigner verify
+      # MUST fail on the unsigned APK.
+      - name: Stage + check unsigned
+        run: |
+          set -euo pipefail
+          cp mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk pqvolt-android-unsigned.apk
+          if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify pqvolt-android-unsigned.apk; then
+            echo "pqvolt-android-unsigned.apk verifies as signed; refusing" >&2
+            exit 1
+          fi
+          sha256sum pqvolt-android-unsigned.apk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pqvolt-android-unsigned.apk
+          path: pqvolt-android-unsigned.apk
+          retention-days: 1
+
+  ios-release:
+    name: Build pqvolt-ios.ipa
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Install gomobile + gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+
+      # bind (ios,iossimulator) + xcodegen + Release iphoneos build with
+      # CODE_SIGNING_ALLOWED=NO, zipped as Payload/pqvolt.app.
+      - name: Build unsigned IPA
+        env:
+          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+          IPA_OUT: ${{ github.workspace }}/pqvolt-ios.ipa
+        run: |
+          set -euo pipefail
+          scripts/ios-build.sh ipa
+          shasum -a 256 pqvolt-ios.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pqvolt-ios.ipa
+          path: pqvolt-ios.ipa
+          retention-days: 1
+
+  # GitHub artifact attestations (SLSA build provenance, Sigstore-signed) for
+  # the CLI binaries and both app files. One job holds id-token/attestations
+  # write and runs no build code: it only downloads this run's artifacts and
+  # attests their digests. Subjects are named by file name (pqvolt-<os>-<arch>
+  # [...], pqvolt-android-unsigned.apk, pqvolt-ios.ipa). The windows
+  # nvolt-*.exe aliases published by github-release are byte-identical copies,
+  # so they verify with the pqvolt-* attestation (verification is by digest).
+  # Runs before github-release so an asset is never public before its
+  # attestation exists (the signer polls releases and refuses unattested APKs).
+  # The signer checks:
+  #   gh attestation verify pqvolt-android-unsigned.apk --repo <ATTEST_REPO> \
+  #     --signer-workflow <ATTEST_REPO>/.github/workflows/release.yml \
+  #     --source-ref refs/tags/<tag>
+  attest:
+    name: Attest build provenance
+    needs: [version, build, android-release, ios-release]
+    # Attest whatever built (github-release is best-effort too).
+    if: ${{ always() && needs.version.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ./binaries
+
+      # Same globs as the attest steps below; a step is skipped when none of
+      # its subjects built (the action fails on an empty subject list).
+      - name: List subjects
+        id: subjects
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cli=(binaries/pqvolt-linux-*/pqvolt-linux-* binaries/pqvolt-darwin-*/pqvolt-darwin-* binaries/pqvolt-windows-*/pqvolt-windows-*.exe)
+          apps=(binaries/pqvolt-android-unsigned.apk/pqvolt-android-unsigned.apk binaries/pqvolt-ios.ipa/pqvolt-ios.ipa)
+          printf 'subject: %s\n' "${cli[@]}" "${apps[@]}"
+          echo "cli=${#cli[@]}" >> "$GITHUB_OUTPUT"
+          echo "apps=${#apps[@]}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest CLI binaries
+        if: steps.subjects.outputs.cli != '0'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            binaries/pqvolt-linux-*/pqvolt-linux-*
+            binaries/pqvolt-darwin-*/pqvolt-darwin-*
+            binaries/pqvolt-windows-*/pqvolt-windows-*.exe
+
+      - name: Attest app files
+        if: steps.subjects.outputs.apps != '0'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            binaries/pqvolt-android-unsigned.apk/pqvolt-android-unsigned.apk
+            binaries/pqvolt-ios.ipa/pqvolt-ios.ipa
+
+      - name: Verify command for the signer
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          {
+            echo "### Attestations for \`$ATTEST_REPO\`"
+            echo '```'
+            echo "gh attestation verify pqvolt-android-unsigned.apk --repo $ATTEST_REPO \\"
+            echo "  --signer-workflow $ATTEST_REPO/.github/workflows/release.yml --source-ref refs/tags/$VERSION"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   upload-to-r2:
     name: Upload binaries to R2
     needs: [version, build]
@@ -413,7 +615,7 @@ jobs:
           find ./binaries -type f -exec mv {} ./upload/ \;
           cp install.sh upload/install.sh
           chmod +x upload/install.sh
-          (cd upload && sha256sum * > SHA256SUMS)
+          (cd upload && sha256sum -- * > SHA256SUMS)
 
           # This job only runs on tags, so publish to both the version dir and
           # the rolling 'latest/' prefix.
@@ -425,7 +627,11 @@ jobs:
 
   github-release:
     name: Publish binaries to GitHub Releases
-    needs: [version, build]
+    # android-release/ios-release: the unsigned app files ride along (and go
+    # into SHA256SUMS like every other asset; the signer later appends the
+    # signed pqvolt-android.apk to SHA256SUMS). attest: assets go public only
+    # after their attestations exist.
+    needs: [version, build, android-release, ios-release, attest]
     # Best-effort: publish whatever variants built, even if some matrix jobs
     # failed (a hard cross-target can flake without blocking the rest). Runs for
     # every channel — dev, rc, and stable -p11 — as long as the version job
@@ -488,7 +694,7 @@ jobs:
           them into the module.
           EOF
 
-          (cd upload && sha256sum * > SHA256SUMS)
+          (cd upload && sha256sum -- * > SHA256SUMS)
 
       - name: Publish to GitHub Releases
         env:
