@@ -333,6 +333,7 @@ func unsealForRebind(id string, oldSrc, newSrc *types.KeySource) ([]byte, error)
 // written.
 func commitRebind(mi *types.MachineInfo, homePaths *vault.HomePaths, newSrc *types.KeySource, seed []byte) error {
 	var restore func()
+	republish := false
 	if seed != nil {
 		sealedPath, err := keyprovider.SealedPath(mi.ID)
 		if err != nil {
@@ -348,10 +349,19 @@ func commitRebind(mi *types.MachineInfo, homePaths *vault.HomePaths, newSrc *typ
 		if err != nil {
 			return fmt.Errorf("re-seal the pq seed: %w", err)
 		}
-		blob, err := seal.SealSeed(s, seed)
+		// A machine whose sealed seed is published keeps a bound blob, so
+		// `machine upgrade` can publish the re-sealed copy (item 20G).
+		var blob []byte
+		var want *seal.Binding
+		if mi.PQ != nil && mi.PQ.SealedSeed != nil {
+			want = &seal.Binding{MachineID: mi.ID, PQFingerprint: mi.PQ.Fingerprint}
+			blob, err = seal.SealSeedBound(s, seed, *want)
+		} else {
+			blob, err = seal.SealSeed(s, seed)
+		}
 		if err == nil {
 			var back []byte
-			back, err = seal.UnsealSeed(s, blob)
+			back, err = seal.UnsealSeedAny(s, blob, want)
 			if err == nil && !bytes.Equal(back, seed) {
 				err = fmt.Errorf("seed mismatch")
 			}
@@ -365,6 +375,15 @@ func commitRebind(mi *types.MachineInfo, homePaths *vault.HomePaths, newSrc *typ
 			return fmt.Errorf("write %s: %w", sealedPath, err)
 		}
 		restore = func() { _ = seal.WriteSealed(sealedPath, oldBlob) }
+		if want != nil {
+			pub, err := keyprovider.PublishedSealedSeed(blob)
+			if err != nil {
+				restore()
+				return err
+			}
+			mi.PQ.SealedSeed = pub
+			republish = true
+		}
 	}
 	mi.KeySource = newSrc
 	if err := vault.SaveMachineInfo(homePaths.MachineInfo, mi); err != nil {
@@ -372,6 +391,9 @@ func commitRebind(mi *types.MachineInfo, homePaths *vault.HomePaths, newSrc *typ
 			restore()
 		}
 		return err
+	}
+	if republish {
+		ui.Info("%s", "The pq seed was re-sealed for the new key location; run `pqvolt machine upgrade` to publish the new sealed copy to the vaults (the old published copy no longer unseals).")
 	}
 	return nil
 }
