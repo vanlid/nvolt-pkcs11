@@ -357,7 +357,7 @@ class AppState(
         withContext(io) { blobs.save(repoId, blob) } // always persisted, even if the user left meanwhile
         if (stops != gen || repoOf(screen) != repoId) return@launchOp
         val orgVault = repos.firstOrNull { it.id == repoId }?.kind != "project"
-        grantHint = "nvolt machine grant $id " + (if (orgVault) "-p <project> " else "") + "-e <environment>"
+        grantHint = "pqvolt machine grant $id " + (if (orgVault) "-p <project> " else "") + "-e <environment>"
         if (screen != Screen.Join(repoId)) stack.add(Screen.Join(repoId))
         loadRepo(repoId)
     }
@@ -615,7 +615,7 @@ class AppState(
                     UiMessage(text.substring(text.indexOf(VaultClient.CONFLICT)), UiMessage.Kind.CONFLICT, repoId)
                 text.contains("join this phone again") || text.contains("does not match this phone's sealing key") ||
                     text.contains("already joined and was granted") ->
-                    UiMessage("$text\n\nOn another machine run: nvolt machine rm $machineId\nthen Join again here.", UiMessage.Kind.ERROR)
+                    UiMessage("$text\n\nOn another machine run: pqvolt machine rm $machineId\nthen Join again here.", UiMessage.Kind.ERROR)
                 else -> UiMessage(text, UiMessage.Kind.ERROR)
             }
         }

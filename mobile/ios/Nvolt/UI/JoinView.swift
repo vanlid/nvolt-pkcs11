@@ -81,6 +81,6 @@ struct JoinView: View {
 
     private func grantCommand(_ id: String) -> String {
         let org = model.repos.first { $0.id == repo }?.kind != "project"
-        return "nvolt machine grant \(id) " + (org ? "-p <project> " : "") + "-e <environment>"
+        return "pqvolt machine grant \(id) " + (org ? "-p <project> " : "") + "-e <environment>"
     }
 }

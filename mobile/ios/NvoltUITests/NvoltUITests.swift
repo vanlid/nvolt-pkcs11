@@ -96,7 +96,7 @@ final class NvoltUITests: XCTestCase {
         let laptop = app.buttons["machine-acme-laptop-Lp0p+x1"]
         XCTAssertTrue(laptop.waitForExistence(timeout: timeout))
         XCTAssertTrue(laptop.isEnabled)
-        XCTAssertTrue(app.staticTexts["reason-acme-pc-NoPQ123"].label.contains("nvolt machine upgrade"))
+        XCTAssertTrue(app.staticTexts["reason-acme-pc-NoPQ123"].label.contains("pqvolt machine upgrade"))
         XCTAssertFalse(app.buttons["machine-acme-pc-NoPQ123"].exists, "refused machines are not selectable")
         XCTAssertEqual(app.staticTexts["access-acme-mac-AbC12_x"].label, "has access (v1, rsa-oaep-sha256)")
         // The classical scheme per machine: in the access label, or (no access) in the machine caption.

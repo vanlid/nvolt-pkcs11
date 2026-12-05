@@ -208,7 +208,7 @@ final class AppModel {
             case .cancelled:
                 return UIMessage(text: "Face ID cancelled. Nothing was unlocked.", kind: .info)
             case .keyGone(let id):
-                return UIMessage(text: (hw.errorDescription ?? "") + "\n\nAfterwards, on another machine: nvolt machine rm \(id)",
+                return UIMessage(text: (hw.errorDescription ?? "") + "\n\nAfterwards, on another machine: pqvolt machine rm \(id)",
                                  kind: repo.map { .keyGone(repo: $0, machineID: id) } ?? .error)
             default:
                 break

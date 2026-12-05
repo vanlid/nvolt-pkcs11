@@ -119,7 +119,7 @@ final class AccessSyncTests: XCTestCase {
         XCTAssertEqual(list.map(\.id), ["acme-laptop-Lp0p+x1", "acme-pc-NoPQ123", "acme-mac-AbC12_x", "acme-srv-X25k9q1"])
         XCTAssertTrue(list[0].canGrant)
         XCTAssertFalse(list[1].canGrant)
-        XCTAssertTrue(list[1].reason.contains("nvolt machine upgrade"), list[1].reason)
+        XCTAssertTrue(list[1].reason.contains("pqvolt machine upgrade"), list[1].reason)
         XCTAssertTrue(list[2].hasAccess)
         XCTAssertTrue(list[2].canRewrap)
     }
