@@ -69,7 +69,8 @@ Sealers (--sealer):
   auto      keychain on macOS with a Secure Enclave key, tpm for a PKCS#11
             wolfPKCS11/TPM module, fido2 for OpenSC (YubiKey), else software;
             a token that cannot hold AES-GCM keys (PIV/OpenPGP cards) gets
-            fido2 (Windows, or macOS/Linux with libfido2) or, with an
+            fido2 (Windows; macOS/Linux: libfido2 installed, run in a
+            terminal, one FIDO2 key with a PIN inserted) or, with an
             SSH key file, software (one line says so)
   software  AES-256-GCM keyed from ~/.nvolt/private_key.pem (software-key
             machines only); for a machine whose key is an SSH key file

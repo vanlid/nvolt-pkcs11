@@ -185,6 +185,35 @@ func (d *libfido2Device) forgetSecrets() {
 	d.pin = nil
 }
 
+// probeOneKeyWithPIN is --sealer auto's check on macOS/Linux: exactly one
+// FIDO2 key with a FIDO2 PIN is connected. It opens the key only for the
+// CTAPHID init and getInfo libfido2 does on open (no touch, no PIN).
+func probeOneKeyWithPIN(b ctapBackend) error {
+	paths, err := b.Devices()
+	if err != nil {
+		return &fallbackError{reason: "cannot list FIDO2 security keys: " + err.Error()}
+	}
+	switch len(paths) {
+	case 0:
+		return &fallbackError{reason: "no FIDO2 security key is connected (insert the YubiKey, or pass --sealer fido2)" + fido2UdevHint()}
+	case 1:
+	default:
+		return &fallbackError{reason: fmt.Sprintf("%d FIDO security keys are connected (leave one inserted, or pass --sealer fido2)", len(paths))}
+	}
+	dev, err := b.Open(paths[0])
+	if err != nil {
+		return &fallbackError{reason: fmt.Sprintf("cannot open the security key (%v)%s", err, fido2UdevHint())}
+	}
+	defer dev.Close()
+	if !dev.IsFIDO2() {
+		return &fallbackError{reason: "the security key does not support FIDO2"}
+	}
+	if !dev.HasPIN() {
+		return &fallbackError{reason: "the security key has no FIDO2 PIN (set one: `ykman fido access change-pin`)"}
+	}
+	return nil
+}
+
 // withPIN runs op with the FIDO2 PIN, asking for it (again) when it is not
 // known or was wrong.
 func (d *libfido2Device) withPIN(op func(pin []byte) ([]byte, error)) ([]byte, error) {

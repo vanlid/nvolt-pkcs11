@@ -82,6 +82,8 @@ type fakeCTAPBackend struct {
 	auth    *fakeAuthenticator
 	devices int // connected keys (default 1 when auth is set)
 	openErr error
+	opened  int // devices opened
+	closed  int // Close calls (each opened device must be closed once)
 }
 
 func (b *fakeCTAPBackend) Devices() ([]string, error) {
@@ -100,14 +102,27 @@ func (b *fakeCTAPBackend) Open(string) (ctapDevice, error) {
 	if b.openErr != nil {
 		return nil, b.openErr
 	}
-	return &fakeCTAPDev{a: b.auth}, nil
+	b.opened++
+	return &fakeCTAPDev{a: b.auth, b: b}, nil
 }
 
-type fakeCTAPDev struct{ a *fakeAuthenticator }
+type fakeCTAPDev struct {
+	a      *fakeAuthenticator
+	b      *fakeCTAPBackend
+	closed bool
+}
 
 func (d *fakeCTAPDev) IsFIDO2() bool { return !d.a.u2fOnly }
 func (d *fakeCTAPDev) HasPIN() bool  { return !d.a.noPIN }
-func (d *fakeCTAPDev) Close()        {}
+
+// Close panics on a second call: every opened device is closed exactly once.
+func (d *fakeCTAPDev) Close() {
+	if d.closed {
+		panic("fake ctap device closed twice")
+	}
+	d.closed = true
+	d.b.closed++
+}
 
 func (d *fakeCTAPDev) checkPIN(op string, pin []byte) error {
 	d.a.pinsReceived = append(d.a.pinsReceived, string(pin))
@@ -214,6 +229,9 @@ func TestLibfido2DeviceRoundTrip(t *testing.T) {
 	}
 	if *asked != 1 {
 		t.Fatalf("PIN asked %d times for one Seal (create + derive), want 1", *asked)
+	}
+	if fb := dev.backend.(*fakeCTAPBackend); fb.opened != 2 || fb.closed != 2 {
+		t.Fatalf("Seal opened %d and closed %d devices, want 2 and 2 (one per create/derive)", fb.opened, fb.closed)
 	}
 	uid := sha256.Sum256([]byte("nvolt/fido2/user|m-29"))
 	if want := fmt.Sprintf("nvolt.local|nvolt|m-29|%x", uid[:]); len(auth.makeCalls) != 1 || auth.makeCalls[0] != want {
@@ -668,5 +686,58 @@ func TestLibfido2PINWipedAfterUse(t *testing.T) {
 	}
 	if len(given) != 2 || dev.pin != nil || !bytes.Equal(given[1], make([]byte, 6)) {
 		t.Fatalf("Unseal: PIN asked %d times (want 2 in total), kept=%q", len(given), dev.pin)
+	}
+}
+
+// TestProbeOneKeyWithPIN (review item 29, minor 4): --sealer auto picks
+// fido2 on macOS/Linux only with exactly one FIDO2 key that has a PIN.
+func TestProbeOneKeyWithPIN(t *testing.T) {
+	ok := newFakeAuthenticator("1234")
+	noPIN := newFakeAuthenticator("")
+	noPIN.noPIN = true
+	u2f := newFakeAuthenticator("1234")
+	u2f.u2fOnly = true
+	for _, c := range []struct {
+		name string
+		b    *fakeCTAPBackend
+		want string
+	}{
+		{"one key with PIN", &fakeCTAPBackend{auth: ok}, ""},
+		{"no key", &fakeCTAPBackend{}, "no FIDO2 security key is connected"},
+		{"two keys", &fakeCTAPBackend{auth: ok, devices: 2}, "2 FIDO security keys"},
+		{"no PIN", &fakeCTAPBackend{auth: noPIN}, "no FIDO2 PIN"},
+		{"U2F only", &fakeCTAPBackend{auth: u2f}, "does not support FIDO2"},
+		{"open fails", &fakeCTAPBackend{auth: ok, openErr: errors.New("permission denied")}, "cannot open"},
+	} {
+		err := probeOneKeyWithPIN(c.b)
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", c.name, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+		if c.b.opened != c.b.closed {
+			t.Errorf("%s: opened %d, closed %d", c.name, c.b.opened, c.b.closed)
+		}
+	}
+	if len(ok.makeCalls) != 0 || len(ok.pinsReceived) != 0 {
+		t.Fatal("the probe made a credential or sent a PIN")
+	}
+}
+
+// TestFIDO2AutoReadyInTests: the auto probe never reaches a device from a
+// test binary (no panic, fido2 not chosen) on any OS but Windows.
+func TestFIDO2AutoReadyInTests(t *testing.T) {
+	t.Setenv("NVOLT_TEST_REAL_FIDO2", "")
+	err := fido2AutoReady()
+	if runtime.GOOS == "windows" {
+		if err != nil {
+			t.Fatalf("Windows: %v", err)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatal("fido2AutoReady chose fido2 in a test binary")
 	}
 }
