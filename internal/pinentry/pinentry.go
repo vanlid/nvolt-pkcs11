@@ -84,6 +84,14 @@ func ReadFIDO2PIN() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read FIDO2 PIN: %w", err)
 	}
+	// An empty PIN would reach the key as "no PIN": a getAssertion with hmac-secret
+	// then succeeds without user verification and yields the WithoutUV secret
+	// (touch test 2026-12-05, case D). The fido2 sealer must never seal or unseal
+	// without the PIN, so an empty answer is refused here, before any device call
+	// (and without costing a PIN try).
+	if len(pin) == 0 {
+		return nil, errors.New("the FIDO2 PIN must not be empty: the fido2 sealer always uses the PIN")
+	}
 	return pin, nil
 }
 
