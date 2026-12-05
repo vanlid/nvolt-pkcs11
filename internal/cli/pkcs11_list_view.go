@@ -57,8 +57,10 @@ type moduleView struct {
 }
 
 // moduleKindOf classifies a module by its path / discovery source.
+// "embedded" is the module inside a tpm_embed binary, "builtin" the one
+// linked into a tpm_static binary (pqvolt-linux-*-tpm-static).
 func moduleKindOf(path, source string) moduleKind {
-	if path == "embedded" || source == "embedded" {
+	if path == "embedded" || source == "embedded" || path == "builtin" || source == "builtin" {
 		return moduleTPM
 	}
 	if strings.Contains(strings.ToLower(filepath.Base(path)), "opensc") {
@@ -103,9 +105,12 @@ func renderPKCS11List(w io.Writer, v pkcs11ListView) {
 
 func renderModuleHeading(w io.Writer, m moduleView, verbose bool) {
 	fmt.Fprintf(w, "Module: %s\n", m.heading())
-	if m.Kind == moduleTPM {
+	switch {
+	case m.Kind == moduleTPM && m.Path == "builtin":
+		fmt.Fprintln(w, "  Path:  builtin (linked into this pqvolt binary; no --pkcs11-module needed)")
+	case m.Kind == moduleTPM:
 		fmt.Fprintln(w, "  Path:  embedded (compiled into pqvolt; --pkcs11-module embedded)")
-	} else {
+	default:
 		fmt.Fprintf(w, "  Path:  %s\n", m.Path)
 	}
 	if verbose && m.Source != "" {
@@ -226,7 +231,11 @@ func renderNoKeyHint(w io.Writer, m moduleView, tok pkcs11.TokenListing) {
 	switch m.Kind {
 	case moduleTPM:
 		fmt.Fprintf(w, "    Create one on the TPM with (%s):\n", generateHintTypes(m, tok))
-		fmt.Fprintf(w, "      pqvolt pkcs11 generate --pkcs11-module embedded --token %s\n", tok.Label)
+		if m.Path == "builtin" {
+			fmt.Fprintf(w, "      pqvolt pkcs11 generate --token %s\n", tok.Label)
+		} else {
+			fmt.Fprintf(w, "      pqvolt pkcs11 generate --pkcs11-module embedded --token %s\n", tok.Label)
+		}
 	case moduleOpenSC:
 		if !pivToken(m, tok) {
 			fmt.Fprintln(w, "    Create an RSA or EC P-256 key with the card's own management tool.")
