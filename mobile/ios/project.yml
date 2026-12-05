@@ -1,9 +1,10 @@
-# XcodeGen spec for the nvolt iOS app. Generate with `scripts/ios-build.sh project`
+# XcodeGen spec for the pqvolt iOS app (targets keep their Nvolt names; the
+# product is pqvolt.app, Swift module Nvolt). Generate with `scripts/ios-build.sh project`
 # (never hand-edit or commit the generated Nvolt.xcodeproj).
 # build/NvoltCore.xcframework comes from `gomobile bind ./pkg/mobile`.
 name: Nvolt
 options:
-  bundleIdPrefix: com.vanlid
+  bundleIdPrefix: dev.vanlid
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
@@ -34,18 +35,25 @@ targets:
     info:
       path: Nvolt/Info.plist
       properties:
-        CFBundleDisplayName: Nvolt
+        CFBundleDisplayName: pqvolt
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSFaceIDUsageDescription: Face ID unlocks your nvolt vault keys.
-        NSCameraUsageDescription: The camera scans the QR code from nvolt mobile link to add a vault repo.
+        NSFaceIDUsageDescription: Face ID unlocks your pqvolt vault keys.
+        NSCameraUsageDescription: pqvolt uses the camera to scan the QR code from `nvolt mobile link` to add a vault repo.
     settings:
       base:
-        PRODUCT_NAME: Nvolt
-        PRODUCT_BUNDLE_IDENTIFIER: com.vanlid.nvolt
+        # rc2 item 14: the product is pqvolt.app (executable pqvolt) with a
+        # new bundle ID (fresh install: Keychain items are per bundle ID).
+        # The Swift module stays Nvolt (`@testable import Nvolt`).
+        PRODUCT_NAME: pqvolt
+        PRODUCT_MODULE_NAME: Nvolt
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vanlid.pqvolt
+        # Resources/Assets.xcassets: single 1024x1024 universal icon from
+        # mobile/design/pqvolt-icon.svg (mobile/design/render-ios-icon.sh).
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # iPhone only (here, not at project level: XcodeGen's target default
         # "1,2" would override it).
         TARGETED_DEVICE_FAMILY: "1"
@@ -68,9 +76,9 @@ targets:
       - target: Nvolt
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.vanlid.nvolt.tests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vanlid.pqvolt.tests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Nvolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Nvolt
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/pqvolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/pqvolt
         BUNDLE_LOADER: $(TEST_HOST)
   # XCUITests of the screens against the in-app fake client (launch argument
   # -uiTestFakeClient, ruling R5): simulator, no hardware, no network.
@@ -83,7 +91,7 @@ targets:
       - target: Nvolt
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.vanlid.nvolt.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vanlid.pqvolt.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Nvolt
   # Hardware tests (Secure Enclave, Keychain + Face ID): real iPhone only
@@ -99,9 +107,9 @@ targets:
       - target: Nvolt
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.vanlid.nvolt.devicetests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vanlid.pqvolt.devicetests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Nvolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Nvolt
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/pqvolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/pqvolt
         BUNDLE_LOADER: $(TEST_HOST)
 schemes:
   NvoltDevice:

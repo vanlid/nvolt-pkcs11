@@ -94,7 +94,7 @@ private struct ScanView: View {
                         }
                 case .denied:
                     ContentUnavailableView("No camera access", systemImage: "camera.fill",
-                                           description: Text("Allow the camera for Nvolt in Settings > Privacy & Security > Camera."))
+                                           description: Text("Allow the camera for pqvolt in Settings > Privacy & Security > Camera."))
                 case .unavailable:
                     ContentUnavailableView("No camera", systemImage: "camera.fill",
                                            description: Text("This device has no camera that can scan."))

@@ -52,7 +52,7 @@ struct ReposView: View {
                     + " Scan QR reads the code from `nvolt mobile link --repo <owner/repo>` on your computer.")
             }
         }
-        .navigationTitle("nvolt")
+        .navigationTitle(Brand.name)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: Route.settings) {

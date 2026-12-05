@@ -154,12 +154,13 @@ final class NvoltUITests: XCTestCase {
 
     func testAboutAndLicense() {
         launch()
+        XCTAssertTrue(app.navigationBars["pqvolt"].waitForExistence(timeout: timeout))
         tap(app.buttons["settingsButton"])
         let made = app.staticTexts["aboutAttribution"]
         for _ in 0..<3 where !made.exists { app.swipeUp() }
         XCTAssertTrue(made.waitForExistence(timeout: timeout))
         XCTAssertEqual(made.label,
-                       "Made by vanlid. Unofficial — based on nvolt by iluxav (nvolt.io). Not affiliated with nvolt.io.")
+                       "pqvolt — made by vanlid. Unofficial — based on nvolt by iluxav (nvolt.io). Not affiliated with nvolt.io.")
         XCTAssertTrue(app.buttons["aboutRepoLink"].exists || app.links["aboutRepoLink"].exists)
         tap(app.buttons["licenseLink"])
         let text = app.staticTexts["licenseText"]
@@ -257,7 +258,7 @@ final class NvoltUITests: XCTestCase {
         tap(app.buttons["fakeScanDeliver"])
         let message = app.staticTexts["messageText"]
         XCTAssertTrue(message.waitForExistence(timeout: timeout))
-        XCTAssertTrue(message.label.contains("not an nvolt"), "message was \(message.label)")
+        XCTAssertTrue(message.label.contains("not a pqvolt QR code"), "message was \(message.label)")
         XCTAssertFalse(app.staticTexts["linkRepo"].exists)
         XCTAssertTrue(app.staticTexts["tokenStatus"].label.hasPrefix("No token stored"))
     }
