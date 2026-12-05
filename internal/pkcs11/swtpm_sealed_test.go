@@ -25,6 +25,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -33,6 +34,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -376,4 +378,92 @@ func TestSwtpmSealedNoDowngrade(t *testing.T) {
 		t.Fatalf("lockout counter %d -> %d: the PIN was not checked by the TPM", before, after)
 	}
 	tpmDictionaryLockout(t, "-c")
+}
+
+// tpmBusRecorder is a TCP proxy in front of the test swtpm that records every
+// byte sent to the TPM (the "bus").
+type tpmBusRecorder struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (r *tpmBusRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.Write(p)
+}
+
+func (r *tpmBusRecorder) bytes() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return bytes.Clone(r.buf.Bytes())
+}
+
+func startTPMBusRecorder(t *testing.T) *tpmBusRecorder {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	rec := &tpmBusRecorder{}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			up, err := net.Dial("tcp", "127.0.0.1:2321")
+			if err != nil {
+				_ = c.Close()
+				continue
+			}
+			go func() { _, _ = io.Copy(io.MultiWriter(up, rec), c); _ = up.Close() }()
+			go func() { _, _ = io.Copy(c, up); _ = c.Close() }()
+		}
+	}()
+	t.Setenv("TPM2_SWTPM_PORT", strconv.Itoa(ln.Addr().(*net.TCPAddr).Port))
+	return rec
+}
+
+// rc2 item 24 review 2: C_Login and the SO check authorize the sealed object
+// with a salted HMAC session, so the PIN never crosses the TPM bus; C_SetPIN
+// sends the new PIN only inside the parameter-encrypted TPM2_Create.
+func TestSwtpmSealedPINNotOnBus(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	const pin, newPIN = "pin-on-the-bus-7319", "new-pin-on-the-bus-4826"
+	path, label, _ := sealedStore(t, pin)
+	rec := startTPMBusRecorder(t)
+	withSession(t, path, label, func(m *Module, s *Session) {
+		if err := s.Login(pin); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.logoutRaw()
+		_ = s.Close()
+		if so, err := m.ChangePIN(label, pin, newPIN); err != nil || !so {
+			t.Fatalf("ChangePIN: %v %v", so, err)
+		}
+	})
+	withSession(t, path, label, func(m *Module, s *Session) {
+		if err := s.Login(newPIN); err != nil {
+			t.Fatal(err)
+		}
+	})
+	bus := rec.bytes()
+	if len(bus) < 1000 {
+		t.Fatalf("recorded only %d bytes: the proxy did not see the TPM traffic", len(bus))
+	}
+	for _, p := range []string{pin, newPIN} {
+		if bytes.Contains(bus, []byte(p)) {
+			t.Fatalf("the PIN %q crossed the TPM bus in cleartext", p)
+		}
+	}
+	tpmDictionaryLockoutIfTools(t)
+}
+
+func tpmDictionaryLockoutIfTools(t *testing.T) {
+	if _, err := exec.LookPath("tpm2_dictionarylockout"); err == nil {
+		tpmDictionaryLockout(t, "-c")
+	}
 }
