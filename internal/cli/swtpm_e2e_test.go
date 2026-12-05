@@ -61,7 +61,7 @@ func TestSwtpmCLIEndToEnd(t *testing.T) {
 	}
 
 	token := swtpmCLIToken(t, bin, env, vaultDir, mod)
-	const id = "61"
+	id := swtpmCLIKeyID
 	uri := "pkcs11:token=" + token + ";id=%" + id + ";type=private"
 	run("pkcs11", "generate", "--pkcs11-module", mod, "--token", token, "--label", "nvolt-e2e",
 		"--id", id, "--bits", "2048", "--pkcs11-pin-mode", "env")

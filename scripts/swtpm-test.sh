@@ -39,6 +39,9 @@
 # Environment overrides:
 #   WOLF_PINS             alternative versions.env (see above)
 #   WOLF_BUILD_SCRIPT     alternative build-module.sh (see above)
+#   NVOLT_SWTPM_REPO      checkout to mount and test (default: this script's repo),
+#                         e.g. another worktree whose tests should run on this harness;
+#                         its build/pkcs11/{versions.env,build-module.sh} are then the defaults
 #   WOLF_DEBUG=1          DEBUG_WOLFTPM module (prints every TPM2 command; own cache key)
 #   NVOLT_SWTPM_PIN       token PIN exported as NVOLT_PKCS11_PIN (default 1234)
 #   NVOLT_SWTPM_CACHE     module cache dir (default ~/dev/work/out/swtpm-cache)
@@ -79,7 +82,7 @@ fi
 DOCKER=${DOCKER:-docker}
 command -v "$DOCKER" >/dev/null 2>&1 || PATH=/usr/local/bin:$PATH
 BASE=${NVOLT_SWTPM_BASE:-golang:1.27.4-bookworm}
-REPO=$(cd "$(dirname "$0")/.." && pwd -P)
+REPO=$(cd "${NVOLT_SWTPM_REPO:-$(dirname "$0")/..}" && pwd -P)
 PINS=${PINS:-$REPO/build/pkcs11/versions.env}
 BUILD_SCRIPT=${WOLF_BUILD_SCRIPT:-$REPO/build/pkcs11/build-module.sh}
 CACHE=${NVOLT_SWTPM_CACHE:-$HOME/dev/work/out/swtpm-cache}
