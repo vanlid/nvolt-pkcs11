@@ -28,8 +28,8 @@ final class AppModelTests: XCTestCase {
     }
 
     func testHardwareErrors() {
-        XCTAssertEqual(kind(HWError.keyGone(machineID: "wvanl-iphone-1")),
-                       .keyGone(repo: "r", machineID: "wvanl-iphone-1"))
+        XCTAssertEqual(kind(HWError.keyGone(machineID: "acme-iphone-1")),
+                       .keyGone(repo: "r", machineID: "acme-iphone-1"))
         XCTAssertEqual(kind(HWError.cancelled), .info)
         XCTAssertEqual(kind(HWError.authFailed), .error)
         XCTAssertEqual(kind(VaultError("environment is locked: unlock it first")), .error)

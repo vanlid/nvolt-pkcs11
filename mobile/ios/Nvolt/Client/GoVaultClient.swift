@@ -110,10 +110,11 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
         try await run { c in try c.push(repoID, message: message) }
     }
 
-    func join(_ repoID: String, hostname: String) async throws -> RepoIdentity {
-        try await run { c in
+    func join(_ repoID: String, machineName: String, hostname: String) async throws -> RepoIdentity {
+        if let problem = MachineNaming.validationError(machineName) { throw VaultError(problem) }
+        return try await run { c in
             // No prompt: Join seals the seed but never unseals it.
-            let (key, sealer) = try HWIdentity.createForJoin()
+            let (key, sealer) = try HWIdentity.createForJoin(machineName: machineName)
             do {
                 let blob = try c.join(repoID, machineID: key.machineID, hostname: hostname, ck: key, s: sealer)
                 return RepoIdentity(machineID: key.machineID, sealedBlob: blob)

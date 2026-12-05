@@ -66,8 +66,9 @@ protocol VaultClient: Sendable {
     func push(_ repoID: String, message: String) async throws
 
     /// Creates a fresh device identity (Secure Enclave key + Keychain sealer)
-    /// and joins `repoID` with it. Nothing is left behind on failure.
-    func join(_ repoID: String, hostname: String) async throws -> RepoIdentity
+    /// and joins `repoID` with it as `<machineName>-<key fingerprint suffix>`
+    /// (Go's machine-ID rule). Nothing is left behind on failure.
+    func join(_ repoID: String, machineName: String, hostname: String) async throws -> RepoIdentity
 
     /// One Face ID, then unwraps the environment's master key into memory.
     /// Hardware failures come back as `HWError` (keyGone -> offer re-join).

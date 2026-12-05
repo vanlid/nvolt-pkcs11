@@ -75,7 +75,8 @@ final class HWFakesTests: XCTestCase {
         let phoneRepo = try call("phone addRepo") { phone.addRepo(fx.repo_url, error: $0) }
         let phoneKey = SoftwareClassicalKey()
         let phoneSealer = FakeSealer()
-        let phoneID = HWIdentity.machineID(forSPKI: try phoneKey.publicDER())
+        let phoneID = HWIdentity.machineID(name: MachineNaming.suggest(existing: [], device: "iPhone"), spki: try phoneKey.publicDER())
+        XCTAssertTrue(phoneID.hasPrefix("m-iphone-"), phoneID)
         let phoneBlob = try phone.join(phoneRepo, machineID: phoneID, hostname: "iPhone",
                                        ck: phoneKey, s: phoneSealer)
         XCTAssertEqual(phoneBlob.prefix(5), Data("NVPQ1".utf8))
@@ -115,31 +116,32 @@ final class HWFakesTests: XCTestCase {
 
     // MARK: pure parts of the real HW layer
 
-    func testMachineIDFromSPKI() throws {
-        // sha256("") = e3b0c442...; ruling R4 format.
-        XCTAssertEqual(HWIdentity.machineID(forSPKI: Data()), "wvanl-iphone-e3b0c442")
+    func testMachineIDFromNameAndSPKI() throws {
+        // Go's rule (pkg/core/machineid): <name>-<first 7 chars of the
+        // fingerprint base64, / \ : -> _>. sha256("") = 47DEQpj8...
+        XCTAssertEqual(HWIdentity.machineID(name: "acme-iphone", spki: Data()), "acme-iphone-47DEQpj")
         let key = P256.KeyAgreement.PrivateKey()
         let spki = key.publicKey.derRepresentation
-        let id = HWIdentity.machineID(forSPKI: spki)
-        let hex = SHA256.hash(data: spki).map { String(format: "%02x", $0) }.joined()
-        XCTAssertEqual(id, "wvanl-iphone-" + hex.prefix(8))
-        XCTAssertEqual(id.count, "wvanl-iphone-".count + 8)
+        let id = HWIdentity.machineID(name: "acme-iphone", spki: spki)
+        let b64 = Data(SHA256.hash(data: spki)).base64EncodedString()
+        let suffix = String(b64.prefix(7)).map { "/\\:".contains($0) ? "_" : String($0) }.joined()
+        XCTAssertEqual(id, "acme-iphone-" + suffix)
         XCTAssertNil(id.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\ ")))
-        XCTAssertEqual(HWIdentity.machineID(forSPKI: spki), id, "deterministic")
+        XCTAssertEqual(HWIdentity.machineID(name: "acme-iphone", spki: spki), id, "deterministic")
     }
 
     func testKeychainSealerReference() throws {
-        let id = "wvanl-iphone-0123abcd"
+        let id = "acme-iphone-0123abcd"
         let ref = KeychainSealer.reference(for: id)
-        XCTAssertEqual(String(data: ref, encoding: .utf8), "keychain:nvolt-pq-wvanl-iphone-0123abcd")
-        XCTAssertEqual(try KeychainSealer.parseReference(ref, machineID: id), "nvolt-pq-wvanl-iphone-0123abcd")
+        XCTAssertEqual(String(data: ref, encoding: .utf8), "keychain:nvolt-pq-acme-iphone-0123abcd")
+        XCTAssertEqual(try KeychainSealer.parseReference(ref, machineID: id), "nvolt-pq-acme-iphone-0123abcd")
         XCTAssertEqual(KeychainSealer(machineID: id, context: nil).name(), "keychain")
 
         let bad: [Data] = [
             Data(),
-            Data("nvolt-pq-wvanl-iphone-0123abcd".utf8),           // no prefix
-            Data("keychain:nvolt-pq-wvanl-iphone-ffffffff".utf8),  // another machine
-            Data("keychain:nvolt-se-wvanl-iphone-0123abcd".utf8),  // the SE item
+            Data("nvolt-pq-acme-iphone-0123abcd".utf8),           // no prefix
+            Data("keychain:nvolt-pq-acme-iphone-ffffffff".utf8),  // another machine
+            Data("keychain:nvolt-se-acme-iphone-0123abcd".utf8),  // the SE item
             Data("keychain:".utf8),
             Data([0xff, 0xfe]),                                    // not UTF-8
         ]
@@ -153,7 +155,7 @@ final class HWFakesTests: XCTestCase {
     }
 
     func testErrorClassification() {
-        let id = "wvanl-iphone-0123abcd"
+        let id = "acme-iphone-0123abcd"
         XCTAssertEqual(HWError.classify(status: errSecItemNotFound, machineID: id), .keyGone(machineID: id))
         XCTAssertEqual(HWError.classify(status: errSecUserCanceled, machineID: id), .cancelled)
         XCTAssertEqual(HWError.classify(status: errSecAuthFailed, machineID: id), .authFailed)
@@ -179,7 +181,7 @@ final class HWFakesTests: XCTestCase {
     /// (an expired LAContext also produces them): only missing item / changed
     /// Face ID enrolment leads to the destructive re-join.
     func testSEFailureNeedsEvidenceForKeyGone() {
-        let id = "wvanl-iphone-0123abcd"
+        let id = "acme-iphone-0123abcd"
         let tk = [TKError.Code.corruptedData, .badParameter, .objectNotFound]
             .map { NSError(domain: TKError.errorDomain, code: $0.rawValue) }
         let cc: Error = CryptoKitError.underlyingCoreCryptoError(error: 1)

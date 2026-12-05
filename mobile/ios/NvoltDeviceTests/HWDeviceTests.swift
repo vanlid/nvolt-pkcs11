@@ -22,10 +22,10 @@ final class HWDeviceTests: XCTestCase {
     func testSEECDHMatchesSoftware() async throws {
         try requireSecureEnclave()
         let ctx = try await authenticatedContext()
-        let created = try SEClassicalKey.create()
+        let created = try SEClassicalKey.create(machineName: "m-iphone-test")
         defer { try? HWIdentity.deleteIdentity(machineID: created.machineID) }
         XCTAssertEqual(created.keyType(), "p256")
-        XCTAssertEqual(created.machineID, HWIdentity.machineID(forSPKI: created.spki))
+        XCTAssertEqual(created.machineID, HWIdentity.machineID(name: "m-iphone-test", spki: created.spki))
 
         // Load through the Keychain item with the authenticated context.
         let key = try SEClassicalKey.load(machineID: created.machineID, context: ctx)
@@ -56,7 +56,7 @@ final class HWDeviceTests: XCTestCase {
     func testKeychainSealRoundTrip() async throws {
         try requireSecureEnclave()
         let ctx = try await authenticatedContext()
-        let id = "wvanl-iphone-test\(String(UUID().uuidString.prefix(4)).lowercased())"
+        let id = "m-iphone-test\(String(UUID().uuidString.prefix(4)).lowercased())"
         defer { try? HWIdentity.deleteIdentity(machineID: id) }
 
         let seed = Data((0..<64).map { _ in UInt8.random(in: 0...255) })

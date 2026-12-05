@@ -98,14 +98,26 @@ final class AppModel {
     /// before the app is active again.
     private var backgroundEpoch = 0
 
-    static let hostname = "iPhone"
+    /// The QR scanner sheet is up.
+    var scanning = false
+    /// A scanned onboarding link waiting for the user's confirmation
+    /// (nothing is stored or cloned before `confirmLink`).
+    private(set) var pendingLink: OnboardingLink?
+    /// UI tests only: the text the fake scanner delivers instead of the camera.
+    private(set) var fakeScanResult: String?
 
+    /// This device (model -> name prefill and the hostname sent to Join).
+    let device: DeviceInfo
+    private let biometry: BiometryCheck
     private var client: VaultClient
     private let tokens: TokenStore
     private let identityStore: IdentityStore
     private let makeClient: (String) throws -> VaultClient
 
-    init(tokens: TokenStore, identityStore: IdentityStore, makeClient: @escaping (String) throws -> VaultClient) {
+    init(tokens: TokenStore, identityStore: IdentityStore, device: DeviceInfo, biometry: BiometryCheck,
+         makeClient: @escaping (String) throws -> VaultClient) {
+        self.device = device
+        self.biometry = biometry
         self.tokens = tokens
         self.identityStore = identityStore
         self.makeClient = makeClient
@@ -132,17 +144,23 @@ final class AppModel {
     /// The real app: Go client, Keychain token, identities in Application Support.
     static func live() -> AppModel {
         let dir = dataDirectory()
-        return AppModel(tokens: KeychainTokenStore(), identityStore: FileIdentityStore(directory: dir)) { token in
+        return AppModel(tokens: KeychainTokenStore(), identityStore: FileIdentityStore(directory: dir),
+                        device: .current, biometry: LiveBiometryCheck()) { token in
             try GoVaultClient(dataDir: dir, token: token)
         }
     }
 
     /// UI tests (`-uiTestFakeClient`): fake client, nothing persisted.
-    static func fake() -> AppModel {
+    /// `scanResult` replaces the camera (`-uiTestScanResult <text>`).
+    static func fake(scanResult: String? = nil) -> AppModel {
         let fake = FakeVaultClient()
-        return AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities)) { _ in
+        let model = AppModel(tokens: MemoryTokenStore(),
+                             identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+                             device: .current, biometry: AvailableBiometry()) { _ in
             fake
         }
+        model.fakeScanResult = scanResult
+        return model
     }
 
     /// Application Support/nvolt: app-internal, excluded from backup (the
@@ -292,16 +310,27 @@ final class AppModel {
     }
 
     private func commitMessage(_ repo: String, _ what: String) -> String {
-        "nvolt iOS: \(what) from \(identities[repo]?.machineID ?? Self.hostname)"
+        "nvolt iOS: \(what) from \(identities[repo]?.machineID ?? device.label)"
     }
 
     // MARK: - Join
 
-    /// Creates a fresh device identity for `repo` and joins with it; the
-    /// identity is stored before the grant hint is shown.
-    func join(_ repo: String) async {
+    /// Prefill for the Join screen's name field (Go's rule): the repo's
+    /// shared machine-ID prefix + "iphone", else "m-iphone".
+    func suggestedMachineName(_ repo: String) -> String {
+        MachineNaming.suggest(existing: (machines[repo] ?? []).map(\.id), device: device.model)
+    }
+
+    /// Creates a fresh device identity for `repo` and joins with it as
+    /// `<name>-<key fingerprint suffix>`; the identity is stored before the
+    /// grant hint is shown.
+    func join(_ repo: String, name: String) async {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         await perform(repo) {
-            let identity = try await self.client.join(repo, hostname: Self.hostname)
+            if let problem = MachineNaming.validationError(name) { throw VaultError(problem) }
+            // Prompt-free, before any key, Keychain item or push exists.
+            if let reason = self.biometry.unavailableReason() { throw VaultError(BiometryRefusal.text(reason)) }
+            let identity = try await self.client.join(repo, machineName: name, hostname: self.device.label)
             try self.identityStore.set(identity, for: repo)
             self.identities[repo] = identity
             self.justJoined[repo] = identity.machineID
@@ -425,13 +454,59 @@ final class AppModel {
     func saveToken(_ raw: String) async {
         let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         await perform {
-            if token.isEmpty { try self.tokens.clear() } else { try self.tokens.save(token) }
-            self.client.lock()
-            self.unlocked.removeAll()
-            self.revealed = nil
-            self.client = try self.makeClient(token)
-            self.hasToken = !token.isEmpty
+            try self.applyToken(token)
             self.message = UIMessage(text: token.isEmpty ? "Token removed" : "Token saved", kind: .info)
+        }
+    }
+
+    /// The one token path (Settings and QR): Keychain, then a new client.
+    private func applyToken(_ token: String) throws {
+        if token.isEmpty { try tokens.clear() } else { try tokens.save(token) }
+        client.lock()
+        unlocked.removeAll()
+        revealed = nil
+        client = try makeClient(token)
+        hasToken = !token.isEmpty
+    }
+
+    // MARK: - QR onboarding (`nvolt mobile link`)
+
+    func startScan() {
+        pendingLink = nil
+        scanning = true
+    }
+
+    /// The scanner's result (camera or test seam). Parsed by Go only; a
+    /// valid link waits in `pendingLink` for confirmation, anything else is
+    /// an error and changes nothing.
+    func scanned(_ text: String) {
+        scanning = false
+        do {
+            pendingLink = try OnboardingLink.parse(text)
+        } catch {
+            pendingLink = nil
+            // Go's parse errors never contain the token.
+            message = UIMessage(text: "This is not an nvolt QR code (from `nvolt mobile link`): "
+                + error.localizedDescription, kind: .error)
+        }
+    }
+
+    func cancelOnboarding() {
+        scanning = false
+        pendingLink = nil
+    }
+
+    /// Confirmed: store the link's token (if any) through the Settings
+    /// token path, then add (clone) the repo.
+    func confirmLink() async {
+        guard let link = pendingLink else { return }
+        pendingLink = nil
+        await perform {
+            if let token = link.token { try self.applyToken(token) }
+            let id = try await self.client.addRepo(link.repo)
+            self.repos = try await self.client.listRepos()
+            self.message = UIMessage(text: "Added \(id)" + (link.hasToken ? " and saved the GitHub token" : ""),
+                                     kind: .info)
         }
     }
 
@@ -469,7 +544,7 @@ private struct UnavailableClient: VaultClient {
     func sync(_ repoID: String) async throws { try fail() }
     func discardLocal(_ repoID: String) async throws { try fail() }
     func push(_ repoID: String, message: String) async throws { try fail() }
-    func join(_ repoID: String, hostname: String) async throws -> RepoIdentity { try fail() }
+    func join(_ repoID: String, machineName: String, hostname: String) async throws -> RepoIdentity { try fail() }
     func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
                 reason: String) async throws { try fail() }
     func forgetIdentity(machineID: String) async throws { try fail() }

@@ -5,14 +5,16 @@ import Foundation
 ///
 /// Fake data:
 /// - `vanlid_nvolt-test-vault` (org): this iPhone joined as
-///   `seededMachineID` and granted; project `demo`, envs `default`/`prod`,
+///   `seededMachineID` (an rc1-style ID: rc2 never recomputes stored IDs) and granted; project `demo`, envs `default`/`prod`,
 ///   keys `API_KEY` = "s3cret-value-123" and `DB_URL`. Locked until unlocked.
-/// - `vanlid_new-vault` (org): not joined; Join adds a machine `wvanl-iphone-…`.
+/// - `vanlid_new-vault` (org): not joined; its machines share the prefix
+///   `acme-`, so the Join screen suggests `acme-iphone`; Join adds
+///   `<name>-<7 chars>` (Go's machine-ID rule).
 /// - `vanlid_broken-token` (org): every Sync fails with the pkg/mobile token
 ///   error (Review Focus 5).
 final class FakeVaultClient: VaultClient, @unchecked Sendable {
     static let launchArgument = "-uiTestFakeClient"
-    static let seededMachineID = "wvanl-iphone-0f1e2d3c"
+    static let seededMachineID = "acme-iphone-0f1e2d3c"
     static let seededIdentities = [
         "vanlid_nvolt-test-vault": RepoIdentity(machineID: seededMachineID, sealedBlob: Data("NVPQ1fake".utf8)),
     ]
@@ -43,10 +45,13 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     ]
     private var machines: [String: [MachineInfo]] = [
         "vanlid_nvolt-test-vault": [
-            MachineInfo(id: "wvanl-mac-12345678", hostname: "mac-mini", keyType: "rsa", hasPQ: true),
+            MachineInfo(id: "acme-mac-AbC12_x", hostname: "mac-mini", keyType: "rsa", hasPQ: true),
             MachineInfo(id: seededMachineID, hostname: "iPhone", keyType: "p256", hasPQ: true),
         ],
-        "vanlid_new-vault": [MachineInfo(id: "wvanl-mac-12345678", hostname: "mac-mini", keyType: "rsa", hasPQ: true)],
+        "vanlid_new-vault": [
+            MachineInfo(id: "acme-mac-AbC12_x", hostname: "mac-mini", keyType: "rsa", hasPQ: true),
+            MachineInfo(id: "acme-pc-9zY+1Qa", hostname: "pc", keyType: "rsa", hasPQ: true),
+        ],
     ]
     private var granted: Set<String> = [seededMachineID]
     private let syncErrors = [
@@ -54,6 +59,9 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     ]
     private var unlocked: Set<EnvKey> = []
     private var joins = 0
+    private var hostnames: [String] = []
+    /// Hostnames of the Join calls so far (tests: was Join called, with what).
+    var joinHostnames: [String] { mu.withLock { hostnames } }
 
     private func locked<T>(_ body: () throws -> T) async throws -> T {
         // A little latency, like the real client's off-main work.
@@ -126,10 +134,12 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         try await locked { if let e = syncErrors[repoID] { throw VaultError(e) } }
     }
 
-    func join(_ repoID: String, hostname: String) async throws -> RepoIdentity {
-        try await locked {
+    func join(_ repoID: String, machineName: String, hostname: String) async throws -> RepoIdentity {
+        if let problem = MachineNaming.validationError(machineName) { throw VaultError(problem) }
+        return try await locked {
             joins += 1
-            let id = "wvanl-iphone-" + String(format: "%08x", 0xa1b2_c3d0 + joins)
+            hostnames.append(hostname)
+            let id = MachineNaming.machineID(name: machineName, spki: Data("fake-key-\(joins)".utf8))
             machines[repoID, default: []].append(MachineInfo(id: id, hostname: hostname, keyType: "p256", hasPQ: true))
             return RepoIdentity(machineID: id, sealedBlob: Data("NVPQ1fake".utf8))
         }

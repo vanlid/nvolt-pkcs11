@@ -9,7 +9,10 @@ struct NvoltApp: App {
     /// builds always use the real one.
     private static func makeModel() -> AppModel {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) { return AppModel.fake() }
+        if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) {
+            // `-uiTestScanResult <text>` lands in the argument domain of UserDefaults.
+            return AppModel.fake(scanResult: UserDefaults.standard.string(forKey: "uiTestScanResult"))
+        }
         #endif
         return AppModel.live()
     }
@@ -51,6 +54,11 @@ struct RootView: View {
                 }
         }
         .safeAreaInset(edge: .bottom) { MessageBanner() }
+        // One sheet for the whole QR flow: scanner, then confirmation.
+        .sheet(isPresented: Binding(get: { model.scanning || model.pendingLink != nil },
+                                    set: { if !$0 { model.cancelOnboarding() } })) {
+            OnboardingSheet().environment(model)
+        }
     }
 }
 

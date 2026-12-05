@@ -34,6 +34,20 @@ struct SettingsView: View {
                     + "Contents: Read and write, nothing else. It is sent only to github.com.")
                     .accessibilityIdentifier("tokenStatus")
             }
+            Section {
+                Button {
+                    model.startScan()
+                } label: {
+                    Label("Scan QR", systemImage: "qrcode.viewfinder")
+                }
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("scanQRSettingsButton")
+            } header: {
+                Text("Add from QR code")
+            } footer: {
+                Text("Reads the code from `nvolt mobile link --repo <owner/repo> [--with-token]`. "
+                    + "You confirm the repo, and whether a token is stored, before anything is saved.")
+            }
             Section("About") {
                 LabeledContent("Version", value: Self.version)
             }

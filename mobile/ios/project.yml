@@ -11,7 +11,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: 1.0.25.2
-    CURRENT_PROJECT_VERSION: 1002502
+    CURRENT_PROJECT_VERSION: 1002503
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: ""
@@ -36,6 +36,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSFaceIDUsageDescription: Face ID unlocks your nvolt vault keys.
+        NSCameraUsageDescription: The camera scans the QR code from nvolt mobile link to add a vault repo.
     settings:
       base:
         PRODUCT_NAME: Nvolt
