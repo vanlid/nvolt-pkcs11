@@ -167,7 +167,7 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             try requireUnlocked(k)
             guard wraps[k]?[machineID] == nil else { return } // already granted: no-op, as Go
             guard let m = machines[repoID]?.first(where: { $0.id == machineID }), m.hasPQ else {
-                throw VaultError("machine \(machineID) needs `nvolt machine upgrade` (vault policy: hybrid)")
+                throw VaultError("machine \(machineID) needs `pqvolt machine upgrade` (vault policy: hybrid)")
             }
             wraps[k, default: [:]][machineID] = "v2"
             local[repoID, default: 0] += 1
@@ -187,7 +187,7 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
                 return AccessInfo(id: m.id, hostname: m.hostname, keyType: m.keyType, hasPQ: m.hasPQ, hasAccess: false,
                                   wrapScheme: "", classicalAlg: Self.classicalAlg(m.keyType), canGrant: m.hasPQ,
                                   canRewrap: false,
-                                  reason: m.hasPQ ? "" : "machine \(m.id) needs `nvolt machine upgrade` (vault policy: hybrid)")
+                                  reason: m.hasPQ ? "" : "machine \(m.id) needs `pqvolt machine upgrade` (vault policy: hybrid)")
             }
             // Go's order: grantable, refused, granted; by id within.
             func group(_ a: AccessInfo) -> Int { a.canGrant ? 0 : (a.hasAccess ? 2 : 1) }
