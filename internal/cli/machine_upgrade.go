@@ -561,9 +561,22 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		Fingerprint: hybrid.Fingerprint(ek),
 		Sealer:      sealerName,
 	}
+	pqInfo.Replaces = replacedKeys(mi.PQ, pqInfo.Fingerprint, newKey)
 	// --republish-pq: home's machine-info lists the current key (it matches
-	// the sealed seed), so a vault with another key is behind.
+	// the sealed seed); a vault that lists one of the keys it REPLACED is
+	// behind and gets the current key. Any other key is refused (review 5:
+	// a newer key from another computer with this identity, or a restored
+	// ~/.nvolt, must never be overwritten).
 	republish := machineUpgradeRepublish && !force && mi.PQ != nil && mi.PQ.Fingerprint == pqInfo.Fingerprint
+	if republish {
+		for name, pq := range publishedPQ {
+			if pq.Fingerprint != pqInfo.Fingerprint && !pqInfo.ReplacesKey(pq.Fingerprint) {
+				return fmt.Errorf("--republish-pq: vault %s lists pq key %s for this machine, which is not a key this machine replaced "+
+					"(current %s, replaced: %s); refusing to overwrite it (a newer key from another computer with this machine's identity, "+
+					"or a restored ~/.nvolt?). Nothing was changed", name, pq.Fingerprint, pqInfo.Fingerprint, strings.Join(pqInfo.Replaces, ", "))
+			}
+		}
+	}
 	if !force && !republish {
 		for name, pub := range published {
 			if pub != pqInfo.PublicKey && (prevPub == "" || pub != prevPub) {
@@ -926,3 +939,39 @@ func (f publishFlag) Set(s string) error {
 }
 
 func (publishFlag) Type() string { return "bool" }
+
+// replacedKeys is the Replaces list of a machine's pq key fp (review 5):
+// for a new key, the previous key (old, if any) and what it replaced; for
+// the same key, what home's machine-info already lists. Newest first, at
+// most 8 entries.
+func replacedKeys(old *types.PQInfo, fp string, newKey bool) []string {
+	if old == nil {
+		return nil
+	}
+	var out []string
+	if newKey {
+		if old.Fingerprint != "" && old.Fingerprint != fp {
+			out = append(out, old.Fingerprint)
+		}
+	} else if old.Fingerprint != fp {
+		return nil
+	}
+	for _, r := range old.Replaces {
+		if r != fp && !contains(out, r) {
+			out = append(out, r)
+		}
+	}
+	if len(out) > 8 {
+		out = out[:8]
+	}
+	return out
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/iluxav/nvolt/pkg/types"
 )
 
 func TestMigrationPINChooser(t *testing.T) {
@@ -50,5 +52,22 @@ func TestMigrationPINChooser(t *testing.T) {
 	migrateNewPIN, migrateKeepPIN = false, false
 	if _, _, err := migrationPINChooser("prompt")("old"); err == nil {
 		t.Fatal("a prompt failure must abort the migration (nothing changed yet)")
+	}
+}
+
+// Review 5: the Replaces chain of a pq key.
+func TestReplacedKeys(t *testing.T) {
+	old := &types.PQInfo{Fingerprint: "B", Replaces: []string{"A"}}
+	if got := replacedKeys(old, "C", true); strings.Join(got, ",") != "B,A" {
+		t.Fatalf("new key: %v", got)
+	}
+	if got := replacedKeys(old, "B", false); strings.Join(got, ",") != "A" {
+		t.Fatalf("same key: %v", got)
+	}
+	if got := replacedKeys(old, "X", false); got != nil {
+		t.Fatalf("home lists another key: %v", got)
+	}
+	if got := replacedKeys(nil, "C", true); got != nil {
+		t.Fatalf("first key: %v", got)
 	}
 }

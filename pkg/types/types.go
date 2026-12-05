@@ -42,6 +42,25 @@ type PQInfo struct {
 	// (rc2 item 20G): never the seed itself. Optional; older builds and
 	// upstream nvolt ignore it.
 	SealedSeed *SealedSeed `json:"sealed_seed,omitempty"`
+	// Replaces lists the fingerprints of this machine's earlier pq keys that
+	// this key replaced (newest first; rc2 item 24 review 5). A vault that
+	// still lists one of them, or a wrap made for one, is behind and may be
+	// overwritten (--republish-pq, grant); any other key is not.
+	// Optional; older builds ignore it.
+	Replaces []string `json:"replaces,omitempty"`
+}
+
+// ReplacesKey reports whether fp is one of the keys p replaced.
+func (p *PQInfo) ReplacesKey(fp string) bool {
+	if p == nil || fp == "" {
+		return false
+	}
+	for _, r := range p.Replaces {
+		if r == fp {
+			return true
+		}
+	}
+	return false
 }
 
 // SealedSeed is the published copy of a machine's sealed ML-KEM seed:

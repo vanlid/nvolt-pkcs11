@@ -614,9 +614,9 @@ func TestCheckWrappable(t *testing.T) {
 	}
 }
 
-// rc2 item 24 C: a hybrid wrap made for a pq key the machine no longer lists
-// (key rotated, vault behind) is replaced by a grant instead of "already has
-// access", so the re-grant really restores access.
+// rc2 item 24 C / review 5: a hybrid wrap made for a pq key the machine's
+// listed key REPLACED (pq.replaces) is replaced by a grant instead of
+// "already has access"; a wrap for any other key is refused, not overwritten.
 func TestGrantReplacesStaleHybridWrap(t *testing.T) {
 	v := newOrgVault(t, "proj")
 	oldF := p256Machine(t, "e1", true)
@@ -634,6 +634,17 @@ func TestGrantReplacesStaleHybridWrap(t *testing.T) {
 	if _, err := v.Unwrap("prod", "e1", newF.ck, newF.pq); err == nil {
 		t.Fatal("the stale wrap opened with the new pq key")
 	}
+	// Not a key the listed one replaced: refused, the wrap stays.
+	before, _ := os.ReadFile(v.wrapPath("prod", "e1"))
+	if granted, err := v.Grant("prod", "e1", masterKey(t), "admin"); err == nil || granted ||
+		!strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("grant over a wrap for an unrelated key: %v %v", granted, err)
+	}
+	if after, _ := os.ReadFile(v.wrapPath("prod", "e1")); !bytes.Equal(before, after) {
+		t.Fatal("the refused grant changed the wrap")
+	}
+	newF.m.PQ.Replaces = []string{oldF.m.PQ.Fingerprint}
+	saveMachine(t, v, newF.m)
 	mk := masterKey(t)
 	granted, err := v.Grant("prod", "e1", mk, "admin")
 	if err != nil || !granted {

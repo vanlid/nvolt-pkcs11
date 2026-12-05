@@ -168,6 +168,31 @@ func TestSwtpmCLILegacyHybridMigration(t *testing.T) {
 		!strings.Contains(out, "machine upgrade --republish-pq") {
 		t.Fatalf("vault2 (old pq key) must fail with the re-grant hint: %v\n%s", err, out)
 	}
+	// Review 5: a vault listing a key this machine did NOT replace is refused.
+	mfs, _ := filepath.Glob(filepath.Join(vault2, ".nvolt", "*", miA.ID+".json"))
+	mfs2, _ := filepath.Glob(filepath.Join(vault2, ".nvolt", "*", "*", miA.ID+".json"))
+	var mf string
+	for _, f := range append(mfs, mfs2...) {
+		if strings.Contains(f, "machines") {
+			mf = f
+		}
+	}
+	if mf == "" {
+		t.Fatalf("machine file of %s not found in %s", miA.ID, vault2)
+	}
+	orig, err := os.ReadFile(mf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mf, []byte(strings.Replace(string(orig), miA.PQ.Fingerprint, "SHA256:someoneelseskey000000000000000000000000000=", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exe(binNew, homeA, vault2, "", nil, "machine", "upgrade", "--republish-pq"); err == nil || !strings.Contains(out, "not a key this machine replaced") {
+		t.Fatalf("--republish-pq over a key this machine did not replace must be refused: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(mf, orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if out := run(binNew, homeA, vault2, "", nil, "machine", "upgrade", "--republish-pq"); !strings.Contains(out, "grant this environment again") {
 		t.Fatalf("republish in vault2 must say the old wrap needs a re-grant:\n%s", out)
 	}

@@ -260,8 +260,15 @@ func (v Vault) Grant(env, machineID string, masterKey []byte, grantedBy string) 
 	if err != nil {
 		return false, err
 	}
-	if exists(v.wrapPath(env, machineID)) && !v.staleWrap(env, m) {
-		return false, nil
+	if exists(v.wrapPath(env, machineID)) {
+		replaced, foreign := v.wrapKeyState(env, m)
+		if foreign != "" {
+			return false, fmt.Errorf("machine %s's wrap in '%s' was made for pq key %s, which its listed key %s does not replace; "+
+				"refusing to overwrite it (the vault's machine file may be behind or rolled back)", machineID, env, foreign, m.PQ.Fingerprint)
+		}
+		if !replaced {
+			return false, nil
+		}
 	}
 	if err := v.WrapFor(m, env, masterKey, grantedBy); err != nil {
 		return false, err
@@ -480,20 +487,30 @@ func wrapVersion(b []byte) int {
 	return head.Version
 }
 
-// staleWrap reports a hybrid wrap made for a pq key the machine no longer
-// lists (its key was rotated): granting again must replace it, or the
-// machine stays locked out (rc2 item 24 C).
-func (v Vault) staleWrap(env string, m *types.MachineInfo) bool {
+// wrapKeyState inspects an existing hybrid wrap against the machine's
+// listed pq key (rc2 item 24 review 5): replaced = made for a key the
+// listed key replaced (pq.replaces), so granting again must replace it or
+// the machine stays locked out; foreign = the wrap's key fingerprint when it
+// is neither the listed key nor one it replaced (never overwritten).
+func (v Vault) wrapKeyState(env string, m *types.MachineInfo) (replaced bool, foreign string) {
 	if m.PQ == nil || m.PQ.Fingerprint == "" {
-		return false
+		return false, ""
 	}
 	data, err := os.ReadFile(v.wrapPath(env, m.ID))
 	if err != nil {
-		return false
+		return false, ""
 	}
 	_, w2, err := model.ParseWrapped(data)
 	if err != nil || w2 == nil || w2.IsClassical() {
-		return false
+		return false, ""
 	}
-	return w2.PQ.PublicKeyFingerprint != m.PQ.Fingerprint
+	fp := w2.PQ.PublicKeyFingerprint
+	switch {
+	case fp == m.PQ.Fingerprint:
+		return false, ""
+	case m.PQ.ReplacesKey(fp):
+		return true, ""
+	default:
+		return false, fp
+	}
 }
