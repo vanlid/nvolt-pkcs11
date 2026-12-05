@@ -47,6 +47,8 @@ final class FakeSealer: NSObject, MobileSealerProtocol, @unchecked Sendable {
 struct FixtureVault: Decodable {
     let test_only: Bool
     let repo_url: String
+    let repo_id: String
+    let app_data: String
     let laptop_machine_id: String
     let laptop_p256_scalar_b64: String
     let laptop_sealed_blob_b64: String
@@ -69,7 +71,8 @@ extension AppModel {
     /// iosfixture vault (a local file:// git repo, no network), as the
     /// fixture's machine "laptop" with its software key and "fake" sealer
     /// instead of the Secure Enclave + Face ID. Fresh data directory per
-    /// launch; the repo is cloned before the first screen.
+    /// launch: a copy of the fixture's app data, where the host tool already
+    /// added the repo (the core's AddRepo accepts only github.com repos).
     static let fixtureLaunchArgument = "-uiTestFixtureVault"
 
     static func fixture(dir: String) -> AppModel {
@@ -78,11 +81,8 @@ extension AppModel {
         var identities: [String: RepoIdentity] = [:]
         let setup: Result<SoftwareClassicalKey, Error> = Result {
             let fx = try FixtureVault.load(dir: dir)
-            try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
-            guard let c = MobileNewClient(data.path, "") else { throw VaultError("could not create the vault client") }
-            var err: NSError?
-            let id = c.addRepo(fx.repo_url, error: &err)
-            if let err { throw VaultError("fixture clone: \(err.localizedDescription)") }
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: dir).appendingPathComponent(fx.app_data), to: data)
+            let id = fx.repo_id
             guard let blob = Data(base64Encoded: fx.laptop_sealed_blob_b64),
                   let scalar = Data(base64Encoded: fx.laptop_p256_scalar_b64) else {
                 throw VaultError("fixture.json: bad base64")

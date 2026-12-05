@@ -24,8 +24,8 @@ import org.junit.runner.RunWith
  * The real MainActivity on the REAL Go core (gomobile Client) and a local
  * fixture vault (rc2 item 27 G): internal/tools/iosfixture -target android,
  * zipped into the test APK by the androidFixtureZip gradle task. The vault is
- * a bare git repo opened via file:// (pkg/mobile serves it in-process, no
- * network); this phone plays the fixture's machine "laptop" with a software
+ * a bare git repo the fixture's app data already cloned via file://
+ * (pkg/mobile serves it in-process, no network); this phone plays the fixture's machine "laptop" with a software
  * P-256 key and the "fake" sealer. Unlock, unwrap, decrypt and Lock are Go's;
  * StrongBox and the fingerprint prompt stay in the device test.
  */
@@ -71,10 +71,20 @@ class RealCoreTest {
     private fun b64(k: String): ByteArray = Base64.decode(fx.getString(k), Base64.DEFAULT)
 
     private fun launch() {
-        val data = File(root, "app-data").apply { mkdirs() }
+        // The fixture's app data has the repo already added (the core's
+        // AddRepo accepts only github.com, so a file:// vault cannot be added
+        // here). Its remote is the host path the fixture was made at: point
+        // it at the bare repo unpacked here, so Sync on opening works.
+        val data = File(root, fx.getString("app_data"))
+        repoId = fx.getString("repo_id")
+        val hostUrl = fx.getString("repo_url")
         val url = "file://" + File(root, "owner/vault.git").absolutePath
-        // Clone first (same data dir the app's Client opens).
-        repoId = GoVaultClient(data.path, "").addRepo(url)
+        for (f in listOf(File(data, "repos.json"), File(data, "repos/$repoId/.git/config"))) {
+            val text = f.readText()
+            assertTrue("$f does not name $hostUrl", text.contains(hostUrl))
+            f.writeText(text.replace(hostUrl, url))
+        }
+        assertTrue(GoVaultClient(data.path, "").listRepos().contains("\"$repoId\""))
         val machine = fx.getString("laptop_machine_id")
         scenario = AppUnderTest.launch(
             AppState(

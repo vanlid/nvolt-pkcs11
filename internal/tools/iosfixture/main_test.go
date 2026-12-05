@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/x509"
@@ -56,6 +57,51 @@ func TestFixtureUnlocksAsLaptop(t *testing.T) {
 	}
 	if got != fx.Expected {
 		t.Fatalf("reveal = %q, want %q", got, fx.Expected)
+	}
+
+	// The seeded app data (what the device tests open, since the apps'
+	// AddRepo refuses file://) has the repo under repo_id and reveals too.
+	if fx.RepoID != "owner_vault" || fx.AppData != appDataDir {
+		t.Fatalf("repo_id %q app_data %q", fx.RepoID, fx.AppData)
+	}
+	seeded := mobile.NewClient(filepath.Join(out, fx.AppData), "")
+	if err := seeded.Unlock(fx.RepoID, fx.Project, fx.Environment, fx.LaptopMachineID, p256{priv}, fakeSealer{}, blob); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := seeded.Reveal(fx.RepoID, fx.Project, fx.Environment, fx.Key); err != nil || got != fx.Expected {
+		t.Fatalf("seeded reveal = %q, %v", got, err)
+	}
+	if err := seeded.Sync(fx.RepoID); err != nil {
+		t.Fatalf("seeded clone cannot sync with the fixture remote: %v", err)
+	}
+}
+
+// -zip keeps the seeded clone's .git (Gradle's Zip task would drop it).
+func TestZipKeepsGitDirs(t *testing.T) {
+	skipOnWindows(t)
+	out := filepath.Join(t.TempDir(), "fixture")
+	if err := runFor(out, false); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "fixture.zip")
+	if err := zipDir(out, dst); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	want := map[string]bool{"fixture.json": false, "appdata/repos.json": false, "appdata/repos/owner_vault/.git/config": false, "owner/vault.git/HEAD": false}
+	for _, f := range zr.File {
+		if _, ok := want[f.Name]; ok {
+			want[f.Name] = true
+		}
+	}
+	for n, ok := range want {
+		if !ok {
+			t.Errorf("zip lacks %s", n)
+		}
 	}
 }
 
