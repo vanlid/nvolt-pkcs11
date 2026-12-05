@@ -58,7 +58,7 @@ fun CameraQrScanner(onResult: (String) -> Unit, onCancel: () -> Unit) {
         when {
             cameraError != null -> Text("The camera could not start: $cameraError", Modifier.padding(vertical = 8.dp))
             granted -> {
-                Text("Point the camera at the QR code from `nvolt mobile link`.", Modifier.padding(vertical = 8.dp))
+                Text("Point the camera at the QR code from `pqvolt mobile link`.", Modifier.padding(vertical = 8.dp))
                 CameraPreview(onResult) { cameraError = it }
             }
             denied -> Text(
@@ -68,7 +68,7 @@ fun CameraQrScanner(onResult: (String) -> Unit, onCancel: () -> Unit) {
             )
             else -> {
                 Text(
-                    "pqvolt uses the camera only to read the QR code shown by `nvolt mobile link`. " +
+                    "pqvolt uses the camera only to read the QR code shown by `pqvolt mobile link`. " +
                         "Frames are decoded on the phone and never stored or sent anywhere.",
                     Modifier.padding(vertical = 8.dp),
                 )

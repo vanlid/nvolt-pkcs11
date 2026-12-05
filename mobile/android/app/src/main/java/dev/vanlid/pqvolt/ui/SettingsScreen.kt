@@ -54,7 +54,7 @@ fun SettingsScreen(state: AppState) {
             Button(onClick = { state.saveToken("") }, enabled = state.hasToken && !state.busy) { Text("Remove token") }
         }
         Text(
-            "Or scan the QR code from `nvolt mobile link --repo <org/repo> --with-token` (repo + token).",
+            "Or scan the QR code from `pqvolt mobile link --repo <org/repo> --with-token` (repo + token).",
             Modifier.padding(top = 8.dp),
         )
         OutlinedButton(onClick = { state.startScan() }, enabled = !state.busy) { Text("Scan QR") }
