@@ -131,7 +131,11 @@ Examples:
 			if err := rotatePQKey(mi); err != nil {
 				return err
 			}
-			ui.Info("%s", historyLimit)
+			sealer := ""
+			if mi.KeySource != nil {
+				sealer = mi.KeySource.PQSealer
+			}
+			ui.Info("%s", historyLimit(sealer))
 			offerForget(mi.ID, true, mi.KeySource.PinMode) // rc2 item 26: leftovers of an unfinished rotation
 			return nil
 		}

@@ -397,7 +397,7 @@ func NewFIDO2SealerWithCredential(machineID string, credID []byte) (seal.Sealer,
 	if err != nil {
 		return nil, err
 	}
-	dev := &libfido2Device{backend: libfido2Backend{l: l}, readPIN: pinentry.ReadFIDO2PIN, notify: notifyStderr}
+	dev := &libfido2Device{backend: libfido2Backend{l: l}, readPIN: pinentry.ReadFIDO2PIN, notify: notifyStderr, procPIN: &processFIDO2PIN}
 	s, err := newFIDO2Sealer(dev, machineID, credID)
 	if err != nil {
 		return nil, err

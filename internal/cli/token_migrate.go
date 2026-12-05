@@ -119,12 +119,30 @@ var rotationRunning bool
 func rotationWarning(id string) string {
 	return fmt.Sprintf("Rotating the post-quantum key of machine %s: the vault in ./.nvolt and the org vaults under ~/.nvolt/orgs/ get the new key. "+
 		"Other vaults this machine is in keep the old key, and this machine loses access there until another machine re-grants it "+
-		"(`pqvolt machine grant %s -e <env>`), unless you run the migration from inside that vault first.", id, id)
+		"(`pqvolt machine grant %s -e <env>`), unless you start the rotation (or the token migration) from inside that vault.", id, id)
 }
 
-// historyLimit is the honest limit of the rotation (one line).
-const historyLimit = "Old wraps in vault git history still open with the old pq key, so secrets that existed before the migration stay readable " +
-	"to someone holding an old copy of the token store and the old PIN; run `pqvolt rotate` in those environments to protect future values."
+// historyLimit is the honest limit of the rotation (one line), worded for
+// the sealer that held the old seed: the TPM token store after a token
+// migration, the FIDO2 credential on the security key (rc2 finding 7 e), the
+// machine's key file, or the login keychain.
+func historyLimit(sealer string) string {
+	const head = "Old wraps in vault git history still open with the old pq key, so secrets that existed before the rotation stay readable to "
+	const tail = "; run `pqvolt rotate` in those environments to protect future values."
+	var who string
+	switch sealer {
+	case keyprovider.SealerTPM:
+		who = "someone holding an old copy of the token store and the old PIN"
+	case keyprovider.SealerFIDO2:
+		who = "someone holding a copy of the old sealed seed (an old ~/.nvolt/pq file, or machines/<id>.json in vault history) " +
+			"together with this security key and its FIDO2 PIN (the old FIDO2 credential still opens it)"
+	case keyprovider.SealerKeychain:
+		who = "someone holding the old seed from this Mac's login keychain"
+	default:
+		who = "someone holding a copy of the old sealed seed and this machine's private key"
+	}
+	return head + who + tail
+}
 
 // afterTokenMigration rotates the pq keypair of a hybrid machine whose seed
 // is sealed on the migrated token (rc2 item 24 C amendments 3/3c): the old
@@ -160,7 +178,7 @@ func afterTokenMigration(src *types.KeySource, _ *pkcs11.Migration) {
 		ui.Info("%s", "The machine keeps working with its current key; run `pqvolt machine upgrade --rotate-pq` to retry.")
 		return
 	}
-	ui.Info("%s", historyLimit)
+	ui.Info("%s", historyLimit(src.PQSealer))
 	// rc2 item 26: a completed rotation already destroyed the old sealing key
 	// and seed; leftovers of an unfinished one are offered (never deleted
 	// automatically).

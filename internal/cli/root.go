@@ -87,6 +87,9 @@ enforced through wrapped key files.`,
 // PIN or an unsupported operation.
 func Execute() error {
 	applyEnvAliases()
+	// The FIDO2 PIN is asked once per command and kept in memory only for
+	// that command's own later assertions (rc2 finding 7 d).
+	defer keyprovider.ForgetFIDO2PIN()
 	rootCmd.SilenceErrors = true
 	rootCmd.SilenceUsage = true
 	return userError(rootCmd.Execute())
