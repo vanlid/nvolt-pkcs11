@@ -48,6 +48,21 @@ final class NvoltUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["s3cret-value-123"].exists)
     }
 
+    /// A visible, labelled "Add secret" button in the list (the toolbar "+"
+    /// was missed on the iPad); it opens the same add screen as the "+".
+    func testAddSecretButtonInList() {
+        openKeys()
+        let inList = app.buttons["addSecretListButton"]
+        XCTAssertTrue(inList.waitForExistence(timeout: timeout))
+        XCTAssertEqual(inList.label, "Add secret")
+        inList.tap()
+        XCTAssertTrue(app.textFields["newKeyField"].waitForExistence(timeout: timeout))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // The toolbar "+" opens the same screen.
+        tap(app.buttons["addSecretButton"])
+        XCTAssertTrue(app.textFields["newKeyField"].waitForExistence(timeout: timeout))
+    }
+
     func testRevealRequiresUnlock() {
         openKeys()
         tap(app.buttons["key-API_KEY"])

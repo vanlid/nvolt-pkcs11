@@ -26,6 +26,11 @@ struct KeysView: View {
                 }
             }
             Section {
+                // Visible in the content (like Android), not only the toolbar "+".
+                NavigationLink(value: Route.secret(ref, key: nil)) {
+                    Label("Add secret", systemImage: "plus.circle")
+                }
+                .accessibilityIdentifier("addSecretListButton")
                 NavigationLink("Grant another machine…", value: Route.grant(ref))
                     .accessibilityIdentifier("grantLink")
             }
