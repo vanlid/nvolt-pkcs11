@@ -111,3 +111,7 @@ docs/*.html :: pqvolt and nvolt :: comparison with the upstream project
 docs/*.html :: nvolt \(upstream\) :: comparison column / footer heading for upstream
 docs/docs.html :: Added on top of nvolt :: comparison with the upstream project
 docs/index.html :: unofficial fork of nvolt :: attribution
+deploy/signer/versions.env :: nvolt-linux-amd64-no-pkcs11-static :: KEEP: the pinned v1.0.25.1-p11 release asset is nvolt-named (rc2 and later assets are pqvolt-named)
+internal/keyprovider/seal_fido2_ctap.go :: nvolt/fido2/user\| :: KEEP: crypto label, byte-compatible with the Windows path (pinned)
+internal/keyprovider/seal_fido2_ctap.go :: MakeCredential\(rpID, "nvolt" :: KEEP: FIDO2 credential user name, stored with existing credentials (ruling 28)
+internal/testhome/testhome.go :: nvolt-testhome-guard- :: KEEP: test temp directory prefix, not user-facing
