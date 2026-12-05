@@ -11,6 +11,17 @@ import (
 	"testing"
 )
 
+// fakeCurlArgs parses a curl command line into url, out (-o) and w (-w).
+const fakeCurlArgs = `url=""; out=""; w=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out="$2"; shift ;;
+        -w) w="$2"; shift ;;
+        http*) url="$1" ;;
+    esac
+    shift
+done`
+
 // runInstallSh runs install.sh against fake uname/curl: curl serves files
 // from a fake release dir (asset + SHA256SUMS) and logs the URLs it fetched.
 func runInstallSh(t *testing.T, unameS, unameM, asset string, env ...string) (installDir, curlLog, out string, err error) {
@@ -44,12 +55,20 @@ func runInstallSh(t *testing.T, unameS, unameM, asset string, env ...string) (in
 		}
 	}
 	write("uname", fmt.Sprintf("#!/bin/sh\ncase \"$1\" in -s) echo %s;; -m) echo %s;; esac\n", unameS, unameM))
-	// curl -fsSL <url> -o <file>
+	// curl [-fsSL|-sSL] -o <file> [-w '%{http_code}'] <url>: serves files
+	// from rel; a missing one is a 404 (printed with -w, exit 22 with -f).
 	write("curl", fmt.Sprintf(`#!/bin/sh
-url="$2"; out="$4"
+%s
 echo "$url" >> %q
-cp %q/"$(basename "$url")" "$out"
-`, curlLog, rel))
+f=%q/"${url##*/}"
+if [ -f "$f" ]; then
+    cp "$f" "$out"
+    [ -n "$w" ] && printf 200
+    exit 0
+fi
+if [ -n "$w" ]; then printf 404; exit 0; fi
+exit 22
+`, fakeCurlArgs, curlLog, rel))
 
 	cmd := exec.Command("sh", filepath.Join(repoRoot(t), "install.sh"))
 	cmd.Env = append([]string{
@@ -160,11 +179,35 @@ func runInstallShCorrupt(t *testing.T) (string, string, string, error) {
 	}
 	_ = os.WriteFile(filepath.Join(bin, "uname"), []byte("#!/bin/sh\ncase \"$1\" in -s) echo Linux;; -m) echo x86_64;; esac\n"), 0o755)
 	_ = os.WriteFile(filepath.Join(bin, "curl"), []byte(fmt.Sprintf(`#!/bin/sh
-case "$2" in */SHA256SUMS) cp %q "$4";; *) echo bad > "$4";; esac
-`, filepath.Join(root, "SHA256SUMS"))), 0o755)
+%s
+case "$url" in */SHA256SUMS) cp %q "$out";; *) echo bad > "$out";; esac
+[ -n "$w" ] && printf 200
+exit 0
+`, fakeCurlArgs, filepath.Join(root, "SHA256SUMS"))), 0o755)
 	cmd := exec.Command("sh", filepath.Join(repoRoot(t), "install.sh"))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + root, "PQVOLT_INSTALL_DIR=" + filepath.Join(root, "inst")}
 	_ = os.MkdirAll(filepath.Join(root, "inst"), 0o755)
 	b, err := cmd.CombinedOutput()
 	return "", "", string(b), err
+}
+
+// A release from before the rename has only nvolt-<os>-<arch>: the pqvolt
+// name 404s, the installer falls back, checks the checksum under the nvolt
+// name and still installs pqvolt + the nvolt alias.
+func TestInstallShFallsBackToNvoltAsset(t *testing.T) {
+	dir, logPath, out, err := runInstallSh(t, "Linux", "x86_64", "nvolt-linux-amd64", "NVOLT_TAG=v1.0.24-p11")
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "pqvolt")); err != nil || !strings.Contains(string(b), "fake-pqvolt") {
+		t.Fatalf("pqvolt not installed from the nvolt asset: %v\n%s", err, out)
+	}
+	if target, err := os.Readlink(filepath.Join(dir, "nvolt")); err != nil || target != "pqvolt" {
+		t.Fatalf("nvolt alias: %q, %v", target, err)
+	}
+	log, _ := os.ReadFile(logPath)
+	want := "/releases/download/v1.0.24-p11/pqvolt-linux-amd64\n" + "https://github.com/vanlid/nvolt-pkcs11/releases/download/v1.0.24-p11/nvolt-linux-amd64\n"
+	if !strings.Contains(string(log), want) {
+		t.Errorf("download order %q, want pqvolt then nvolt", log)
+	}
 }
