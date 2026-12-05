@@ -3,12 +3,14 @@
 package keyprovider
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -50,6 +52,28 @@ const (
 	webauthnTimeoutMillis        = 120000
 	// WEBAUTHN_AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG (0x00100000, raw
 	// hmac-secret salts) is deliberately NOT set: PRF mode, see Derive.
+)
+
+// Security-key-only constants (rc2 UX3-c), from webauthn.h.
+const (
+	// Options v8 (MAKE_CREDENTIAL and GET_ASSERTION) add cCredentialHints /
+	// ppwszCredentialHints; webauthn.dll API >= 8 (WEBAUTHN_API_VERSION_8).
+	webauthnHintsOptsVersion    = 8
+	webauthnHintsAPIVersion     = 8
+	webauthnCredentialExVersion = 1 // WEBAUTHN_CREDENTIAL_EX_CURRENT_VERSION
+	// WEBAUTHN_CREDENTIAL_ATTESTATION_VERSION_3 adds dwUsedTransport (API 1
+	// already returns v3; the gate needs API 4).
+	webauthnAttestationTransportVersion = 3
+	// WEBAUTHN_CTAP_TRANSPORT_*. Only USB and NFC count as a security key:
+	// no HYBRID (phone), INTERNAL (Windows Hello), BLE, TEST or SMART_CARD.
+	webauthnTransportUSB          = 0x01
+	webauthnTransportNFC          = 0x02
+	webauthnTransportBLE          = 0x04
+	webauthnTransportTest         = 0x08
+	webauthnTransportInternal     = 0x10
+	webauthnTransportHybrid       = 0x20
+	webauthnTransportSmartCard    = 0x40
+	webauthnSecurityKeyTransports = webauthnTransportUSB | webauthnTransportNFC
 )
 
 // HRESULTs webauthn.dll returns (webauthn.h WebAuthNGetErrorName table).
@@ -112,6 +136,21 @@ type webauthnCredentials struct {
 	pCredentials *webauthnCredential
 }
 
+// webauthnCredentialEx: WEBAUTHN_CREDENTIAL_EX (version 1).
+type webauthnCredentialEx struct {
+	dwVersion          uint32
+	cbId               uint32
+	pbId               *byte
+	pwszCredentialType *uint16
+	dwTransports       uint32 // 0 = no restriction
+}
+
+// webauthnCredentialList: WEBAUTHN_CREDENTIAL_LIST.
+type webauthnCredentialList struct {
+	cCredentials  uint32
+	ppCredentials **webauthnCredentialEx
+}
+
 type webauthnExtension struct {
 	pwszExtensionIdentifier *uint16
 	cbExtension             uint32
@@ -124,7 +163,7 @@ type webauthnExtensions struct {
 }
 
 // webauthnMakeCredentialOptions: WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS
-// through VERSION_4.
+// through VERSION_8.
 type webauthnMakeCredentialOptions struct {
 	dwVersion                         uint32
 	dwTimeoutMilliseconds             uint32
@@ -140,10 +179,19 @@ type webauthnMakeCredentialOptions struct {
 	dwEnterpriseAttestation           uint32         // v4
 	dwLargeBlobSupport                uint32
 	bPreferResidentKey                int32
+	bBrowserInPrivateMode             int32          // v5
+	bEnablePrf                        int32          // v6
+	pLinkedDevice                     unsafe.Pointer // v7
+	cbJsonExt                         uint32
+	pbJsonExt                         *byte
+	pPRFGlobalEval                    *webauthnHMACSecretSalt // v8
+	cCredentialHints                  uint32
+	ppwszCredentialHints              **uint16
+	bThirdPartyPayment                int32
 }
 
 // webauthnGetAssertionOptions: WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS
-// through VERSION_6.
+// through VERSION_8.
 type webauthnGetAssertionOptions struct {
 	dwVersion                     uint32
 	dwTimeoutMilliseconds         uint32
@@ -152,15 +200,21 @@ type webauthnGetAssertionOptions struct {
 	dwAuthenticatorAttachment     uint32
 	dwUserVerificationRequirement uint32
 	dwFlags                       uint32
-	pwszU2fAppId                  *uint16        // v2
-	pbU2fAppId                    *int32         // v2
-	pCancellationId               unsafe.Pointer // v3
-	pAllowCredentialList          unsafe.Pointer // v4
-	dwCredLargeBlobOperation      uint32         // v5
+	pwszU2fAppId                  *uint16                 // v2
+	pbU2fAppId                    *int32                  // v2
+	pCancellationId               unsafe.Pointer          // v3
+	pAllowCredentialList          *webauthnCredentialList // v4
+	dwCredLargeBlobOperation      uint32                  // v5
 	cbCredLargeBlob               uint32
 	pbCredLargeBlob               *byte
 	pHmacSecretSaltValues         *webauthnHMACSecretSaltValues // v6
 	bBrowserInPrivateMode         int32
+	pLinkedDevice                 unsafe.Pointer // v7
+	bAutoFill                     int32
+	cbJsonExt                     uint32
+	pbJsonExt                     *byte
+	cCredentialHints              uint32 // v8
+	ppwszCredentialHints          **uint16
 }
 
 type webauthnHMACSecretSalt struct {
@@ -177,7 +231,8 @@ type webauthnHMACSecretSaltValues struct {
 }
 
 // webauthnCredentialAttestation: WEBAUTHN_CREDENTIAL_ATTESTATION prefix
-// through pbCredentialId (present in every version). Output only.
+// through dwUsedTransport (VERSION_3). Output only; check dwVersion before
+// reading Extensions (v2) or dwUsedTransport (v3).
 type webauthnCredentialAttestation struct {
 	dwVersion               uint32
 	pwszFormatType          *uint16
@@ -191,6 +246,8 @@ type webauthnCredentialAttestation struct {
 	pbAttestationObject     *byte
 	cbCredentialId          uint32
 	pbCredentialId          *byte
+	Extensions              webauthnExtensions // v2
+	dwUsedTransport         uint32             // v3
 }
 
 // webauthnAssertion: WEBAUTHN_ASSERTION prefix through pHmacSecret
@@ -294,15 +351,170 @@ func newWebauthnClientData(typ string) (*webauthnClientDataBuf, error) {
 	return b, nil
 }
 
+// Security-key-only call options (rc2 UX3-c): the Windows Security dialog
+// must offer only a USB/NFC security key, never "iPhone, iPad or Android
+// device" (hybrid) or Windows Hello. CROSS_PLATFORM attachment alone does
+// not do that (cross-platform includes hybrid), so:
+//   - GetAssertion names the credential in pAllowCredentialList (options v4+)
+//     as a WEBAUTHN_CREDENTIAL_EX with dwTransports = USB|NFC;
+//   - both calls pass the "security-key" hint when webauthn.dll is API 8+
+//     (options v8); older DLLs get the v4/v6 options as before;
+//   - MakeCredential refuses a credential whose dwUsedTransport is not USB
+//     or NFC (fail closed: no key is derived, nothing is sealed).
+// These builders take no windows-package values, so the tests can check
+// every field without webauthn.dll.
+
+// webauthnMakeCredOptionsFor returns the MakeCredential options for a
+// webauthn.dll reporting API version api. hints (UTF-16 strings, normally
+// just WEBAUTHN_CREDENTIAL_HINT_SECURITY_KEY) is sent only on API 8+.
+func webauthnMakeCredOptionsFor(api uint32, ext *webauthnExtension, hints []*uint16) *webauthnMakeCredentialOptions {
+	opts := &webauthnMakeCredentialOptions{
+		dwVersion:                         webauthnMakeCredOptsVersion,
+		dwTimeoutMilliseconds:             webauthnTimeoutMillis,
+		Extensions:                        webauthnExtensions{cExtensions: 1, pExtensions: ext},
+		dwAuthenticatorAttachment:         webauthnAttachCrossPlatform,
+		bRequireResidentKey:               0,
+		dwUserVerificationRequirement:     webauthnUVRequired,
+		dwAttestationConveyancePreference: webauthnAttestationNone,
+		bPreferResidentKey:                0,
+		// bEnablePrf (v6) stays FALSE: hmac-secret is enabled through the
+		// extension exactly as with the v4 options.
+	}
+	if api >= webauthnHintsAPIVersion && len(hints) > 0 {
+		opts.dwVersion = webauthnHintsOptsVersion
+		opts.cCredentialHints = uint32(len(hints))
+		opts.ppwszCredentialHints = &hints[0]
+	}
+	return opts
+}
+
+// webauthnAllowListFor is a one-entry WEBAUTHN_CREDENTIAL_LIST naming id,
+// restricted to the USB and NFC transports.
+func webauthnAllowListFor(id []byte, credType *uint16) *webauthnCredentialList {
+	ex := []*webauthnCredentialEx{{
+		dwVersion:          webauthnCredentialExVersion,
+		cbId:               uint32(len(id)),
+		pbId:               &id[0],
+		pwszCredentialType: credType,
+		dwTransports:       webauthnSecurityKeyTransports,
+	}}
+	return &webauthnCredentialList{cCredentials: 1, ppCredentials: &ex[0]}
+}
+
+// webauthnGetAssertOptionsFor returns the GetAssertion options for API
+// version api: the allow list goes in pAllowCredentialList (the v1
+// CredentialList stays empty; webauthn.h: "If present, CredentialList will
+// be ignored"), the PRF salt in pHmacSecretSaltValues (dwFlags 0, PRF mode,
+// unchanged), and the hints on API 8+.
+func webauthnGetAssertOptionsFor(api uint32, allow *webauthnCredentialList, hsv *webauthnHMACSecretSaltValues,
+	hints []*uint16) *webauthnGetAssertionOptions {
+	opts := &webauthnGetAssertionOptions{
+		dwVersion:                     webauthnGetAssertOptsVersion,
+		dwTimeoutMilliseconds:         webauthnTimeoutMillis,
+		dwAuthenticatorAttachment:     webauthnAttachCrossPlatform,
+		dwUserVerificationRequirement: webauthnUVRequired,
+		dwFlags:                       0, // PRF mode
+		pAllowCredentialList:          allow,
+		pHmacSecretSaltValues:         hsv,
+	}
+	if api >= webauthnHintsAPIVersion && len(hints) > 0 {
+		opts.dwVersion = webauthnHintsOptsVersion
+		opts.cCredentialHints = uint32(len(hints))
+		opts.ppwszCredentialHints = &hints[0]
+	}
+	return opts
+}
+
+// checkWebauthnUsedTransport fails closed unless MakeCredential reports the
+// USB or NFC transport (a security key).
+func checkWebauthnUsedTransport(att *webauthnCredentialAttestation) error {
+	if att.dwVersion < webauthnAttestationTransportVersion {
+		return fmt.Errorf("webauthn.dll did not report how the credential was created (attestation version %d); "+
+			"seal needs a USB/NFC security key", att.dwVersion)
+	}
+	t := att.dwUsedTransport
+	if t&webauthnSecurityKeyTransports != 0 && t&^uint32(webauthnSecurityKeyTransports) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the credential was created on a phone/platform authenticator, not a security key "+
+		"(transport %s); seal needs a USB/NFC security key", webauthnTransportName(t))
+}
+
+func webauthnTransportName(t uint32) string {
+	switch t {
+	case webauthnTransportHybrid:
+		return "hybrid (phone)"
+	case webauthnTransportInternal:
+		return "internal (Windows Hello)"
+	case webauthnTransportBLE:
+		return "BLE"
+	case webauthnTransportTest:
+		return "test"
+	case webauthnTransportSmartCard:
+		return "smart card"
+	}
+	return fmt.Sprintf("%#x", t)
+}
+
+// webauthnSecurityKeyHints is { WEBAUTHN_CREDENTIAL_HINT_SECURITY_KEY }.
+func webauthnSecurityKeyHints() []*uint16 {
+	return []*uint16{windows.StringToUTF16Ptr("security-key")}
+}
+
 // webauthnDevice is the hmacSecretDevice backed by webauthn.dll. Wrap it in
-// gatedDevice so the API version is checked first.
-type webauthnDevice struct{}
+// gatedDevice so the API version is checked first. Use it by pointer: it
+// keeps the last self-checked Derive result (see Derive).
+type webauthnDevice struct {
+	mu   sync.Mutex
+	last webauthnDerived
+}
+
+// webauthnDerived is one hmac-secret output that the security key returned
+// twice in the same GetAssertion (first and second salt equal), with the
+// credential and salt it belongs to. Each Windows WebAuthn call is one
+// Windows Security dialog (touch + PIN); with this, a Seal followed by the
+// round-trip Unseal of the blob just sealed (machine upgrade) is one
+// GetAssertion dialog instead of two (rc2 UX3 item 2). A fresh Seal always
+// uses a new random salt, so it never hits this.
+type webauthnDerived struct{ credID, salt, out []byte }
+
+// lookup returns a copy of the output for credID/salt, or nil.
+func (c *webauthnDerived) lookup(credID, salt []byte) []byte {
+	if c.out == nil || !bytes.Equal(c.credID, credID) || !bytes.Equal(c.salt, salt) {
+		return nil
+	}
+	return append([]byte(nil), c.out...)
+}
+
+func (c *webauthnDerived) store(credID, salt, out []byte) {
+	clear(c.out)
+	c.credID = append([]byte(nil), credID...)
+	c.salt = append([]byte(nil), salt...)
+	c.out = append([]byte(nil), out...)
+}
+
+// checkWebauthnSecondOutput compares the outputs for the first and second
+// PRF eval, which Derive sets to the same salt. verified=false (no error)
+// when Windows returned no second output: the result is then not cached and
+// a later Derive asks the key again, as before.
+func checkWebauthnSecondOutput(first, second []byte) (verified bool, err error) {
+	if len(second) == 0 {
+		return false, nil
+	}
+	if !bytes.Equal(first, second) {
+		return false, errors.New("security key returned two different hmac-secret outputs for the same salt; " +
+			"not using it to seal")
+	}
+	return true, nil
+}
 
 // Create makes a non-resident (non-discoverable) ES256 credential with the
 // hmac-secret extension, user verification required, on a cross-platform
-// authenticator. Non-resident: it uses no discoverable-credential slot on
-// the YubiKey; the credential ID (which wraps the key) is all nvolt keeps.
-func (webauthnDevice) Create(rpID, user string) ([]byte, error) {
+// authenticator, and refuses it unless it was made over USB or NFC (a
+// security key, not a phone or Windows Hello). Non-resident: it uses no
+// discoverable-credential slot on the YubiKey; the credential ID (which
+// wraps the key) is all nvolt keeps.
+func (*webauthnDevice) Create(rpID, user string) ([]byte, error) {
 	realFIDO2Guard("MakeCredential")
 	if err := findProcs(procWebAuthNMakeCredential, procWebAuthNFreeCredentialAttest); err != nil {
 		return nil, err
@@ -346,16 +558,9 @@ func (webauthnDevice) Create(rpID, user string) ([]byte, error) {
 		cbExtension:             uint32(unsafe.Sizeof(*hmacOn)),
 		pvExtension:             unsafe.Pointer(hmacOn),
 	}
-	opts := &webauthnMakeCredentialOptions{
-		dwVersion:                         webauthnMakeCredOptsVersion,
-		dwTimeoutMilliseconds:             webauthnTimeoutMillis,
-		Extensions:                        webauthnExtensions{cExtensions: 1, pExtensions: ext},
-		dwAuthenticatorAttachment:         webauthnAttachCrossPlatform,
-		bRequireResidentKey:               0,
-		dwUserVerificationRequirement:     webauthnUVRequired,
-		dwAttestationConveyancePreference: webauthnAttestationNone,
-		bPreferResidentKey:                0,
-	}
+	api, _ := webAuthnAPIVersion()
+	hints := webauthnSecurityKeyHints()
+	opts := webauthnMakeCredOptionsFor(api, ext, hints)
 	var att *webauthnCredentialAttestation
 	r, _, _ := procWebAuthNMakeCredential.Call(
 		webauthnHWND(),
@@ -373,6 +578,7 @@ func (webauthnDevice) Create(rpID, user string) ([]byte, error) {
 	runtime.KeepAlive(cd)
 	runtime.KeepAlive(ext)
 	runtime.KeepAlive(hmacOn)
+	runtime.KeepAlive(hints)
 	runtime.KeepAlive(opts)
 	if att != nil {
 		defer procWebAuthNFreeCredentialAttest.Call(uintptr(unsafe.Pointer(att)))
@@ -380,18 +586,36 @@ func (webauthnDevice) Create(rpID, user string) ([]byte, error) {
 	if hr := uint32(r); hr != 0 {
 		return nil, webauthnHRError("WebAuthNAuthenticatorMakeCredential", hr)
 	}
-	if att == nil || att.cbCredentialId == 0 || att.pbCredentialId == nil {
+	if att == nil {
+		return nil, errors.New("WebAuthNAuthenticatorMakeCredential returned no attestation")
+	}
+	if err := checkWebauthnUsedTransport(att); err != nil {
+		return nil, err
+	}
+	if att.cbCredentialId == 0 || att.pbCredentialId == nil {
 		return nil, errors.New("WebAuthNAuthenticatorMakeCredential returned no credential ID")
 	}
 	return append([]byte(nil), unsafe.Slice(att.pbCredentialId, att.cbCredentialId)...), nil
 }
 
-// Derive runs GetAssertion on credID (allow list of one) with salt as the
+// Derive runs GetAssertion on credID (allow list of one, USB/NFC) with salt as the
 // PRF "eval" first value. PRF mode (no WEBAUTHN_AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG):
 // webauthn.dll sends hmac-secret salt SHA-256("WebAuthn PRF" || 0x00 || salt),
 // deterministic for a given salt. UV is always required, so the
 // authenticator always uses its with-UV CredRandom.
-func (webauthnDevice) Derive(credID, salt []byte) ([]byte, error) {
+//
+// The salt is sent as both the first and the second value (hmac-secret
+// allows two salts per assertion). The first output is the key material,
+// byte-identical to a one-salt request (libfido2 sends only the first); the
+// second must equal it, which checks determinism inside this one dialog.
+// The checked output is kept for credID/salt, so the round-trip Unseal that
+// follows a Seal (machine upgrade) needs no second dialog.
+func (d *webauthnDevice) Derive(credID, salt []byte) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if out := d.last.lookup(credID, salt); out != nil {
+		return out, nil
+	}
 	realFIDO2Guard("GetAssertion")
 	if err := findProcs(procWebAuthNGetAssertion, procWebAuthNFreeAssertion); err != nil {
 		return nil, err
@@ -402,27 +626,17 @@ func (webauthnDevice) Derive(credID, salt []byte) ([]byte, error) {
 	rpID16 := windows.StringToUTF16Ptr(fido2RPID)
 	id := append([]byte(nil), credID...)
 	sl := append([]byte(nil), salt...)
-	cred := &webauthnCredential{
-		dwVersion:          webauthnCredentialVersion,
-		cbId:               uint32(len(id)),
-		pbId:               &id[0],
-		pwszCredentialType: windows.StringToUTF16Ptr("public-key"),
-	}
-	hs := &webauthnHMACSecretSalt{cbFirst: uint32(len(sl)), pbFirst: &sl[0]}
+	allow := webauthnAllowListFor(id, windows.StringToUTF16Ptr("public-key"))
+	sl2 := append([]byte(nil), salt...)
+	hs := &webauthnHMACSecretSalt{cbFirst: uint32(len(sl)), pbFirst: &sl[0], cbSecond: uint32(len(sl2)), pbSecond: &sl2[0]}
 	hsv := &webauthnHMACSecretSaltValues{pGlobalHmacSalt: hs}
 	cd, err := newWebauthnClientData("webauthn.get")
 	if err != nil {
 		return nil, err
 	}
-	opts := &webauthnGetAssertionOptions{
-		dwVersion:                     webauthnGetAssertOptsVersion,
-		dwTimeoutMilliseconds:         webauthnTimeoutMillis,
-		CredentialList:                webauthnCredentials{cCredentials: 1, pCredentials: cred},
-		dwAuthenticatorAttachment:     webauthnAttachCrossPlatform,
-		dwUserVerificationRequirement: webauthnUVRequired,
-		dwFlags:                       0, // PRF mode
-		pHmacSecretSaltValues:         hsv,
-	}
+	api, _ := webAuthnAPIVersion()
+	hints := webauthnSecurityKeyHints()
+	opts := webauthnGetAssertOptionsFor(api, allow, hsv, hints)
 	var asr *webauthnAssertion
 	r, _, _ := procWebAuthNGetAssertion.Call(
 		webauthnHWND(),
@@ -434,7 +648,9 @@ func (webauthnDevice) Derive(credID, salt []byte) ([]byte, error) {
 	runtime.KeepAlive(rpID16)
 	runtime.KeepAlive(id)
 	runtime.KeepAlive(sl)
-	runtime.KeepAlive(cred)
+	runtime.KeepAlive(sl2)
+	runtime.KeepAlive(allow)
+	runtime.KeepAlive(hints)
 	runtime.KeepAlive(hs)
 	runtime.KeepAlive(hsv)
 	runtime.KeepAlive(cd)
@@ -453,7 +669,21 @@ func (webauthnDevice) Derive(credID, salt []byte) ([]byte, error) {
 		return nil, fmt.Errorf("security key returned no hmac-secret output (assertion version %d); "+
 			"it may not support the FIDO2 hmac-secret extension", asr.dwVersion)
 	}
-	return append([]byte(nil), unsafe.Slice(asr.pHmacSecret.pbFirst, asr.pHmacSecret.cbFirst)...), nil
+	out := append([]byte(nil), unsafe.Slice(asr.pHmacSecret.pbFirst, asr.pHmacSecret.cbFirst)...)
+	var second []byte
+	if asr.pHmacSecret.pbSecond != nil && asr.pHmacSecret.cbSecond != 0 {
+		second = append([]byte(nil), unsafe.Slice(asr.pHmacSecret.pbSecond, asr.pHmacSecret.cbSecond)...)
+		defer clear(second)
+	}
+	verified, err := checkWebauthnSecondOutput(out, second)
+	if err != nil {
+		clear(out)
+		return nil, err
+	}
+	if verified {
+		d.last.store(credID, salt, out)
+	}
+	return out, nil
 }
 
 // NewFIDO2Sealer returns the "fido2" sealer for machineID: AES-256-GCM under
@@ -476,7 +706,7 @@ func NewFIDO2SealerWithCredential(machineID string, credID []byte) (seal.Sealer,
 	if err := checkWebAuthnAPIVersion(webAuthnAPIVersion()); err != nil {
 		return nil, err
 	}
-	s, err := newFIDO2Sealer(gatedDevice{dev: webauthnDevice{}, apiVersion: webAuthnAPIVersion}, machineID, credID)
+	s, err := newFIDO2Sealer(gatedDevice{dev: &webauthnDevice{}, apiVersion: webAuthnAPIVersion}, machineID, credID)
 	if err != nil {
 		return nil, err
 	}
