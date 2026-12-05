@@ -1,0 +1,135 @@
+package dev.vanlid.pqvolt.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.vanlid.pqvolt.AccessInfo
+import dev.vanlid.pqvolt.AppState
+import dev.vanlid.pqvolt.Screen
+
+/**
+ * Access to one environment (Go ListAccess, grantable first). Machines Grant
+ * would accept: tap to grant. Machines with access (not this phone): greyed
+ * "has access (v1 | hybrid v2)", multi-selectable for Revoke (with or without
+ * rotating, confirmed first), plus an explicit "Re-wrap as v2" for a v1 wrap.
+ * Refused machines show Go's reason. Grant, re-wrap and revoke need the env
+ * unlocked (one fingerprint); revoke pushes right away, the others via Push.
+ */
+@Composable
+fun GrantScreen(state: AppState, s: Screen.Grant) {
+    var selected by remember(s) { mutableStateOf(setOf<String>()) }
+    var confirm by remember(s) { mutableStateOf<Boolean?>(null) } // rotate?
+    val rows = state.access.filter { it.id != state.machineId }
+    // Drop selections that no longer have access (after a revoke reload).
+    val selectable = rows.filter { it.hasAccess }.map { it.id }.toSet()
+    val chosen = selected.intersect(selectable)
+    Column {
+        Header(state, "Access to ${s.env}", "${s.repoId} · ${s.project.ifEmpty { "(project vault)" }}")
+        RotationPendingBanner(state.rotationPending)
+        Text(
+            "Tap a machine without access to grant it. Select machines with access to revoke them. Needs your fingerprint.",
+            Modifier.padding(vertical = 4.dp),
+        )
+        ActionRow {
+            OutlinedButton(onClick = { confirm = true }, enabled = chosen.isNotEmpty() && !state.busy) { Text("Revoke selected") }
+            OutlinedButton(onClick = { confirm = false }, enabled = chosen.isNotEmpty() && !state.busy) { Text("Revoke without rotating") }
+        }
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(rows, key = { it.id }) { m ->
+                AccessRow(
+                    m,
+                    enabled = !state.busy,
+                    selected = m.id in chosen,
+                    onGrant = { state.grant(s, m.id) },
+                    onToggle = { selected = if (m.id in selected) selected - m.id else selected + m.id },
+                    onRewrap = { state.rewrap(s, m.id) },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+    confirm?.let { rotate ->
+        val ids = chosen.sorted().joinToString(", ")
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(if (rotate) "Revoke and rotate?" else "Revoke without rotating?") },
+            text = {
+                Text(
+                    if (rotate) {
+                        "Removes the access of $ids to ${s.env}. The environment's key is then rotated: every secret " +
+                            "in ${s.env} is re-encrypted with a new key that the removed machines never get, and the " +
+                            "change is pushed. One fingerprint."
+                    } else {
+                        "Removes the access of $ids to ${s.env} and pushes, WITHOUT rotating the key. The removed " +
+                            "machines still know the old key and can decrypt every secret of ${s.env} they could read " +
+                            "before, until you rotate (Revoke selected, or `nvolt rotate`). A \"rotation pending\" " +
+                            "note is recorded. One fingerprint."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    state.revoke(s, chosen.sorted(), rotate)
+                    selected = emptySet()
+                }) { Text(if (rotate) "Yes, revoke and rotate" else "Yes, revoke without rotating") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun AccessRow(
+    m: AccessInfo,
+    enabled: Boolean,
+    selected: Boolean,
+    onGrant: () -> Unit,
+    onToggle: () -> Unit,
+    onRewrap: () -> Unit,
+) {
+    val muted = LocalContentColor.current.copy(alpha = 0.5f)
+    val rowModifier = Modifier.fillMaxWidth().let {
+        when {
+            m.canGrant -> it.clickable(enabled = enabled, onClick = onGrant)
+            m.hasAccess -> it.clickable(enabled = enabled, onClick = onToggle)
+            else -> it
+        }
+    }.padding(vertical = 12.dp)
+    Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
+        if (m.hasAccess) Checkbox(checked = selected, onCheckedChange = { onToggle() }, enabled = enabled)
+        Column(Modifier.weight(1f)) {
+            val color = if (m.canGrant) LocalContentColor.current else muted
+            Text(m.id, style = MaterialTheme.typography.bodyLarge, color = color)
+            val status = when {
+                m.hasAccess -> "has access (" + (if (m.scheme == "v2") "hybrid v2" else m.scheme.ifEmpty { "unknown" }) + ")"
+                m.canGrant -> "no access · tap to grant"
+                else -> m.reason.ifEmpty { "cannot be granted" }
+            }
+            Text("${m.hostname} · ${m.keyType} · $status", style = MaterialTheme.typography.bodySmall, color = color)
+        }
+        if (m.canRewrap) {
+            OutlinedButton(onClick = onRewrap, enabled = enabled) { Text("Re-wrap as v2") }
+        }
+    }
+}

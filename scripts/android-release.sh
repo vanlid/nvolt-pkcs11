@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 EXPECTED_CERT=c5b2c963c131ca64970578faa16302b930cd10a95d91ce0910fb88aa2b9ff65a
 OUT=${OUT:-$HOME/dev/work/out}
+# rc2 renamed the app to pqvolt; APK_NAME=nvolt-android.apk restores the rc1 file name.
+APK_NAME=${APK_NAME:-pqvolt-android.apk}
 : "${ANDROID_HOME:?set ANDROID_HOME (see ~/.zprofile)}"
 
 nvolt run -q -p nvolt-android-signing -- bash -c '
@@ -24,5 +26,5 @@ if [ "$got" != "$EXPECTED_CERT" ]; then
   exit 1
 fi
 mkdir -p "$OUT"
-cp "$apk" "$OUT/nvolt-android.apk"
-echo "signed APK (cert C5:B2:C9:63:…): $OUT/nvolt-android.apk"
+cp "$apk" "$OUT/$APK_NAME"
+echo "signed APK (cert C5:B2:C9:63:…): $OUT/$APK_NAME"

@@ -25,13 +25,13 @@ val releaseStorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")
 val releaseKeyAlias: String = System.getenv("ANDROID_KEY_ALIAS") ?: "nvolt"
 
 android {
-    namespace = "dev.vanlid.nvolt"
+    namespace = "dev.vanlid.pqvolt"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
     ndkVersion = "28.2.13676358" // lets AGP strip native libs
 
     defaultConfig {
-        applicationId = "dev.vanlid.nvolt"
+        applicationId = "dev.vanlid.pqvolt"
         minSdk = 33
         targetSdk = 36
         versionCode = 1002503
