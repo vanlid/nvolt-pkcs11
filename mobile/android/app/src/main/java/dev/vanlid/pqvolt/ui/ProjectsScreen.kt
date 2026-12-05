@@ -35,7 +35,7 @@ fun ProjectsScreen(state: AppState, s: Screen.Repo) {
             JoinStatus.INTERRUPTED -> Banner(
                 "Join was interrupted: $id is in the repo but this phone never stored its sealed key. " +
                     "Redo join replaces the unfinished registration (same machine ID). " +
-                    "If the phone was already granted, run `nvolt machine rm $id` on another machine first.",
+                    "If the phone was already granted, run `pqvolt machine rm $id` on another machine first.",
                 "Redo join",
                 enabled = !state.busy,
             ) { state.join(s.repoId) }

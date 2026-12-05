@@ -63,7 +63,7 @@ fun RotationPendingBanner(ids: List<String>) {
     ) {
         Text(
             "Rotation pending: ${ids.joinToString(", ")}. They were removed without a key rotation and can still " +
-                "decrypt this environment with the old key until it is rotated (Revoke selected, or `nvolt rotate`).",
+                "decrypt this environment with the old key until it is rotated (Revoke selected, or `pqvolt rotate`).",
             Modifier.padding(12.dp),
         )
     }
