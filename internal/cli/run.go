@@ -25,6 +25,10 @@ Examples:
   pqvolt run -p db-connections -p file-storage node index.js  # Compose multiple projects
   pqvolt run -c "go test ./..."
 
+-c runs the string through "sh -c", on Windows too: there it needs sh on PATH
+(Git for Windows, MSYS2) and %VAR% is not expanded by sh. Without sh, pass the
+command as arguments instead, for example: pqvolt run cmd /c echo %REH%
+
 The command does not inherit pqvolt's own credentials: NVOLT_SSH_KEY_PASSPHRASE
 and NVOLT_PKCS11_PIN (and their PQVOLT_ aliases) are removed from its
 environment. NVOLT_SSH_KEY_PASSPHRASE is for CI only: it is ignored when
@@ -146,7 +150,7 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 	}
 
 	ui.Success("%s", fmt.Sprintf("Loaded %d secrets from environment '%s'", len(allSecrets), ui.Cyan(environment)))
-	ui.Info(fmt.Sprintf("Running: %s\n", ui.Gray(strings.Join(cmdArgs, " "))))
+	announceRunning(cmdArgs)
 
 	// Release the token before the child runs: the built-in TPM module holds
 	// the token store lock until it is closed (rc2 item 24 review 3), and
@@ -211,4 +215,10 @@ func init() {
 	runCmd.Flags().StringSliceP("project", "p", []string{}, "Project name(s) - can be specified multiple times for composition")
 	runCmd.Flags().StringP("command", "c", "", "Command to execute")
 	rootCmd.AddCommand(runCmd)
+}
+
+// announceRunning prints the command line as plain text: a "%" in the user's
+// command (cmd /c echo %VAR%) is never a format verb.
+func announceRunning(cmdArgs []string) {
+	ui.Info("Running: %s\n", ui.Gray(strings.Join(cmdArgs, " ")))
 }
