@@ -1,5 +1,5 @@
 // Package sshkey turns an existing SSH private key into a pqvolt machine
-// classical key (rc2 item 20C, `machine setup --import-ssh-key`). Pure Go: it
+// classical key (rc2 item 20C, `machine init --privkey`). Pure Go: it
 // parses OpenSSH (openssh-key-v1) and legacy PEM (PKCS#1, SEC1, PKCS#8)
 // private keys, passphrase-protected ones included, and converts them:
 //
