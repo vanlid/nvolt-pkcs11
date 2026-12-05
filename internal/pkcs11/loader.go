@@ -11,6 +11,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+
+	"github.com/iluxav/nvolt/internal/testguard"
 )
 
 // Module is an opened PKCS#11 provider.
@@ -179,6 +181,13 @@ func Open(path string) (*Module, error) {
 		m.name = name
 		m.storeUnlock = unlock
 		return m, nil
+	}
+	// Test binaries may load only test modules (SoftHSM, the swtpm-built
+	// module, a module named by NVOLT_TEST_PKCS11_MODULE ...), never the
+	// installed OpenSC/ykcs11 or another auto-detected system module: a
+	// test PIN on a YubiKey burns PIV PIN tries (internal/testguard).
+	if err := testguard.PKCS11ModuleError(path); err != nil {
+		return nil, err
 	}
 	m, err := openModule(path)
 	if err != nil {

@@ -9,8 +9,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"os"
-	"testing"
+
+	"github.com/iluxav/nvolt/internal/testguard"
 )
 
 // The "fido2" seed sealer: AES-256-GCM under a key derived from a FIDO2
@@ -52,21 +52,21 @@ const (
 // it is reported as an unrecoverable seed (Review Focus 1).
 var errFIDO2CredentialMissing = errors.New("FIDO2 credential not found on the security key")
 
-// realFIDO2Guard runs first in the real WebAuthn calls (webauthnDevice.Create
-// and Derive in seal_fido2_windows.go), which open a Windows Security prompt
-// for the user's security key. In a test binary (testing.Testing) or a
-// process started by one (NVOLT_TESTHOME_GUARD, set by internal/testhome) it
-// panics instead, so a test can never prompt for or register a credential on
-// real hardware; tests use SetFIDO2SealerForTest or a fake hmacSecretDevice.
+// realFIDO2Guard runs first in the real FIDO2 calls (webauthnDevice.Create
+// and Derive in seal_fido2_windows.go, which open a Windows Security prompt
+// for the user's security key; the libfido2 backend's device list, open,
+// MakeCredential and GetAssertion in seal_fido2_libfido2.go). In a test
+// binary (the internal/testguard marker, set by internal/testhome.Main and
+// inherited by the processes a test starts) it panics instead, so a test
+// can never prompt for or register a credential on real hardware; tests use
+// SetFIDO2SealerForTest or a fake hmacSecretDevice / ctapBackend.
 // NVOLT_TEST_REAL_FIDO2=1 is the explicit opt-in for a manual hardware test.
+// Not testing.Testing(): package testing must not be linked into pqvolt.
 func realFIDO2Guard(op string) {
-	if !testing.Testing() && os.Getenv("NVOLT_TESTHOME_GUARD") == "" {
+	if testguard.RealFIDO2Allowed() {
 		return
 	}
-	if os.Getenv("NVOLT_TEST_REAL_FIDO2") == "1" {
-		return
-	}
-	panic("fido2 sealer: real WebAuthn " + op + " called from a test (it would prompt for the user's security key); " +
+	panic("fido2 sealer: real FIDO2 " + op + " called from a test (it would prompt for the user's security key); " +
 		"use keyprovider.SetFIDO2SealerForTest or a fake hmacSecretDevice, or set NVOLT_TEST_REAL_FIDO2=1 to opt in")
 }
 
