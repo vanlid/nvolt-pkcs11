@@ -128,70 +128,80 @@ func newGCM(c, ss, info []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(blk)
 }
 
-// Wrap seals masterKey (MasterKeySize bytes) to the recipient, bound to ctx.
-func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
-	if len(masterKey) != MasterKeySize {
-		return nil, fmt.Errorf("hybrid: master key must be %d bytes, got %d", MasterKeySize, len(masterKey))
-	}
-	alg, err := algForKeyType(r.KeyType)
+// encapClassical runs the classical half for r: it returns the alg, the
+// share c and the classical ciphertext (RSA-OAEP of a random c, or the
+// ephemeral ECDH/X25519 public key).
+func encapClassical(r Recipient) (alg string, c, classicalCT []byte, err error) {
+	alg, err = algForKeyType(r.KeyType)
 	if err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
-	var c, classicalCT []byte
-	defer func() { clear(c) }() // best effort
 	switch r.KeyType {
 	case "rsa":
 		pub, err := x509.ParsePKIXPublicKey(r.ClassicalPub)
 		if err != nil {
-			return nil, fmt.Errorf("hybrid: parse rsa public key: %w", err)
+			return "", nil, nil, fmt.Errorf("hybrid: parse rsa public key: %w", err)
 		}
 		rpub, ok := pub.(*rsa.PublicKey)
 		if !ok {
-			return nil, errors.New("hybrid: classical public key is not RSA")
+			return "", nil, nil, errors.New("hybrid: classical public key is not RSA")
 		}
 		if n := rpub.N.BitLen(); n < keytype.MinRSABits || n > keytype.MaxRSABits {
-			return nil, fmt.Errorf("hybrid: RSA-%d key not supported (need at least %d and at most %d bits)", n, keytype.MinRSABits, keytype.MaxRSABits)
+			return "", nil, nil, fmt.Errorf("hybrid: RSA-%d key not supported (need at least %d and at most %d bits)", n, keytype.MinRSABits, keytype.MaxRSABits)
 		}
 		c = make([]byte, 32)
 		if _, err := rand.Read(c); err != nil {
-			return nil, err
+			return "", nil, nil, err
 		}
 		classicalCT, err = rsa.EncryptOAEP(sha256.New(), rand.Reader, rpub, c, nil)
 		if err != nil {
-			return nil, fmt.Errorf("hybrid: rsa encrypt: %w", err)
+			return "", nil, nil, fmt.Errorf("hybrid: rsa encrypt: %w", err)
 		}
 	default: // EC / X25519
 		sc := schemes[r.KeyType]
 		curve, name := sc.curve, sc.curveName
 		pub, err := x509.ParsePKIXPublicKey(r.ClassicalPub)
 		if err != nil {
-			return nil, fmt.Errorf("hybrid: parse %s public key: %w", r.KeyType, err)
+			return "", nil, nil, fmt.Errorf("hybrid: parse %s public key: %w", r.KeyType, err)
 		}
 		var epub *ecdh.PublicKey
 		switch p := pub.(type) {
 		case *ecdsa.PublicKey:
 			epub, err = p.ECDH()
 			if err != nil {
-				return nil, fmt.Errorf("hybrid: %s public key: %w", r.KeyType, err)
+				return "", nil, nil, fmt.Errorf("hybrid: %s public key: %w", r.KeyType, err)
 			}
 		case *ecdh.PublicKey:
 			epub = p
 		default:
-			return nil, fmt.Errorf("hybrid: classical public key is not %s ECDH", name)
+			return "", nil, nil, fmt.Errorf("hybrid: classical public key is not %s ECDH", name)
 		}
 		if epub.Curve() != curve {
-			return nil, fmt.Errorf("hybrid: classical public key is not on %s", name)
+			return "", nil, nil, fmt.Errorf("hybrid: classical public key is not on %s", name)
 		}
 		eph, err := curve.GenerateKey(rand.Reader)
 		if err != nil {
-			return nil, err
+			return "", nil, nil, err
 		}
 		c, err = eph.ECDH(epub) // X25519: crypto/ecdh rejects an all-zero (low-order) result
 		if err != nil {
-			return nil, fmt.Errorf("hybrid: ecdh: %w", err)
+			return "", nil, nil, fmt.Errorf("hybrid: ecdh: %w", err)
 		}
 		classicalCT = eph.PublicKey().Bytes()
 	}
+	return alg, c, classicalCT, nil
+}
+
+// Wrap seals masterKey (MasterKeySize bytes) to the recipient, bound to ctx.
+func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
+	if len(masterKey) != MasterKeySize {
+		return nil, fmt.Errorf("hybrid: master key must be %d bytes, got %d", MasterKeySize, len(masterKey))
+	}
+	alg, c, classicalCT, err := encapClassical(r)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(c) // best effort
 	ek, err := mlkem.NewEncapsulationKey768(r.PQPub)
 	if err != nil {
 		return nil, fmt.Errorf("hybrid: parse ml-kem key: %w", err)
@@ -217,14 +227,9 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 	}, nil
 }
 
-// Unwrap recovers the master key. Algorithm fields are validated before use.
-func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
-	if s == nil {
-		return nil, errors.New("hybrid: nil sealed wrap")
-	}
-	if ck == nil || pq == nil {
-		return nil, errors.New("hybrid: missing key")
-	}
+// recoverClassical validates the classical alg against ck and returns the
+// share c with its per-alg length checked.
+func recoverClassical(s *Sealed, ck ClassicalKey) ([]byte, error) {
 	want, err := algForKeyType(ck.KeyType())
 	if err != nil {
 		return nil, err
@@ -237,17 +242,36 @@ func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
 	if s.ClassicalAlg != want {
 		return nil, fmt.Errorf("hybrid: classical alg %q does not match key type %q", s.ClassicalAlg, ck.KeyType())
 	}
-	if s.PQAlg != AlgMLKEM {
-		return nil, fmt.Errorf("hybrid: unknown pq alg %q", s.PQAlg)
-	}
 	c, err := ck.Recover(s.ClassicalCT)
 	if err != nil {
 		return nil, fmt.Errorf("hybrid: classical recover: %w", err)
 	}
-	defer clear(c) // best effort
 	if len(c) != shareSize {
+		clear(c)
 		return nil, fmt.Errorf("hybrid: classical share must be %d bytes, got %d", shareSize, len(c))
 	}
+	return c, nil
+}
+
+// Unwrap recovers the master key. Algorithm fields are validated before use.
+func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
+	if s == nil {
+		return nil, errors.New("hybrid: nil sealed wrap")
+	}
+	if ck == nil || pq == nil {
+		return nil, errors.New("hybrid: missing key")
+	}
+	if s.PQAlg == "" && len(s.PQCT) == 0 {
+		return nil, errors.New("hybrid: wrap has no pq part (a classical-only wrap; open it with UnwrapClassical)")
+	}
+	if s.PQAlg != AlgMLKEM {
+		return nil, fmt.Errorf("hybrid: unknown pq alg %q", s.PQAlg)
+	}
+	c, err := recoverClassical(s, ck)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(c) // best effort
 	ss, err := pq.Decapsulate(s.PQCT)
 	if err != nil {
 		return nil, fmt.Errorf("hybrid: pq decapsulate: %w", err)

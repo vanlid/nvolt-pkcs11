@@ -1,0 +1,32 @@
+{
+  "schema": "nvolt-vector/1",
+  "test_only": true,
+  "name": "p384-classical-default",
+  "description": "TEST ONLY — private keys are public. classical-v1 (no ML-KEM) wrap, p384 classical key, org-vault context (project \"demo\", environment \"default\")",
+  "classical": {
+    "key_type": "p384",
+    "private_key_format": "p384-scalar-b64",
+    "private_key": "PDiYZ0nca/BwAhQjsp8qrdtDRgPb7W63BXovZrHrth7iRXVq0ti2OZEGbwb4fMT+",
+    "public_key_spki_b64": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEQ4yIhPlEvB3Y4ZnMBxbOVwo3NAvr/kv0sN8aOo9Zd145te5EehqoXAsg3Q0M5omECvePC/GLMv42qXFQFNZrN1Z+8m7SHDcu7qDqdFX/wblkPTvb0VkJ3qCZaBUSkkty"
+  },
+  "context": {
+    "machine_id": "vector-p384-classical",
+    "project": "demo",
+    "environment": "default"
+  },
+  "wrap_file": {
+    "version": 2,
+    "scheme": "classical-v1",
+    "machine_id": "vector-p384-classical",
+    "classical": {
+      "alg": "p384-ecdh",
+      "public_key_fingerprint": "SHA256:bUgXWr3hIzL1mEVm5Rcg75N8p9gfATqVr5ADMuxQCO4=",
+      "ct": "BFbFCQI1EACduYSip2WQWzPVY+gHkpO51dgaZJfV6aYey18ZoivtIG0pVsxwPd+5y7UmjelmNyavB1w6yW3xyiI/FrP4DxHBUPkIsK77XE2sg3zQYkAlpgY2e5FDhUuX8g=="
+    },
+    "nonce": "QJU/xn3OXGbv1fJx",
+    "wrapped_key": "1w4CnDbn3dmoD9jpp1KffvBi8yPWp3xHFxckvc4u4Eq6TJrB4lGUPAgg4/XIp7nE",
+    "granted_by": "genvectors",
+    "granted_at": "2026-12-05T00:00:00Z"
+  },
+  "expected_master_key": "HpLiZrV6pHpM0y3/yCrgpnAzr6CGd0RlUgDR6Uh6KmE="
+}

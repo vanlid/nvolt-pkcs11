@@ -271,13 +271,25 @@ func TestWrapMasterKeyForMachinesRefusalWritesNothing(t *testing.T) {
 // "Grant access?"; the rest proceeds.
 func TestWrapMasterKeyForMachinesNoPromptForRefused(t *testing.T) {
 	paths, _ := tempLocalVault(t)
+	// ec-nopq held a hybrid wrap (prod) and then lost its pq block: refused as
+	// a downgrade. (A pq-less EC machine that never had one is grantable under
+	// policy v1 since item 20F.)
 	ec := p256Info(t, "ec-nopq")
-	ec.PQ = nil
 	self, _ := rsaInfo(t, "m-self")
 	for _, m := range []*types.MachineInfo{ec, self} {
 		if err := AddMachineToVault(paths, m); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if ec.PQ == nil {
+		t.Fatal("fixture: p256Info must have a pq block")
+	}
+	if err := CoreVault(paths).WrapFor(ec, "prod", make([]byte, 32), "m-self"); err != nil {
+		t.Fatal(err)
+	}
+	ec.PQ = nil
+	if err := SaveMachineInfo(filepath.Join(paths.Machines, ec.ID+".json"), ec); err != nil {
+		t.Fatal(err)
 	}
 	var err error
 	out := captureStdout(t, func() {

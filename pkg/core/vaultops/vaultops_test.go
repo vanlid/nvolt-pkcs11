@@ -245,8 +245,11 @@ func TestWrapForPolicyHybridRefusesV1Machine(t *testing.T) {
 	}
 }
 
-func TestWrapForP256WithoutPQRefused(t *testing.T) {
+func TestWrapForP256WithoutPQRefusedUnderHybrid(t *testing.T) {
 	v := newOrgVault(t, "proj")
+	if err := model.SavePolicy(filepath.Dir(v.MachinesDir), model.Policy{MinScheme: "hybrid"}); err != nil {
+		t.Fatal(err)
+	}
 	f := p256Machine(t, "ec", false)
 	err := v.WrapFor(f.m, "prod", masterKey(t), "ec")
 	if err == nil || !strings.Contains(err.Error(), "ec") || !strings.Contains(err.Error(), "nvolt machine upgrade") {
@@ -597,7 +600,7 @@ func TestCheckWrappable(t *testing.T) {
 	badAlg.m.PQ.Alg = "kyber"
 	mismatch := p256Machine(t, "mismatch", true)
 	mismatch.m.KeyType = "rsa"
-	for _, f := range []*fixture{p256Machine(t, "ec-nopq", false), badPEM, badPQ, badAlg, mismatch} {
+	for _, f := range []*fixture{badPEM, badPQ, badAlg, mismatch} {
 		err := v.CheckWrappable(f.m)
 		if err == nil || !strings.Contains(err.Error(), f.m.ID) {
 			t.Fatalf("%s: want refusal naming the machine, got %v", f.m.ID, err)

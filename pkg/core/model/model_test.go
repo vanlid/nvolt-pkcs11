@@ -219,3 +219,45 @@ func TestParseWrappedV2P384(t *testing.T) {
 		}
 	}
 }
+
+const classicalJSON = `{"version":2,"scheme":"classical-v1","machine_id":"m",
+"classical":{"alg":"p384-ecdh","public_key_fingerprint":"SHA256:a","ct":"AA"},
+"nonce":"CC","wrapped_key":"DD","granted_by":"me","granted_at":"2025-01-02T03:04:05Z"}`
+
+func TestParseWrappedClassical(t *testing.T) {
+	_, w, err := ParseWrapped([]byte(classicalJSON))
+	if err != nil || w == nil || !w.IsClassical() || w.Classical.Alg != AlgP384 || w.PQ != (AlgCT{}) {
+		t.Fatalf("classical: %v %+v", err, w)
+	}
+	// marshals without a pq member
+	b, _ := json.Marshal(w)
+	if strings.Contains(string(b), `"pq"`) {
+		t.Fatalf("pq member written: %s", b)
+	}
+	for _, alg := range []string{"p256-ecdh", "p521-ecdh", "x25519"} {
+		if _, _, err := ParseWrapped([]byte(strings.Replace(classicalJSON, "p384-ecdh", alg, 1))); err != nil {
+			t.Fatalf("%s: %v", alg, err)
+		}
+	}
+	for frag, d := range map[string]string{
+		"RSA without ML-KEM uses the v1 wrap": strings.Replace(classicalJSON, "p384-ecdh", "rsa-oaep-sha256", 1),
+		"classical.alg":                       strings.Replace(classicalJSON, "p384-ecdh", "ed25519", 1),
+		"must not have a pq part": strings.Replace(classicalJSON, `"nonce"`,
+			`"pq":{"alg":"ml-kem-768","public_key_fingerprint":"x","ct":"BB"},"nonce"`, 1),
+		`unsupported scheme "classical-v2"`: strings.Replace(classicalJSON, "classical-v1", "classical-v2", 1),
+	} {
+		if _, _, err := ParseWrapped([]byte(d)); err == nil || !strings.Contains(err.Error(), frag) {
+			t.Fatalf("want %q, got %v", frag, err)
+		}
+	}
+	// a classical file relabelled hybrid lacks the pq part
+	d := strings.Replace(classicalJSON, "classical-v1", "hybrid-v1", 1)
+	if _, _, err := ParseWrapped([]byte(d)); err == nil || !strings.Contains(err.Error(), "pq.alg") {
+		t.Fatalf("relabelled hybrid: %v", err)
+	}
+	// hybrid wraps still marshal their pq member
+	_, h, _ := ParseWrapped([]byte(v2JSON))
+	if b, _ := json.Marshal(h); !strings.Contains(string(b), `"pq":{"alg":"ml-kem-768"`) {
+		t.Fatalf("hybrid pq lost: %s", b)
+	}
+}

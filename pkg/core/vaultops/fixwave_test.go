@@ -153,12 +153,24 @@ func TestNoDowngradeWhenPQBlockLost(t *testing.T) {
 	check("Grant", err)
 	check("RewrapExisting", v.RewrapExisting("prod", mk, "m2"))
 
-	// A p256 machine in a marker vault without a pq block: same refusal.
-	e := p256Machine(t, "e1", false)
+	// A p256 machine that held a hybrid wrap and lost its pq block: same
+	// refusal (no classical-only downgrade).
+	e := p256Machine(t, "e1", true)
 	saveMachine(t, v, e.m)
-	before = snapshot(t, root)
+	if err := v.WrapFor(e.m, "prod", mk, "m2"); err != nil {
+		t.Fatal(err)
+	}
+	e.m.PQ = nil
+	saveMachine(t, v, e.m)
 	if err := v.CheckWrappable(e.m); err == nil || !strings.Contains(err.Error(), "machine e1 previously had a v2 wrap") {
-		t.Fatalf("p256 in marker vault: %v", err)
+		t.Fatalf("p256 that lost its pq block: %v", err)
+	}
+	// A pq-less p256 machine without a hybrid wrap in a marker vault is a
+	// legitimate classical-only machine (item 20F).
+	c := p256Machine(t, "c1", false)
+	saveMachine(t, v, c.m)
+	if err := v.CheckWrappable(c.m); err != nil {
+		t.Fatalf("classical-only p256: %v", err)
 	}
 }
 

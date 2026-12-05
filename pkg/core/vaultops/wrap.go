@@ -55,8 +55,9 @@ func spkiFromPEM(s string) ([]byte, error) {
 }
 
 // CheckWrappable reports, without writing anything, whether WrapFor would
-// accept m: no downgrade of a v2-era machine, vault policy, key type, public
-// key (PEM/SPKI) and pq block.
+// accept m: no downgrade of a machine that held a hybrid wrap, vault policy
+// (hybrid refuses every pq-less machine), key type, public key (PEM/SPKI) and
+// pq block.
 // Callers wrapping for several machines run it for all of them first, so a
 // refusal never leaves a vault where only some machines hold the new key.
 func (v Vault) CheckWrappable(m *types.MachineInfo) error {
@@ -75,9 +76,9 @@ func (v Vault) CheckWrappable(m *types.MachineInfo) error {
 		if pol.MinScheme == "hybrid" {
 			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (vault policy: hybrid)", m.ID)
 		}
-		if kt != "rsa" {
-			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (%s key without a pq block)", m.ID, kt)
-		}
+		// Policy v1: a pq-less machine gets a classical wrap (RSA: upstream
+		// v1 format; EC/X25519: classical-v1). ML-KEM is never forced by the
+		// key type.
 	}
 	der, err := spkiFromPEM(m.PublicKey)
 	if err != nil {
@@ -117,27 +118,22 @@ func (v Vault) CheckWrappable(m *types.MachineInfo) error {
 
 // WrapFor wraps masterKey for machine m in environment env and writes
 // wrapped_keys/<env>/<id>.json. A machine with a pq block gets a v2 (hybrid)
-// wrap and the vault gets the fail-closed marker; an RSA machine without pq
-// gets a v1 wrap as long as the vault policy is v1. Anything else is refused.
+// wrap; under vault policy v1 a machine without pq gets a classical wrap: the
+// upstream v1 format for RSA, the classical-v1 format (version 2, no pq part)
+// for EC/X25519. Every version-2 wrap writes the fail-closed marker first.
 func (v Vault) WrapFor(m *types.MachineInfo, env string, masterKey []byte, grantedBy string) error {
 	if err := v.CheckWrappable(m); err != nil {
 		return err
 	}
-	var data []byte
-	var err error
-	if m.PQ != nil {
-		data, err = v.wrapV2(m, env, masterKey, grantedBy)
-		if err != nil {
-			return err
-		}
-		// Marker first: once a v2 file exists, old binaries must already fail closed.
+	data, marker, err := v.wrapData(m, env, masterKey, grantedBy)
+	if err != nil {
+		return err
+	}
+	if marker {
+		// Marker first: once a version-2 file exists, old binaries must
+		// already fail closed.
 		if err := v.ensureMarker(); err != nil {
 			return fmt.Errorf("failed to write hybrid marker: %w", err)
-		}
-	} else {
-		data, err = wrapV1(m, masterKey, grantedBy)
-		if err != nil {
-			return err
 		}
 	}
 	if err := writeAtomic(v.wrapPath(env, m.ID), data); err != nil {
@@ -213,6 +209,48 @@ func (v Vault) wrapV2(m *types.MachineInfo, env string, masterKey []byte, grante
 	}, "", "  ")
 }
 
+// wrapData builds m's wrap file content for env (no checks, no writes):
+// hybrid for a pq machine, classical-v1 for a pq-less EC/X25519 machine,
+// upstream v1 for a pq-less RSA machine. marker reports a version-2 file.
+func (v Vault) wrapData(m *types.MachineInfo, env string, masterKey []byte, grantedBy string) (data []byte, marker bool, err error) {
+	switch {
+	case m.PQ != nil:
+		data, err = v.wrapV2(m, env, masterKey, grantedBy)
+		return data, true, err
+	case keyType(m) != keytype.RSA:
+		data, err = v.wrapClassical(m, env, masterKey, grantedBy)
+		return data, true, err
+	}
+	data, err = wrapV1(m, masterKey, grantedBy)
+	return data, false, err
+}
+
+// wrapClassical writes the classical-v1 wrap (EC/X25519 machine, no pq).
+func (v Vault) wrapClassical(m *types.MachineInfo, env string, masterKey []byte, grantedBy string) ([]byte, error) {
+	der, err := spkiFromPEM(m.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
+	}
+	s, err := hybrid.WrapClassical(
+		hybrid.Recipient{KeyType: keyType(m), ClassicalPub: der},
+		hybrid.Context{MachineID: m.ID, Project: v.Project, Environment: env},
+		masterKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to wrap key for %s: %w", m.ID, err)
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	return json.MarshalIndent(&model.WrappedKeyV2{
+		Version:    2,
+		Scheme:     model.SchemeClassical,
+		MachineID:  m.ID,
+		Classical:  model.AlgCT{Alg: s.ClassicalAlg, PublicKeyFingerprint: hybrid.Fingerprint(der), CT: b64(s.ClassicalCT)},
+		Nonce:      b64(s.Nonce),
+		WrappedKey: b64(s.Ciphertext),
+		GrantedBy:  grantedBy,
+		GrantedAt:  m.CreatedAt,
+	}, "", "  ")
+}
+
 // Grant wraps masterKey for machineID unless it already has a wrap file in
 // env. It reports whether access was newly granted.
 func (v Vault) Grant(env, machineID string, masterKey []byte, grantedBy string) (bool, error) {
@@ -274,25 +312,26 @@ func (v Vault) CheckAll(ms []*types.MachineInfo) error {
 }
 
 // checkNoDowngrade refuses a machine without a pq block that evidently was a
-// v2 machine: it holds a v2 wrap in some env of this vault, or it is an EC
-// (p256/p384) machine in a vault with the hybrid marker. Its machines/<id>.json lost the
-// pq block (bad merge, hand edit, old binary rewrite); wrapping it v1 would
-// silently downgrade it.
+// hybrid machine: it holds a hybrid (hybrid-v1) wrap in some env of this
+// vault. Its machines/<id>.json lost the pq block (bad merge, hand edit, old
+// binary rewrite); a classical wrap would silently downgrade it.
+// (Before item 20F an EC machine without pq in a marker vault was also taken
+// as proof; EC machines may now legitimately be classical-only.)
 func (v Vault) checkNoDowngrade(m *types.MachineInfo) error {
-	had, err := v.hasV2Wrap(m.ID)
+	had, err := v.hasHybridWrap(m.ID)
 	if err != nil {
 		return err
 	}
-	if had || (keyType(m) != keytype.RSA && v.hasMarker()) {
+	if had {
 		return fmt.Errorf("machine %s previously had a v2 wrap but its pq block is missing; re-run `nvolt machine upgrade --force` or restore machines/%s.json", m.ID, m.ID)
 	}
 	return nil
 }
 
-// hasV2Wrap reports whether machineID has a v2 wrap file in any env of the
-// vault. Unparsable files are not counted (they prove nothing); unreadable
-// ones are an error.
-func (v Vault) hasV2Wrap(machineID string) (bool, error) {
+// hasHybridWrap reports whether machineID has a hybrid (hybrid-v1) wrap file
+// in any env of the vault. Unparsable files are not counted (they prove
+// nothing); unreadable ones are an error.
+func (v Vault) hasHybridWrap(machineID string) (bool, error) {
 	envs, err := v.envs()
 	if err != nil {
 		return false, err
@@ -305,11 +344,22 @@ func (v Vault) hasV2Wrap(machineID string) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("failed to read wrapped key for %s in %s: %w", machineID, env, err)
 		}
-		if wrapVersion(b) >= 2 {
+		if wrapVersion(b) >= 2 && wrapScheme(b) != model.SchemeClassical {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// wrapScheme returns the "scheme" field of a wrap file ("" if absent).
+func wrapScheme(b []byte) string {
+	var head struct {
+		Scheme string `json:"scheme"`
+	}
+	if json.Unmarshal(b, &head) != nil {
+		return ""
+	}
+	return head.Scheme
 }
 
 // wrapVersion returns the "version" field of a wrap file (0 if absent or

@@ -181,3 +181,119 @@ func readWrapV2(t *testing.T, p string) *model.WrappedKeyV2 {
 	}
 	return w
 }
+
+// TestGrantClassicalOnly: EC/X25519 machines with no pq block (a YubiKey or
+// TPM with only an EC key, no ML-KEM, no local file) are granted by the phone
+// in a v1 vault with a classical-only wrap; the core opens it with no PQ key.
+// Under policy hybrid they cannot be granted (reason shown).
+func TestGrantClassicalOnly(t *testing.T) {
+	e := setupOrg(t, true)
+	lapDir := e.lap.repoDir(e.lapID)
+	lapV := vaultops.Vault{MachinesDir: filepath.Join(lapDir, "machines"),
+		WrappedKeysDir: filepath.Join(lapDir, "demo", "wrapped_keys"),
+		SecretsDir:     filepath.Join(lapDir, "demo", "secrets"), Project: "demo"}
+	kts := []string{"p256", "p384", "p521", "x25519"}
+	ms := map[string]schemeMachine{}
+	for _, kt := range kts {
+		sm := newSchemeMachine(t, "c-"+kt, kt, 0)
+		sm.m.PQ = nil
+		ms[sm.m.ID] = sm
+		if err := lapV.AddMachine(sm.m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.lap.Push(e.lapID, "classical-only machines"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Sync(e.phID); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range listAccess(t, e.phone, e.phID) {
+		if sm, ok := ms[r.ID]; ok {
+			if !r.CanGrant || r.HasPQ || r.KeyType != sm.m.KeyType || r.Reason != "" {
+				t.Fatalf("%s before grant: %+v", r.ID, r)
+			}
+			if err := e.phone.Grant(e.phID, "demo", "default", r.ID); err != nil {
+				t.Fatalf("grant %s: %v", r.ID, err)
+			}
+		}
+	}
+	for _, r := range listAccess(t, e.phone, e.phID) {
+		if _, ok := ms[r.ID]; ok && (!r.HasAccess || r.WrapScheme != "classical" || r.CanRewrap) {
+			t.Fatalf("%s after grant: %+v", r.ID, r)
+		}
+	}
+	if err := e.phone.Push(e.phID, "grant classical"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Sync(e.lapID); err != nil {
+		t.Fatal(err)
+	}
+	mk, _, err := e.lap.masterKey(e.lapID, "demo", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, sm := range ms {
+		got, err := lapV.Unwrap("default", id, sm.ck, nil)
+		if err != nil || !bytes.Equal(got, mk) {
+			t.Fatalf("%s: core unwrap of classical grant: %v", id, err)
+		}
+	}
+
+	// policy hybrid: a new classical-only machine cannot be granted
+	late := newSchemeMachine(t, "c-late", "p384", 0)
+	late.m.PQ = nil
+	if err := lapV.AddMachine(late.m); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.SavePolicy(lapDir, model.Policy{MinScheme: "hybrid"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Push(e.lapID, "policy hybrid"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Sync(e.phID); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range listAccess(t, e.phone, e.phID) {
+		if r.ID == "c-late" && (r.CanGrant || r.Reason != "machine c-late needs `nvolt machine upgrade` (vault policy: hybrid)") {
+			t.Fatalf("c-late under hybrid: %+v", r)
+		}
+		if r.ID == "c-p256" && (!r.HasAccess || r.WrapScheme != "classical") {
+			t.Fatalf("existing classical grant under hybrid: %+v", r)
+		}
+	}
+	if err := e.phone.Grant(e.phID, "demo", "default", "c-late"); err == nil {
+		t.Fatal("classical grant under hybrid accepted")
+	}
+}
+
+// TestUnlockClassicalWrap: the phone's own key opens a classical-only wrap
+// (its PQ key is loaded but not needed).
+func TestUnlockClassicalWrap(t *testing.T) {
+	e := setupOrg(t, true)
+	mk, _, err := e.phone.masterKey(e.phID, "demo", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := e.phoneI.ck.(p256Key).PublicDER()
+	s, err := hybrid.WrapClassical(hybrid.Recipient{KeyType: "p256", ClassicalPub: der},
+		hybrid.Context{MachineID: e.phoneI.id, Project: "demo", Environment: "staging"}, mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	w := &model.WrappedKeyV2{Version: 2, Scheme: model.SchemeClassical, MachineID: e.phoneI.id,
+		Classical: model.AlgCT{Alg: s.ClassicalAlg, PublicKeyFingerprint: hybrid.Fingerprint(der), CT: b64(s.ClassicalCT)},
+		Nonce:     b64(s.Nonce), WrappedKey: b64(s.Ciphertext), GrantedBy: "test"}
+	p := filepath.Join(e.phone.repoDir(e.phID), "demo", "wrapped_keys", "staging", e.phoneI.id+".json")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	writeJSON(t, p, w)
+	if err := e.phone.Unlock(e.phID, "demo", "staging", e.phoneI.id, e.phoneI.ck, e.phoneI.s, e.phoneI.blob); err != nil {
+		t.Fatalf("unlock classical: %v", err)
+	}
+	got, _, err := e.phone.masterKey(e.phID, "demo", "staging")
+	if err != nil || !bytes.Equal(got, mk) {
+		t.Fatalf("staging key: %v", err)
+	}
+}

@@ -25,9 +25,14 @@ and the key it must open to.
 | `x25519-default.json` | `x25519` | `demo` | `default` |
 | `rsa3072-default.json` | `rsa` (3072-bit) | `demo` | `default` |
 | `rsa4096-default.json` | `rsa` (4096-bit) | `demo` | `default` |
+| `p256-classical-default.json` | `p256`, classical-only | `demo` | `default` |
+| `p384-classical-default.json` | `p384`, classical-only | `demo` | `default` |
+| `p521-classical-default.json` | `p521`, classical-only | `demo` | `default` |
+| `x25519-classical-default.json` | `x25519`, classical-only | `demo` | `default` |
 
-The first four are the rc1 set; the last five were added in rc2 (item 20).
-`pkg/mobile` `RunVectors` returns `ok 9` on the full directory. Re-running the
+The first four are the rc1 set. rc2 added five hybrid vectors (item 20) and four
+classical-only vectors (item 20F: `scheme` `classical-v1`, no ML-KEM part; the
+vector has no `pq` object). `pkg/mobile` `RunVectors` returns `ok 13` on the full directory. Re-running the
 generator keeps existing files and only writes missing ones.
 
 ## Fields
@@ -59,6 +64,21 @@ or `p256-ecdh` (ct = ephemeral uncompressed P-256 point, 65 bytes; share = ECDH 
 or `x25519` (ct = ephemeral X25519 public key, 32 bytes; share = X25519 output, 32 bytes, all-zero rejected).
 The share length is checked per alg. The HKDF info / AAD below is the same for every scheme
 (the alg string is not part of it).
+
+### Classical-only wraps (`scheme` = `classical-v1`)
+
+EC/X25519 machines without an ML-KEM key in a vault with policy v1 get a
+version-2 wrap file with `scheme` `classical-v1`, `classical {alg, public_key_fingerprint, ct}`
+(alg `p256-ecdh`, `p384-ecdh`, `p521-ecdh` or `x25519`; never `rsa-oaep-sha256`, since RSA
+without ML-KEM keeps the upstream v1 format) and NO `pq` member. To open one:
+
+1. `c` = ECDH / X25519 of the machine key with `classical.ct` (share length per alg as above).
+2. `info = "nvolt/wrap/classical-v1"` followed by, for each of `machine_id`, `project`,
+   `environment`, `classical_ct`: a uint16 big-endian length, then the bytes.
+3. `KEK = HKDF-SHA256(ikm = c, salt = none, info, 32 bytes)`.
+4. `master = AES-256-GCM-open(KEK, nonce, wrapped_key, aad = info)`.
+
+A vault with policy `hybrid` never writes these files.
 
 ## How to open one
 

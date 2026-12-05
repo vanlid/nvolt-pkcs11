@@ -88,8 +88,8 @@ func TestVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 9 {
-		t.Fatalf("want 9 vector files, found %d", len(files))
+	if len(files) != 13 {
+		t.Fatalf("want 13 vector files, found %d", len(files))
 	}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
@@ -107,16 +107,25 @@ func TestVectors(t *testing.T) {
 			if !v.TestOnly || !strings.HasPrefix(v.Description, "TEST ONLY") {
 				t.Fatal("vector must be marked test_only (its private keys are public)")
 			}
-			seed, err := base64.StdEncoding.DecodeString(v.PQ.SeedB64)
-			if err != nil {
-				t.Fatal(err)
+			// classical-only vectors (classical-v1) carry no pq key: pq stays nil
+			var pq hybrid.PQKey
+			classicalOnly := strings.Contains(string(v.WrapFile), `"classical-v1"`)
+			if classicalOnly != (v.PQ.SeedB64 == "") {
+				t.Fatalf("pq key present=%v for classical-only=%v", v.PQ.SeedB64 != "", classicalOnly)
 			}
-			pq, pub, err := hybrid.NewMLKEMKeyFromSeed(seed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if base64.StdEncoding.EncodeToString(pub) != v.PQ.EncapsulationKey {
-				t.Fatal("encapsulation key does not match seed")
+			if !classicalOnly {
+				seed, err := base64.StdEncoding.DecodeString(v.PQ.SeedB64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var pub []byte
+				pq, pub, err = hybrid.NewMLKEMKeyFromSeed(seed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if base64.StdEncoding.EncodeToString(pub) != v.PQ.EncapsulationKey {
+					t.Fatal("encapsulation key does not match seed")
+				}
 			}
 			want, err := base64.StdEncoding.DecodeString(v.ExpectedMaster)
 			if err != nil || len(want) != 32 {

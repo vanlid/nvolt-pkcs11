@@ -163,10 +163,10 @@ func TestCheckWrappableP384(t *testing.T) {
 	if err := v.CheckWrappable(p384Machine(t, "ok", true).m); err != nil {
 		t.Fatal(err)
 	}
-	// same policy rules as p256: no pq block -> needs upgrade
+	// no pq block: allowed under policy v1 (classical-only), refused under hybrid
 	nopq := p384Machine(t, "nopq", false)
-	if err := v.CheckWrappable(nopq.m); err == nil || !strings.Contains(err.Error(), "nvolt machine upgrade") {
-		t.Fatalf("p384 without pq: %v", err)
+	if err := v.CheckWrappable(nopq.m); err != nil {
+		t.Fatalf("p384 without pq under v1: %v", err)
 	}
 	// key_type/curve mismatches
 	asP256 := p384Machine(t, "as-p256", true)
@@ -192,15 +192,20 @@ func TestCheckWrappableP384(t *testing.T) {
 	}
 }
 
-func TestNoDowngradeP384InMarkerVault(t *testing.T) {
+func TestNoDowngradeP384(t *testing.T) {
 	v := newOrgVault(t, "proj")
-	if err := EnsureMarker(v.MachinesDir); err != nil {
+	e := p384Machine(t, "e1", true)
+	saveMachine(t, v, e.m)
+	if err := v.WrapFor(e.m, "dev", masterKey(t), "e1"); err != nil {
 		t.Fatal(err)
 	}
-	e := p384Machine(t, "e1", false)
+	e.m.PQ = nil
 	saveMachine(t, v, e.m)
-	if err := v.CheckWrappable(e.m); err == nil || !strings.Contains(err.Error(), "machine e1 previously had a v2 wrap") {
-		t.Fatalf("p384 in marker vault: %v", err)
+	if err := v.WrapFor(e.m, "prod", masterKey(t), "e1"); err == nil || !strings.Contains(err.Error(), "machine e1 previously had a v2 wrap") {
+		t.Fatalf("p384 that lost its pq block: %v", err)
+	}
+	if exists(wrapPath(v, "prod", "e1")) {
+		t.Fatal("downgrade wrote a wrap")
 	}
 }
 
@@ -315,9 +320,9 @@ func TestNewECSchemesInVault(t *testing.T) {
 			if err != nil || !bytes.Equal(got, mk) {
 				t.Fatalf("unwrap: %v", err)
 			}
-			// pq-less: refused like p256 (needs upgrade), and no downgrade in a marker vault
+			// pq-less: classical-only under policy v1
 			nopq := ecMachine(t, "nopq", kt, false)
-			if err := v.CheckWrappable(nopq.m); err == nil || !strings.Contains(err.Error(), "nopq") {
+			if err := v.CheckWrappable(nopq.m); err != nil {
 				t.Fatalf("pq-less %s: %v", kt, err)
 			}
 			// declared type must match the SPKI

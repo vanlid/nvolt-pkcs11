@@ -594,7 +594,7 @@ func TestLockZeroes(t *testing.T) {
 func TestRunVectors(t *testing.T) {
 	c := NewClient(t.TempDir(), "")
 	dir := filepath.Join("..", "..", "testdata", "vectors")
-	if got, err := c.RunVectors(dir); err != nil || got != "ok 9" {
+	if got, err := c.RunVectors(dir); err != nil || got != "ok 13" {
 		t.Fatalf("dir: %q %v", got, err)
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
@@ -604,7 +604,7 @@ func TestRunVectors(t *testing.T) {
 		arr = append(arr, b)
 	}
 	all, _ := json.Marshal(arr)
-	if got, err := c.RunVectors(string(all)); err != nil || got != "ok 9" {
+	if got, err := c.RunVectors(string(all)); err != nil || got != "ok 13" {
 		t.Fatalf("json: %q %v", got, err)
 	}
 	// a tampered vector fails

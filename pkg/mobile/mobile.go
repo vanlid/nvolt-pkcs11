@@ -278,16 +278,21 @@ func runVector(dir string, raw []byte) error {
 	default:
 		return fmt.Errorf("%s: unknown private_key_format %q", v.Name, v.Classical.PrivateKeyFormat)
 	}
-	seed, err := base64.StdEncoding.DecodeString(v.PQ.SeedB64)
-	if err != nil {
-		return err
-	}
-	pq, ek, err := hybrid.NewMLKEMKeyFromSeed(seed)
-	if err != nil {
-		return err
-	}
-	if base64.StdEncoding.EncodeToString(ek) != v.PQ.EncapsulationKey {
-		return fmt.Errorf("%s: encapsulation key does not match seed", v.Name)
+	// A classical-only vector (classical-v1 wrap) has no pq key.
+	var pq hybrid.PQKey
+	if v.PQ.SeedB64 != "" {
+		seed, err := base64.StdEncoding.DecodeString(v.PQ.SeedB64)
+		if err != nil {
+			return err
+		}
+		var ek []byte
+		pq, ek, err = hybrid.NewMLKEMKeyFromSeed(seed)
+		if err != nil {
+			return err
+		}
+		if base64.StdEncoding.EncodeToString(ek) != v.PQ.EncapsulationKey {
+			return fmt.Errorf("%s: encapsulation key does not match seed", v.Name)
+		}
 	}
 	want, err := base64.StdEncoding.DecodeString(v.ExpectedMaster)
 	if err != nil {

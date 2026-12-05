@@ -14,7 +14,11 @@ import (
 var ErrNoPQKey = errors.New("this machine has no PQ key loaded")
 
 // Unwrap opens wrapped_keys/<env>/<machineID>.json. ck recovers the classical
-// share (v1: RSA-OAEP of the master key itself); pq may be nil for v1 files.
+// share (v1: RSA-OAEP of the master key itself); pq may be nil for v1 and
+// classical-v1 files (it is ignored for them). Reading is not restricted by
+// the vault policy: policy hybrid refuses to WRITE classical wraps, but an
+// existing one stays readable so the machine can still be upgraded/rewrapped
+// (Audit reports it).
 // A missing file returns an error wrapping os.ErrNotExist.
 func (v Vault) Unwrap(env, machineID string, ck hybrid.ClassicalKey, pq hybrid.PQKey) ([]byte, error) {
 	if ck == nil {
@@ -47,10 +51,18 @@ func (v Vault) Unwrap(env, machineID string, ck hybrid.ClassicalKey, pq hybrid.P
 	if err != nil {
 		return nil, err
 	}
+	ctx := hybrid.Context{MachineID: machineID, Project: v.Project, Environment: env}
+	if w2.IsClassical() {
+		mk, err := hybrid.UnwrapClassical(s, ctx, ck)
+		if err != nil {
+			return nil, fmt.Errorf("failed to unwrap key: %w", err)
+		}
+		return mk, nil
+	}
 	if pq == nil {
 		return nil, ErrNoPQKey
 	}
-	mk, err := hybrid.Unwrap(s, hybrid.Context{MachineID: machineID, Project: v.Project, Environment: env}, ck, pq)
+	mk, err := hybrid.Unwrap(s, ctx, ck, pq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unwrap key: %w", err)
 	}
@@ -75,8 +87,10 @@ func sealedFrom(w *model.WrappedKeyV2) (*hybrid.Sealed, error) {
 	if s.ClassicalCT, err = dec("classical.ct", w.Classical.CT); err != nil {
 		return nil, err
 	}
-	if s.PQCT, err = dec("pq.ct", w.PQ.CT); err != nil {
-		return nil, err
+	if !w.IsClassical() { // classical-v1 has no pq part (ParseWrapped checked)
+		if s.PQCT, err = dec("pq.ct", w.PQ.CT); err != nil {
+			return nil, err
+		}
 	}
 	if s.Nonce, err = dec("nonce", w.Nonce); err != nil {
 		return nil, err

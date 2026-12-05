@@ -22,12 +22,16 @@ type PQInfo = types.PQInfo
 const (
 	AlgRSAOAEP = "rsa-oaep-sha256"
 	AlgP256    = "p256-ecdh"
-	// rc2 (items 19-20): additive classical schemes, only in hybrid-v1 version 2.
+	// rc2 (items 19-20): additive classical schemes (version-2 wraps only).
 	AlgP384   = "p384-ecdh"
 	AlgP521   = "p521-ecdh"
 	AlgX25519 = "x25519"
 	AlgMLKEM  = "ml-kem-768"
 	SchemeV2  = "hybrid-v1"
+	// SchemeClassical is the classical-only variant of the version-2 wrap
+	// (rc2 item 20F): EC/X25519 machines without a pq block in v1-policy
+	// vaults. No pq part; HKDF info label "nvolt/wrap/classical-v1".
+	SchemeClassical = "classical-v1"
 )
 
 // AlgCT is one lock of a v2 wrap.
@@ -43,7 +47,7 @@ type WrappedKeyV2 struct {
 	Scheme     string    `json:"scheme"`
 	MachineID  string    `json:"machine_id"`
 	Classical  AlgCT     `json:"classical"`
-	PQ         AlgCT     `json:"pq"`
+	PQ         AlgCT     `json:"pq,omitzero"` // absent in classical-v1 wraps
 	Nonce      string    `json:"nonce"`
 	WrappedKey string    `json:"wrapped_key"`
 	GrantedBy  string    `json:"granted_by"`
@@ -80,9 +84,26 @@ func ParseWrapped(data []byte) (v1 *types.WrappedKey, v2 *WrappedKeyV2, err erro
 	}
 }
 
+// IsClassical reports whether w is a classical-only (classical-v1) wrap.
+func (w *WrappedKeyV2) IsClassical() bool { return w.Scheme == SchemeClassical }
+
 func (w *WrappedKeyV2) validate() error {
-	if w.Scheme != SchemeV2 {
-		return fmt.Errorf("wrapped key v2: unsupported scheme %q (want %q)", w.Scheme, SchemeV2)
+	switch w.Scheme {
+	case SchemeV2:
+	case SchemeClassical:
+		switch w.Classical.Alg {
+		case AlgP256, AlgP384, AlgP521, AlgX25519:
+		case AlgRSAOAEP:
+			return fmt.Errorf("wrapped key v2: scheme %q cannot use classical.alg %q (RSA without ML-KEM uses the v1 wrap)", w.Scheme, w.Classical.Alg)
+		default:
+			return fmt.Errorf("wrapped key v2: missing or unknown classical.alg %q", w.Classical.Alg)
+		}
+		if w.PQ != (AlgCT{}) {
+			return fmt.Errorf("wrapped key v2: scheme %q must not have a pq part", w.Scheme)
+		}
+		return nil
+	default:
+		return fmt.Errorf("wrapped key v2: unsupported scheme %q (want %q or %q)", w.Scheme, SchemeV2, SchemeClassical)
 	}
 	switch w.Classical.Alg {
 	case AlgRSAOAEP, AlgP256, AlgP384, AlgP521, AlgX25519:

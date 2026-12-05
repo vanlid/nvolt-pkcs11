@@ -1,0 +1,32 @@
+{
+  "schema": "nvolt-vector/1",
+  "test_only": true,
+  "name": "p521-classical-default",
+  "description": "TEST ONLY — private keys are public. classical-v1 (no ML-KEM) wrap, p521 classical key, org-vault context (project \"demo\", environment \"default\")",
+  "classical": {
+    "key_type": "p521",
+    "private_key_format": "p521-scalar-b64",
+    "private_key": "AHverAWyy+0jQJzGIPB7PyPH1Y1lZ16TDwS8ES9FCvABsVTQUEZSklPX+BgRtHGdHxdNoR9bw5sTwNawtGfeNPV4",
+    "public_key_spki_b64": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBIXyq1hlcyCrjy90mB2TXoZKoQKXpxlSOCfIT4l+ENg8MnsozOMO0AuHri9nfAveH9wFxxRSECCiMSAlWeXcSHM0BjeKoc9Rmklm88lfEY0NdLXKHHaMGr6LOl+N0oTildyqFQLmVNeUNj02Wem1Kp47zyzhOvYOqm9Rn335gyUEv0WI="
+  },
+  "context": {
+    "machine_id": "vector-p521-classical",
+    "project": "demo",
+    "environment": "default"
+  },
+  "wrap_file": {
+    "version": 2,
+    "scheme": "classical-v1",
+    "machine_id": "vector-p521-classical",
+    "classical": {
+      "alg": "p521-ecdh",
+      "public_key_fingerprint": "SHA256:DRKjtyA66EfhjsSmPkNelsAbyPSDp4QHl67lVYfpD7c=",
+      "ct": "BABBlh4uHYaZq5DFHaL0fEmb+5GV6HyXKNf/nEd4HgPxHSTjy5r53HwkrolZv60OsULLnYiqXPGmjlJlnoJaexaS5wDHqumOx/+M84ZnFsCPi7uFyy3pxN4mHuBmrNkH3wPayrCMcB2o59ZUoWYLbCh1cO3GQfWKYBRmX01viWeMDoNLOw=="
+    },
+    "nonce": "vaOqeBBPlYbiN+7i",
+    "wrapped_key": "fzNbXx7rA9jUZLkBpvt7rcRM06/JMv00Lzyzy4++d7LHeQYZn91VpHA3mPh+NQ+1",
+    "granted_by": "genvectors",
+    "granted_at": "2026-12-05T00:00:00Z"
+  },
+  "expected_master_key": "jJSuPj7OPHbfVszryMoEXh7sO6/Nm2RbWKqMMsP7sHs="
+}
