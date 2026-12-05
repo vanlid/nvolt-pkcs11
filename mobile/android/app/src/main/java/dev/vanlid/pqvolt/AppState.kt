@@ -50,7 +50,26 @@ data class AccessInfo(
     val canGrant: Boolean,
     val canRewrap: Boolean,
     val reason: String,
-)
+    /** classical_alg: rsa-oaep-sha256 | p256-ecdh | p384-ecdh | p521-ecdh | x25519 ("" from older cores). */
+    val classicalAlg: String = "",
+    val hasPq: Boolean = false,
+) {
+    /** wrap_scheme as shown: v1, hybrid v2, classical-v1 (or ""). */
+    val wrapLabel: String
+        get() = when (scheme) {
+            "v1" -> "v1"
+            "v2" -> "hybrid v2"
+            "classical" -> "classical-v1"
+            else -> ""
+        }
+
+    /** "has access (hybrid v2, p256-ecdh)" / "(classical-v1, x25519)" / "(v1, rsa-oaep-sha256)". */
+    val accessLabel: String
+        get() = "has access (" + listOf(wrapLabel, classicalAlg).filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { "unknown" } + ")"
+
+    /** What a grant would write for a machine without access. */
+    val willGetLabel: String get() = if (hasPq) "will get a hybrid v2 wrap" else "will get a classical-v1 wrap"
+}
 
 /** This phone vs one repo: is our machine JSON there, is our sealed blob here. */
 enum class JoinStatus {
@@ -613,6 +632,7 @@ class AppState(
                     AccessInfo(
                         getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_access"),
                         optString("wrap_scheme"), optBoolean("can_grant"), optBoolean("can_rewrap"), optString("reason"),
+                        optString("classical_alg"), optBoolean("has_pq"),
                     )
                 }
             }
