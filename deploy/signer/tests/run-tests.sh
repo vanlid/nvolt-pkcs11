@@ -1,24 +1,36 @@
 #!/usr/bin/env bash
 # Signer tests: run INSIDE the signer image (deploy/signer/test.sh does that).
 # Real apksigner/zipalign/keytool/jq/flock, a throwaway keystore generated here,
-# and PATH shims for gh, curl and pqvolt (tests/mocks). No network, no real
-# releases, no real vault.
+# and PATH shims for gh, curl (a tiny ntfy: publish + JSON stream) and pqvolt
+# (tests/mocks). No network, no real releases, no real vault, no real ntfy.
+# The release.yml trigger step is extracted from the workflow (mounted at
+# $RELEASE_WORKFLOW by test.sh) and run against the same mock ntfy.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SIGNER=/opt/signer/bin/signer.sh
 ROOT=$(mktemp -d "${WORK_DIR:-/work}/signer-tests.XXXXXX")
-trap 'rm -rf "$ROOT"' EXIT
+LP=""
+trap 'if [ -n "$LP" ]; then kill "$LP" 2>/dev/null || true; fi; rm -rf "$ROOT"' EXIT
 export PATH="$HERE/mocks:$PATH"
+RELEASE_WORKFLOW=${RELEASE_WORKFLOW:-/opt/signer/release.yml}
 
 TOKEN=ghp_TESTTOKEN_must_never_appear_in_logs_123
 TOPIC=secret-topic-must-not-appear-77
+TRIGGER=trigger-topic-must-not-appear-42
+AUTH=tk_ntfyauth_must_not_appear_5
 UNSIGNED=pqvolt-android-unsigned.apk
 SIGNED=pqvolt-android.apk
 REAL_CERT=c5b2c963c131ca64970578faa16302b930cd10a95d91ce0910fb88aa2b9ff65a
 
 pass=0 fail=0
 ok()   { pass=$((pass + 1)); echo "  ok   $*"; }
-bad()  { fail=$((fail + 1)); echo "  FAIL $*"; }
+bad()  {
+  fail=$((fail + 1)); echo "  FAIL $*"
+  # listener tests: show the listener log once per test
+  if [ -s "${T:-}/listen.log" ] && [ ! -e "$T/.dumped" ]; then
+    touch "$T/.dumped"; sed 's/^/    | /' "$T/listen.log" | tail -n 60
+  fi
+}
 check() { local d=$1; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
 
 # --- throwaway keystore (once) -------------------------------------------------
@@ -49,13 +61,15 @@ PRESIGNED_OLD=$ROOT/presigned-old.apk
 reset() {
   T=$(mktemp -d "$ROOT/t.XXXXXX")
   export STATE_DIR=$T/state WORK_DIR=$T/work MOCK_GH_DIR=$T/gh MOCK_VAULT=$T/vault \
-         MOCK_CURL_LOG=$T/ntfy.log SIGNER_CONF=$T/signer.conf NVOLT_CONFIG=$T/nvolt
-  mkdir -p "$STATE_DIR" "$WORK_DIR" "$MOCK_GH_DIR/releases" "$MOCK_VAULT"
+         MOCK_CURL_LOG=$T/ntfy.log SIGNER_CONF=$T/signer.conf NVOLT_CONFIG=$T/nvolt \
+         MOCK_NTFY_DIR=$T/ntfyd MOCK_CURL_ARGV=$T/curl-argv.log
+  mkdir -p "$STATE_DIR" "$WORK_DIR" "$MOCK_GH_DIR/releases" "$MOCK_VAULT" "$MOCK_NTFY_DIR"
   : >"$MOCK_CURL_LOG"; : >"$MOCK_GH_DIR/calls.log"; : >"$MOCK_GH_DIR/uploads.log"; : >"$MOCK_VAULT/calls.log"
+  : >"$MOCK_NTFY_DIR/connects.log"; : >"$MOCK_CURL_ARGV"; : >"$T/listen.log"
   sed -e 's|^REPO=.*|REPO=test-org/test-repo|' \
       -e "s|^EXPECTED_CERT=.*|EXPECTED_CERT=$TEST_CERT|" \
       -e 's|^NTFY_SERVER=.*|NTFY_SERVER=https://ntfy.test|' /etc/signer/signer.conf >"$SIGNER_CONF"
-  printf 'GH_TOKEN=%s\nNTFY_TOPIC=%s\n' "$TOKEN" "$TOPIC" >"$MOCK_VAULT/pqvolt-signer.env"
+  printf 'GH_TOKEN=%s\nNTFY_TOPIC=%s\nPQVOLT_SIGNER_TOPIC=%s\n' "$TOKEN" "$TOPIC" "$TRIGGER" >"$MOCK_VAULT/pqvolt-signer.env"
   printf 'ANDROID_KEYSTORE_B64=%s\nANDROID_KEYSTORE_PASSWORD=testpass\n' "$(base64 -w0 "$KS")" \
     >"$MOCK_VAULT/nvolt-android-signing.env"
 }
@@ -74,7 +88,7 @@ run_once() { local rc=0; "$SIGNER" --once >>"$T/out.log" 2>&1 || rc=$?; return $
 ntfy_count() { grep -c -- "$1" "$MOCK_CURL_LOG" || true; }
 uploads() { wc -l <"$MOCK_GH_DIR/uploads.log"; }
 cert_of() { apksigner verify --print-certs "$1" | awk '/Signer #1 certificate SHA-256 digest/{print $NF}'; }
-no_secrets_in_log() { ! grep -qF -e "$TOKEN" -e "$TOPIC" -e testpass "$T/out.log"; }
+no_secrets_in_log() { ! grep -qF -e "$TOKEN" -e "$TOPIC" -e "$TRIGGER" -e "$AUTH" -e testpass "$T/out.log" "$T/listen.log"; }
 no_leftovers() { [ -z "$(find "$WORK_DIR" -mindepth 1 -print -quit)" ] && [ -z "$(find "$ROOT" -path "$ROOT/t.*" -name '*.p12' -print -quit)" ]; }
 
 # --- tests ---------------------------------------------------------------------
@@ -236,15 +250,214 @@ check "pass fails" test "$rc" != 0
 check "no GitHub calls" test ! -s "$MOCK_GH_DIR/calls.log"
 check "no heartbeat -> unhealthy" bash -c '! /opt/signer/bin/healthcheck.sh >/dev/null'
 
-echo "14. service loop: repeats every INTERVAL, stops cleanly on SIGTERM"
-reset; mk_release v1.0.37
-sed -i 's|^INTERVAL=.*|INTERVAL=1|' "$SIGNER_CONF"
-"$SIGNER" >"$T/loop.log" 2>&1 & lp=$!
-for _ in $(seq 1 60); do [ "$(grep -c 'pass done' "$T/loop.log")" -ge 3 ] && break; sleep 0.5; done
-kill -TERM "$lp"; rc=0; wait "$lp" || rc=$?
-check "several passes ran" test "$(grep -c 'pass done' "$T/loop.log")" -ge 3
-check "signed once, then idle" test "$(grep -c "UPLOAD v1.0.37 $SIGNED" "$MOCK_GH_DIR/uploads.log")" = 1
-check "SIGTERM: logged and exit 0" bash -c 'grep -q stopping "$0" && test "$1" = 0' "$T/loop.log" "$rc"
+
+# --- listener (ntfy trigger) -------------------------------------------------------
+# Short timings for the tests; the real values are in signer.conf.
+listen_conf() {
+  sed -i -e 's|^TRIGGER_MIN_GAP=.*|TRIGGER_MIN_GAP=2|' -e 's|^FALLBACK_INTERVAL=.*|FALLBACK_INTERVAL=3600|' \
+         -e 's|^CHECK_RETRY=.*|CHECK_RETRY=3600|' -e 's|^STREAM_IDLE_TIMEOUT=.*|STREAM_IDLE_TIMEOUT=4|' \
+         -e 's|^RECONNECT_MIN=.*|RECONNECT_MIN=1|' -e 's|^RECONNECT_MAX=.*|RECONNECT_MAX=4|' "$SIGNER_CONF"
+}
+setconf() { sed -i "s|^$1=.*|$1=$2|" "$SIGNER_CONF"; }
+start_listener() { "$SIGNER" --listen >>"$T/listen.log" 2>&1 & LP=$!; }
+stop_listener() { LRC=0; kill -TERM "$LP" 2>/dev/null || true; wait "$LP" || LRC=$?; LP=""; }
+# wait_for <seconds> <command...>
+wait_for() { local i n=$(( $1 * 5 )); shift; for ((i = 0; i < n; i++)); do "$@" && return 0; sleep 0.2; done; return 1; }
+logc() { grep -c -- "$1" "$T/listen.log" || true; }
+logc_ge() { [ "$(logc "$1")" -ge "$2" ]; }
+since_is() { [ "$(cat "$STATE_DIR/ntfy-since" 2>/dev/null)" = "$1" ]; }
+# publish <message>: what CI does, straight into the mock ntfy's trigger topic
+# (its own log, so the phone log only ever shows the signer's notifications).
+publish() {
+  printf 'url = "https://ntfy.test/%s"\n' "$TRIGGER" |
+    MOCK_CURL_LOG=$T/trigger-posts.log curl -fsS --data-binary "$1" -K -
+}
+curl_procs() { grep -l 'mocks/cur[l]' /proc/[0-9]*/cmdline 2>/dev/null | wc -l; }
+# The release.yml step that posts the trigger, extracted verbatim from the workflow.
+CI_STEP=$ROOT/ci-trigger.sh
+if [ -f "$RELEASE_WORKFLOW" ]; then
+  awk '/# >>> signer-trigger/ {f = 1; next} /# <<< signer-trigger/ {f = 0} f' "$RELEASE_WORKFLOW" |
+    sed 's/^          //' >"$CI_STEP"
+fi
+# run_ci <topic> <token> <server> <tag>: the step as Actions runs it (bash -e, pipefail).
+run_ci() {
+  local rc=0
+  env -i PATH="$PATH" HOME="$HOME" MOCK_CURL_LOG="$T/trigger-posts.log" MOCK_NTFY_DIR="$MOCK_NTFY_DIR" \
+    MOCK_CURL_ARGV="$MOCK_CURL_ARGV" TOPIC="$1" NTFY_TOKEN="$2" NTFY_SERVER="$3" TAG="$4" \
+    bash --noprofile --norc -eo pipefail "$CI_STEP" >"$T/ci.out" 2>&1 || rc=$?
+  return $rc
+}
+
+echo "14. listener: start check, ntfy trigger from the release.yml step, separate topics"
+reset; listen_conf; mk_release v1.0.50
+printf 'NTFY_AUTH=%s\n' "$AUTH" >>"$MOCK_VAULT/pqvolt-signer.env"
+check "release.yml trigger step extracted" test -s "$CI_STEP"
+start_listener
+check "start check signs a waiting release (no trigger)" wait_for 120 test -f "$(assets v1.0.50)/$SIGNED"
+check "subscribed" wait_for 30 grep -q "trigger stream: connected" "$T/listen.log"
+check "stream = trigger topic on NTFY_SERVER, since the listener start" grep -qE "^https://ntfy.test/$TRIGGER/json\?since=[0-9]+	" "$MOCK_NTFY_DIR/connects.log"
+check "ntfy token sent as bearer header (stream)" grep -q "	Bearer $AUTH\$" "$MOCK_NTFY_DIR/connects.log"
+mk_release v1.0.51
+run_ci "$TRIGGER" "" https://ntfy.test v1.0.51 || bad "CI step exited non-zero"
+check "CI step posted 'release <tag> ready' to the trigger topic" grep -q "^https://ntfy.test/$TRIGGER			release v1.0.51 ready	\$" "$T/trigger-posts.log"
+check "trigger -> check -> signed" wait_for 120 test -f "$(assets v1.0.51)/$SIGNED"
+check "trigger logged with its (sanitised) text" grep -q 'trigger: message M00001 "release v1.0.51 ready"' "$T/listen.log"
+check "last message id kept in the state volume" since_is M00001
+check "phone notifications only on NTFY_TOPIC" wait_for 20 bash -c '! grep -v "^https://ntfy.test/$1	" "$0" && test "$(grep -c "	pqvolt v1.0.5[01] signed	" "$0")" = 2' "$MOCK_CURL_LOG" "$TOPIC"
+check "no notification failed" bash -c '! grep -q "sending failed" "$0"' "$T/listen.log"
+check "notifications carry the ntfy token" grep -q "	Bearer $AUTH\$" "$MOCK_CURL_LOG"
+check "signer never posts to the trigger topic" test "$(wc -l <"$MOCK_NTFY_DIR/$TRIGGER.jsonl")" = 1
+check "never subscribed to the phone topic" bash -c '! grep -q "/$1/" "$0"' "$MOCK_NTFY_DIR/connects.log" "$TOPIC"
+check "healthy: stream alive" /opt/signer/bin/healthcheck.sh
+stop_listener
+check "SIGTERM: logged, exit 0" bash -c 'grep -q stopping "$0" && test "$1" = 0' "$T/listen.log" "$LRC"
+sleep 0.5
+check "stream curl stopped with the listener" test "$(curl_procs)" = 0
+check "no secret in any curl argv" bash -c '! grep -qF -e "$1" -e "$2" -e "$3" -e "$4" "$0"' "$MOCK_CURL_ARGV" "$TOKEN" "$TOPIC" "$TRIGGER" "$AUTH"
+check "token/topics never in logs" no_secrets_in_log
+
+echo "15. untrusted triggers: fake tag, hostile text, junk lines, other topics"
+reset; listen_conf
+start_listener
+check "start check done" wait_for 60 logc_ge "pass done" 1
+check "subscribed" wait_for 30 grep -q "trigger stream: connected" "$T/listen.log"
+publish "release v9.9.9 ready"
+publish $'evil \e[31m$(touch '"$T"$'/pwned)\n`id`; rm -rf / "quote'
+echo 'this is not json {' >>"$MOCK_NTFY_DIR/$TRIGGER.jsonl"
+echo '{"id":"X1","time":1,"event":"message","topic":"some-other-topic","message":"release v1 ready"}' >>"$MOCK_NTFY_DIR/$TRIGGER.jsonl"
+check "a fake trigger only causes a check" wait_for 60 logc_ge "pass done" 2
+check "fake trigger: nothing signed, no notification, keystore never opened" bash -c 'test ! -s "$0" && test ! -s "$1" && ! grep -q nvolt-android-signing "$2"' "$MOCK_GH_DIR/uploads.log" "$MOCK_CURL_LOG" "$MOCK_VAULT/calls.log"
+check "message text sanitised before logging" bash -c 'm=$(grep "trigger: message" "$0") && ! grep -q $'"'"'\e'"'"' <<<"$m" && ! grep -qF -e "\$(" -e "\`" -e ";" -e "\"quote" <<<"$m" && grep -q "trigger: message M00002 \"evil 31mtouch " <<<"$m"' "$T/listen.log"
+check "nothing from the message executed" test ! -e "$T/pwned"
+check "junk line ignored" grep -q "unreadable line ignored" "$T/listen.log"
+check "other topic ignored" grep -q "message for another topic ignored" "$T/listen.log"
+check "since stays on the last real message" since_is M00002
+stop_listener
+
+echo "16. flood: triggers coalesce (one check per TRIGGER_MIN_GAP), never concurrent"
+reset; listen_conf; setconf TRIGGER_MIN_GAP 4
+start_listener
+check "subscribed" wait_for 60 grep -q "trigger stream: connected" "$T/listen.log"
+for i in $(seq 1 40); do publish "release v1.0.$i ready"; done
+check "all 40 messages consumed" wait_for 60 since_is M00040
+check "flood led to a check" wait_for 30 logc_ge "check (.* trigger message" 1
+sleep 5
+nchk=$(logc "^[0-9-]* [0-9:]* check (")
+check "40 triggers -> few checks ($nchk incl. start)" test "$nchk" -le 5
+gaps_ok() {
+  local prev="" t
+  while read -r t; do
+    if [ -n "$prev" ] && [ $((t - prev)) -lt 4 ]; then return 1; fi
+    prev=$t
+  done < <(grep "^[0-9-]* [0-9:]* check (" "$T/listen.log" | cut -c1-19 | while read -r d; do date -d "$d" +%s; done)
+}
+check "checks start >= TRIGGER_MIN_GAP apart" gaps_ok
+check "trigger log lines capped" test "$(logc "trigger: message")" -le $((3 * nchk))
+check "rest noted as coalesced" grep -q "coalesced into the next check" "$T/listen.log"
+mk_release v1.0.57
+exec 8>>"$STATE_DIR/signer.lock"; flock -n 8
+publish "release v1.0.57 ready"
+check "no check while another pass holds the lock" wait_for 30 grep -q "holds the lock" "$T/listen.log"
+check "  ... and nothing signed meanwhile" test ! -e "$(assets v1.0.57)/$SIGNED"
+exec 8>&-
+check "pending trigger retried once the lock is free" wait_for 120 test -f "$(assets v1.0.57)/$SIGNED"
+stop_listener
+
+echo "17. reconnect with ?since=<last id>: nothing missed, nothing twice; restart resumes"
+reset; listen_conf
+start_listener
+check "subscribed" wait_for 60 grep -q "trigger stream: connected" "$T/listen.log"
+publish "one"
+check "first trigger received" wait_for 30 since_is M00001
+touch "$MOCK_NTFY_DIR/down"
+check "connection loss noticed" wait_for 30 grep -qE "connection (failed|closed)" "$T/listen.log"
+MOCK_NTFY_IGNORE_DOWN=1 publish "two"; MOCK_NTFY_IGNORE_DOWN=1 publish "three"
+rm -f "$MOCK_NTFY_DIR/down"
+check "messages sent while offline arrive after reconnect" wait_for 60 since_is M00003
+check "reconnect asked ?since=M00001" test "$(sed -n 2p "$MOCK_NTFY_DIR/connects.log" | cut -f1)" = "https://ntfy.test/$TRIGGER/json?since=M00001"
+check "each message handled exactly once" bash -c 'for m in M00001 M00002 M00003; do test "$(grep -c "trigger: message $m " "$0")" = 1 || exit 1; done' "$T/listen.log"
+check "replayed messages caused a check" wait_for 30 logc_ge "check (2 trigger message" 1
+stop_listener
+start_listener
+check "restart: start check again" wait_for 60 logc_ge "check (start)" 2
+check "restart: resumes ?since=M00003 from the state volume" wait_for 30 bash -c 'test "$(tail -n 1 "$0" | cut -f1)" = "$1"' "$MOCK_NTFY_DIR/connects.log" "https://ntfy.test/$TRIGGER/json?since=M00003"
+sleep 2
+check "restart: old messages not handled again" test "$(logc "trigger: message")" = 3
+publish "drop test"; touch "$MOCK_NTFY_DIR/drop"
+check "dropped stream: reconnect, still in order" wait_for 30 since_is M00004
+stop_listener
+
+echo "18. ntfy down: backoff, start + fallback checks still run; dead stream detected"
+reset; listen_conf; setconf FALLBACK_INTERVAL 4; touch "$MOCK_NTFY_DIR/down"
+start_listener
+check "start check runs although ntfy is down" wait_for 60 logc_ge "pass done" 1
+mk_release v1.0.54
+check "fallback check signs without any trigger" wait_for 120 test -f "$(assets v1.0.54)/$SIGNED"
+check "fallback check logged" grep -q "check (fallback" "$T/listen.log"
+check "backoff 1 2 4 4 (RECONNECT_MIN..MAX)" wait_for 30 bash -c 'test "$(grep -o "next try in [0-9]*s" "$0" | head -4 | tr -dc "0-9 \n" | tr -s " \n" " ")" = " 1 2 4 4 "' "$T/listen.log"
+check "curl error logged without secrets" grep -q "connection failed (curl exit 7: curl: (7) Failed to connect to ntfy.test" "$T/listen.log"
+check "no subscription while down" test ! -s "$MOCK_NTFY_DIR/connects.log"
+signed_n=$(grep -c "UPLOAD v1.0.54 $SIGNED" "$MOCK_GH_DIR/uploads.log")
+rm -f "$MOCK_NTFY_DIR/down"
+check "subscribes when ntfy is back" wait_for 30 grep -q "trigger stream: connected" "$T/listen.log"
+touch "$MOCK_NTFY_DIR/stall"
+check "silent stream (no keepalive) -> reconnect" wait_for 30 grep -q "nothing received for 4s" "$T/listen.log"
+rm -f "$MOCK_NTFY_DIR/stall"
+check "  ... and subscribed again" wait_for 30 bash -c 'test "$(wc -l <"$0")" -ge 2' "$MOCK_NTFY_DIR/connects.log"
+check "repeated fallback checks stay idempotent" test "$(grep -c "UPLOAD v1.0.54 $SIGNED" "$MOCK_GH_DIR/uploads.log")" = "$signed_n"
+stop_listener
+check "token/topics never in logs" no_secrets_in_log
+
+echo "19. topics: trigger topic missing, or equal to the phone topic"
+reset; listen_conf; mk_release v1.0.55
+sed -i '/^PQVOLT_SIGNER_TOPIC=/d' "$MOCK_VAULT/pqvolt-signer.env"
+start_listener
+check "no trigger topic: start check still signs" wait_for 120 test -f "$(assets v1.0.55)/$SIGNED"
+check "no trigger topic: logged, no subscription" wait_for 30 bash -c 'grep -q "PQVOLT_SIGNER_TOPIC is not in vault project" "$0" && test ! -s "$1"' "$T/listen.log" "$MOCK_NTFY_DIR/connects.log"
+stop_listener
+reset; listen_conf; mk_release v1.0.56
+sed -i "s|^PQVOLT_SIGNER_TOPIC=.*|PQVOLT_SIGNER_TOPIC=$TOPIC|" "$MOCK_VAULT/pqvolt-signer.env"
+rc=0; run_once || rc=$?
+check "equal topics: the pass refuses to run" bash -c 'test "$0" != 0 && grep -q "are the same topic" "$1"' "$rc" "$T/out.log"
+check "equal topics: nothing signed, nothing posted" bash -c 'test ! -e "$0" && test ! -s "$1"' "$(assets v1.0.56)/$SIGNED" "$MOCK_CURL_LOG"
+start_listener
+check "equal topics: listener does not subscribe" wait_for 60 grep -q "not subscribing (the phone topic must never be the trigger topic)" "$T/listen.log"
+stop_listener
+check "  ... no connection" test ! -s "$MOCK_NTFY_DIR/connects.log"
+check "topics never in logs" no_secrets_in_log
+
+echo "20. healthcheck: stream alive OR last check < FALLBACK_INTERVAL + 2 h"
+reset
+date +%s >"$STATE_DIR/heartbeat"; touch -d '30 hours ago' "$STATE_DIR/heartbeat"
+check "old check, no stream: unhealthy" bash -c '! /opt/signer/bin/healthcheck.sh >/dev/null'
+touch "$STATE_DIR/stream.alive"
+check "stream alive: healthy" /opt/signer/bin/healthcheck.sh
+touch -d '10 minutes ago' "$STATE_DIR/stream.alive"
+check "stream silent + old check: unhealthy" bash -c '! /opt/signer/bin/healthcheck.sh >/dev/null'
+touch -d '25 hours ago' "$STATE_DIR/heartbeat"
+check "check 25 h ago: healthy" /opt/signer/bin/healthcheck.sh
+
+echo "21. release.yml trigger step: masking, soft failure, skip without secret"
+reset
+rc=0; run_ci "$TRIGGER" "$AUTH" https://ntfy.test/ v1.0.60 || rc=$?
+check "posted with the token as bearer header" bash -c 'test "$0" = 0 && grep -q "^https://ntfy.test/$1			release v1.0.60 ready	Bearer $2\$" "$3"' "$rc" "$TRIGGER" "$AUTH" "$T/trigger-posts.log"
+check "topic and token masked first (::add-mask::)" bash -c 'test "$(sed -n 1p "$0")" = "::add-mask::$1" && test "$(sed -n 2p "$0")" = "::add-mask::$2"' "$T/ci.out" "$TRIGGER" "$AUTH"
+check "topic/token in no other output line" bash -c '! grep -v "^::add-mask::" "$0" | grep -qF -e "$1" -e "$2"' "$T/ci.out" "$TRIGGER" "$AUTH"
+check "topic/token never in curl argv (config on stdin)" bash -c '! grep -qF -e "$1" -e "$2" "$0"' "$MOCK_CURL_ARGV" "$TRIGGER" "$AUTH"
+: >"$MOCK_CURL_ARGV"
+rc=0; run_ci "" "" https://ntfy.sh v1.0.61 || rc=$?
+check "no secret: notice, exit 0, no request" bash -c 'test "$0" = 0 && grep -q "^::notice title=pqvolt-signer::secret PQVOLT_SIGNER_TOPIC is not set" "$1" && test ! -s "$2"' "$rc" "$T/ci.out" "$MOCK_CURL_ARGV"
+touch "$MOCK_NTFY_DIR/down"
+rc=0; run_ci "$TRIGGER" "" https://ntfy.test v1.0.62 || rc=$?
+check "ntfy down: warning, exit 0 (release not failed)" bash -c 'test "$0" = 0 && grep -q "^::warning title=pqvolt-signer::ntfy post failed" "$1"' "$rc" "$T/ci.out"
+rm -f "$MOCK_NTFY_DIR/down"; : >"$MOCK_CURL_ARGV"
+rc=0; run_ci 'bad topic"x' "" https://ntfy.test v1.0.63 || rc=$?
+check "invalid topic: warning, no request" bash -c 'test "$0" = 0 && grep -q "not a valid ntfy topic" "$1" && test ! -s "$2"' "$rc" "$T/ci.out" "$MOCK_CURL_ARGV"
+rc=0; run_ci "$TRIGGER" "" http://plain.example v1.0.64 || rc=$?
+check "non-https server: warning, no request" bash -c 'test "$0" = 0 && grep -q "must be an https:// URL" "$1" && test ! -s "$2"' "$rc" "$T/ci.out" "$MOCK_CURL_ARGV"
+job=$(awk '/^  signer-trigger:/ {f = 1} f && /^  [a-z-]+:$/ && !/signer-trigger/ {f = 0} f' "$RELEASE_WORKFLOW")
+check "job: after github-release, tags only, push only, no permissions" bash -c 'grep -q "needs: \[version, github-release\]" <<<"$0" && grep -q "permissions: {}" <<<"$0" && grep -q "github.event_name == '"'"'push'"'"'" <<<"$0" && grep -q "startsWith(github.ref, '"'"'refs/tags/v'"'"')" <<<"$0" && grep -q "needs.github-release.result == '"'"'success'"'"'" <<<"$0"' "$job"
+check "job: secret only via env" bash -c '! grep -q "secrets\." <<<"$(grep -v "^          [A-Z_]*: \${{ secrets\.[A-Z_]* }}\$" <<<"$0")"' "$job"
 
 echo
 echo "passed $pass, failed $fail"

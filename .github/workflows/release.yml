@@ -10,7 +10,8 @@ on:
   workflow_dispatch:
 
 # Least privilege: every job gets a read-only token unless it says otherwise
-# (github-release: contents write; attest: id-token + attestations write).
+# (github-release: contents write; attest: id-token + attestations write;
+# signer-trigger: no token permissions at all).
 permissions:
   contents: read
 
@@ -503,7 +504,7 @@ jobs:
   # nvolt-*.exe aliases published by github-release are byte-identical copies,
   # so they verify with the pqvolt-* attestation (verification is by digest).
   # Runs before github-release so an asset is never public before its
-  # attestation exists (the signer polls releases and refuses unattested APKs).
+  # attestation exists (the signer lists releases and refuses unattested APKs).
   # The signer checks:
   #   gh attestation verify pqvolt-android-unsigned.apk --repo <ATTEST_REPO> \
   #     --signer-workflow <ATTEST_REPO>/.github/workflows/release.yml \
@@ -729,3 +730,64 @@ jobs:
               --prerelease \
               --notes "Rolling development build \`${VERSION}\` (commit \`${GITHUB_SHA}\`) — not a stable release. The \`dev\` tag always points at the newest dev build."
           fi
+
+  # Wakes the pqvolt-signer on the Mac (deploy/signer) once a v* release is
+  # public, by posting "release <tag> ready" to its ntfy TRIGGER topic (never
+  # the phone's notification topic). The post is only a hint: the signer lists
+  # releases through the GitHub API and verifies the attestation itself, and a
+  # lost post is caught by its daily check. So this job never fails the release:
+  # no secret = skip with a notice, ntfy down = warning.
+  # Topic name: secret PQVOLT_SIGNER_TOPIC. Server: repo variable
+  # PQVOLT_NTFY_SERVER (default https://ntfy.sh; must equal NTFY_SERVER in
+  # deploy/signer/signer.conf). Optional secret PQVOLT_NTFY_TOKEN for an ntfy
+  # server with access control. Tags only, never the workflow_dispatch dev build.
+  signer-trigger:
+    name: Trigger the APK signer
+    needs: [version, github-release]
+    if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.version.outputs.is_dev == 'false' && needs.github-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Post "release <tag> ready" to the signer's trigger topic
+        continue-on-error: true
+        env:
+          TOPIC: ${{ secrets.PQVOLT_SIGNER_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.PQVOLT_NTFY_TOKEN }}
+          NTFY_SERVER: ${{ vars.PQVOLT_NTFY_SERVER || 'https://ntfy.sh' }}
+          TAG: ${{ needs.version.outputs.version }}
+        run: |
+          # >>> signer-trigger (deploy/signer/tests/run-tests.sh runs this block against a mock ntfy)
+          set -uo pipefail
+          if [ -z "${TOPIC:-}" ]; then
+            echo "::notice title=pqvolt-signer::secret PQVOLT_SIGNER_TOPIC is not set; signer not triggered (its daily check still finds $TAG)"
+            exit 0
+          fi
+          echo "::add-mask::$TOPIC"
+          if [ -n "${NTFY_TOKEN:-}" ]; then echo "::add-mask::$NTFY_TOKEN"; fi
+          if [[ ! $TOPIC =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+            echo "::warning title=pqvolt-signer::PQVOLT_SIGNER_TOPIC is not a valid ntfy topic name (A-Z a-z 0-9 _ -, at most 64); signer not triggered"
+            exit 0
+          fi
+          if [ -n "${NTFY_TOKEN:-}" ] && [[ ! $NTFY_TOKEN =~ ^[A-Za-z0-9._~+/=-]{1,512}$ ]]; then
+            echo "::warning title=pqvolt-signer::PQVOLT_NTFY_TOKEN has unexpected characters; signer not triggered"
+            exit 0
+          fi
+          if [[ ! $NTFY_SERVER =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]]; then
+            echo "::warning title=pqvolt-signer::PQVOLT_NTFY_SERVER must be an https:// URL; signer not triggered"
+            exit 0
+          fi
+          if [[ ! $TAG =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+            echo "::warning title=pqvolt-signer::unexpected tag; signer not triggered"
+            exit 0
+          fi
+          # Topic and token reach curl only as a config on stdin (-K -): never
+          # on a command line or in the log.
+          {
+            printf 'url = "%s/%s"\n' "${NTFY_SERVER%/}" "$TOPIC"
+            if [ -n "${NTFY_TOKEN:-}" ]; then printf 'header = "Authorization: Bearer %s"\n' "$NTFY_TOKEN"; fi
+          } | curl -fsS -m 30 --retry 3 --retry-delay 5 -o /dev/null -H "Firebase: no" \
+                --data-binary "release $TAG ready" -K - \
+            && echo "pqvolt-signer triggered for $TAG" \
+            || echo "::warning title=pqvolt-signer::ntfy post failed; the signer's daily check will find $TAG"
+          # <<< signer-trigger

@@ -4,9 +4,11 @@
 # Logs:                             docker compose logs -f signer
 # Stop for good:                    docker compose down      (the volume, i.e. the
 #                                   signer identity, stays; `down -v` deletes it)
-# No secrets here and no env_file: GH_TOKEN and NTFY_TOPIC come from the vault
-# (pqvolt run -p pqvolt-signer), the keystore from project nvolt-android-signing.
-# ~/.nvolt and the Mac's own key are NEVER mounted.
+# No secrets here and no env_file: GH_TOKEN, NTFY_TOPIC (phone notifications),
+# PQVOLT_SIGNER_TOPIC (release trigger) and the optional NTFY_AUTH come from the
+# vault (pqvolt run -p pqvolt-signer), the keystore from nvolt-android-signing.
+# ~/.nvolt and the Mac's own key are NEVER mounted. No ports: the signer only
+# connects out (GitHub API, vault repo, ntfy stream), nothing connects in.
 
 name: pqvolt-signer
 
@@ -17,7 +19,7 @@ services:
     platform: linux/amd64       # the official Linux zipalign is x86_64 only
     container_name: pqvolt-signer
     restart: unless-stopped
-    init: true                  # tini: "docker stop" reaches the bash loop at once
+    init: true                  # tini: "docker stop" reaches the listener at once
     stop_grace_period: 2m       # let a running signing finish
     read_only: true
     cap_drop: [ALL]
@@ -29,7 +31,8 @@ services:
       TZ: ${TZ:-Europe/Stockholm}
     volumes:
       # the signer's OWN pqvolt identity (/data/nvolt = NVOLT_CONFIG), its vault
-      # deploy key (/data/ssh) and state (/data/state: done markers, alert rate limit)
+      # deploy key (/data/ssh) and state (/data/state: done markers, alert rate
+      # limit, last ntfy message id, heartbeat)
       - signer-data:/data
     mem_limit: 1g
     pids_limit: 256

@@ -13,7 +13,7 @@ rel_json() { # tag
 }
 case "$1 $2" in
   "api --paginate")
-    for r in "$D"/releases/*/; do [ -d "$r" ] && rel_json "$(basename "$r")"; done | jq -s . ;;
+    for r in "$D"/releases/*/; do [ -d "$r" ] || continue; rel_json "$(basename "$r")"; done | jq -s . ;;
   api\ repos/*)
     t=${2##*/releases/tags/}
     [ -d "$D/releases/$t" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }

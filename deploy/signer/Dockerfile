@@ -97,4 +97,4 @@ WORKDIR /work
 VOLUME ["/data"]
 HEALTHCHECK --interval=1m --timeout=10s --start-period=15m --retries=3 CMD ["/opt/signer/bin/healthcheck.sh"]
 ENTRYPOINT ["/opt/signer/bin/entrypoint.sh"]
-CMD ["signer.sh"]
+CMD ["signer.sh", "--listen"]
