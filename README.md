@@ -20,7 +20,7 @@
 [![License](https://img.shields.io/github/license/iluxav/nvolt)](LICENSE)
 [![Go Report Card](https://goreportcard.com/badge/github.com/iluxav/nvolt)](https://goreportcard.com/report/github.com/iluxav/nvolt)
 
-[Website](https://nvolt.io) • [Documentation](https://nvolt.io/docs.html) • [Quick Start](#quick-start)
+[Documentation](docs/docs.html) • [Releases](https://github.com/vanlid/nvolt-pkcs11/releases) • [Quick Start](#quick-start)
 
 </div>
 
@@ -396,7 +396,7 @@ nvolt can keep this machine's private key on a hardware token (like a YubiKey) i
 **Which binary do I need?** This fork's default release binary — `pqvolt-<os>-<arch>` on the [Releases](https://github.com/vanlid/nvolt-pkcs11/releases) page — **is** the PKCS#11 build, so on every platform you have hardware/TPM support out of the box. The three variants:
 
 - **`pqvolt-<os>-<arch>` (default)** — PKCS#11: hardware tokens (YubiKey, OpenSC) plus, on Linux/Windows, a **bundled** TPM module. cgo-free, so it's cross-platform (Linux, Windows, macOS). From a clone, `go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt` gets PKCS#11 for external tokens/modules but *not* the bundled TPM module — download this release, or run `make install-embedded`, for that.
-- **`pqvolt-linux-<arch>-no-pkcs11-static`** — software keys only, minimal pure-Go fully-static binary (Alpine/scratch/musl containers). No PKCS#11. Linux only. From a clone, `CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt` reproduces this exact static binary (a plain build is **dynamically linked**); the upstream `install.nvolt.io` script ships an equivalent software-only binary. (`-tpm-static` is a functional superset but links the wolfSSL/wolfTPM C stack; this is the small pure-Go build.)
+- **`pqvolt-linux-<arch>-no-pkcs11-static`** — software keys only, minimal pure-Go fully-static binary (Alpine/scratch/musl containers). No PKCS#11. Linux only. From a clone, `CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt` reproduces this exact static binary (a plain build is **dynamically linked**). (`-tpm-static` is a functional superset but links the wolfSSL/wolfTPM C stack; this is the small pure-Go build.)
 - **`pqvolt-linux-<arch>-tpm-static`** — TPM only, fully static with wolfPKCS11 linked in (`-tags tpm_static`). Linux only; built from a clone with `make build-tpm` (needs prebuilt wolfPKCS11 static archives).
 
 See [`build/pkcs11/README.md`](build/pkcs11/README.md#build-variants) for the full variant matrix and per-platform details.
@@ -507,7 +507,7 @@ nvolt/
 
 ## Documentation
 
-- 📖 [Full Documentation](https://nvolt.io/docs.html) - Complete guide with examples
+- 📖 [Full Documentation](docs/docs.html) - Complete guide with examples
 - 📋 [TASKS.md](TASKS.md) - Development progress tracking
 
 ## Contributing
@@ -530,7 +530,6 @@ Please ensure your code follows the existing style and includes tests for new fu
 nvolt (upstream, by iluxav):
 
 - 🌐 [Website](https://nvolt.io)
-- 📖 [Documentation](https://nvolt.io/docs.html)
 - 💬 [Discussions](https://github.com/iluxav/nvolt/discussions)
 - 📦 [Repository and releases](https://github.com/iluxav/nvolt)
 
