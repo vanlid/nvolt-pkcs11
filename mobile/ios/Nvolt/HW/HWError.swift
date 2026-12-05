@@ -39,7 +39,7 @@ extension HWError: LocalizedError {
         switch self {
         case .keyGone(let id):
             return "The device key for \(id) is gone (Face ID was changed, or the app was reinstalled or re-signed "
-                + "under another identity). The vault data is safe, but this iPhone can no longer unlock it: "
+                + "under another identity). The vault data is safe, but this device can no longer unlock it: "
                 + "remove this device's identity and join the vault again, then ask another machine to grant access."
         case .cancelled:
             return "Authentication was cancelled."

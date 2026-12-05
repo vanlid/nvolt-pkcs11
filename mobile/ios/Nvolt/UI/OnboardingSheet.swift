@@ -43,7 +43,7 @@ private struct LinkConfirmView: View {
                     Text("token (hidden) will be stored")
                         .accessibilityIdentifier("linkTokenNotice")
                 } else {
-                    Text("No token in this code: the token stored on this iPhone is kept.")
+                    Text("No token in this code: the token stored on this \(model.device.noun) is kept.")
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("linkNoToken")
                 }
@@ -51,8 +51,8 @@ private struct LinkConfirmView: View {
                 Text("GitHub token")
             } footer: {
                 if link.hasToken {
-                    Text(model.hasToken ? "It replaces the token stored on this iPhone (Keychain, this iPhone only)."
-                        : "It is kept in the Keychain of this iPhone only, like a token saved in Settings.")
+                    Text(model.hasToken ? "It replaces the token stored on this \(model.device.noun) (Keychain, this \(model.device.noun) only)."
+                        : "It is kept in the Keychain of this \(model.device.noun) only, like a token saved in Settings.")
                 }
             }
             Section {
@@ -141,6 +141,10 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
     private let sessionQueue = DispatchQueue(label: "com.vanlid.nvolt.qr")
     private var preview: AVCaptureVideoPreviewLayer?
     private var delivered = false
+    /// Keeps the preview upright when the iPad rotates (the iPhone app is
+    /// portrait only): the system's angle for a horizon-level preview.
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
 
     init(onCode: @escaping @MainActor (String) -> Void) {
         self.onCode = onCode
@@ -168,6 +172,18 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
         layer.videoGravity = .resizeAspectFill
         view.layer.addSublayer(layer)
         preview = layer
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+        rotation = coordinator
+        layer.connection?.videoRotationAngle = coordinator.videoRotationAngleForHorizonLevelPreview
+        let weakLayer = UncheckedSendable(WeakBox(layer))
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { c, _ in
+            let angle = c.videoRotationAngleForHorizonLevelPreview
+            DispatchQueue.main.async {
+                if let conn = weakLayer.value.value?.connection, conn.isVideoRotationAngleSupported(angle) {
+                    conn.videoRotationAngle = angle
+                }
+            }
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -202,4 +218,10 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
             onCode(code)
         }
     }
+}
+
+/// A weak reference (the rotation observer must not keep the preview alive).
+final class WeakBox<T: AnyObject> {
+    weak var value: T?
+    init(_ value: T) { self.value = value }
 }

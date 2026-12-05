@@ -69,7 +69,7 @@ struct MessageBanner: View {
                 }
             }
         case .keyGone(let repo, _):
-            Button("Re-join this iPhone") { Task { await model.rejoin(repo) } }
+            Button("Re-join this \(model.device.noun)") { Task { await model.rejoin(repo) } }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("rejoinButton")
         case .pushHint(let repo):

@@ -18,6 +18,10 @@ struct DeviceInfo: Equatable, Sendable {
         return s.isEmpty ? "device" : s
     }
 
+    /// The device noun in UI texts ("this iPad"): the model as Apple spells
+    /// it, "device" when unknown.
+    var noun: String { model.isEmpty ? "device" : model }
+
     @MainActor static var current: DeviceInfo { DeviceInfo(model: UIDevice.current.model) }
 }
 

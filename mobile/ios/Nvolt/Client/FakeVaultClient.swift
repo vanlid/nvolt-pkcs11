@@ -49,18 +49,21 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             MachineInfo(id: "acme-laptop-Lp0p+x1", hostname: "laptop", keyType: "p256", hasPQ: true),
             MachineInfo(id: "acme-pc-NoPQ123", hostname: "pc", keyType: "rsa", hasPQ: false),
             MachineInfo(id: seededMachineID, hostname: "iPhone", keyType: "p256", hasPQ: true),
+            // A classical-only machine (x25519, no ML-KEM) with a classical-v1 wrap.
+            MachineInfo(id: "acme-srv-X25k9q1", hostname: "srv", keyType: "x25519", hasPQ: false),
         ],
         "vanlid_new-vault": [
             MachineInfo(id: "acme-mac-AbC12_x", hostname: "mac-mini", keyType: "rsa", hasPQ: true),
             MachineInfo(id: "acme-pc-9zY+1Qa", hostname: "pc", keyType: "rsa", hasPQ: true),
         ],
     ]
-    /// Wraps per environment: machine ID -> scheme ("v1"/"v2"). In
-    /// demo/default the Mac still has a v1 wrap (re-wrap offered), the laptop
-    /// none (grantable), the PC has no ML-KEM (refused: hybrid policy).
+    /// Wraps per environment: machine ID -> scheme ("v1"/"v2"/"classical").
+    /// In demo/default the Mac still has a v1 wrap (re-wrap offered), the
+    /// laptop none (grantable), the PC has no ML-KEM (refused: hybrid policy),
+    /// the x25519 server a classical-v1 wrap (no ML-KEM: no re-wrap).
     private var wraps: [EnvKey: [String: String]] = [
         EnvKey(repo: "vanlid_nvolt-test-vault", project: "demo", env: "default"):
-            [seededMachineID: "v2", "acme-mac-AbC12_x": "v1"],
+            [seededMachineID: "v2", "acme-mac-AbC12_x": "v1", "acme-srv-X25k9q1": "classical"],
         EnvKey(repo: "vanlid_nvolt-test-vault", project: "demo", env: "prod"): [seededMachineID: "v2"],
     ]
     /// Remote commits the next sync pulls: (count, newest subject).
@@ -170,17 +173,30 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             let list = (machines[repoID] ?? []).map { m -> AccessInfo in
                 if let scheme = w[m.id] {
                     return AccessInfo(id: m.id, hostname: m.hostname, keyType: m.keyType, hasPQ: m.hasPQ, hasAccess: true,
-                                      wrapScheme: scheme, canGrant: false, canRewrap: scheme == "v1" && m.hasPQ,
+                                      wrapScheme: scheme, classicalAlg: Self.classicalAlg(m.keyType), canGrant: false,
+                                      canRewrap: (scheme == "v1" || scheme == "classical") && m.hasPQ,
                                       reason: "has access")
                 }
                 return AccessInfo(id: m.id, hostname: m.hostname, keyType: m.keyType, hasPQ: m.hasPQ, hasAccess: false,
-                                  wrapScheme: "", canGrant: m.hasPQ,
+                                  wrapScheme: "", classicalAlg: Self.classicalAlg(m.keyType), canGrant: m.hasPQ,
                                   canRewrap: false,
                                   reason: m.hasPQ ? "" : "machine \(m.id) needs `nvolt machine upgrade` (vault policy: hybrid)")
             }
             // Go's order: grantable, refused, granted; by id within.
             func group(_ a: AccessInfo) -> Int { a.canGrant ? 0 : (a.hasAccess ? 2 : 1) }
             return list.sorted { (group($0), $0.id) < (group($1), $1.id) }
+        }
+    }
+
+    /// Go's keytype.SchemeFor.
+    static func classicalAlg(_ keyType: String) -> String {
+        switch keyType {
+        case "rsa", "": "rsa-oaep-sha256"
+        case "p256": "p256-ecdh"
+        case "p384": "p384-ecdh"
+        case "p521": "p521-ecdh"
+        case "x25519": "x25519"
+        default: ""
         }
     }
 
@@ -224,7 +240,7 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         try await locked {
             let k = EnvKey(repo: repoID, project: project, env: environment)
             try requireUnlocked(k)
-            guard wraps[k]?[machineID] == "v1" else { throw VaultError("machine \(machineID) has no v1 wrap in \(environment)") }
+            guard ["v1", "classical"].contains(wraps[k]?[machineID]) else { throw VaultError("machine \(machineID) has no v1 wrap in \(environment)") }
             wraps[k]?[machineID] = "v2"
             local[repoID, default: 0] += 1
         }

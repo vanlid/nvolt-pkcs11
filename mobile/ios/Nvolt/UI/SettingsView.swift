@@ -29,7 +29,7 @@ struct SettingsView: View {
             } header: {
                 Text("GitHub token")
             } footer: {
-                Text((model.hasToken ? "A token is stored on this iPhone. " : "No token stored. ")
+                Text((model.hasToken ? "A token is stored on this \(model.device.noun). " : "No token stored. ")
                     + "Use a fine-grained token limited to your vault repos with Repository permissions → "
                     + "Contents: Read and write, nothing else. It is sent only to github.com.")
                     .accessibilityIdentifier("tokenStatus")

@@ -397,7 +397,7 @@ final class AppModel {
 
     private func unlockNow(_ ref: EnvRef) async throws {
         guard let identity = identities[ref.repo] else {
-            throw VaultError("This iPhone has not joined this repo yet: open the repo and Join it first.")
+            throw VaultError("This \(device.noun) has not joined this repo yet: open the repo and Join it first.")
         }
         let epoch = backgroundEpoch
         try await client.unlock(ref.repo, project: ref.project, environment: ref.env, identity: identity,

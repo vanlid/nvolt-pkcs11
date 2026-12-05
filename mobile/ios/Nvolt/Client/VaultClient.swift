@@ -44,11 +44,17 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
 struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
     let id: String
     let hostname: String
+    /// "rsa", "p256", "p384", "p521", "x25519".
     let keyType: String
     let hasPQ: Bool
     let hasAccess: Bool
-    /// "v1", "v2" or "" (no access / unparsable wrap).
+    /// "v1" (RSA-OAEP), "v2" (hybrid), "classical" (classical-v1: EC/X25519
+    /// without ML-KEM) or "" (no access / unparsable wrap).
     let wrapScheme: String
+    /// The machine key's classical scheme (Go keytype.SchemeFor:
+    /// "rsa-oaep-sha256", "p256-ecdh", "p384-ecdh", "p521-ecdh", "x25519");
+    /// "" for an unknown key type or a core that does not send it.
+    let classicalAlg: String
     let canGrant: Bool
     let canRewrap: Bool
     let reason: String
@@ -59,17 +65,60 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
         case hasPQ = "has_pq"
         case hasAccess = "has_access"
         case wrapScheme = "wrap_scheme"
+        case classicalAlg = "classical_alg"
         case canGrant = "can_grant"
         case canRewrap = "can_rewrap"
     }
 
-    /// "has access (v1)" / "has access (hybrid v2)".
-    var accessLabel: String {
+    init(id: String, hostname: String, keyType: String, hasPQ: Bool, hasAccess: Bool, wrapScheme: String,
+         classicalAlg: String = "", canGrant: Bool, canRewrap: Bool, reason: String) {
+        self.id = id
+        self.hostname = hostname
+        self.keyType = keyType
+        self.hasPQ = hasPQ
+        self.hasAccess = hasAccess
+        self.wrapScheme = wrapScheme
+        self.classicalAlg = classicalAlg
+        self.canGrant = canGrant
+        self.canRewrap = canRewrap
+        self.reason = reason
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
+        keyType = try c.decodeIfPresent(String.self, forKey: .keyType) ?? ""
+        hasPQ = try c.decodeIfPresent(Bool.self, forKey: .hasPQ) ?? false
+        hasAccess = try c.decodeIfPresent(Bool.self, forKey: .hasAccess) ?? false
+        wrapScheme = try c.decodeIfPresent(String.self, forKey: .wrapScheme) ?? ""
+        // Added in rc2: absent from older cores.
+        classicalAlg = try c.decodeIfPresent(String.self, forKey: .classicalAlg) ?? ""
+        canGrant = try c.decodeIfPresent(Bool.self, forKey: .canGrant) ?? false
+        canRewrap = try c.decodeIfPresent(Bool.self, forKey: .canRewrap) ?? false
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+    }
+
+    /// The wrap scheme in words: "v1", "hybrid v2", "classical-v1"; "" for none.
+    var wrapLabel: String {
         switch wrapScheme {
-        case "v1": "has access (v1)"
-        case "v2": "has access (hybrid v2)"
-        default: reason.isEmpty ? "has access" : reason
+        case "v1": "v1"
+        case "v2": "hybrid v2"
+        case "classical": "classical-v1"
+        default: ""
         }
+    }
+
+    /// The classical scheme alone, for machines without access ("p256-ecdh").
+    var schemeLabel: String { classicalAlg }
+
+    /// "has access (hybrid v2, p256-ecdh)" / "has access (classical-v1,
+    /// x25519)" / "has access (v1, rsa-oaep-sha256)"; without classical_alg
+    /// just the wrap scheme.
+    var accessLabel: String {
+        let parts = [wrapLabel, classicalAlg].filter { !$0.isEmpty }
+        if wrapLabel.isEmpty { return reason.isEmpty ? "has access" : reason }
+        return "has access (\(parts.joined(separator: ", ")))"
     }
 }
 

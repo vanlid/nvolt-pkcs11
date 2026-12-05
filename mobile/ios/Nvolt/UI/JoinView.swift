@@ -12,7 +12,7 @@ struct JoinView: View {
     var body: some View {
         List {
             if let id = model.justJoined[repo] ?? joinedID {
-                Section("This iPhone's machine ID") {
+                Section("This \(model.device.noun)'s machine ID") {
                     Text(id)
                         .font(.title3.monospaced().bold())
                         .textSelection(.enabled)
@@ -47,8 +47,8 @@ struct JoinView: View {
                         + "e.g. \(previewName)-AbC12x9.")
                 }
                 Section {
-                    Text("Joining creates a key for this repo in this iPhone's Secure Enclave (protected by Face ID) "
-                        + "and publishes only its public part as a machine file. No secret leaves the iPhone.")
+                    Text("Joining creates a key for this repo in this \(model.device.noun)'s Secure Enclave (protected by Face ID) "
+                        + "and publishes only its public part as a machine file. No secret leaves the \(model.device.noun).")
                     Button("Join") { Task { await model.join(repo, name: name) } }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.isBusy || nameError != nil)

@@ -41,20 +41,25 @@ struct RootView: View {
         @Bindable var model = model
         NavigationStack(path: $model.path) {
             ReposView()
+                .readableWidth()
                 .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .repo(let repo): RepoView(repo: repo)
-                    case .envs(let repo, let project): EnvsView(repo: repo, project: project)
-                    case .keys(let ref): KeysView(ref: ref)
-                    case .secret(let ref, let key): SecretView(ref: ref, key: key)
-                    case .join(let repo): JoinView(repo: repo)
-                    case .grant(let ref): GrantView(ref: ref)
-                    case .settings: SettingsView()
-                    case .license: LicenseView()
+                    Group {
+                        switch route {
+                        case .repo(let repo): RepoView(repo: repo)
+                        case .envs(let repo, let project): EnvsView(repo: repo, project: project)
+                        case .keys(let ref): KeysView(ref: ref)
+                        case .secret(let ref, let key): SecretView(ref: ref, key: key)
+                        case .join(let repo): JoinView(repo: repo)
+                        case .grant(let ref): GrantView(ref: ref)
+                        case .settings: SettingsView()
+                        case .license: LicenseView()
+                        }
                     }
+                    .readableWidth()
                 }
         }
-        .safeAreaInset(edge: .bottom) { MessageBanner() }
+        // At most the readable width on a wide iPad (no effect on an iPhone).
+        .safeAreaInset(edge: .bottom) { MessageBanner().frame(maxWidth: 760) }
         // One sheet for the whole QR flow: scanner, then confirmation.
         .sheet(isPresented: Binding(get: { model.scanning || model.pendingLink != nil },
                                     set: { if !$0 { model.cancelOnboarding() } })) {
