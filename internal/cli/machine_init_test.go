@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/iluxav/nvolt/internal/keyprovider"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -24,7 +25,7 @@ import (
 )
 
 func TestMachineInitFlagValidation(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	for _, c := range []struct {
 		keyType string
@@ -47,7 +48,7 @@ func TestMachineInitFlagValidation(t *testing.T) {
 }
 
 func TestMachineInitRSA(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	if out, err := captureStdout(func() error { return runMachineInit("rsa", false, "box") }); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -67,7 +68,7 @@ func TestMachineInitRSA(t *testing.T) {
 // sealer in place of the keychain.
 func p256Self(t *testing.T) (*types.MachineInfo, *ecdh.PrivateKey) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	if err := vault.InitializeHomeDirectory(); err != nil {
 		t.Fatal(err)

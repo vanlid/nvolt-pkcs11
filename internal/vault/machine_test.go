@@ -1,11 +1,11 @@
 package vault
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -253,12 +253,7 @@ func TestInitializeMachineWithRealHome(t *testing.T) {
 	// Skip in CI or if we can't create temp directories
 	tmpHome := t.TempDir()
 
-	// Save original HOME
-	originalHome := os.Getenv("HOME")
-	defer os.Setenv("HOME", originalHome)
-
-	// Set temporary HOME
-	os.Setenv("HOME", tmpHome)
+	testhome.Set(t, tmpHome)
 
 	// Now initialize machine
 	machineInfo, err := InitializeMachine("test-machine")

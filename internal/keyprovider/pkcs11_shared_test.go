@@ -11,6 +11,7 @@ import (
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/hsmtest"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -39,7 +40,7 @@ func TestTPMSealerSharesDecrypterSession(t *testing.T) {
 	if mod == "" {
 		t.Skip("set NVOLT_TEST_PKCS11_MODULE to run")
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Setenv("NVOLT_PKCS11_PIN", hsmtest.PIN)
 

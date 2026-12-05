@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -15,7 +16,7 @@ import (
 // machine look uninitialized and re-prompt to generate a software keypair.
 func TestIsMachineInitialized(t *testing.T) {
 	t.Run("no machine info returns false", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		testhome.Set(t, t.TempDir())
 		ok, err := IsMachineInitialized()
 		if err != nil {
 			t.Fatalf("IsMachineInitialized: %v", err)
@@ -26,7 +27,7 @@ func TestIsMachineInitialized(t *testing.T) {
 	})
 
 	t.Run("software machine (info + private key) returns true", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		testhome.Set(t, t.TempDir())
 		if _, err := InitializeMachine(""); err != nil {
 			t.Fatalf("InitializeMachine: %v", err)
 		}
@@ -40,7 +41,7 @@ func TestIsMachineInitialized(t *testing.T) {
 	})
 
 	t.Run("software machine info without private key returns false", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		testhome.Set(t, t.TempDir())
 		if err := InitializeHomeDirectory(); err != nil {
 			t.Fatalf("InitializeHomeDirectory: %v", err)
 		}
@@ -61,7 +62,7 @@ func TestIsMachineInitialized(t *testing.T) {
 	})
 
 	t.Run("pkcs11 machine (info only, no private key) returns true", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		testhome.Set(t, t.TempDir())
 		if err := InitializeHomeDirectory(); err != nil {
 			t.Fatalf("InitializeHomeDirectory: %v", err)
 		}

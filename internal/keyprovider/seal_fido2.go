@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
+	"testing"
 )
 
 // The "fido2" seed sealer: AES-256-GCM under a key derived from a FIDO2
@@ -49,6 +51,24 @@ const (
 // another key), as opposed to a cancelled prompt or a missing device. Only
 // it is reported as an unrecoverable seed (Review Focus 1).
 var errFIDO2CredentialMissing = errors.New("FIDO2 credential not found on the security key")
+
+// realFIDO2Guard runs first in the real WebAuthn calls (webauthnDevice.Create
+// and Derive in seal_fido2_windows.go), which open a Windows Security prompt
+// for the user's security key. In a test binary (testing.Testing) or a
+// process started by one (NVOLT_TESTHOME_GUARD, set by internal/testhome) it
+// panics instead, so a test can never prompt for or register a credential on
+// real hardware; tests use SetFIDO2SealerForTest or a fake hmacSecretDevice.
+// NVOLT_TEST_REAL_FIDO2=1 is the explicit opt-in for a manual hardware test.
+func realFIDO2Guard(op string) {
+	if !testing.Testing() && os.Getenv("NVOLT_TESTHOME_GUARD") == "" {
+		return
+	}
+	if os.Getenv("NVOLT_TEST_REAL_FIDO2") == "1" {
+		return
+	}
+	panic("fido2 sealer: real WebAuthn " + op + " called from a test (it would prompt for the user's security key); " +
+		"use keyprovider.SetFIDO2SealerForTest or a fake hmacSecretDevice, or set NVOLT_TEST_REAL_FIDO2=1 to opt in")
+}
 
 // hmacSecretDevice is the FIDO2 surface the sealer needs.
 type hmacSecretDevice interface {

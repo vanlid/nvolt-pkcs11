@@ -16,6 +16,7 @@ import (
 	"github.com/iluxav/nvolt/internal/hsmtest"
 	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/pkcs11"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -93,8 +94,7 @@ func TestSetupTPMCapsFile(t *testing.T) {
 // TestCurrentMachinePKCS11Key reads the token key from machine-info.json.
 func TestCurrentMachinePKCS11Key(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 	if got := currentMachinePKCS11Key(); got != nil {
 		t.Fatalf("no machine: got %+v", got)
@@ -131,7 +131,7 @@ func TestCurrentMachinePKCS11Key(t *testing.T) {
 // Skipped unless NVOLT_TEST_PKCS11_MODULE is set.
 func TestEnrollPKCS11Machine(t *testing.T) {
 	mod := hsmtest.Provision(t)
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_PKCS11_PIN", "1234")
 
 	uri := wantURI
@@ -172,7 +172,7 @@ func TestEnrollPKCS11Machine(t *testing.T) {
 // since the master key is not re-wrapped.
 func TestEnrollPKCS11MachineRefusesToOverwriteExistingIdentity(t *testing.T) {
 	mod := hsmtest.Provision(t)
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_PKCS11_PIN", "1234")
 
 	uri := wantURI
@@ -200,7 +200,7 @@ func TestEnrollPKCS11MachineRefusesToOverwriteExistingIdentity(t *testing.T) {
 // exist.
 func TestEnrollPKCS11MachineInformsAboutOrphanedSoftwareKeyInsteadOfDeleting(t *testing.T) {
 	mod := hsmtest.Provision(t)
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_PKCS11_PIN", "1234")
 
 	homePaths, err := vault.GetHomePaths()

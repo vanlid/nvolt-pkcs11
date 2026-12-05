@@ -15,6 +15,7 @@ import (
 
 	"github.com/iluxav/nvolt/internal/hsmtest"
 	"github.com/iluxav/nvolt/internal/pkcs11"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/keytype"
@@ -99,7 +100,7 @@ func uriFor(id byte) string {
 
 func tokenKeyChild(t *testing.T, name string) {
 	mod := os.Getenv("NVOLT_TEST_PKCS11_MODULE")
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Setenv("NVOLT_PKCS11_PIN", hsmtest.PIN)
 	pin := func() (string, error) { return hsmtest.PIN, nil }

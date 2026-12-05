@@ -10,6 +10,7 @@ import (
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/hsmtest"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 )
 
@@ -32,7 +33,7 @@ func TestSamePublicKey(t *testing.T) {
 }
 
 func TestRebindSoftwareToSoftware_NoOpFlipsConfigWithoutDeletingKey(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	if _, err := vault.InitializeMachine(""); err != nil {
 		t.Fatalf("InitializeMachine: %v", err)
@@ -72,7 +73,7 @@ func TestRebindSoftwareToSoftware_NoOpFlipsConfigWithoutDeletingKey(t *testing.T
 }
 
 func TestRebindSoftware_RefusesWhenExistingKeyDiffers(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	if _, err := vault.InitializeMachine(""); err != nil {
 		t.Fatalf("InitializeMachine: %v", err)
@@ -115,7 +116,7 @@ func TestRebindSoftware_RefusesWhenExistingKeyDiffers(t *testing.T) {
 }
 
 func TestRebindSoftware_PrivkeyWritesIntoEmptySlot(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	if _, err := vault.InitializeMachine(""); err != nil {
 		t.Fatalf("InitializeMachine: %v", err)
@@ -187,7 +188,7 @@ func TestRebindSoftware_PrivkeyWritesIntoEmptySlot(t *testing.T) {
 }
 
 func TestRebindSoftware_PrivkeyRefusesWhenExistingDiffers(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	if _, err := vault.InitializeMachine(""); err != nil {
 		t.Fatalf("InitializeMachine: %v", err)
@@ -255,7 +256,7 @@ func TestRebindSoftware_PrivkeyRefusesWhenExistingDiffers(t *testing.T) {
 }
 
 func TestRebindSoftware_PrivkeyDoesNotMatchIdentity(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	if _, err := vault.InitializeMachine(""); err != nil {
 		t.Fatalf("InitializeMachine: %v", err)
@@ -320,7 +321,7 @@ func TestRebindSoftware_PrivkeyDoesNotMatchIdentity(t *testing.T) {
 // passing the bare error through.
 func TestRebindToHardware_NoMatchingKeyOnTokenPrintsImportHint(t *testing.T) {
 	mod := hsmtest.Provision(t)
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	if _, err := vault.InitializeMachine(""); err != nil {
 		t.Fatalf("InitializeMachine: %v", err)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -18,6 +19,7 @@ import (
 // from fixture.json alone (raw scalar + framed "fake" blob) and reveals the
 // expected value through pkg/mobile.
 func TestFixtureUnlocksAsLaptop(t *testing.T) {
+	skipOnWindows(t)
 	out := filepath.Join(t.TempDir(), "fixture")
 	if err := run(out); err != nil {
 		t.Fatal(err)
@@ -66,6 +68,7 @@ func TestRefusesSSDVolume(t *testing.T) {
 // -target android writes the same fixture (no /Volumes check: it is zipped
 // into the test APK), with the laptop's SPKI DER matching its scalar.
 func TestAndroidTargetPublicDER(t *testing.T) {
+	skipOnWindows(t)
 	out := filepath.Join(t.TempDir(), "fixture")
 	if err := runFor(out, false); err != nil {
 		t.Fatal(err)
@@ -112,6 +115,7 @@ func (p p256) Recover(ct []byte) ([]byte, error) { return hybrid.NewSoftwareP256
 // A mistyped -out must never wipe an unrelated directory; a previous fixture
 // (or an empty dir) is replaced.
 func TestRefusesToClearForeignDir(t *testing.T) {
+	skipOnWindows(t)
 	dir := t.TempDir()
 	keep := filepath.Join(dir, "important.txt")
 	if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
@@ -129,5 +133,15 @@ func TestRefusesToClearForeignDir(t *testing.T) {
 	}
 	if err := run(out); err != nil {
 		t.Fatalf("re-running over a fixture: %v", err)
+	}
+}
+
+// skipOnWindows: the fixture's vault remote is a file:// URL, which go-git
+// cannot serve on Windows (see pkg/mobile/fileurl_test.go); the fixture is
+// only built on macOS/Linux for the iOS and Android app tests.
+func skipOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("file:// remotes are not supported by go-git on Windows (fixture is for the iOS/Android tests)")
 	}
 }

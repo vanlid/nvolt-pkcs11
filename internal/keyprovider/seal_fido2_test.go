@@ -404,3 +404,22 @@ func TestWebAuthnGateBeforeCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestRealFIDO2GuardPanicsInTests: the guard in front of the real WebAuthn
+// calls refuses in a test binary unless NVOLT_TEST_REAL_FIDO2=1.
+func TestRealFIDO2GuardPanicsInTests(t *testing.T) {
+	t.Setenv("NVOLT_TEST_REAL_FIDO2", "")
+	if !realFIDO2GuardPanics() {
+		t.Fatal("realFIDO2Guard did not panic in a test binary")
+	}
+	t.Setenv("NVOLT_TEST_REAL_FIDO2", "1")
+	if realFIDO2GuardPanics() {
+		t.Fatal("realFIDO2Guard panicked with NVOLT_TEST_REAL_FIDO2=1")
+	}
+}
+
+func realFIDO2GuardPanics() (panicked bool) {
+	defer func() { panicked = recover() != nil }()
+	realFIDO2Guard("test")
+	return false
+}

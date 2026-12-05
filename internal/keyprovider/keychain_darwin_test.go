@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 )
 
@@ -175,7 +176,7 @@ func TestKeychainSealerRejectsUnsafeAccount(t *testing.T) {
 // R5: the login keychain is addressed by path from the real user's home,
 // not $HOME (temp-HOME runs still use the real login keychain).
 func TestLoginKeychainPathIgnoresHOME(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	p, err := loginKeychainPath()
 	if err != nil {
 		t.Fatal(err)

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/iluxav/nvolt/internal/testhome"
 )
 
 // Open("embedded") runs the 2.2 backup step before loading the module, and a
@@ -31,7 +33,7 @@ func TestOpenEmbeddedFailsClosedWhenBackupFails(t *testing.T) {
 		t.Skipf("no short temp dir here (%s)", store)
 	}
 	t.Setenv("WOLFPKCS11_TOKEN_PATH", store)
-	t.Setenv("HOME", t.TempDir())           // os.UserCacheDir on darwin
+	testhome.Set(t, t.TempDir())            // os.UserCacheDir on darwin
 	t.Setenv("XDG_CACHE_HOME", t.TempDir()) // ... on linux
 	t.Setenv("LOCALAPPDATA", t.TempDir())   // ... on windows
 

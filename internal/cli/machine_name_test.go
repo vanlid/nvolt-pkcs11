@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 )
 
@@ -13,7 +14,7 @@ import (
 // --- M5: machine names cannot escape their directories ---
 
 func TestMachineInitRejectsBadNames(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	hp, _ := vault.GetHomePaths()
 	for _, name := range []string{"../evil", "a/b", `a\b`, "..", "a..b", "bad\x01name", "tab\tname"} {

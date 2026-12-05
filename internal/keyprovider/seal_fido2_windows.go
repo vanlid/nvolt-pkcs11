@@ -303,6 +303,7 @@ type webauthnDevice struct{}
 // authenticator. Non-resident: it uses no discoverable-credential slot on
 // the YubiKey; the credential ID (which wraps the key) is all nvolt keeps.
 func (webauthnDevice) Create(rpID, user string) ([]byte, error) {
+	realFIDO2Guard("MakeCredential")
 	if err := findProcs(procWebAuthNMakeCredential, procWebAuthNFreeCredentialAttest); err != nil {
 		return nil, err
 	}
@@ -391,6 +392,7 @@ func (webauthnDevice) Create(rpID, user string) ([]byte, error) {
 // deterministic for a given salt. UV is always required, so the
 // authenticator always uses its with-UV CredRandom.
 func (webauthnDevice) Derive(credID, salt []byte) ([]byte, error) {
+	realFIDO2Guard("GetAssertion")
 	if err := findProcs(procWebAuthNGetAssertion, procWebAuthNFreeAssertion); err != nil {
 		return nil, err
 	}

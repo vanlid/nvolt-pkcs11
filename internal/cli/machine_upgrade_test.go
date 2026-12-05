@@ -13,6 +13,7 @@ import (
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/keyprovider"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -35,7 +36,7 @@ var upgradeEnvs = []string{"default", "prod"}
 func newMachineInFixture(t *testing.T) *types.MachineInfo {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 	self, err := vault.InitializeMachine("self")
 	if err != nil {
@@ -305,10 +306,14 @@ func TestUpgradeSealerNotBuilt(t *testing.T) {
 	f := newLocalUpgradeFixture(t)
 	before := snapshot(t, f.vaultPath)
 	// keychain is built on macOS (and would write to the real login keychain),
-	// so it is only expected to fail elsewhere.
-	sealers := []string{"tpm", "fido2", "bogus"}
+	// fido2 on Windows (and would prompt for the real security key), so each
+	// is only expected to fail elsewhere.
+	sealers := []string{"tpm", "bogus"}
 	if runtime.GOOS != "darwin" {
 		sealers = append(sealers, "keychain")
+	}
+	if runtime.GOOS != "windows" {
+		sealers = append(sealers, "fido2")
 	}
 	for _, s := range sealers {
 		if _, err := upgrade(t, s, false); err == nil {

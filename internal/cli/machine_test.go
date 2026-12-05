@@ -10,6 +10,7 @@ import (
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/hsmtest"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -110,7 +111,7 @@ func TestMachineAddFromPKCS11(t *testing.T) {
 // section that only applies to the software-keygen path (see runMachineAdd's
 // privateKeyPEM != nil branch in internal/cli/machine.go).
 func TestMachineAddExternalSourceRegistersPubkeyNoPrivateKey(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	vaultDir := t.TempDir()
 	t.Chdir(vaultDir)
@@ -186,7 +187,7 @@ func TestMachineAddExternalSourceRegistersPubkeyNoPrivateKey(t *testing.T) {
 // verbosity_test.go's other tests) this one stays untagged and runs in the
 // default (non-pkcs11) build too.
 func TestMachineAddExternalSourceVerboseShowsFingerprintSource(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	vaultDir := t.TempDir()
 	t.Chdir(vaultDir)
 

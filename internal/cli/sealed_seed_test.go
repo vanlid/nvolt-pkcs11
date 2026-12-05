@@ -16,6 +16,7 @@ import (
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/keyprovider"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -258,7 +259,7 @@ func TestFreshHomeSameAuthenticator(t *testing.T) {
 	freshHome := func(t *testing.T) {
 		t.Helper()
 		home := t.TempDir()
-		t.Setenv("HOME", home)
+		testhome.Set(t, home)
 		t.Setenv("NVOLT_CONFIG", "")
 		priv, err := decodeTestKey(keyPEM)
 		if err != nil {
@@ -303,7 +304,7 @@ func TestFreshHomeSameAuthenticator(t *testing.T) {
 	// block and sealer must still be taken from the vault.
 	t.Run("same machine id", func(t *testing.T) {
 		home := t.TempDir()
-		t.Setenv("HOME", home)
+		testhome.Set(t, home)
 		t.Setenv("NVOLT_CONFIG", "")
 		priv, err := decodeTestKey(keyPEM)
 		if err != nil {
@@ -438,7 +439,7 @@ func newAdoptFixture(t *testing.T) *adoptFixture {
 // machine-info.json bytes to compare after a refused adoption.
 func (a *adoptFixture) freshHome(t *testing.T) []byte {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	priv, err := decodeTestKey(a.keyPEM)
 	if err != nil {

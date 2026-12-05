@@ -5,8 +5,8 @@
 package pkcs11
 
 import (
-	"path/filepath"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"unsafe"
 
@@ -320,4 +320,3 @@ func (m *Module) Close() error {
 	}
 	return err
 }
-

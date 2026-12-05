@@ -11,6 +11,7 @@ import (
 
 	"github.com/iluxav/nvolt/internal/hsmtest"
 	"github.com/iluxav/nvolt/internal/keyprovider"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 )
@@ -37,7 +38,7 @@ func TestUpgradeTPMSealerOnToken(t *testing.T) {
 	if mod == "" {
 		t.Skip("set NVOLT_TEST_PKCS11_MODULE to run")
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Setenv("NVOLT_PKCS11_PIN", hsmtest.PIN)
 	if _, err := captureStdout(func() error { return enrollPKCS11Machine(mod, wantURI, "env") }); err != nil {

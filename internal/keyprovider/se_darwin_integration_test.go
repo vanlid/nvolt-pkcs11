@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
@@ -154,7 +155,7 @@ func TestInitSecureEnclaveMachineLive(t *testing.T) {
 	useBuiltHelper(t)
 	useTestService(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 
 	mi, err := InitSecureEnclaveMachine("se-itest")

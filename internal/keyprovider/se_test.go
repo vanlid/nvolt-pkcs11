@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -97,7 +98,7 @@ func fakeSE(t *testing.T) (*softSE, map[string][]byte, *[]*memSealer) {
 func tempHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 	return home
 }
@@ -327,7 +328,7 @@ func TestKeychainLockedMessage(t *testing.T) {
 // M5: a bad --name is refused before the Secure Enclave or keychain is
 // touched (the name becomes part of se/<id>.key and pq/<id>.sealed).
 func TestInitSecureEnclaveMachineRejectsBadName(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	oldNew, oldKC := newSEKey, keychainSealerFor
 	newSEKey = func(string) (hybrid.ClassicalKey, []byte, error) {
