@@ -100,9 +100,11 @@ func (v Vault) ensureMarker() error { return EnsureMarker(v.MachinesDir) }
 func (v Vault) hasMarker() bool { return exists(filepath.Join(v.MachinesDir, model.MarkerFileName)) }
 
 // NeedsMarker reports whether adding m makes a vault v2-era: a pq block or a
-// p256 key.
+// non-RSA (p256, p384, or any other non-empty non-"rsa") key type. Old
+// binaries would read an EC machine's public key as RSA and fail confusingly,
+// so the marker makes them fail closed with the upgrade message first.
 func NeedsMarker(m *types.MachineInfo) bool {
-	return m != nil && (m.PQ != nil || m.KeyType == "p256")
+	return m != nil && (m.PQ != nil || (m.KeyType != "" && m.KeyType != "rsa"))
 }
 
 // AddMachine writes machines/<id>.json (refusing an existing one). For a

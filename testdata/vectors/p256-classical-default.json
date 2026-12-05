@@ -1,0 +1,32 @@
+{
+  "schema": "nvolt-vector/1",
+  "test_only": true,
+  "name": "p256-classical-default",
+  "description": "TEST ONLY — private keys are public. classical-v1 (no ML-KEM) wrap, p256 classical key, org-vault context (project \"demo\", environment \"default\")",
+  "classical": {
+    "key_type": "p256",
+    "private_key_format": "p256-scalar-b64",
+    "private_key": "zcTsd66uEEhWESBUtUWvVWCiWFocDepHqmrtb2Km78A=",
+    "public_key_spki_b64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwCttQ03hmVZTOFwBIDWbs95HmmHM2qy1EuQdrC7cWTqGgc/754kE8rsDr8OqDHPojbWAbbgEDHAWpffKOesgsg=="
+  },
+  "context": {
+    "machine_id": "vector-p256-classical",
+    "project": "demo",
+    "environment": "default"
+  },
+  "wrap_file": {
+    "version": 2,
+    "scheme": "classical-v1",
+    "machine_id": "vector-p256-classical",
+    "classical": {
+      "alg": "p256-ecdh",
+      "public_key_fingerprint": "SHA256:XTU9kvMobHj4yCh+fySBvk4ggteOZqeus1P4giSP6sk=",
+      "ct": "BDR8/X8kiA56znbJRkzpQZM0vJRSeWoZc64maNngFmgQUYy402npG3xCO2utZfEY32r7+phyh0laSwHlNOBcXbg="
+    },
+    "nonce": "n8mZcbF0cse4l1Wg",
+    "wrapped_key": "gsM3gWSxMTOmubtOPiL7LAMcWxD1HnAov5lAzFT4TRHaavCl3KT9M7D2L9A/AGNA",
+    "granted_by": "genvectors",
+    "granted_at": "2026-12-05T00:00:00Z"
+  },
+  "expected_master_key": "rqxVW87w30cSpsNWTkb9VXeVIM/OmrwJ7/ZHHVoXD+c="
+}

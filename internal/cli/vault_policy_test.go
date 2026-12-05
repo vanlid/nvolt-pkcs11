@@ -1,13 +1,19 @@
 package cli
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
+	"github.com/iluxav/nvolt/pkg/types"
 )
 
 func policyDir(f *upgradeFixture) string {
@@ -141,5 +147,33 @@ func TestPolicySetPushRejectedRollsBack(t *testing.T) {
 	}
 	if got := loadPolicy(t, f); got != "v1" {
 		t.Fatalf("policy %q after rollback, want v1", got)
+	}
+}
+
+// A classical-only EC machine (no pq block, classical-v1 wrap) with access
+// blocks `vault policy --min-scheme hybrid` like a pq-less RSA machine.
+func TestPolicySetRefusesClassicalOnlyECMachine(t *testing.T) {
+	f := newLocalUpgradeFixture(t)
+	paths := vault.GetVaultPaths(f.vaultPath, "")
+	priv, err := ecdh.P384().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKIXPublicKey(priv.PublicKey())
+	m := &types.MachineInfo{ID: "tpm-ec-1", Hostname: "pc", KeyType: "p384",
+		PublicKey:   string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+		Fingerprint: hybrid.Fingerprint(der)}
+	cv := vault.CoreVault(paths)
+	if err := cv.AddMachine(m); err != nil {
+		t.Fatal(err)
+	}
+	mk := make([]byte, 32)
+	rand.Read(mk)
+	if err := cv.WrapFor(m, "default", mk, f.self.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = captureStdout(func() error { return runVaultPolicy("hybrid", true) })
+	if err == nil || !strings.Contains(err.Error(), "tpm-ec-1 (access: default)") {
+		t.Fatalf("want refusal naming the classical EC machine, got %v", err)
 	}
 }

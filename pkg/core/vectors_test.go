@@ -65,6 +65,19 @@ func classicalKey(t *testing.T, v *vector) hybrid.ClassicalKey {
 			t.Fatal(err)
 		}
 		return hybrid.NewSoftwareP256Key(k)
+	case "p384-scalar-b64", "p521-scalar-b64", "x25519-scalar-b64":
+		raw, err := base64.StdEncoding.DecodeString(v.Classical.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Classical.PrivateKeyFormat != v.Classical.KeyType+"-scalar-b64" {
+			t.Fatalf("format %q for key type %q", v.Classical.PrivateKeyFormat, v.Classical.KeyType)
+		}
+		ck, err := hybrid.NewSoftwareECKey(v.Classical.KeyType, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ck
 	}
 	t.Fatalf("unknown private_key_format %q", v.Classical.PrivateKeyFormat)
 	return nil
@@ -75,8 +88,8 @@ func TestVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 4 {
-		t.Fatalf("want 4 vector files, found %d", len(files))
+	if len(files) != 13 {
+		t.Fatalf("want 13 vector files, found %d", len(files))
 	}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
@@ -94,16 +107,25 @@ func TestVectors(t *testing.T) {
 			if !v.TestOnly || !strings.HasPrefix(v.Description, "TEST ONLY") {
 				t.Fatal("vector must be marked test_only (its private keys are public)")
 			}
-			seed, err := base64.StdEncoding.DecodeString(v.PQ.SeedB64)
-			if err != nil {
-				t.Fatal(err)
+			// classical-only vectors (classical-v1) carry no pq key: pq stays nil
+			var pq hybrid.PQKey
+			classicalOnly := strings.Contains(string(v.WrapFile), `"classical-v1"`)
+			if classicalOnly != (v.PQ.SeedB64 == "") {
+				t.Fatalf("pq key present=%v for classical-only=%v", v.PQ.SeedB64 != "", classicalOnly)
 			}
-			pq, pub, err := hybrid.NewMLKEMKeyFromSeed(seed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if base64.StdEncoding.EncodeToString(pub) != v.PQ.EncapsulationKey {
-				t.Fatal("encapsulation key does not match seed")
+			if !classicalOnly {
+				seed, err := base64.StdEncoding.DecodeString(v.PQ.SeedB64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var pub []byte
+				pq, pub, err = hybrid.NewMLKEMKeyFromSeed(seed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if base64.StdEncoding.EncodeToString(pub) != v.PQ.EncapsulationKey {
+					t.Fatal("encapsulation key does not match seed")
+				}
 			}
 			want, err := base64.StdEncoding.DecodeString(v.ExpectedMaster)
 			if err != nil || len(want) != 32 {

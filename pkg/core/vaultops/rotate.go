@@ -229,16 +229,11 @@ func (v Vault) prepare(env string, oldKey, newKey []byte, grantedBy string, revo
 
 	// Wrap the new key for every machine with access.
 	for _, m := range targets {
-		var data []byte
-		if m.PQ != nil {
-			data, err = v.wrapV2(m, env, newKey, grantedBy)
-			p.marker = true
-		} else {
-			data, err = wrapV1(m, newKey, grantedBy)
-		}
+		data, marker, err := v.wrapData(m, env, newKey, grantedBy)
 		if err != nil {
 			return nil, err
 		}
+		p.marker = p.marker || marker
 		path := v.wrapPath(env, m.ID)
 		old, err := os.ReadFile(path)
 		if err != nil {

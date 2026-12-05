@@ -5,6 +5,7 @@
 package main
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -44,7 +45,7 @@ type vector struct {
 		Alg              string `json:"alg"`
 		SeedB64          string `json:"seed_b64"`
 		EncapsulationKey string `json:"encapsulation_key_b64"`
-	} `json:"pq"`
+	} `json:"pq,omitzero"` // absent in classical-only vectors
 	Context struct {
 		MachineID   string `json:"machine_id"`
 		Project     string `json:"project"`
@@ -54,12 +55,20 @@ type vector struct {
 	ExpectedMaster string              `json:"expected_master_key"`
 }
 
-func gen(keyType, project, env string) (*vector, error) {
+// spec is one vector: name prefix, machine key type and RSA size.
+type spec struct {
+	name, keyType string
+	bits          int  // RSA only
+	classical     bool // classical-v1 wrap (no ML-KEM part; EC/X25519 only)
+}
+
+func gen(sp spec, project, env string) (*vector, error) {
+	keyType := sp.keyType
 	v := &vector{Schema: "nvolt-vector/1", TestOnly: true}
 	var der []byte
 	switch keyType {
 	case "rsa":
-		k, err := rsa.GenerateKey(rand.Reader, 2048)
+		k, err := rsa.GenerateKey(rand.Reader, sp.bits)
 		if err != nil {
 			return nil, err
 		}
@@ -82,29 +91,53 @@ func gen(keyType, project, env string) (*vector, error) {
 		if der, err = x509.MarshalPKIXPublicKey(&k.PublicKey); err != nil {
 			return nil, err
 		}
+	case "p384", "p521", "x25519":
+		curve := map[string]ecdh.Curve{"p384": ecdh.P384(), "p521": ecdh.P521(), "x25519": ecdh.X25519()}[keyType]
+		k, err := curve.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		v.Classical.PrivateKeyFormat = keyType + "-scalar-b64"
+		v.Classical.PrivateKey = b64(k.Bytes())
+		if der, err = x509.MarshalPKIXPublicKey(k.PublicKey()); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("unknown key type %q", keyType)
 	}
 	v.Classical.KeyType = keyType
 	v.Classical.PublicKeySPKI = b64(der)
 
-	seed, err := hybrid.GenerateMLKEMSeed()
-	if err != nil {
-		return nil, err
+	var pqPub []byte
+	if !sp.classical {
+		seed, err := hybrid.GenerateMLKEMSeed()
+		if err != nil {
+			return nil, err
+		}
+		_, pqPub, err = hybrid.NewMLKEMKeyFromSeed(seed)
+		if err != nil {
+			return nil, err
+		}
+		v.PQ.Alg = model.AlgMLKEM
+		v.PQ.SeedB64 = b64(seed)
+		v.PQ.EncapsulationKey = b64(pqPub)
 	}
-	_, pqPub, err := hybrid.NewMLKEMKeyFromSeed(seed)
-	if err != nil {
-		return nil, err
-	}
-	v.PQ.Alg = model.AlgMLKEM
-	v.PQ.SeedB64 = b64(seed)
-	v.PQ.EncapsulationKey = b64(pqPub)
 
 	scope := "org"
 	if project == "" {
 		scope = "project"
 	}
-	v.Name = fmt.Sprintf("%s-%s", keyType, env)
-	v.Description = fmt.Sprintf(testOnlyNote+"hybrid-v1 wrap, %s classical key, %s-vault context (project %q, environment %q)", keyType, scope, project, env)
-	v.Context.MachineID = "vector-" + keyType
+	v.Name = fmt.Sprintf("%s-%s", sp.name, env)
+	desc := keyType
+	if keyType == "rsa" {
+		desc = fmt.Sprintf("rsa (%d-bit)", sp.bits)
+	}
+	wrapName := "hybrid-v1"
+	if sp.classical {
+		wrapName = "classical-v1 (no ML-KEM)"
+	}
+	v.Description = fmt.Sprintf(testOnlyNote+wrapName+" wrap, %s classical key, %s-vault context (project %q, environment %q)", desc, scope, project, env)
+	v.Context.MachineID = "vector-" + sp.name
 	v.Context.Project = project
 	v.Context.Environment = env
 
@@ -113,9 +146,25 @@ func gen(keyType, project, env string) (*vector, error) {
 		return nil, err
 	}
 	v.ExpectedMaster = b64(mk)
-	s, err := hybrid.Wrap(
-		hybrid.Recipient{KeyType: keyType, ClassicalPub: der, PQPub: pqPub},
-		hybrid.Context{MachineID: v.Context.MachineID, Project: project, Environment: env}, mk)
+	ctx := hybrid.Context{MachineID: v.Context.MachineID, Project: project, Environment: env}
+	if sp.classical {
+		s, err := hybrid.WrapClassical(hybrid.Recipient{KeyType: keyType, ClassicalPub: der}, ctx, mk)
+		if err != nil {
+			return nil, err
+		}
+		v.WrapFile = &model.WrappedKeyV2{
+			Version:    2,
+			Scheme:     model.SchemeClassical,
+			MachineID:  v.Context.MachineID,
+			Classical:  model.AlgCT{Alg: s.ClassicalAlg, PublicKeyFingerprint: hybrid.Fingerprint(der), CT: b64(s.ClassicalCT)},
+			Nonce:      b64(s.Nonce),
+			WrappedKey: b64(s.Ciphertext),
+			GrantedBy:  "genvectors",
+			GrantedAt:  time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC),
+		}
+		return v, nil
+	}
+	s, err := hybrid.Wrap(hybrid.Recipient{KeyType: keyType, ClassicalPub: der, PQPub: pqPub}, ctx, mk)
 	if err != nil {
 		return nil, err
 	}
@@ -140,15 +189,35 @@ func main() {
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		fatal(err)
 	}
-	for _, kt := range []string{"rsa", "p256"} {
-		for _, c := range []struct{ project, env string }{{"demo", "default"}, {"", "prod"}} {
-			v, err := gen(kt, c.project, c.env)
+	type job struct {
+		sp           spec
+		project, env string
+	}
+	var jobs []job
+	// rc1 set (4 files): rsa/p256 x org/project vault.
+	for _, sp := range []spec{{"rsa", "rsa", 2048, false}, {"p256", "p256", 0, false}} {
+		jobs = append(jobs, job{sp, "demo", "default"}, job{sp, "", "prod"})
+	}
+	// rc2 (item 20): one org-vault vector per added scheme / RSA size.
+	for _, sp := range []spec{{"p384", "p384", 0, false}, {"p521", "p521", 0, false}, {"x25519", "x25519", 0, false},
+		{"rsa3072", "rsa", 3072, false}, {"rsa4096", "rsa", 4096, false}} {
+		jobs = append(jobs, job{sp, "demo", "default"})
+	}
+	// rc2 (item 20F): classical-only (classical-v1) wraps for the EC/X25519
+	// schemes.
+	for _, kt := range []string{"p256", "p384", "p521", "x25519"} {
+		jobs = append(jobs, job{spec{kt + "-classical", kt, 0, true}, "demo", "default"})
+	}
+	for _, j := range jobs {
+		{
+			path := filepath.Join(*out, j.sp.name+"-"+j.env+".json")
+			if _, err := os.Stat(path); err == nil && !*force {
+				fmt.Println("kept", path, "(vectors are produced once; -force replaces)")
+				continue
+			}
+			v, err := gen(j.sp, j.project, j.env)
 			if err != nil {
 				fatal(err)
-			}
-			path := filepath.Join(*out, v.Name+".json")
-			if _, err := os.Stat(path); err == nil && !*force {
-				fatal(fmt.Errorf("%s exists; vectors are produced once (use -force to replace)", path))
 			}
 			b, err := json.MarshalIndent(v, "", "  ")
 			if err != nil {

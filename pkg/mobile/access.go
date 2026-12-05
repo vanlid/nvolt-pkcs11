@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/iluxav/nvolt/pkg/core/keytype"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -16,6 +17,9 @@ import (
 const (
 	schemeV1 = "v1" // RSA-OAEP wrap
 	schemeV2 = "v2" // hybrid wrap (classical + ML-KEM)
+	// schemeClassical is the classical-only version-2 wrap (classical-v1) of
+	// an EC/X25519 machine without a pq block (vault policy v1).
+	schemeClassical = "classical"
 )
 
 const reasonHasAccess = "has access"
@@ -24,25 +28,33 @@ type accessJSON struct {
 	machineJSON
 	HasAccess  bool   `json:"has_access"`
 	WrapScheme string `json:"wrap_scheme"`
-	CanGrant   bool   `json:"can_grant"`
-	CanRewrap  bool   `json:"can_rewrap"`
-	Reason     string `json:"reason"`
+	// ClassicalAlg is the classical scheme of the machine's key, used by a
+	// v2 grant ("rsa-oaep-sha256", "p256-ecdh", "p384-ecdh", "p521-ecdh",
+	// "x25519"); "" for a key type this build does not know.
+	ClassicalAlg string `json:"classical_alg"`
+	CanGrant     bool   `json:"can_grant"`
+	CanRewrap    bool   `json:"can_rewrap"`
+	Reason       string `json:"reason"`
 }
 
 // ListAccess returns, for the Grant screen, a JSON array with one entry per
 // registered machine of the repo:
 //
 //		{"id","hostname","key_type","has_pq",   (as ListMachines)
-//		 "has_access","wrap_scheme","can_grant","can_rewrap","reason"}
+//		 "has_access","wrap_scheme","classical_alg","can_grant","can_rewrap","reason"}
 //
 //	  - has_access: the machine has a wrap file in project/environment (wrap
 //	    files of machines not registered in machines/ are ignored);
-//	  - wrap_scheme: "v1" (RSA-OAEP) or "v2" (hybrid) from that file; "" without
+//	  - wrap_scheme: "v1" (RSA-OAEP), "v2" (hybrid) or "classical" (classical-v1:
+//	    EC/X25519 without ML-KEM, vault policy v1) from that file; "" without
 //	    access or when the file does not parse;
+//	  - classical_alg: the machine key's classical scheme (keytype.SchemeFor
+//	    of key_type: rsa-oaep-sha256, p256-ecdh, p384-ecdh, p521-ecdh, x25519),
+//	    "" for an unknown key type (then can_grant is false with the reason);
 //	  - can_grant: no access yet and Grant would accept the machine (the
 //	    vault's preflight: policy, key type, pq block, no downgrade);
-//	  - can_rewrap: has a v1 wrap, has a pq block and passes the preflight, so
-//	    Rewrap can replace the wrap with a v2 one;
+//	  - can_rewrap: has a v1 or classical wrap, has a pq block and passes the
+//	    preflight, so Rewrap can replace the wrap with a v2 one;
 //	  - reason: "" when can_grant; "has access" (plus the parse error for a
 //	    wrap that does not parse) when granted; otherwise why Grant refuses,
 //	    e.g. "machine x needs `nvolt machine upgrade` (vault policy: hybrid)".
@@ -68,6 +80,7 @@ func (c *Client) ListAccess(repoID, project, environment string) (string, error)
 			kt = "rsa"
 		}
 		a := accessJSON{machineJSON: machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil}}
+		a.ClassicalAlg, _ = keytype.SchemeFor(kt)
 		scheme, ok, perr := wrapScheme(v, environment, m.ID)
 		if perr != nil && !ok {
 			return "", perr // unreadable (not just unparsable)
@@ -79,7 +92,7 @@ func (c *Client) ListAccess(repoID, project, environment string) (string, error)
 			if perr != nil {
 				a.Reason += " (wrap file does not parse: " + perr.Error() + ")"
 			}
-			a.CanRewrap = scheme == schemeV1 && m.PQ != nil && check == nil
+			a.CanRewrap = (scheme == schemeV1 || scheme == schemeClassical) && m.PQ != nil && check == nil
 		case check == nil:
 			a.CanGrant = true
 		default:
@@ -115,17 +128,20 @@ func wrapScheme(v vaultops.Vault, env, machineID string) (scheme string, ok bool
 	if err != nil {
 		return "", false, err
 	}
-	v1, _, err := model.ParseWrapped(b)
+	v1, v2, err := model.ParseWrapped(b)
 	if err != nil {
 		return "", true, err
 	}
-	if v1 != nil {
+	switch {
+	case v1 != nil:
 		return schemeV1, true, nil
+	case v2.IsClassical():
+		return schemeClassical, true, nil
 	}
 	return schemeV2, true, nil
 }
 
-// Rewrap replaces machineID's v1 wrap in environment with a v2 (hybrid) wrap
+// Rewrap replaces machineID's v1 or classical-only wrap in environment with a v2 (hybrid) wrap
 // of the same master key, in the local clone; Push publishes it. The
 // environment must be unlocked. It refuses a machine without access (use
 // Grant), one whose wrap is already v2 (or does not parse), and one without a
@@ -165,7 +181,7 @@ func (c *Client) Rewrap(repoID, project, environment, machineID string) error {
 		return fmt.Errorf("machine %s has no access to %s: use Grant", machineID, environment)
 	case err != nil:
 		return fmt.Errorf("rewrap %s: %w", machineID, err)
-	case scheme != schemeV1:
+	case scheme != schemeV1 && scheme != schemeClassical:
 		return fmt.Errorf("machine %s already has a v2 wrap in %s", machineID, environment)
 	case m.PQ == nil:
 		return fmt.Errorf("machine %s needs `nvolt machine upgrade` before its wrap can become v2", machineID)
