@@ -3,6 +3,7 @@ package keyprovider
 import (
 	"encoding/json"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -78,6 +79,7 @@ func (r *sharedPINRig) unseal(typed string) error {
 }
 
 func TestSharedPINOffPromptsAsToday(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	for _, v := range []string{types.FIDO2PINAsk, "bogus-future-value"} {
 		r := newSharedPINRig(t, testFIDO2PIN)
 		r.src.FIDO2PIN = v
@@ -94,6 +96,7 @@ func TestSharedPINOffPromptsAsToday(t *testing.T) {
 }
 
 func TestSharedPINEqualNoFIDO2Prompt(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	r := newSharedPINRig(t, testPIVPIN) // FIDO2 PIN == PIV PIN
 	r.src.FIDO2PIN = types.FIDO2PINSameAsPKCS11
 	if err := r.unseal("never-typed"); err != nil {
@@ -111,6 +114,7 @@ func TestSharedPINEqualNoFIDO2Prompt(t *testing.T) {
 }
 
 func TestSharedPINDiffersOneTryThenPrompt(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	r := newSharedPINRig(t, testFIDO2PIN)
 	r.src.FIDO2PIN = types.FIDO2PINSameAsPKCS11
 	if err := r.unseal(testFIDO2PIN); err != nil {
@@ -151,6 +155,7 @@ func TestSharedPINDiffersOneTryThenPrompt(t *testing.T) {
 // tries in total, so a YubiKey never sees more wrong PINs in a row than
 // without the setting.
 func TestSharedPINTryCountsAgainstAttempts(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	r := newSharedPINRig(t, testFIDO2PIN)
 	r.src.FIDO2PIN = types.FIDO2PINSameAsPKCS11
 	if err := r.unseal("000000"); err == nil {
@@ -162,6 +167,7 @@ func TestSharedPINTryCountsAgainstAttempts(t *testing.T) {
 }
 
 func TestSharedPINNoPIVPIN(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	cases := map[string]func(r *sharedPINRig){
 		"no PIN accepted": func(r *sharedPINRig) { r.pivPIN = "" },
 		"pin_mode none":   func(r *sharedPINRig) { r.src.PinMode = "none" },
@@ -181,6 +187,7 @@ func TestSharedPINNoPIVPIN(t *testing.T) {
 }
 
 func TestSharedPINQuestion(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	// Not a terminal: never asked, nothing saved.
 	r := newSharedPINRig(t, testPIVPIN)
 	r.terminal = false
@@ -220,6 +227,7 @@ func TestSharedPINQuestion(t *testing.T) {
 // and key-source load: a wrong shared PIN turns the setting off in
 // machine-info.json, keeping every other field.
 func TestSharedPINRealSettingFile(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	testhome.Set(t, t.TempDir())
 	defer ForgetFIDO2PIN()
 	if _, err := vault.InitializeMachine(""); err != nil {
@@ -306,5 +314,15 @@ func TestForgetFIDO2PINWipesPKCS11PIN(t *testing.T) {
 	}
 	if processSharedPIN.used || processSharedPIN.asked {
 		t.Fatal("shared-PIN state kept after ForgetFIDO2PIN")
+	}
+}
+
+// skipOnWindowsSharedPIN: the shared PIV/FIDO2 PIN flag exists only on the
+// libfido2 path (Mac/Linux); on Windows the Windows Security dialog asks for
+// the FIDO2 PIN and pqvolt never sees it.
+func skipOnWindowsSharedPIN(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shared PIV/FIDO2 PIN is Mac/Linux only (Windows asks for the FIDO2 PIN itself)")
 	}
 }

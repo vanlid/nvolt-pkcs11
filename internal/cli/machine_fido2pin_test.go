@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -39,6 +40,7 @@ func localFIDO2PIN(t *testing.T) string {
 }
 
 func TestSetFIDO2PIN(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	fido2PINHome(t, &types.KeySource{Source: "pkcs11", Module: "/opensc.so", PinMode: "prompt", PQSealer: keyprovider.SealerFIDO2})
 	if err := runSetFIDO2PIN("same"); err != nil {
 		t.Fatal(err)
@@ -62,6 +64,7 @@ func TestSetFIDO2PIN(t *testing.T) {
 }
 
 func TestSetFIDO2PINRefusals(t *testing.T) {
+	skipOnWindowsSharedPIN(t)
 	fido2PINHome(t, &types.KeySource{Source: "pkcs11", PinMode: "none", PQSealer: keyprovider.SealerFIDO2})
 	if err := runSetFIDO2PIN("same"); err == nil || !strings.Contains(err.Error(), "pin_mode none") {
 		t.Fatalf("pin_mode none: %v", err)
@@ -140,5 +143,15 @@ func TestFIDO2PINStaysOutOfVault(t *testing.T) {
 	}
 	if mi.KeySource.FIDO2PIN != types.FIDO2PINSameAsPKCS11 {
 		t.Fatal("caller's machine info changed")
+	}
+}
+
+// skipOnWindowsSharedPIN: the shared PIV/FIDO2 PIN flag exists only on the
+// libfido2 path (Mac/Linux); on Windows the Windows Security dialog asks for
+// the FIDO2 PIN and pqvolt never sees it.
+func skipOnWindowsSharedPIN(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shared PIV/FIDO2 PIN is Mac/Linux only (Windows asks for the FIDO2 PIN itself)")
 	}
 }
