@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -64,7 +65,7 @@ func TestPlanForgetSoftwareMachine(t *testing.T) {
 	st.PrivateKeyState = pkMatch
 	st.Sealed[""] = "software"
 	p := planForget(st)
-	want := []string{planRoot + "/pq/m-sw.sealed", planRoot + "/private_key.pem", planRoot + "/machines/machine-info.json"}
+	want := []string{filepath.Join(planRoot, "pq", "m-sw.sealed"), planRoot + "/private_key.pem", planRoot + "/machines/machine-info.json"}
 	if got := deletedPaths(p); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("deleted %v, want %v\n%s", got, want, p.describe())
 	}
