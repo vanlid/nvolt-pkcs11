@@ -377,6 +377,12 @@ type TokenListing struct {
 	MechsProbed bool
 }
 
+// TokenIdentity is the identifying part of a token's CK_TOKEN_INFO (label,
+// manufacturerID, model), space-trimmed.
+type TokenIdentity struct {
+	Label, Manufacturer, Model string
+}
+
 // MechInfo is CK_MECHANISM_INFO: key size range (bits for EC and RSA) and
 // CKF_* flags.
 type MechInfo struct {

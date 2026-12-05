@@ -12,6 +12,7 @@ import (
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/hsmtest"
+	"github.com/iluxav/nvolt/internal/pkcs11"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 )
@@ -388,3 +389,31 @@ func TestRebindToHardwareVerboseShowsModuleFingerprint(t *testing.T) {
 // machine_test.go: it exercises runMachineAdd's --pubkey path only (no
 // PKCS#11 hardware involved), so it stays covered in the default
 // (non-pkcs11) build alongside this file's other tag-gated tests.
+
+// TestPKCS11GenerateRefusesPIVByTokenInfo: a YubiKey behind another module
+// path (p11-kit-proxy, a renamed module) is recognised by its token info,
+// and generate refuses before touching the token (it stays empty).
+func TestPKCS11GenerateRefusesPIVByTokenInfo(t *testing.T) {
+	mod := hsmtest.ProvisionBlank(t)
+	t.Setenv("NVOLT_PKCS11_PIN", hsmtest.PIN)
+	for _, stub := range []pkcs11.TokenIdentity{
+		{Label: hsmtest.TokenLabel, Manufacturer: "Yubico (www.yubico.com)", Model: "YubiKey YK5"},
+		{Label: hsmtest.TokenLabel, Manufacturer: "piv_II", Model: "PKCS#15 emulated"},
+	} {
+		old := tokenIdentityOf
+		tokenIdentityOf = func(*pkcs11.Module, string) (pkcs11.TokenIdentity, error) { return stub, nil }
+		_, err := captureStdout(func() error {
+			return runPKCS11Generate(mod, hsmtest.TokenLabel, "", "03", "", "env")
+		})
+		tokenIdentityOf = old
+		if err == nil || !strings.Contains(err.Error(), "does not generate keys on a PIV card") {
+			t.Fatalf("token %+v: want a PIV refusal, got %v", stub, err)
+		}
+	}
+	// The token is still empty: a real generate works afterwards.
+	if _, err := captureStdout(func() error {
+		return runPKCS11Generate(mod, hsmtest.TokenLabel, "", "", "", "env")
+	}); err != nil {
+		t.Fatalf("generate after the refusals: %v", err)
+	}
+}
