@@ -51,6 +51,22 @@ JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 # changes.
 WOLF_DEBUG_DEFS=""
 WOLF_DEBUG_STRIP=1
+# TPM_THREAD_DEFS: wolfTPM keeps its active TPM context in a thread-local
+# (`static THREAD_LS_T TPM2_CTX* gActiveTPM`, src/tpm2.c) whenever it is built
+# without a mutex, which is the case here (SINGLE_THREADED). A PKCS#11 call
+# that lands on a different OS thread than C_Initialize then finds no active
+# context: TPM2_Load fails with -173 (BAD_FUNC_ARG) and wolfPKCS11 reports
+# CKR_ENCRYPTED_DATA_INVALID / CKR_FUNCTION_FAILED / CKR_DEVICE_ERROR. This was
+# the intermittent "TPM flakiness" on Windows (rc2 item 16). The real fix is in
+# nvolt: internal/pkcs11 runs every call into the module on one OS-thread-locked
+# worker goroutine, so calls stay serialised and on one thread. Defining
+# WOLFTPM_NO_ACTIVE_THREAD_LS (a wolfTPM build option since 3.9.0) makes
+# gActiveTPM a plain process-wide static as a second line of defence, for any
+# host that calls the module from several threads (still one at a time: the
+# module is built single-threaded and has no locking of its own). Passed to
+# wolfTPM (where gActiveTPM lives) and to wolfPKCS11 (which includes the wolfTPM
+# headers), on both the CMake/Windows and the autotools path below.
+TPM_THREAD_DEFS="-DWOLFTPM_NO_ACTIVE_THREAD_LS"
 if [ "${WOLF_DEBUG:-0}" = "1" ]; then
   WOLF_DEBUG_DEFS="-DDEBUG_WOLFTPM"
   WOLF_DEBUG_STRIP=0
@@ -207,7 +223,8 @@ EOF
   git clone --depth 1 --branch "$WOLFTPM_TAG" https://github.com/wolfSSL/wolfTPM.git "$WORK/wolfTPM"
   cmake_build "$WORK/wolfTPM" -DBUILD_SHARED_LIBS=OFF \
     -DWOLFTPM_EXAMPLES=OFF -DWOLFTPM_INTERFACE=WINAPI -DWOLFTPM_SINGLE_THREADED=yes \
-    -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT $WOLF_DEBUG_DEFS"
+    -DWOLFTPM_NO_ACTIVE_THREAD_LS=yes \
+    -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS"
   cmake --install "$WORK/wolfTPM/build" >&2
   # wolfTPM's cmake install omits the example HAL header that wolfPKCS11's TPM
   # path #includes as <hal/tpm_io.h> (autotools installs it; cmake does not).
@@ -237,7 +254,7 @@ EOF
     -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
     -DWOLFPKCS11_TPM=yes -DWOLFPKCS11_SINGLE_THREADED=yes \
-    -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT -DWP11_DLL $WOLF_DEBUG_DEFS" \
+    -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT -DWP11_DLL $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS" \
     -DCMAKE_SHARED_LINKER_FLAGS="-L$PREFIX/lib -static-libgcc" \
     -DCMAKE_C_STANDARD_LIBRARIES="-ltbs" >&2
   # Build only the library target: wolfPKCS11's examples #include <dlfcn.h>
@@ -320,7 +337,7 @@ git clone --depth 1 --branch "$WOLFTPM_TAG" https://github.com/wolfSSL/wolfTPM.g
 cd "$WORK/wolfTPM"
 ./autogen.sh
 ./configure $HOST_FLAG --prefix="$PREFIX" --enable-static --disable-shared "$TPM_FLAG" \
-  --disable-examples --with-wolfcrypt="$PREFIX" CFLAGS="-fPIC $WOLF_DEBUG_DEFS"
+  --disable-examples --with-wolfcrypt="$PREFIX" CFLAGS="-fPIC $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS"
 make -j"$JOBS"
 make install
 
@@ -331,7 +348,7 @@ cd "$WORK/wolfPKCS11"
 ./autogen.sh
 ./configure $HOST_FLAG --prefix="$PREFIX" --enable-static --enable-singlethreaded --enable-wolftpm --disable-dh \
   --disable-examples --with-wolfcrypt="$PREFIX" \
-  CPPFLAGS="-I$PREFIX/include" CFLAGS="-I$PREFIX/include $WOLF_DEBUG_DEFS" \
+  CPPFLAGS="-I$PREFIX/include $TPM_THREAD_DEFS" CFLAGS="-I$PREFIX/include $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS" \
   LDFLAGS="-L$PREFIX/lib"
 # On Windows, wolfPKCS11's examples #include <dlfcn.h> (Unix dlopen, absent on
 # mingw), and --disable-examples doesn't stop `make all` building them — so build
@@ -342,7 +359,7 @@ cd "$WORK/wolfPKCS11"
 # wolfSSL fix. Other targets keep plain `make all` unchanged.
 if [[ "$HOST_TRIPLE" == *mingw* ]]; then
   make -j"$JOBS" src/libwolfpkcs11.la \
-    CFLAGS="-g -O2 -I$PREFIX/include -include unistd.h -Wno-error -Wno-attributes $WOLF_DEBUG_DEFS"
+    CFLAGS="-g -O2 -I$PREFIX/include -include unistd.h -Wno-error -Wno-attributes $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS"
 else
   make -j"$JOBS"
 fi
