@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/iluxav/nvolt/internal/keyprovider"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -146,7 +147,7 @@ func TestForgetConfirmation(t *testing.T) {
 func TestForgetKeyFileUntouched(t *testing.T) {
 	noKeychain(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Chdir(t.TempDir())
 	hp, _ := vault.GetHomePaths()
@@ -192,7 +193,7 @@ func TestForgetPIVMachineNoTokenCall(t *testing.T) {
 	noKeychain(t)
 	calls := tokenCalls(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Chdir(t.TempDir())
 	hp, _ := vault.GetHomePaths()
@@ -223,7 +224,7 @@ func TestForgetTPMMachineTokenCalls(t *testing.T) {
 	noKeychain(t)
 	calls := tokenCalls(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Chdir(t.TempDir())
 	hp, _ := vault.GetHomePaths()
@@ -255,7 +256,7 @@ func TestForgetFailureKeepsMachineInfo(t *testing.T) {
 		return keyprovider.TokenForgetResult{}, errors.New("CKR_PIN_INCORRECT")
 	}
 	t.Cleanup(func() { forgetTokenObjects = orig })
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Chdir(t.TempDir())
 	hp, _ := vault.GetHomePaths()

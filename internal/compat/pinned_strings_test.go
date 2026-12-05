@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/link"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -60,8 +61,7 @@ func TestPinnedExportedConstants(t *testing.T) {
 
 func TestPinnedHomeDirDefault(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Setenv("PQVOLT_CONFIG", "")
 	hp, err := vault.GetHomePaths()

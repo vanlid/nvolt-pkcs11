@@ -13,6 +13,7 @@ import (
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/hsmtest"
 	"github.com/iluxav/nvolt/internal/pkcs11"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 )
@@ -61,7 +62,7 @@ func TestEnrollPKCS11MachineVerboseShowsModuleURIFingerprint(t *testing.T) {
 
 	// First identity: enroll at the default (Info) level and assert the
 	// technical detail (module path, URI) is absent.
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_PKCS11_PIN", hsmtest.PIN)
 
 	ui.SetLevel(ui.LevelInfo)
@@ -85,7 +86,7 @@ func TestEnrollPKCS11MachineVerboseShowsModuleURIFingerprint(t *testing.T) {
 	// Second, separate identity (fresh HOME): enroll at Verbose and assert
 	// the same detail now appears, with the literal "%01" surviving intact
 	// (single-pass ui.Verbose, no corrupted "%!" artifact and no doubled "%%").
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	ui.SetLevel(ui.LevelVerbose)
 	vout, err := captureStdout(func() error {
 		return enrollPKCS11Machine(mod, uri, "env")
@@ -322,7 +323,7 @@ func TestPKCS11ImportRejectsDuplicateExplicitID(t *testing.T) {
 // Module/Fingerprint detail only appears at Verbose.
 func TestRebindToHardwareVerboseShowsModuleFingerprint(t *testing.T) {
 	mod := hsmtest.Provision(t)
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	if _, err := vault.InitializeMachine(""); err != nil {
 		t.Fatalf("InitializeMachine: %v", err)

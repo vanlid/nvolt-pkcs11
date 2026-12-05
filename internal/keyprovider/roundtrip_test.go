@@ -9,6 +9,7 @@ import (
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/hsmtest"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -58,7 +59,7 @@ func TestPushPullThroughPKCS11Machine(t *testing.T) {
 		t.Skip("set NVOLT_TEST_PKCS11_MODULE to run PKCS#11 round-trip test")
 	}
 
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_PKCS11_PIN", "1234")
 
 	// Enroll the on-card key: returns the KeySource to persist plus the card's

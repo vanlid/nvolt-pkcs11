@@ -10,6 +10,7 @@ import (
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/sshtest"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/keytype"
 	"github.com/iluxav/nvolt/pkg/core/sshkey"
@@ -17,7 +18,7 @@ import (
 
 func freshHome(t *testing.T) *vault.HomePaths {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Setenv("PQVOLT_CONFIG", "")
 	t.Setenv(keyprovider.SSHPassphraseEnv, "")

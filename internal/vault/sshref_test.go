@@ -10,12 +10,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
 func sshRefHome(t *testing.T) *HomePaths {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Setenv("PQVOLT_CONFIG", "")
 	hp, err := GetHomePaths()

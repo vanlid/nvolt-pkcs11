@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -21,7 +22,7 @@ import (
 func newSoftwareMachine(t *testing.T) (*types.MachineInfo, string) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	t.Setenv("NVOLT_CONFIG", "")
 	mi, err := vault.InitializeMachine("pqtest")
 	if err != nil {

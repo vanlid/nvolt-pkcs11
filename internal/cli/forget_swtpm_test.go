@@ -10,6 +10,7 @@ import (
 	"github.com/iluxav/nvolt/internal/hsmtest"
 	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/pkcs11"
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 )
@@ -61,7 +62,7 @@ func TestSwtpmForgetCLI(t *testing.T) {
 	})
 	t.Cleanup(func() { withRW(func(s *pkcs11.Session) { _, _ = s.DestroyKeyObjectsByID(keepID) }) })
 
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Setenv("NVOLT_CONFIG", "")
 	t.Chdir(t.TempDir())
 	uri := "pkcs11:token=" + label + ";id=%6a;type=private"
