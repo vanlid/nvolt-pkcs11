@@ -580,3 +580,16 @@ func TestPushFreshEnvCreatesKey(t *testing.T) {
 		t.Fatalf("fresh env own wrap version %d, want 2", v)
 	}
 }
+
+// TestUpgradeHelpPKCS11Fallback (rc2): the help must not send a PKCS#11
+// (TPM/YubiKey PIV) machine to --sealer software, which needs
+// ~/.nvolt/private_key.pem that such a machine does not have.
+func TestUpgradeHelpPKCS11Fallback(t *testing.T) {
+	long := machineUpgradeCmd.Long
+	for _, want := range []string{"private_key.pem", "software-key machines", "TPM2 seal is not built",
+		"stays v1", "vault policy at v1", "--sealer fido2", "another machine"} {
+		if !strings.Contains(long, want) {
+			t.Errorf("machine upgrade help lacks %q", want)
+		}
+	}
+}

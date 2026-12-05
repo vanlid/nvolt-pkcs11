@@ -239,12 +239,10 @@ func checkWebAuthnAPIVersion(v uint32, present bool) error {
 	const need = "the fido2 sealer needs Windows WebAuthn API version 4 or later " +
 		"(Windows 11 22H2, build 22621, or newer) for the hmac-secret/PRF extension"
 	if !present {
-		return fmt.Errorf("%s; this Windows has no WebAuthn API (webauthn.dll); "+
-			"update Windows, or %s", need, suggestSoftware)
+		return &fallbackError{reason: need + "; this Windows has no WebAuthn API (webauthn.dll); update Windows"}
 	}
 	if v < minWebAuthnAPIVersion {
-		return fmt.Errorf("%s; this Windows reports version %d; "+
-			"update Windows, or %s", need, v, suggestSoftware)
+		return &fallbackError{reason: fmt.Sprintf("%s; this Windows reports version %d; update Windows", need, v)}
 	}
 	return nil
 }

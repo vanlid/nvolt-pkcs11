@@ -224,18 +224,17 @@ func TestAES128FallbackWarns(t *testing.T) {
 	}
 }
 
-// TestAESUnsupportedSuggestsSoftware: no AES at all -> error naming
-// --sealer software, nothing sealed.
-func TestAESUnsupportedSuggestsSoftware(t *testing.T) {
+// TestAESUnsupportedSuggestsV1: no AES at all -> error saying the PKCS#11
+// machine stays v1 (no --sealer software: it has no private_key.pem),
+// nothing sealed.
+func TestAESUnsupportedSuggestsV1(t *testing.T) {
 	tok := newFakeAESToken()
 	tok.reject[256] = unsupported("CKR_MECHANISM_INVALID")
 	tok.reject[128] = unsupported("CKR_MECHANISM_INVALID")
 	var warn bytes.Buffer
 	s := mustTokenSealer(t, tok, "m1", &warn)
 	_, err := s.Seal(pkcs11TestSeed)
-	if err == nil || !strings.Contains(err.Error(), "--sealer software") {
-		t.Fatalf("err = %v, want a --sealer software suggestion", err)
-	}
+	assertPKCS11Fallback(t, err)
 	if warn.Len() != 0 {
 		t.Fatalf("warned although no AES-128 key was created: %q", warn.String())
 	}
@@ -255,13 +254,12 @@ func TestAES256HardErrorDoesNotDowngrade(t *testing.T) {
 	}
 }
 
-func TestGCMUnsupportedSuggestsSoftware(t *testing.T) {
+func TestGCMUnsupportedSuggestsV1(t *testing.T) {
 	tok := newFakeAESToken()
 	tok.gcmErr = unsupported("CKR_MECHANISM_INVALID")
 	s := mustTokenSealer(t, tok, "m1", &bytes.Buffer{})
-	if _, err := s.Seal(pkcs11TestSeed); err == nil || !strings.Contains(err.Error(), "--sealer software") {
-		t.Fatalf("err = %v, want a --sealer software suggestion", err)
-	}
+	_, err := s.Seal(pkcs11TestSeed)
+	assertPKCS11Fallback(t, err)
 }
 
 // TestPKCS11SealerRefusesWeakFoundKey: an existing key under the label that
@@ -280,7 +278,7 @@ func TestPKCS11SealerRefusesWeakFoundKey(t *testing.T) {
 	if err == nil {
 		t.Fatal("sealed under a weak key")
 	}
-	for _, want := range []string{label, "non-extractable", "CKA_EXTRACTABLE is not false", suggestSoftware} {
+	for _, want := range []string{label, "non-extractable", "CKA_EXTRACTABLE is not false", suggestPKCS11} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
 		}

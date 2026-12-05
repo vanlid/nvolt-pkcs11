@@ -103,8 +103,6 @@ func (s *pkcs11Sealer) Close() error {
 	return f()
 }
 
-const suggestSoftware = "use `nvolt machine upgrade --sealer software` instead"
-
 // sealingKey returns the machine's sealing key, generating it if absent (an
 // existing key must pass VerifySealingKey):
 // AES-256 first; on a capability rejection AES-128 with AES128SealWarning;
@@ -119,10 +117,9 @@ func (s *pkcs11Sealer) sealingKey() (uintptr, error) {
 		// seal under a key that can leave the token. Refuse; do not delete it
 		// (it is not ours to remove).
 		if err := s.tok.VerifySealingKey(key); err != nil {
-			return 0, fmt.Errorf("tpm sealer: an existing token key labeled %q is not a sensitive, "+
+			return 0, pkcs11Fallback(fmt.Sprintf("tpm sealer: an existing token key labeled %q is not a sensitive, "+
 				"non-extractable AES key, and nvolt never creates such a key, so it refuses to seal under it "+
-				"(%v); inspect it with your PKCS#11 tool and remove it if you know it is unused, or %s",
-				s.label, err, suggestSoftware)
+				"(%v); inspect it with your PKCS#11 tool and remove it if you know it is unused", s.label, err))
 		}
 		return key, nil
 	}
@@ -136,8 +133,8 @@ func (s *pkcs11Sealer) sealingKey() (uintptr, error) {
 	key, err128 := s.tok.GenerateAESKey(s.label, 128)
 	if err128 != nil {
 		if errors.Is(err128, errTokenUnsupported) {
-			return 0, fmt.Errorf("tpm sealer: token cannot generate an AES sealing key "+
-				"(AES-256: %v; AES-128: %v); %s", err, err128, suggestSoftware)
+			return 0, pkcs11Fallback(fmt.Sprintf("tpm sealer: token cannot generate an AES sealing key "+
+				"(AES-256: %v; AES-128: %v)", err, err128))
 		}
 		return 0, fmt.Errorf("tpm sealer: generate AES-128 sealing key: %w", err128)
 	}
@@ -161,7 +158,7 @@ func (s *pkcs11Sealer) Seal(seed []byte) ([]byte, error) {
 	ct, err := s.tok.EncryptAESGCM(key, iv, s.aad, seed)
 	if err != nil {
 		if errors.Is(err, errTokenUnsupported) {
-			return nil, fmt.Errorf("tpm sealer: token cannot encrypt with AES-GCM (%v); %s", err, suggestSoftware)
+			return nil, pkcs11Fallback(fmt.Sprintf("tpm sealer: token cannot encrypt with AES-GCM (%v)", err))
 		}
 		return nil, fmt.Errorf("tpm sealer: encrypt: %w", err)
 	}

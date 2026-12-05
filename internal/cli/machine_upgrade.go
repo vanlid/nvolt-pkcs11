@@ -56,15 +56,22 @@ ML-KEM key from 'nvolt machine init'; if its login-keychain seed is lost,
 Sealers (--sealer):
   auto      keychain on macOS with a Secure Enclave key, tpm for a PKCS#11
             wolfPKCS11/TPM module, fido2 for OpenSC (YubiKey), else software
-  software  AES-256-GCM keyed from ~/.nvolt/private_key.pem
+  software  AES-256-GCM keyed from ~/.nvolt/private_key.pem (software-key
+            machines only)
   keychain  macOS login keychain
   tpm       TPM via the machine's PKCS#11 TPM token (AES-GCM, key never
             leaves the TPM; Windows/Linux builds with PKCS#11)
   fido2     YubiKey FIDO2 hmac-secret via Windows WebAuthn (Windows only)
 
+If no hardware sealer works: software-key machines can use --sealer software.
+A PKCS#11 machine (TPM or YubiKey PIV) has no ~/.nvolt/private_key.pem, so
+the software sealer is not an option for it, and there is no TPM fallback
+yet (TPM2 seal is not built): such a machine stays v1 (keep the
+vault policy at v1), or use a YubiKey (--sealer fido2) or another machine.
+
 Examples:
   nvolt machine upgrade
-  nvolt machine upgrade --sealer software`,
+  nvolt machine upgrade --sealer software   # software-key machines only`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMachineUpgrade(machineUpgradeSealer, machineUpgradeForce)

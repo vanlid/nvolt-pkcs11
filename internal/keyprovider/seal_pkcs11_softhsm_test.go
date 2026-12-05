@@ -237,7 +237,7 @@ func TestPKCS11SealerRefusesWeakKeySoftHSM(t *testing.T) {
 		if err == nil {
 			t.Fatal("sealed under an extractable key")
 		}
-		for _, want := range []string{label, "non-extractable", "CKA_EXTRACTABLE", "--sealer software"} {
+		for _, want := range []string{label, "non-extractable", "CKA_EXTRACTABLE", "stays v1", "--sealer fido2"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q lacks %q", err, want)
 			}

@@ -51,7 +51,11 @@ func SealerFor(machineID string, src *types.KeySource) (seal.Sealer, error) {
 	}
 	switch src.PQSealer {
 	case SealerSoftware:
-		return newSoftwareSealer()
+		s, err := newSoftwareSealer()
+		if err != nil && src.Source == sourcePKCS11 {
+			return nil, pkcs11Fallback(err.Error())
+		}
+		return s, err
 	case SealerKeychain:
 		return keychainSealerFor(machineID)
 	case SealerTPM:
@@ -61,12 +65,14 @@ func SealerFor(machineID string, src *types.KeySource) (seal.Sealer, error) {
 			return nil, errors.New("the tpm sealer needs a machine whose key is on a PKCS#11 TPM token " +
 				"(nvolt init/rebind --pkcs11 with the built-in TPM module); " + suggestSoftware)
 		}
-		return newTPMSealer(src, machineID)
+		s, err := newTPMSealer(src, machineID)
+		return s, withKeySourceFallback(err, src)
 	case SealerFIDO2:
 		// Always a fresh credential when sealing: after a YubiKey FIDO reset
 		// (the usual reason for `machine upgrade --force`) the old one is
 		// gone. Unseal takes the credential ID from the sealed payload.
-		return newFIDO2SealerFn(machineID)
+		s, err := newFIDO2SealerFn(machineID)
+		return s, withKeySourceFallback(err, src)
 	default:
 		return nil, fmt.Errorf("unknown pq sealer %q", src.PQSealer)
 	}
