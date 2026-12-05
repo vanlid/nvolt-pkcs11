@@ -449,6 +449,9 @@ func (s *Session) Login(pin string) error {
 	if len(pin) == 0 {
 		return s.loginEmptySealed()
 	}
+	if done, err := s.migrateLegacyLogin(pin); done {
+		return err
+	}
 	pinB := []byte(pin)
 	rv := s.m.c(func() C.CK_RV { return C.C_Login(s.handle, C.CKU_USER, bptr(pinB), C.CK_ULONG(len(pinB))) })
 	runtime.KeepAlive(pinB)

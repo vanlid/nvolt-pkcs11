@@ -381,6 +381,9 @@ func (s *Session) Login(pin string) error {
 	if pin == "" {
 		return s.loginEmptySealed()
 	}
+	if done, err := s.migrateLegacyLogin(pin); done {
+		return err
+	}
 	pinB := []byte(pin)
 	rv := s.m.call(idxLogin, s.handle, CKU_USER,
 		uintptr(unsafe.Pointer(&pinB[0])), uintptr(len(pinB)))

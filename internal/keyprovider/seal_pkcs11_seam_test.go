@@ -361,3 +361,69 @@ func TestPKCS11SealerTruncatedOrCorrupt(t *testing.T) {
 		t.Fatal("empty seed sealed")
 	}
 }
+
+func (f *fakeAESToken) RelabelKey(key uintptr, label string) error {
+	if key == 0 || int(key) > len(f.handles) {
+		return errors.New("fake: bad key handle")
+	}
+	old := f.handles[key-1]
+	f.keys[label] = f.keys[old]
+	delete(f.keys, old)
+	f.handles[key-1] = label
+	return nil
+}
+
+func (f *fakeAESToken) DestroyKey(key uintptr) error {
+	if key == 0 || int(key) > len(f.handles) {
+		return errors.New("fake: bad key handle")
+	}
+	delete(f.keys, f.handles[key-1])
+	f.handles[key-1] = "\x00destroyed"
+	return nil
+}
+
+// rc2 item 24 C: a sealing-key rotation makes the next seal use a NEW key,
+// the old blob still opens until the old key is destroyed, and then only
+// the new blob opens. Begin is idempotent (interrupted rotation).
+func TestPKCS11SealerKeyRotation(t *testing.T) {
+	tok := newFakeAESToken()
+	s := mustTokenSealer(t, tok, "m1", nil)
+	oldBlob, err := s.Seal(pkcs11TestSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldKey := bytes.Clone(tok.keys["nvolt-pq-seal-m1"])
+	if err := s.beginSealKeyRotation(); err != nil {
+		t.Fatal(err)
+	}
+	newSeed := bytes.Repeat([]byte{0x33}, 64)
+	newBlob, err := s.Seal(newSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(tok.keys["nvolt-pq-seal-m1"], oldKey) {
+		t.Fatal("the rotation reused the old sealing key")
+	}
+	// An interrupted rotation runs begin again: nothing moves.
+	if err := s.beginSealKeyRotation(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Unseal(oldBlob); err != nil || !bytes.Equal(got, pkcs11TestSeed) {
+		t.Fatalf("old blob during the rotation: %v", err)
+	}
+	if got, err := s.Unseal(newBlob); err != nil || !bytes.Equal(got, newSeed) {
+		t.Fatalf("new blob: %v", err)
+	}
+	if done, err := s.finishSealKeyRotation(); err != nil || !done {
+		t.Fatalf("finish: %v %v", done, err)
+	}
+	if _, err := s.Unseal(oldBlob); err == nil {
+		t.Fatal("the old blob still opens after the old key was destroyed")
+	}
+	if got, err := s.Unseal(newBlob); err != nil || !bytes.Equal(got, newSeed) {
+		t.Fatalf("new blob after finish: %v", err)
+	}
+	if done, err := s.finishSealKeyRotation(); err != nil || done {
+		t.Fatalf("second finish: %v %v", done, err)
+	}
+}

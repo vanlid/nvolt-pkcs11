@@ -158,6 +158,13 @@ if command -v go >/dev/null 2>&1; then
 fi
 tty_args=()
 [ "${NVOLT_SWTPM_TTY:-0}" = "1" ] && tty_args=(-it)
+# NVOLT_SWTPM_RC1=<released rc1 wolfpkcs11-tpm-linux-<arch>.so> (item 24 C,
+# swtpm-ci-tests.sh legacy): mounted read-only, exported as NVOLT_RC1_MODULE.
+rc1_env=()
+if [ -n "${NVOLT_SWTPM_RC1:-}" ]; then
+	mounts+=(-v "$(cd "$(dirname "$NVOLT_SWTPM_RC1")" && pwd -P)/$(basename "$NVOLT_SWTPM_RC1"):/rc1/module.so:ro")
+	rc1_env=(-e NVOLT_RC1_MODULE=/rc1/module.so)
+fi
 
 tmp=$(mktemp -d)
 cidfile="$tmp/cid"
@@ -236,5 +243,5 @@ cd /work/src
 	-e SWTPM_SLOT_OLD="$slot_old" \
 	-e SWTPM_PIN="$PIN" \
 	-e WOLF_DEBUG="${WOLF_DEBUG:-0}" \
-	-e NVOLT_SWTPM_ITER -e NVOLT_SWTPM_GOROUTINES \
+	-e NVOLT_SWTPM_ITER -e NVOLT_SWTPM_GOROUTINES ${rc1_env[@]+"${rc1_env[@]}"} \
 	"$IMAGE" bash -c "$inner" swtpm-test "$@"

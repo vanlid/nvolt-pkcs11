@@ -1,0 +1,175 @@
+package pkcs11
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Pre-migration backup of a legacy token store (rc2 item 24 C).
+//
+// When the built-in module (TPM-sealed token key, item 24 B) opens a store
+// whose PIN is still on the legacy software scheme (written by p11/rc1),
+// pqvolt migrates it at the first successful login (legacy.go). Before it
+// changes anything it copies the store to <store>.backup-pre-tpmseal-<date>.
+// That copy has the OLD, weak protection (offline PIN guessing), so it is
+// kept only until the migrated token has opened a vault (the first real
+// vault decrypt), then deleted with one line of output, together with the
+// item 19 B backup (<store>.backup-wolfpkcs11-2.1-<date>, same old format)
+// if there is one. --keep-backup / NVOLT_KEEP_TOKEN_BACKUP=1 keep them.
+//
+// <store>.tpmseal-pending lists the backup folders to delete, one per line.
+// Deleting a folder on an SSD is not guaranteed to erase the data physically.
+
+const (
+	migrationInfix   = ".backup-pre-tpmseal-"
+	migrationPending = ".tpmseal-pending"
+)
+
+// ErrMigrationBackup wraps a failure of the pre-migration backup.
+var ErrMigrationBackup = errors.New("pkcs11: could not back up the TPM token store before migrating it")
+
+// migrationBackup copies store to <store>.backup-pre-tpmseal-<date> and
+// records it (and an item 19 B backup, if one exists) in the pending file.
+func migrationBackup(store string, now time.Time) (string, error) {
+	if store == "" {
+		return "", fmt.Errorf("%w: WOLFPKCS11_TOKEN_PATH is not set", ErrMigrationBackup)
+	}
+	store = filepath.Clean(store)
+	unlock, err := lockFile(store + ".lock")
+	if err != nil {
+		return "", fmt.Errorf("%w: lock: %v", ErrMigrationBackup, err)
+	}
+	defer unlock()
+	dest, err := backupStoreAs(store, migrationInfix, now)
+	if err != nil {
+		return "", fmt.Errorf("%w %s: %v", ErrMigrationBackup, store, err)
+	}
+	list := []string{dest}
+	if b, err := os.ReadFile(store + ".backup-done"); err == nil {
+		if first, _, _ := strings.Cut(string(b), "\n"); first != "" {
+			if fi, err := os.Stat(first); err == nil && fi.IsDir() {
+				list = append(list, first)
+			}
+		}
+	}
+	if old, err := os.ReadFile(store + migrationPending); err == nil {
+		for _, l := range strings.Split(strings.TrimSpace(string(old)), "\n") {
+			if l != "" && l != dest && !contains(list, l) {
+				list = append(list, l)
+			}
+		}
+	}
+	if err := os.WriteFile(store+migrationPending, []byte(strings.Join(list, "\n")+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("%w: backup made at %s, but: %v", ErrMigrationBackup, dest, err)
+	}
+	return dest, nil
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// MigrationBackupPending reports whether a migrated store still has its
+// pre-migration backup(s) waiting for the first vault decrypt.
+func MigrationBackupPending() bool {
+	store := os.Getenv("WOLFPKCS11_TOKEN_PATH")
+	if store == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Clean(store) + migrationPending)
+	return err == nil
+}
+
+// FinishMigrationBackup is called after a vault decrypt succeeded with this
+// machine's key: it deletes the pending pre-migration backup(s) (keep: leaves
+// them and says where) and prints one line. No pending backup: no-op.
+func FinishMigrationBackup(keep bool, out io.Writer) error {
+	store := os.Getenv("WOLFPKCS11_TOKEN_PATH")
+	if store == "" {
+		return nil
+	}
+	return finishMigrationBackupAt(filepath.Clean(store), keep, out)
+}
+
+func finishMigrationBackupAt(store string, keep bool, out io.Writer) error {
+	data, err := os.ReadFile(store + migrationPending)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var dirs []string
+	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			if _, err := os.Stat(l); err == nil {
+				dirs = append(dirs, l)
+			}
+		}
+	}
+	if keep {
+		if len(dirs) > 0 {
+			fmt.Fprintf(out, "Kept the pre-migration TPM token backup %s (--keep-backup): it has the old, weaker PIN protection, so delete it when you no longer need it.\n", strings.Join(dirs, ", "))
+		}
+		return os.Remove(store + migrationPending)
+	}
+	for _, d := range dirs {
+		// Only ever delete what this mechanism created next to the store.
+		if !strings.HasPrefix(d, store+".backup-") {
+			return fmt.Errorf("refusing to delete %s: not a backup of %s", d, store)
+		}
+		if err := os.RemoveAll(d); err != nil {
+			return fmt.Errorf("delete the pre-migration TPM token backup %s: %w", d, err)
+		}
+	}
+	if err := os.Remove(store + migrationPending); err != nil {
+		return err
+	}
+	if len(dirs) > 0 {
+		fmt.Fprintf(out, "Deleted the pre-migration TPM token backup %s (old, weaker PIN protection) now that the migrated token opened the vault (on an SSD the data may remain physically until overwritten).\n", strings.Join(dirs, ", "))
+	}
+	return nil
+}
+
+// ChooseMigrationPIN picks the new token PIN during a migration (after the
+// old one was verified and the backup made). It returns the PIN to set
+// (oldPIN to keep it) and an optional extra line for the user. nil: keep.
+var ChooseMigrationPIN func(oldPIN string) (newPIN, note string, err error)
+
+// migrationOut receives the migration lines.
+var migrationOut io.Writer = os.Stderr
+
+// Migration describes a store migrated in this process.
+type Migration struct {
+	Store, Backup string
+	PINChanged    bool
+	// SOSkipped: the SO PIN is not the user PIN, so it stays on the legacy
+	// scheme until the SO changes it.
+	SOSkipped bool
+}
+
+var (
+	migrationMu   sync.Mutex
+	lastMigration *Migration
+)
+
+// TakeMigration returns (and forgets) the migration this process ran, if any.
+func TakeMigration() *Migration {
+	migrationMu.Lock()
+	defer migrationMu.Unlock()
+	m := lastMigration
+	lastMigration = nil
+	return m
+}

@@ -28,6 +28,11 @@ const sealerAuto = "auto"
 var machineUpgradeSealer string
 var machineUpgradeForce bool
 
+// machineUpgradeRepublish is --republish-pq: a vault that lists an older pq
+// key for this machine (rotated elsewhere, e.g. by the TPM token migration)
+// gets the current key; own wraps under the old key are skipped (re-grant).
+var machineUpgradeRepublish bool
+
 // machineUpgradePublish is --publish-sealed: "" (default: publish for the
 // fido2 sealer, or when this machine's sealed seed is already published),
 // "true" or "false".
@@ -92,12 +97,40 @@ Sealed seed in the vault (--publish-sealed):
   Not available for keychain (the seed stays in the login keychain).
   --publish-sealed=false removes a published copy.
 
+Rotating the key (--rotate-pq, global flag): a new ML-KEM key like
+--force, but the current seed must open (this machine's own v2 wraps are
+rewrapped with it), and for the tpm sealer the token also gets a new
+sealing key; the old one is destroyed once every vault has the new key.
+This is the rotation the TPM token migration (rc2) offers. Vaults outside
+./.nvolt and ~/.nvolt/orgs keep the old key: this machine needs a re-grant
+there. Old wraps in vault git history still open with the old key.
+
 Examples:
   pqvolt machine upgrade
+  pqvolt machine upgrade --rotate-pq
   pqvolt machine upgrade --sealer software   # software-key machines only
   pqvolt machine upgrade --publish-sealed    # also publish a tpm/software sealed seed`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// A TPM token store migrated during this command does not start a
+		// nested rotation (the global --rotate-pq rotates here instead).
+		rotationRunning = true
+		defer func() { rotationRunning = false }()
+		if rotatePQWanted() {
+			mi, err := vault.LoadMachineInfo()
+			if err != nil {
+				return fmt.Errorf("failed to load machine info: %w", err)
+			}
+			if mi.PQ == nil {
+				return errors.New("--rotate-pq: this machine has no post-quantum key yet; run 'pqvolt machine upgrade' first")
+			}
+			ui.Warning("%s", rotationWarning(mi.ID))
+			if err := rotatePQKey(mi); err != nil {
+				return err
+			}
+			ui.Info("%s", historyLimit)
+			return nil
+		}
 		return runMachineUpgrade(machineUpgradeSealer, machineUpgradeForce)
 	},
 }
@@ -528,14 +561,18 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		Fingerprint: hybrid.Fingerprint(ek),
 		Sealer:      sealerName,
 	}
-	if !force {
+	// --republish-pq: home's machine-info lists the current key (it matches
+	// the sealed seed), so a vault with another key is behind.
+	republish := machineUpgradeRepublish && !force && mi.PQ != nil && mi.PQ.Fingerprint == pqInfo.Fingerprint
+	if !force && !republish {
 		for name, pub := range published {
 			if pub != pqInfo.PublicKey && (prevPub == "" || pub != prevPub) {
 				hint := ""
 				if vault.FileExists(newPath) {
 					hint = fmt.Sprintf(" (%s, kept by a failed --force run, may be it)", newPath)
 				}
-				return fmt.Errorf("vault %s lists a different pq key for this machine than the sealed seed %s\nRestore the matching seed%s, or run 'pqvolt machine upgrade --force'", name, sealedPath, hint)
+				return fmt.Errorf("vault %s lists a different pq key for this machine than the sealed seed %s\nRestore the matching seed%s, or run 'pqvolt machine upgrade --force'; "+
+					"if this machine's key was rotated (TPM token migration, --rotate-pq) and that vault was not updated, run 'pqvolt machine upgrade --republish-pq' there", name, sealedPath, hint)
 			}
 		}
 	}
@@ -609,7 +646,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 				}
 				mk, err := vault.CoreVault(paths).Unwrap(env, mi.ID, k, pqk)
 				if err != nil {
-					if force {
+					if force || republish {
 						skipped = append(skipped, wp)
 						continue
 					}
@@ -639,6 +676,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	if !reseal && st.exists && homeDone && allPublished && pending == 0 {
 		if prev.exists {
 			_ = os.Remove(prevPath) // every vault is on the new key
+			dropOldTPMSealKey(&newSrc, mi.ID)
 		}
 		ui.Success("%s", fmt.Sprintf("Machine %s is already upgraded (pq %s, sealer %s); nothing to do", mi.ID, pqInfo.Fingerprint, sealerName))
 		return nil
@@ -813,6 +851,11 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 		backup.restore()
 	}()
 
+	// Test hook (swtpm e2e, rc2 item 24 C): a vault update that fails
+	// before anything is written, as an interrupted rotation would.
+	if os.Getenv("NVOLT_TEST_INJECT_UPGRADE_FAILURE") != "" {
+		return errors.New("injected failure (NVOLT_TEST_INJECT_UPGRADE_FAILURE)")
+	}
 	if !pqPublished {
 		if err := vault.PublishMachinePQ(mp, machineID, pqInfo); err != nil {
 			return err
@@ -850,6 +893,7 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 
 func init() {
 	machineUpgradeCmd.Flags().StringVar(&machineUpgradeSealer, "sealer", sealerAuto, "Seed sealer: auto|software|keychain|tpm|fido2")
+	machineUpgradeCmd.Flags().BoolVar(&machineUpgradeRepublish, "republish-pq", false, "Publish this machine's current pq key in vaults that list an older one (after a rotation elsewhere); wraps under the old key need a re-grant")
 	machineUpgradeCmd.Flags().BoolVar(&machineUpgradeForce, "force", false, "Create a new pq key even if one exists (v2 wraps under the old key are lost)")
 	machineUpgradeCmd.Flags().Var(publishFlag{&machineUpgradePublish}, "publish-sealed", "Publish the sealed pq seed in the vault (default: fido2 or already published); =false removes it")
 	machineUpgradeCmd.Flags().Lookup("publish-sealed").NoOptDefVal = "true"

@@ -13,6 +13,7 @@ import (
 
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -327,10 +328,43 @@ func UnwrapMasterKey(paths *Paths, environment string, ck hybrid.ClassicalKey, p
 		return nil, fmt.Errorf("access denied to '%s' environment: %w\nYou may need to request access from someone with push permissions", environment, err)
 	}
 	if err != nil {
+		if stale := staleWrapError(paths, environment, machineID); stale != nil {
+			return nil, stale
+		}
 		return nil, fmt.Errorf("failed to unwrap master key: %w", err)
 	}
-
+	if AfterUnwrap != nil {
+		AfterUnwrap()
+	}
 	return masterKey, nil
+}
+
+// AfterUnwrap, set by the CLI, runs after every successful UnwrapMasterKey
+// (the first vault decrypt after a TPM token migration deletes the
+// pre-migration backup, rc2 item 24 C).
+var AfterUnwrap func()
+
+// staleWrapError explains a v2 wrap made for a pq key this machine no longer
+// has (its key was rotated, e.g. by the TPM token migration, and this vault
+// was not updated): it names the machine and how to get access again. nil
+// when that is not the cause.
+func staleWrapError(paths *Paths, environment, machineID string) error {
+	data, err := os.ReadFile(paths.GetWrappedKeyPath(environment, machineID))
+	if err != nil {
+		return nil
+	}
+	_, w2, err := model.ParseWrapped(data)
+	if err != nil || w2 == nil || w2.IsClassical() {
+		return nil
+	}
+	mi, err := LoadMachineInfo()
+	if err != nil || mi.PQ == nil || mi.PQ.Fingerprint == "" || w2.PQ.PublicKeyFingerprint == mi.PQ.Fingerprint {
+		return nil
+	}
+	return fmt.Errorf("machine %s cannot open the '%s' environment here: its wrap was made for this machine's previous post-quantum key %s, "+
+		"and the machine now has key %s (rotated, e.g. by the TPM token migration; this vault was not updated).\n"+
+		"Run `pqvolt machine upgrade --republish-pq` in this vault (publishes the new key), then ask a machine with access to run `pqvolt machine grant %s -e %s` (and commit/push)",
+		machineID, environment, w2.PQ.PublicKeyFingerprint, mi.PQ.Fingerprint, machineID, environment)
 }
 
 // FormatEnvOutput formats secrets as .env format

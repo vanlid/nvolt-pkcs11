@@ -73,3 +73,22 @@ func (s *Session) reopen(rw bool) error {
 	}
 	return nil
 }
+
+// SetObjectLabel sets CKA_LABEL of obj (C_SetAttributeValue).
+func (s *Session) SetObjectLabel(obj Object, label string) error {
+	tmpl := packTemplate([]attr{{typ: CKA_LABEL, val: []byte(label)}}, s.packed())
+	rv := s.m.call(idxSetAttributeValue, s.handle, obj, uintptr(tmpl.ptr()), tmpl.count())
+	runtime.KeepAlive(tmpl)
+	if code := rvOf(rv); code != CKR_OK {
+		return ckErr("C_SetAttributeValue", code)
+	}
+	return nil
+}
+
+// DestroyObject destroys obj (C_DestroyObject).
+func (s *Session) DestroyObject(obj Object) error {
+	if code := rvOf(s.m.call(idxDestroyObject, s.handle, obj)); code != CKR_OK {
+		return ckErr("C_DestroyObject", code)
+	}
+	return nil
+}

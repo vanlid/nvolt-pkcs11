@@ -613,3 +613,36 @@ func TestCheckWrappable(t *testing.T) {
 		t.Fatal("refused wraps must not write the marker")
 	}
 }
+
+// rc2 item 24 C: a hybrid wrap made for a pq key the machine no longer lists
+// (key rotated, vault behind) is replaced by a grant instead of "already has
+// access", so the re-grant really restores access.
+func TestGrantReplacesStaleHybridWrap(t *testing.T) {
+	v := newOrgVault(t, "proj")
+	oldF := p256Machine(t, "e1", true)
+	saveMachine(t, v, oldF.m)
+	if _, err := v.Grant("prod", "e1", masterKey(t), "admin"); err != nil {
+		t.Fatal(err)
+	}
+	newF := p256Machine(t, "e1", true) // same id, rotated pq key
+	if newF.m.PQ == nil || newF.m.PQ.Fingerprint == oldF.m.PQ.Fingerprint {
+		t.Skip("fixture without a distinct pq key")
+	}
+	newF.m.PublicKey, newF.m.Fingerprint = oldF.m.PublicKey, oldF.m.Fingerprint
+	newF.ck = oldF.ck
+	saveMachine(t, v, newF.m)
+	if _, err := v.Unwrap("prod", "e1", newF.ck, newF.pq); err == nil {
+		t.Fatal("the stale wrap opened with the new pq key")
+	}
+	mk := masterKey(t)
+	granted, err := v.Grant("prod", "e1", mk, "admin")
+	if err != nil || !granted {
+		t.Fatalf("grant over a stale wrap: %v %v", granted, err)
+	}
+	if got, err := v.Unwrap("prod", "e1", newF.ck, newF.pq); err != nil || !bytes.Equal(got, mk) {
+		t.Fatalf("after the re-grant: %v", err)
+	}
+	if granted, _ := v.Grant("prod", "e1", masterKey(t), "admin"); granted {
+		t.Fatal("a current wrap must stay a no-op")
+	}
+}

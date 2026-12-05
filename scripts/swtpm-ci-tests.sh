@@ -3,6 +3,8 @@
 # swtpm-ci-tests.sh regress [runs]      (item-16 thread regression, repeated)
 # swtpm-ci-tests.sh migrate             (item-19 B: 2.1-written store opened by 2.2;
 #                                        needs WOLF_PINS_OLD on scripts/swtpm-test.sh)
+# swtpm-ci-tests.sh legacy              (item-24 C: rc1-written store migrated to the
+#                                        TPM-sealed scheme; needs NVOLT_RC1_MODULE)
 #
 # Runs the swtpm-gated TPM tests. Expects the environment scripts/swtpm-test.sh
 # (locally, in Docker) or the tpm-swtpm CI job sets up: swtpm on :2321/:2322,
@@ -116,6 +118,22 @@ if [ "$mode" = migrate ]; then
 	: "${NVOLT_SWTPM_MODULE_OLD:?migrate needs the 2.1 module: WOLF_PINS_OLD=<versions.env> scripts/swtpm-test.sh ...}"
 	CGO_ENABLED=0 go test -count=1 -vet=off -tags pkcs11 -run '^TestSwtpmTokenStoreMigration$' -v ./internal/cli/ || status=1
 	flush_tpm "migrate"
+	exit $status
+fi
+
+# legacy: item 24 C, a token store written by the REAL released rc1 module
+# (NVOLT_RC1_MODULE: wolfpkcs11-tpm-linux-<arch>.so of v1.0.25.2-rc1, built
+# for /dev/tpmrm0) is migrated by this build (TestSwtpmLegacyRc1Migration;
+# TestSwtpmCLILegacyHybridMigration: hybrid machine, pq keypair rotation).
+# scripts/testdata/devtpm-shim.c connects the rc1 module to swtpm.
+if [ "$mode" = legacy ]; then
+	: "${NVOLT_RC1_MODULE:?legacy needs NVOLT_RC1_MODULE (scripts/swtpm-test.sh: NVOLT_SWTPM_RC1=<path to the rc1 .so>)}"
+	shim=$(mktemp -d)/devtpm-shim.so
+	gcc -shared -fPIC -o "$shim" scripts/testdata/devtpm-shim.c -ldl
+	NVOLT_TPM_SHIM=$shim CGO_ENABLED=0 go test -count=1 -vet=off -tags pkcs11 -run '^TestSwtpmLegacyRc1Migration$' -v ./internal/pkcs11/ || status=1
+	flush_tpm "legacy (module)"
+	NVOLT_TPM_SHIM=$shim CGO_ENABLED=0 go test -count=1 -vet=off -tags pkcs11 -run '^TestSwtpmCLILegacyHybridMigration$' -v ./internal/cli/ || status=1
+	flush_tpm "legacy (cli)"
 	exit $status
 fi
 

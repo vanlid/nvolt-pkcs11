@@ -155,6 +155,31 @@ jobs:
           export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
           scripts/swtpm-ci-tests.sh all
 
+      # rc2 item 24 C: a token store made by the REAL released rc1 module
+      # (read-only download of a release asset, pinned by its SHA-256) is
+      # migrated by this build; scripts/testdata/devtpm-shim.c connects that
+      # /dev/tpmrm0 module to swtpm. Includes the hybrid machine's pq key
+      # rotation end to end (TestSwtpmCLILegacyHybridMigration).
+      - name: Fetch the released rc1 TPM module
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.0.25.2-rc1 -R "$GITHUB_REPOSITORY" -p wolfpkcs11-tpm-linux-amd64.so -D "$RUNNER_TEMP/rc1"
+          echo "c709509c116f48297a61daf7245ab12239423e019debb5386dfa583ce25b98f9  $RUNNER_TEMP/rc1/wolfpkcs11-tpm-linux-amd64.so" | sha256sum -c
+
+      - name: swtpm legacy token store migration
+        env:
+          NVOLT_TEST_SWTPM: "1"
+          NVOLT_TEST_TPM: "1"
+          NVOLT_SWTPM_PIN: "1234"
+          NVOLT_PKCS11_PIN: "1234"
+        run: |
+          mkdir -p "$RUNNER_TEMP/nvolt-token2" "$RUNNER_TEMP/nvolt-config2"
+          export WOLFPKCS11_TOKEN_PATH="$RUNNER_TEMP/nvolt-token2" NVOLT_CONFIG="$RUNNER_TEMP/nvolt-config2"
+          export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
+          export NVOLT_RC1_MODULE="$RUNNER_TEMP/rc1/wolfpkcs11-tpm-linux-amd64.so"
+          scripts/swtpm-ci-tests.sh legacy
+
       - name: swtpm log
         if: failure()
         run: cat "$RUNNER_TEMP/swtpm.log" || true

@@ -106,6 +106,7 @@ func EnrollKey(module, uri, pinMode string, pin func() (string, error)) (types.K
 		}
 		return p, nil
 	}
+	setMigrationChooser(pinMode)
 	if err := loginSession(sess, obtainPIN); err != nil {
 		return types.KeySource{}, nil, err
 	}
