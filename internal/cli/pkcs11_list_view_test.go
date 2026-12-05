@@ -61,7 +61,7 @@ var pkcs11ListCases = []struct {
 		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: false})},
 	}},
 	{"opensc-non-piv-card", pkcs11ListView{
-		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "OpenPGP card (User PIN)", ObjectsListed: true})},
+		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "OpenPGP card (User PIN)", ObjectsListed: true, HWSlot: boolPtr(true)})},
 	}},
 	{"opensc-and-tpm-verbose", pkcs11ListView{
 		Env:     []envVar{{"NVOLT_CONFIG", "/home/w/.nvolt-test"}, {"PQVOLT_CONFIG", "/home/w/.nvolt-test"}},
@@ -102,6 +102,31 @@ var pkcs11ListCases = []struct {
 				{TokenLabel: "dev", ID: []byte{2}, KeyType: "rsa", Bits: 1024},
 			}}}}},
 	}},
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+// rc2 item 24 D: protection level per token, key origin per key.
+func init() {
+	imported := rsaKey("wolfPKCS11", 1)
+	imported.Attrs = pkcs11.KeyAttrs{Local: boolPtr(false)}
+	local := ecKey("dev", 2, "p256", 256)
+	local.Attrs = pkcs11.KeyAttrs{Local: boolPtr(true), Sensitive: boolPtr(true), NeverExtractable: boolPtr(true), Extractable: boolPtr(false)}
+	weak := rsaKey("dev", 3)
+	weak.Attrs = pkcs11.KeyAttrs{Local: boolPtr(false), Sensitive: boolPtr(false)}
+	pkcs11ListCases = append(pkcs11ListCases,
+		struct {
+			name string
+			view pkcs11ListView
+		}{"protection-levels", pkcs11ListView{Modules: []moduleView{
+			tpmModule(pkcs11.TokenListing{Label: "wolfPKCS11", Keys: []pkcs11.KeyInfo{imported}}),
+			{Kind: moduleOther, Name: "SoftHSM", Path: "/usr/lib/softhsm/libsofthsm2.so", Source: "path",
+				Tokens: []pkcs11.TokenListing{{Label: "dev", HWSlot: boolPtr(false), Keys: []pkcs11.KeyInfo{local, weak}}}},
+			{Kind: moduleOther, Name: "libtpm2_pkcs11.so", Path: "/usr/lib/x86_64-linux-gnu/pkcs11/libtpm2_pkcs11.so", Source: "path",
+				Tokens: []pkcs11.TokenListing{{Label: "nvolt", HWSlot: boolPtr(false)}}},
+			{Kind: moduleOther, Name: "yubihsm_pkcs11.so", Path: "/usr/lib/yubihsm_pkcs11.so", Source: "path",
+				Tokens: []pkcs11.TokenListing{{Label: "YubiHSM", HWSlot: boolPtr(true)}}},
+		}}})
 }
 
 func ecKey(tok string, id byte, kt string, bits int) pkcs11.KeyInfo {
@@ -160,7 +185,7 @@ func TestRenderPKCS11ListHintsOnlyWhereTheyApply(t *testing.T) {
 	if !strings.Contains(empty, "ykman piv info") || strings.Index(empty, "ykman piv info") > strings.Index(empty, "ykman piv keys generate") {
 		t.Errorf("ykman command not preceded by the check-first instruction:\n%s", empty)
 	}
-	card := render(pkcs11ListView{Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "OpenPGP card (User PIN)", ObjectsListed: true})}})
+	card := render(pkcs11ListView{Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "OpenPGP card (User PIN)", ObjectsListed: true, HWSlot: boolPtr(true)})}})
 	if strings.Contains(card, "ykman") || strings.Contains(card, "--pkcs11-module embedded") {
 		t.Errorf("non-PIV smart card got a YubiKey/TPM hint:\n%s", card)
 	}

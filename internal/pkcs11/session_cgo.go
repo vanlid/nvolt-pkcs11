@@ -358,6 +358,21 @@ func (m *Module) TokenIdentity(tokenLabel string) (TokenIdentity, error) {
 	if err != nil {
 		return TokenIdentity{}, err
 	}
+	return m.tokenIdentity(slot)
+}
+
+// hwSlot reports CKF_HW_SLOT of the slot's CK_SLOT_INFO (nil on failure).
+func (m *Module) hwSlot(slot C.CK_SLOT_ID) *bool {
+	var info C.CK_SLOT_INFO
+	if rv := m.c(func() C.CK_RV { return C.C_GetSlotInfo(slot, &info) }); rv != C.CKR_OK {
+		return nil
+	}
+	hw := uintptr(info.flags)&CKF_HW_SLOT != 0
+	return &hw
+}
+
+// tokenIdentity reads label, manufacturerID and model of the slot's token.
+func (m *Module) tokenIdentity(slot C.CK_SLOT_ID) (TokenIdentity, error) {
 	var info C.CK_TOKEN_INFO
 	if rv := m.c(func() C.CK_RV { return C.C_GetTokenInfo(slot, &info) }); rv != C.CKR_OK {
 		return TokenIdentity{}, fmt.Errorf("C_GetTokenInfo: %s", rvStr(rv))
@@ -883,8 +898,10 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		ids, listed := s.listObjectIDsOnToken()
 		mechs, probed := s.ProbeMechanisms()
 		_ = s.Close()
+		ident, _ := m.tokenIdentity(slot)
 		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed,
-			Mechs: mechs, MechsProbed: probed})
+			Mechs: mechs, MechsProbed: probed, HWSlot: m.hwSlot(slot),
+			Manufacturer: ident.Manufacturer, Model: ident.Model})
 	}
 	return out, nil
 }

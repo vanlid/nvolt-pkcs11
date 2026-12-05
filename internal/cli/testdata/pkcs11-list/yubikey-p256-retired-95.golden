@@ -1,6 +1,7 @@
 Module: OpenSC (YubiKey, smart cards)
   Path:  /opt/homebrew/lib/opensc-pkcs11.so
   Token: PIV_II
+    Protection: PIN in hardware
     RSA-2048  id 03 (PIV slot 9d)
       usable by pqvolt: yes (rsa-oaep-sha256)
     EC P-256  id 18 (PIV slot 95)

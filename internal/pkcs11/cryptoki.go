@@ -19,6 +19,7 @@ const (
 	idxFinalize          = 1  // C_Finalize
 	idxGetFunctionList   = 3  // C_GetFunctionList
 	idxGetSlotList       = 4  // C_GetSlotList
+	idxGetSlotInfo       = 5  // C_GetSlotInfo
 	idxGetTokenInfo      = 6  // C_GetTokenInfo
 	idxGetMechanismInfo  = 8  // C_GetMechanismInfo
 	idxInitToken         = 9  // C_InitToken

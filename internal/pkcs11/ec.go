@@ -172,7 +172,45 @@ func (s *Session) listKeysOnToken(label string, loggedIn bool) []KeyInfo {
 			keys = append(keys, s.nonRSAKeyInfo(label, obj, kt, id))
 		}
 	}
+	for i := range keys {
+		keys[i].Attrs = s.keyAttrs(label, keys[i].ID, loggedIn)
+	}
 	return keys
+}
+
+// keyAttrs reads the protection attributes (KeyAttrs) of the key with CKA_ID
+// id: from its private-key object when that is visible, CKA_LOCAL also from
+// its public-key object. On the wolfPKCS11 TPM token before login only the
+// public object is read (see ecAttrsCrashPreLogin; its private objects are
+// hidden then anyway). Best-effort: unreadable attributes stay nil.
+func (s *Session) keyAttrs(label string, id []byte, loggedIn bool) KeyAttrs {
+	var a KeyAttrs
+	if len(id) == 0 {
+		return a
+	}
+	read := func(obj Object, typ uintptr) *bool {
+		v, err := s.attributeValue(obj, typ)
+		if err != nil {
+			return nil
+		}
+		return decodeBool(v)
+	}
+	if loggedIn || !ecAttrsCrashPreLogin(label) {
+		if objs, err := s.findTyped(CKO_PRIVATE_KEY, 0, true, id); err == nil && len(objs) > 0 {
+			o := objs[0]
+			a.Local = read(o, CKA_LOCAL)
+			a.Sensitive = read(o, CKA_SENSITIVE)
+			a.NeverExtractable = read(o, CKA_NEVER_EXTRACTABLE)
+			a.Extractable = read(o, CKA_EXTRACTABLE)
+			a.AlwaysAuthenticate = read(o, CKA_ALWAYS_AUTHENTICATE)
+		}
+	}
+	if a.Local == nil {
+		if objs, err := s.findTyped(CKO_PUBLIC_KEY, 0, true, id); err == nil && len(objs) > 0 {
+			a.Local = read(objs[0], CKA_LOCAL)
+		}
+	}
+	return a
 }
 
 // ecAttrsCrashPreLogin reports whether reading EC attributes before login

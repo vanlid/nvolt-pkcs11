@@ -204,6 +204,37 @@ func currentMachinePKCS11Key() *currentPKCS11Key {
 	return &currentPKCS11Key{Module: mi.KeySource.Module, Token: token, ID: id}
 }
 
+// machineKeyProtection is the protection level of this machine's PKCS#11 key
+// (rc2 item 24 D) for `pqvolt status`: the token's level plus the key's
+// origin when it was imported, read without login. "" for a non-PKCS#11
+// machine; a short reason when the token cannot be read.
+func machineKeyProtection(ks *types.KeySource) string {
+	if ks == nil || ks.Source != "pkcs11" {
+		return ""
+	}
+	token, id, err := keyprovider.ParsePKCS11URI(ks.URI)
+	if err != nil {
+		return "unknown (unreadable PKCS#11 URI)"
+	}
+	toks, err := pkcs11.ListTokensAndKeys(ks.Module)
+	if err != nil {
+		return "unknown (token not readable: " + err.Error() + ")"
+	}
+	for _, tok := range toks {
+		if tok.Label != token {
+			continue
+		}
+		level := keyprovider.TokenProtection(ks.Module, tok, moduleKindOf(ks.Module, "") == moduleTPM)
+		for _, k := range tok.Keys {
+			if string(k.ID) == string(id) {
+				return keyprovider.ProtectionSummary(level, k.Attrs)
+			}
+		}
+		return string(level)
+	}
+	return fmt.Sprintf("unknown (token %q not present)", token)
+}
+
 // tpmCapsFile is where the built-in TPM module writes its caps line during
 // `pkcs11 list` ("" outside it).
 var tpmCapsFile string

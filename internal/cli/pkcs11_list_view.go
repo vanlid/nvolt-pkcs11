@@ -143,6 +143,7 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 		marker = "   <- used by this machine"
 	}
 	fmt.Fprintf(w, "  Token: %s%s\n", tok.Label, marker)
+	fmt.Fprintf(w, "    Protection: %s\n", keyprovider.TokenProtection(m.Path, tok, m.Kind == moduleTPM))
 
 	usable := 0
 	for _, k := range tok.Keys {
@@ -159,6 +160,14 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 			fmt.Fprintf(w, "      usable by pqvolt: yes (%s)\n", scheme)
 		} else {
 			fmt.Fprintf(w, "      usable by pqvolt: no (%s)\n", reason)
+		}
+		if origin, warning := keyprovider.KeyOrigin(k.Attrs); origin != "" || warning != "" {
+			if origin != "" {
+				fmt.Fprintf(w, "      key: %s\n", origin)
+			}
+			if warning != "" {
+				fmt.Fprintf(w, "      warning: %s\n", warning)
+			}
 		}
 		if v.Verbose {
 			if k.Label != "" {

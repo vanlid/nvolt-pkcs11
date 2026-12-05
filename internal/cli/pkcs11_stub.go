@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/types"
 	"github.com/spf13/cobra"
 )
 
@@ -67,3 +68,7 @@ var pkcs11Cmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(pkcs11Cmd)
 }
+
+// machineKeyProtection is the default build's stub: without PKCS#11 support
+// the token cannot be read, so `status` shows no protection line.
+func machineKeyProtection(*types.KeySource) string { return "" }

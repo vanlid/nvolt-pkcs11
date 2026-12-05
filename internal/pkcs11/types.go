@@ -213,6 +213,10 @@ func tokenNeedsInit(flags uintptr) bool {
 	return flags&CKF_TOKEN_INITIALIZED == 0 || flags&CKF_USER_PIN_INITIALIZED == 0
 }
 
+// CK_SLOT_INFO.flags: CKF_HW_SLOT says the slot is a hardware slot (a reader,
+// a device), as opposed to a software token such as SoftHSM (rc2 item 24 D).
+const CKF_HW_SLOT uintptr = 0x00000004
+
 // Attribute types.
 const (
 	CKA_CLASS           uintptr = 0x00000000
@@ -241,6 +245,11 @@ const (
 
 	CKA_VALUE_LEN   uintptr = 0x00000161
 	CKA_EXTRACTABLE uintptr = 0x00000162
+
+	// Key-protection attributes (rc2 item 24 D/F).
+	CKA_LOCAL               uintptr = 0x00000163
+	CKA_NEVER_EXTRACTABLE   uintptr = 0x00000164
+	CKA_ALWAYS_AUTHENTICATE uintptr = 0x00000202
 
 	CKA_VALUE     uintptr = 0x00000011
 	CKA_DERIVE    uintptr = 0x0000010C
@@ -329,6 +338,28 @@ type KeyInfo struct {
 	// PublicKeyDER is the key's SubjectPublicKeyInfo when the public half
 	// was readable (RSA and supported EC curves), else nil.
 	PublicKeyDER []byte
+	// Attrs are the key's protection attributes, as far as they were
+	// readable without login (rc2 item 24 D).
+	Attrs KeyAttrs
+}
+
+// KeyAttrs are the protection-relevant attributes of a key (rc2 item 24 D):
+// CKA_LOCAL (made on the token by C_GenerateKey[Pair], false for an imported
+// key), CKA_SENSITIVE, CKA_NEVER_EXTRACTABLE, CKA_EXTRACTABLE and
+// CKA_ALWAYS_AUTHENTICATE of the private (or secret) object; CKA_LOCAL falls
+// back to the public object, which carries the same value. nil = not readable
+// (e.g. a private object hidden before login).
+type KeyAttrs struct {
+	Local, Sensitive, NeverExtractable, Extractable, AlwaysAuthenticate *bool
+}
+
+// decodeBool reads a CK_BBOOL attribute value (nil unless exactly one byte).
+func decodeBool(b []byte) *bool {
+	if len(b) != 1 {
+		return nil
+	}
+	v := b[0] != 0
+	return &v
 }
 
 // pubFingerprint computes the "SHA256:<base64>" fingerprint of an RSA public
@@ -375,6 +406,11 @@ type TokenListing struct {
 	// when the module did not answer definitively (then nothing is known).
 	Mechs       map[uintptr]MechInfo
 	MechsProbed bool
+	// HWSlot is CKF_HW_SLOT of the slot's CK_SLOT_INFO (nil: not read).
+	HWSlot *bool
+	// Manufacturer and Model are CK_TOKEN_INFO.manufacturerID / model,
+	// space-trimmed (the protection classification uses them, rc2 item 24 D).
+	Manufacturer, Model string
 }
 
 // TokenIdentity is the identifying part of a token's CK_TOKEN_INFO (label,
