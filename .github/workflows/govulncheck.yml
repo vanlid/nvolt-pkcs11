@@ -1,0 +1,106 @@
+name: govulncheck
+
+# Scans Go stdlib + module dependencies for known vulnerabilities that the code
+# actually reaches (govulncheck call-graph analysis).
+#   push / pull_request : a finding fails the job (normal red).
+#   weekly schedule     : a finding opens or UPDATES one issue labelled `security`;
+#                         a clean run closes it. No findings = quiet.
+# -tags tpm_static is not scanned: it needs cgo plus the wolf static libraries
+# built by build/pkcs11/build-module.sh, which a plain ubuntu runner lacks.
+#
+# Injection-safety: no untrusted value is spliced into `run:` via ${{ }};
+# see the note at the top of track-releases.yml.
+
+on:
+  push:
+    branches: [feat/hybrid-mobile, dist]
+  pull_request:
+    branches: [feat/hybrid-mobile, dist]
+  schedule:
+    # Mondays 05:43 UTC, off the hour.
+    - cron: "43 5 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  GOVULNCHECK_VERSION: v1.10.0
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+
+      - name: Install govulncheck
+        run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+
+      - name: Scan (default tags, pkcs11 tag, gomobile tree)
+        run: |
+          set -uo pipefail
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          rc=0
+          : > govulncheck-report.txt
+          run_scan() {
+            local name="$1"; shift
+            echo "### $name" | tee -a govulncheck-report.txt
+            govulncheck "$@" 2>&1 | tee -a govulncheck-report.txt
+            if [[ "${PIPESTATUS[0]}" -ne 0 ]]; then rc=1; fi
+          }
+          run_scan "./... (default tags)" ./...
+          run_scan "-tags pkcs11 ./..." -tags pkcs11 ./...
+          run_scan "./pkg/mobile/... (gomobile tree)" ./pkg/mobile/...
+          echo "$rc" > govulncheck-rc.txt
+          exit "$rc"
+
+      - name: Keep report for the scheduled issue job
+        if: always() && github.event_name == 'schedule'
+        uses: actions/upload-artifact@v4
+        with:
+          name: govulncheck-report
+          path: |
+            govulncheck-report.txt
+            govulncheck-rc.txt
+
+  report:
+    # Only the scheduled run touches issues; it alone gets issues: write.
+    if: always() && github.event_name == 'schedule'
+    needs: scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: govulncheck-report
+
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body=$(mktemp)
+          if [[ "$(cat govulncheck-rc.txt 2>/dev/null || echo 1)" != "0" ]]; then
+            {
+              echo "The scheduled \`govulncheck\` run reports findings (or failed to run)."
+              echo
+              echo "Run: $RUN_URL"
+              echo
+              echo '```'
+              head -c 50000 govulncheck-report.txt 2>/dev/null || echo "(no report produced; see the run)"
+              echo '```'
+              echo
+              echo "Maintained automatically by \`.github/workflows/govulncheck.yml\`; closed when a scheduled run is clean."
+            } > "$body"
+          else
+            : > "$body"
+          fi
+          .github/scripts/sec-issue.sh security "govulncheck: vulnerabilities found" "$body"

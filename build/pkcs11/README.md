@@ -157,3 +157,30 @@ means "use nvolt's built-in module."
 The embed target `internal/pkcs11/dist/module.bin` is **git-ignored** — it is a
 build artifact, produced by this script, consumed by `//go:embed`. Release
 pipelines run the script per platform/arch before building with the tag.
+
+## Security automation and the 60-day rule
+
+- `.github/workflows/govulncheck.yml` scans the Go code (default tags, `-tags pkcs11`,
+  `./pkg/mobile/...`) on push/PR and weekly. Weekly findings open or update one
+  `security` issue; a clean weekly run closes it.
+- `.github/workflows/track-releases.yml` opens a PR when a wolf pin is behind. When the
+  new wolfSSL/wolfTPM/wolfPKCS11 release notes have a "Vulnerabilities" section with CVE
+  ids, the PR body starts with `Security-relevant: yes (CVEs listed below)` and copies the
+  section (`.github/scripts/wolf-vulns.sh`; test: `build/pkcs11/test-wolf-vulns.sh`,
+  fixtures in `build/pkcs11/testdata/`).
+- Dependabot only raises security-fix PRs (enabled in the repo settings, no
+  `dependabot.yml`, so no version-bump noise). It does not cover the wolf C libraries.
+
+**GitHub disables scheduled workflows after 60 days without repository activity on the
+default branch** (this is how `track-releases` got disabled). That applies to all cron
+workflows here (`track-releases`, `govulncheck`, `eol-watch`).
+
+Mitigation (ruling, zero noise): do not add a keepalive job (a scheduled workflow cannot
+keep itself alive, and a commit-making one is noise). Instead:
+- Any push/merge to `dist` counts as activity, so merging rc2 into `dist` and normal
+  releases restart the clock.
+- If a scheduled workflow was disabled, re-arm it with
+  `gh workflow enable track-releases.yml` (likewise `govulncheck.yml`, `eol-watch.yml`)
+  and optionally run it once with `gh workflow run`.
+- GitHub emails the repo owner shortly before it disables a schedule; treat that mail as
+  the cue.
