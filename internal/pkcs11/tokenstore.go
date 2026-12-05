@@ -10,7 +10,14 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 )
+
+// syncDir fsyncs a directory so a rename or create in it is durable
+// (best effort, a no-op where the OS cannot sync a directory). A variable so
+// a test can record the calls.
+var syncDir = atomicfile.SyncDir
 
 // One-time backup of the built-in module's token store before wolfPKCS11 2.2
 // first touches it (rc2 item 19 B).
@@ -181,7 +188,12 @@ func prepareWolfTokenStoreAt(store string, ver wolfVersion, now time.Time, out i
 		if err := os.MkdirAll(store, 0o700); err != nil {
 			return err
 		}
-		return os.WriteFile(marker, []byte(tokenFormatValue), 0o600)
+		if err := os.WriteFile(marker, []byte(tokenFormatValue), 0o600); err != nil {
+			return err
+		}
+		syncDir(store)
+		syncDir(parent)
+		return nil
 	}
 	if _, err := os.Stat(store + ".backup-done"); err == nil {
 		if err := writeMarker(); err != nil {
@@ -207,6 +219,7 @@ func prepareWolfTokenStoreAt(store string, ver wolfVersion, now time.Time, out i
 	if err := os.WriteFile(store+".backup-done", []byte(dest+"\n"+now.Format(time.RFC3339)+"\n"), 0o600); err != nil {
 		return fail(fmt.Errorf("backup made at %s, but: %w", dest, err))
 	}
+	syncDir(parent)
 	if err := writeMarker(); err != nil {
 		return fail(fmt.Errorf("backup made at %s, but: %w", dest, err))
 	}
@@ -252,6 +265,7 @@ func backupStoreAs(store, infix string, now time.Time) (string, error) {
 			_ = os.RemoveAll(tmp)
 		}
 	}()
+	dirs := []string{tmp}
 	err = filepath.WalkDir(store, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -270,7 +284,11 @@ func backupStoreAs(store, infix string, now time.Time) (string, error) {
 		}
 		switch {
 		case d.IsDir():
-			return os.Mkdir(dst, 0o700)
+			if err := os.Mkdir(dst, 0o700); err != nil {
+				return err
+			}
+			dirs = append(dirs, dst)
+			return nil
 		case info.Mode().IsRegular():
 			return copyStoreFile(p, dst, info.Mode().Perm())
 		default:
@@ -279,6 +297,11 @@ func backupStoreAs(store, infix string, now time.Time) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	// Make the copied files' directory entries durable before the rename
+	// publishes the folder under its final name.
+	for _, d := range dirs {
+		syncDir(d)
 	}
 	name := store + infix + now.Format("20060102")
 	dest := name
@@ -296,6 +319,7 @@ func backupStoreAs(store, infix string, now time.Time) (string, error) {
 	if err := os.Rename(tmp, dest); err != nil {
 		return "", err
 	}
+	syncDir(filepath.Dir(store))
 	ok = true
 	return dest, nil
 }

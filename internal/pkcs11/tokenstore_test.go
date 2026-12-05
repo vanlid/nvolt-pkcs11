@@ -400,3 +400,44 @@ func TestPrepareWolfTokenStorePathCheckFirst(t *testing.T) {
 		t.Fatal("touched the store although the path is refused")
 	}
 }
+
+// The backup rename, backup-done and the format marker are each followed by a
+// directory fsync (rc2 row 54).
+func TestTokenStoreFirst22UseSyncsDirs(t *testing.T) {
+	store := newStore(t, store21)
+	parent := filepath.Dir(store)
+	backup := store + ".backup-wolfpkcs11-2.1-20261205"
+	type ev struct {
+		dir                string
+		backup, done, mark bool
+	}
+	var evs []ev
+	old := syncDir
+	syncDir = func(d string) {
+		evs = append(evs, ev{d, exists(backup), exists(store + ".backup-done"), exists(filepath.Join(store, tokenFormatMarker))})
+	}
+	defer func() { syncDir = old }()
+	if _, err := prep(t, store, wolfVersion{2, 2}); err != nil {
+		t.Fatal(err)
+	}
+	has := func(f func(ev) bool) bool {
+		for _, e := range evs {
+			if f(e) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(func(e ev) bool { return e.dir == parent && e.backup && !e.done && !e.mark }) {
+		t.Errorf("no parent sync after the rename, before backup-done: %+v", evs)
+	}
+	if !has(func(e ev) bool { return e.dir == parent && e.done && !e.mark }) {
+		t.Errorf("no parent sync after backup-done: %+v", evs)
+	}
+	if !has(func(e ev) bool { return e.dir == store && e.mark }) {
+		t.Errorf("no store sync after the marker: %+v", evs)
+	}
+	if !has(func(e ev) bool { return e.dir != parent && e.dir != store && !e.backup }) {
+		t.Errorf("copied tree not synced before the rename: %+v", evs)
+	}
+}
