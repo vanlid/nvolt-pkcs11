@@ -2,6 +2,8 @@ package main
 
 import (
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -58,6 +60,44 @@ func TestFixtureUnlocksAsLaptop(t *testing.T) {
 func TestRefusesSSDVolume(t *testing.T) {
 	if err := run("/Volumes/x/fixture"); err == nil {
 		t.Fatal("want refusal for /Volumes paths")
+	}
+}
+
+// -target android writes the same fixture (no /Volumes check: it is zipped
+// into the test APK), with the laptop's SPKI DER matching its scalar.
+func TestAndroidTargetPublicDER(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "fixture")
+	if err := runFor(out, false); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(out, "fixture.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx Fixture
+	if err := json.Unmarshal(b, &fx); err != nil {
+		t.Fatal(err)
+	}
+	scalar, _ := base64.StdEncoding.DecodeString(fx.LaptopP256Scalar)
+	priv, err := ecdh.P256().NewPrivateKey(scalar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := base64.StdEncoding.DecodeString(fx.LaptopPublicDER)
+	pub, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, ok := pub.(*ecdsa.PublicKey)
+	if !ok {
+		t.Fatalf("public key type %T", pub)
+	}
+	ek, err := k.ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ek.Equal(priv.PublicKey()) {
+		t.Fatal("public DER does not match the scalar")
 	}
 }
 

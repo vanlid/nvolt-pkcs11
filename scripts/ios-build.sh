@@ -6,7 +6,8 @@
 #   scripts/ios-build.sh project   bind + xcodegen -> mobile/ios/Nvolt.xcodeproj
 #   scripts/ios-build.sh test      project + vault fixture + xcodebuild test on the
 #                                  iOS simulator (scheme Nvolt: NvoltTests unit tests
-#                                  and the NvoltUITests XCUITests on the fake client)
+#                                  and the NvoltUITests XCUITests on the fake client
+#                                  and, RealCoreUITests, on the real Go core + fixture)
 #   scripts/ios-build.sh ipa       project + Release build for iphoneos, unsigned
 #                                  (CODE_SIGNING_ALLOWED=NO) -> Payload/pqvolt.app zipped
 #                                  to $IPA_OUT (default ~/dev/work/out/pqvolt-ios.ipa);
@@ -27,8 +28,9 @@
 #   ONLY_TESTING        passed as -only-testing:<value> to xcodebuild test
 #   DERIVED_DATA        xcodebuild -derivedDataPath (keep it on the internal disk)
 #   IPA_OUT             where `ipa` writes the .ipa
-#   FIXTURE_DIR         vault fixture for testSoftwareFakeJoinUnlockReveal
-#                       (internal/tools/iosfixture; recreated on every test run)
+#   FIXTURE_DIR         vault fixture for testSoftwareFakeJoinUnlockReveal and
+#                       RealCoreUITests (internal/tools/iosfixture; recreated on
+#                       every test run)
 #
 # Simulator processes cannot open files on the SSD volume (open() blocks), so
 # anything a simulator test reads from the host must live on the internal disk.
@@ -111,7 +113,8 @@ cmd_project() {
 }
 
 # Prints the UDID of the simulator to test on (ruling R2): SIM_NAME if it
-# exists; else create it when the device type exists; else the first iPhone.
+# exists; else create it when the device type exists; else the first
+# simulator of the same family (iPad for an "iPad ..." name, else iPhone).
 pick_simulator() {
 	if [ -n "${SIM_UDID:-}" ]; then echo "$SIM_UDID"; return; fi
 	local json
@@ -134,8 +137,10 @@ if ios:
     supported = {t["identifier"] for t in rt.get("supportedDeviceTypes", [])} or set(types.values())
     if name in types and types[name] in supported:
         print("create", types[name], rt["identifier"]); sys.exit()
+# Same family as SIM_NAME ("iPad ..." -> the first iPad), else the first iPhone.
+family = "iPad" if name.startswith("iPad") else "iPhone"
 for rt, dv in devs:
-    if dv["name"].startswith("iPhone"):
+    if dv["name"].startswith(family):
         print("use", dv["udid"]); sys.exit()
 sys.exit("no available iOS simulator (is the iOS simulator runtime installed? xcrun simctl list runtimes)")
 ' | {

@@ -5,6 +5,7 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.fragment.app.FragmentActivity
 import dev.vanlid.pqvolt.ui.NvoltRoot
+import dev.vanlid.pqvolt.ui.SecretClipboard
 import java.lang.ref.WeakReference
 
 /**
@@ -25,6 +26,12 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         app.host = WeakReference(this)
+    }
+
+    /** A copied secret whose 60 s ran out in the background is checked (and cleared if still ours) now. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) SecretClipboard.onWindowFocus(this)
     }
 
     override fun onStop() {

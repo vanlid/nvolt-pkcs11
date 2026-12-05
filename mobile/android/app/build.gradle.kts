@@ -85,6 +85,11 @@ android {
         getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/license-assets"))
         // The whole testdata/vectors directory, bundled as JVM test resources (VectorsTest runs every *.json in it).
         getByName("test").resources.srcDir(repoRoot.resolve("testdata/vectors"))
+        // Fakes shared by the Robolectric tests and the instrumented tests (rc2 item 27 G).
+        getByName("test").java.srcDir("src/sharedTest/java")
+        getByName("androidTest").java.srcDir("src/sharedTest/java")
+        // The iosfixture vault (zipped) for RealCoreTest: androidFixtureZip below.
+        getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/fixture-assets"))
     }
 }
 
@@ -119,6 +124,8 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.09.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")
@@ -147,6 +154,29 @@ val hostJni by tasks.registering(Exec::class) {
     environment("JAVA_HOME", System.getProperty("java.home"))
     commandLine(rootDir.resolve("scripts/host-jni.sh").path, hostJniDir.get().asFile.path)
 }
+
+// rc2 item 27 G: the iosfixture vault (a local git vault with a software-key
+// machine "laptop", internal/tools/iosfixture -target android) for the
+// instrumented RealCoreTest, zipped into the androidTest assets. The test
+// unpacks it on the emulator and opens it through the real gomobile Client.
+val fixtureRaw = layout.buildDirectory.dir("androidfixture/raw")
+val androidFixture by tasks.registering(Exec::class) {
+    description = "Generates the fixture vault for the instrumented real-core test"
+    inputs.files(
+        fileTree(repoRoot.resolve("internal/tools/iosfixture")) { include("*.go") },
+        repoRoot.resolve("go.mod"),
+        repoRoot.resolve("go.sum"),
+    )
+    outputs.dir(fixtureRaw)
+    workingDir(repoRoot)
+    commandLine("go", "run", "./internal/tools/iosfixture", "-target", "android", "-out", fixtureRaw.get().asFile.path)
+}
+val androidFixtureZip by tasks.registering(Zip::class) {
+    from(androidFixture)
+    archiveFileName.set("fixture.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("generated/fixture-assets"))
+}
+tasks.matching { it.name.endsWith("AndroidTestAssets") }.configureEach { dependsOn(androidFixtureZip) }
 
 // The in-app License screen shows the repo's LICENSE verbatim; copied on every build so it cannot drift.
 val copyLicenseAsset by tasks.registering(Copy::class) {

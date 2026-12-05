@@ -91,6 +91,13 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         "vanlid_broken-token": "GitHub token missing or invalid: authentication required",
     ]
     private var unlocked: Set<EnvKey> = []
+    private var gate: (@Sendable () async -> Void)?
+    /// Tests: awaited at the start of every Unlock, before anything is
+    /// unlocked; stands in for the Face ID prompt (LifecycleTests).
+    var unlockGate: (@Sendable () async -> Void)? {
+        get { mu.withLock { gate } }
+        set { mu.withLock { gate = newValue } }
+    }
     private var joins = 0
     private var hostnames: [String] = []
     /// Hostnames of the Join calls so far (tests: was Join called, with what).
@@ -283,6 +290,7 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
 
     func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
                 reason: String) async throws {
+        await unlockGate?()
         try await locked {
             guard wraps[EnvKey(repo: repoID, project: project, env: environment)]?[identity.machineID] != nil else {
                 throw VaultError("\(identity.machineID) has no access to \(project)/\(environment) yet: "

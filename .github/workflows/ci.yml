@@ -594,3 +594,157 @@ jobs:
           DERIVED_DATA: ${{ runner.temp }}/DerivedData
           FIXTURE_DIR: ${{ runner.temp }}/ios-fixture
         run: scripts/ios-build.sh test
+
+  # ===== rc2 item 27 G: Android emulator tests (begin) =====
+  # connectedDebugAndroidTest on a hosted x86_64 emulator (KVM): AppFlowsTest
+  # (the real MainActivity, shared fake client, real Go naming: list, join,
+  # reveal/copy, clipboard expiry, lock on background) and RealCoreTest (the
+  # REAL gomobile Client on the iosfixture vault, software key; the fixture is
+  # zipped into the test APK by the androidFixtureZip gradle task). HwTest is
+  # @RequiresDevice (StrongBox, fingerprint): filtered out on the emulator.
+  # Heavy job (item 27 H): non-draft PRs, pushes, tags and workflow_dispatch;
+  # path filter in the first steps (.github/scripts/mobile-changed.sh). Not a
+  # required check. Self-hosted runners are out (public repo, fork PRs).
+  android-emulator:
+    name: Android emulator tests (connectedAndroidTest)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: "28.2.13676358"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Changed paths (mobile/**, pkg/mobile/**, workflow)
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: .github/scripts/mobile-changed.sh
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          go-version: "1.27.4"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Android SDK packages
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          scripts/android-env.sh
+
+      # As android-emulator-runner documents for ubuntu runners: let the
+      # runner user open /dev/kvm (hardware acceleration).
+      - name: Enable KVM
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # All ABIs (gomobile's default): the emulator is x86_64.
+      - name: gomobile bind (android, API 33)
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+          gomobile bind -target android -androidapi 33 -o "$RUNNER_TEMP/nvoltcore.aar" ./pkg/mobile
+
+      # Build the APKs before the emulator boots (shorter emulator time).
+      - name: Build app + test APKs
+        if: steps.changes.outputs.run == 'true'
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" assembleDebug assembleDebugAndroidTest
+
+      - name: connectedDebugAndroidTest (emulator API 34, x86_64)
+        if: steps.changes.outputs.run == 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          force-avd-creation: true
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: mobile/android
+          script: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" connectedDebugAndroidTest
+
+      - name: Upload instrumented test reports
+        if: failure() && steps.changes.outputs.run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-emulator-test-reports
+          path: |
+            mobile/android/app/build/reports/androidTests/
+            mobile/android/app/build/outputs/androidTest-results/
+          retention-days: 7
+  # ===== rc2 item 27 G: Android emulator tests (end) =====
+
+  # ===== rc2 item 27 G: iOS UI tests (begin) =====
+  # The NvoltUITests XCUITests on an iPhone and an iPad simulator: the
+  # screens on the in-app fake client (incl. clipboard expiry and
+  # background -> locked) and RealCoreUITests (the REAL gomobile core on the
+  # iosfixture vault, software key; scripts/ios-build.sh generates the
+  # fixture). Unit tests stay in the `ios` job above. The simulator's
+  # "Application failed preflight checks" busy race is retried once by
+  # scripts/ios-build.sh. Secure Enclave / Face ID stay in the device test.
+  # Heavy job (item 27 H): non-draft PRs, pushes, tags and workflow_dispatch;
+  # path filter as android-emulator. Not a required check.
+  ios-ui:
+    name: iOS UI tests (${{ matrix.sim }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Preinstalled on the macOS 26 image; scripts/ios-build.sh creates a
+        # missing one or takes the first simulator of the same family.
+        sim: ["iPhone 17", "iPad Air 11-inch (M3)"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Changed paths (mobile/**, pkg/mobile/**, workflow)
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: .github/scripts/mobile-changed.sh
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          go-version: "1.27.4"
+
+      - name: Install xcodegen, gomobile, gobind
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          brew install xcodegen
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+
+      - name: Build + UI tests (simulator)
+        if: steps.changes.outputs.run == 'true'
+        env:
+          SIM_NAME: ${{ matrix.sim }}
+          ONLY_TESTING: NvoltUITests
+          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+          FIXTURE_DIR: ${{ runner.temp }}/ios-fixture
+        run: scripts/ios-build.sh test
+  # ===== rc2 item 27 G: iOS UI tests (end) =====

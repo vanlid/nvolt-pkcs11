@@ -25,7 +25,7 @@ fun idFor(name: String) = FakeNaming().machineId(name, FAKE_FP)
 /** How rc1 named this phone (prefix was hard-coded then; any prefix is recognised). */
 val RC1_ID: String get() = "acme-pixel-" + Rc1MachineId.suffix(FAKE_DER)
 
-/** Scriptable in-memory stand-in for the gomobile Client. Messages mirror pkg/mobile. */
+/** Scriptable in-memory stand-in for the gomobile Client. Messages mirror pkg/mobile. Shared by the Robolectric and instrumented tests. */
 class FakeVaultClient : VaultClient {
     var repos = """[{"id":"acme_vault","url":"https://github.com/acme/vault","kind":"org"}]"""
     var projects = """["web"]"""

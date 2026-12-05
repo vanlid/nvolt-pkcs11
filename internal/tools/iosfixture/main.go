@@ -13,7 +13,9 @@
 // pushes to the repo, so a fixture is single-use).
 //
 // <out> must be on the internal disk: simulator processes hang opening files
-// on the SSD volume.
+// on the SSD volume. `-target android` (rc2 item 27 G) drops that check: the
+// Android build zips <out> into the instrumented tests' assets, and the test
+// unpacks it on the emulator (it ignores repo_url, a host path).
 package main
 
 import (
@@ -48,8 +50,9 @@ type Fixture struct {
 	TestOnly         bool   `json:"test_only"`
 	RepoURL          string `json:"repo_url"`
 	LaptopMachineID  string `json:"laptop_machine_id"`
-	LaptopP256Scalar string `json:"laptop_p256_scalar_b64"` // raw 32-byte private scalar
-	LaptopSealedBlob string `json:"laptop_sealed_blob_b64"` // framed "NVPQ1"|"fake"|seed
+	LaptopP256Scalar string `json:"laptop_p256_scalar_b64"`     // raw 32-byte private scalar
+	LaptopPublicDER  string `json:"laptop_p256_public_der_b64"` // SPKI DER (the Android test's Device.publicDer)
+	LaptopSealedBlob string `json:"laptop_sealed_blob_b64"`     // framed "NVPQ1"|"fake"|seed
 	SealerName       string `json:"sealer_name"`
 	Project          string `json:"project"`
 	Environment      string `json:"environment"`
@@ -74,13 +77,18 @@ func (fakeSealer) Seal(seed []byte) ([]byte, error) {
 func (fakeSealer) Unseal(p []byte) ([]byte, error) { return append([]byte(nil), p...), nil }
 
 func main() {
-	out := flag.String("out", "", "output directory (recreated; must be on the internal disk)")
+	out := flag.String("out", "", "output directory (recreated; must be on the internal disk for ios)")
+	target := flag.String("target", "ios", "ios (simulator reads <out> directly) or android (<out> is zipped into the test APK)")
 	flag.Parse()
 	if *out == "" {
-		fmt.Fprintln(os.Stderr, "usage: iosfixture -out DIR")
+		fmt.Fprintln(os.Stderr, "usage: iosfixture [-target ios|android] -out DIR")
 		os.Exit(2)
 	}
-	if err := run(*out); err != nil {
+	if *target != "ios" && *target != "android" {
+		fmt.Fprintln(os.Stderr, "iosfixture: -target must be ios or android")
+		os.Exit(2)
+	}
+	if err := runFor(*out, *target == "ios"); err != nil {
 		fmt.Fprintln(os.Stderr, "iosfixture:", err)
 		os.Exit(1)
 	}
@@ -105,12 +113,15 @@ func clearOut(out string) error {
 	return os.RemoveAll(out)
 }
 
-func run(out string) error {
+func run(out string) error { return runFor(out, true) }
+
+// runFor writes the fixture; forSimulator refuses /Volumes output dirs.
+func runFor(out string, forSimulator bool) error {
 	out, err := filepath.Abs(out)
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(out, "/Volumes/") {
+	if forSimulator && strings.HasPrefix(out, "/Volumes/") {
 		return errors.New("refusing an output dir under /Volumes: simulator processes hang on it")
 	}
 	if err := clearOut(out); err != nil {
@@ -166,6 +177,7 @@ func run(out string) error {
 		RepoURL:          url,
 		LaptopMachineID:  laptopID,
 		LaptopP256Scalar: base64.StdEncoding.EncodeToString(priv.Bytes()),
+		LaptopPublicDER:  base64.StdEncoding.EncodeToString(der),
 		LaptopSealedBlob: base64.StdEncoding.EncodeToString(blob),
 		SealerName:       fakeSealer{}.Name(),
 		Project:          project,

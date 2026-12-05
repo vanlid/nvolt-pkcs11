@@ -9,6 +9,11 @@ struct NvoltApp: App {
     /// builds always use the real one.
     private static func makeModel() -> AppModel {
         #if DEBUG
+        // `-uiTestFixtureVault <dir>`: the real Go client on the iosfixture vault (rc2 item 27 G).
+        if ProcessInfo.processInfo.arguments.contains(AppModel.fixtureLaunchArgument),
+           let dir = UserDefaults.standard.string(forKey: "uiTestFixtureVault") {
+            return AppModel.fixture(dir: dir)
+        }
         if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) {
             // `-uiTestScanResult <text>` lands in the argument domain of UserDefaults.
             return AppModel.fake(scanResult: UserDefaults.standard.string(forKey: "uiTestScanResult"))

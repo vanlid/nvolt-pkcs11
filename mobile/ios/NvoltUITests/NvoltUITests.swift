@@ -17,8 +17,8 @@ final class NvoltUITests: XCTestCase {
 
     /// Launches on the fake client; `scan` is what the fake QR scanner
     /// delivers (launch argument `-uiTestScanResult`).
-    private func launch(scan: String? = nil) {
-        app.launchArguments = ["-uiTestFakeClient"] + (scan.map { ["-uiTestScanResult", $0] } ?? [])
+    private func launch(scan: String? = nil, extra: [String] = []) {
+        app.launchArguments = ["-uiTestFakeClient"] + (scan.map { ["-uiTestScanResult", $0] } ?? []) + extra
         app.launch()
     }
 
@@ -213,6 +213,29 @@ final class NvoltUITests: XCTestCase {
         let locked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Locked"), object: state)
         XCTAssertEqual(XCTWaiter().wait(for: [locked], timeout: timeout), .completed, "still \(state.label)")
         XCTAssertFalse(app.staticTexts["secretValue"].exists)
+    }
+
+    /// Copy puts the value on the pasteboard with an expiry; it is gone after
+    /// the timeout (shortened to 3 s by `-uiTestClipboardSeconds`; 60 s in
+    /// the app). rc2 item 27 G.
+    func testCopyExpiresFromClipboard() {
+        UIPasteboard.general.items = [] // the runner may write; only reading prompts
+        launch(extra: ["-uiTestClipboardSeconds", "3"])
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["project-demo"])
+        tap(app.buttons["env-default"])
+        tap(app.buttons["key-API_KEY"])
+        tap(app.buttons["revealButton"])
+        XCTAssertTrue(app.staticTexts["secretValue"].waitForExistence(timeout: timeout))
+        tap(app.buttons["copyButton"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertEqual(message.label, "Copied. The clipboard clears in 3 s.")
+        // hasStrings is a detection API: no paste prompt for the runner.
+        XCTAssertTrue(UIPasteboard.general.hasStrings, "the copied value is on the pasteboard")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !UIPasteboard.general.hasStrings },
+                                             object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 15), .completed, "the pasteboard item did not expire")
     }
 
     func testJoinShowsMachineId() {
