@@ -51,6 +51,9 @@
 #                         e.g. another worktree whose tests should run on this harness;
 #                         its build/pkcs11/{versions.env,build-module.sh} are then the defaults
 #   WOLF_DEBUG=1          DEBUG_WOLFTPM module (prints every TPM2 command; own cache key)
+#   NVOLT_SWTPM_TARGET    TARGET for build-module.sh (e.g. linux-arm64: the release
+#                         recipe's cross path, as the tpm-swtpm CI job builds it;
+#                         default empty = native; own cache key)
 #   NVOLT_SWTPM_PIN       token PIN exported as NVOLT_PKCS11_PIN (default 1234)
 #   NVOLT_SWTPM_CACHE     module cache dir (default ~/dev/work/out/swtpm-cache)
 #   NVOLT_SWTPM_REBUILD=1 ignore the cached module
@@ -132,7 +135,7 @@ if ! "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 
 # --- module cache key ----------------------------------------------------------
-key=$({ cat "$PINS" "$BUILD_SCRIPT"; patches_sum; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch"; } | sha)
+key=$({ cat "$PINS" "$BUILD_SCRIPT"; patches_sum; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch${NVOLT_SWTPM_TARGET:+ TARGET=$NVOLT_SWTPM_TARGET}"; } | sha)
 mkdir -p "$CACHE"
 CACHE=$(cd "$CACHE" && pwd -P)
 slot="$arch-$key"
@@ -143,7 +146,7 @@ echo "swtpm-test: module cache $CACHE/$slot$([ -f "$CACHE/$slot/.ok" ] && echo '
 mounts=(-v "$REPO:/src:ro" -v "$CACHE:/cache" -v "$PINS:/pins/versions.env:ro" -v "$BUILD_SCRIPT:/pins/build-module.sh:ro" -v "$PATCHES:/pins/patches:ro")
 slot_old=
 if [ -n "$PINS_OLD" ]; then
-	key_old=$({ cat "$PINS_OLD" "$BUILD_SCRIPT"; patches_sum; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch"; } | sha)
+	key_old=$({ cat "$PINS_OLD" "$BUILD_SCRIPT"; patches_sum; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch${NVOLT_SWTPM_TARGET:+ TARGET=$NVOLT_SWTPM_TARGET}"; } | sha)
 	slot_old="$arch-$key_old"
 	mounts+=(-v "$PINS_OLD:/pins-old/versions.env:ro")
 	echo "swtpm-test: old module pins $PINS_OLD ($(grep -E '^WOLF[A-Z0-9]*_TAG=' "$PINS_OLD" | tr '\n' ' ')) cache $CACHE/$slot_old$([ -f "$CACHE/$slot_old/.ok" ] && echo ' (hit)' || echo ' (miss, building)')" >&2
@@ -192,7 +195,7 @@ build_slot() {
 	cp -r /pins/patches "$b/repo/build/pkcs11/patches"
 	cp "$pins" "$b/repo/build/pkcs11/versions.env"
 	chmod +x "$b/repo/build/pkcs11/build-module.sh"
-	if ! TPM_INTERFACE=swtpm STATIC_ARCHIVES="$b/out/static" \
+	if ! TARGET="$SWTPM_TARGET" TPM_INTERFACE=swtpm STATIC_ARCHIVES="$b/out/static" \
 		"$b/repo/build/pkcs11/build-module.sh" "$b/out/libwolfpkcs11.so" >"$b/build.log" 2>&1; then
 		tail -60 "$b/build.log" >&2; echo "swtpm-test: module build failed (log: $b/build.log)" >&2; exit 1
 	fi
@@ -242,6 +245,7 @@ cd /work/src
 	-e SWTPM_SLOT="$slot" \
 	-e SWTPM_SLOT_OLD="$slot_old" \
 	-e SWTPM_PIN="$PIN" \
+	-e SWTPM_TARGET="${NVOLT_SWTPM_TARGET:-}" \
 	-e WOLF_DEBUG="${WOLF_DEBUG:-0}" \
 	-e NVOLT_SWTPM_ITER -e NVOLT_SWTPM_GOROUTINES ${rc1_env[@]+"${rc1_env[@]}"} \
 	"$IMAGE" bash -c "$inner" swtpm-test "$@"
