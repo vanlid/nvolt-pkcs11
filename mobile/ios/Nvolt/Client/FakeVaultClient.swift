@@ -69,6 +69,21 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     ]
     /// Local, unpushed file changes per repo.
     private var local: [String: Int] = [:]
+    /// Rotation-pending removals per environment.
+    private var pendingRemovals: [EnvKey: [RotationStatus.Removal]] = [:]
+    private var revokes: [(ids: [String], rotate: Bool)] = []
+    private var pushes = 0
+    private var nextPushError: String?
+
+    /// Tests: Revoke calls so far.
+    var revokeCalls: [(ids: [String], rotate: Bool)] { mu.withLock { revokes } }
+    /// Tests: successful pushes so far.
+    var pushCount: Int { mu.withLock { pushes } }
+    /// Tests: the next Push fails with this message.
+    var failNextPush: String? {
+        get { mu.withLock { nextPushError } }
+        set { mu.withLock { nextPushError = newValue } }
+    }
     private let syncErrors = [
         "vanlid_broken-token": "GitHub token missing or invalid: authentication required",
     ]
@@ -169,6 +184,42 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         }
     }
 
+    /// Go's refusals, same wording (pkg/mobile Revoke).
+    func revoke(_ repoID: String, project: String, environment: String, machineIDs: [String], rotate: Bool) async throws {
+        try await locked {
+            let k = EnvKey(repo: repoID, project: project, env: environment)
+            try requireUnlocked(k)
+            guard !machineIDs.isEmpty else { throw VaultError("revoke: no machine IDs given") }
+            if machineIDs.contains(Self.seededMachineID) {
+                throw VaultError("revoke: this device's machine \(Self.seededMachineID) cannot revoke itself")
+            }
+            let w = wraps[k] ?? [:]
+            for id in machineIDs.sorted() where w[id] == nil {
+                throw VaultError("revoke: machine \(id) has no access to \(environment)")
+            }
+            guard w.keys.contains(where: { !machineIDs.contains($0) }) else {
+                throw VaultError("revoke: no machine would keep access to \(environment)")
+            }
+            for id in machineIDs { wraps[k]?[id] = nil }
+            if rotate {
+                pendingRemovals[k] = nil
+            } else {
+                pendingRemovals[k, default: []] += machineIDs.map {
+                    RotationStatus.Removal(machineID: $0, removedAt: "2026-12-05T10:00:00Z", removedBy: Self.seededMachineID)
+                }
+            }
+            revokes.append((machineIDs, rotate))
+            local[repoID, default: 0] += 1
+        }
+    }
+
+    func rotationPending(_ repoID: String, project: String, environment: String) async throws -> RotationStatus {
+        try await locked {
+            let r = pendingRemovals[EnvKey(repo: repoID, project: project, env: environment)] ?? []
+            return RotationStatus(pending: !r.isEmpty, removed: r)
+        }
+    }
+
     func rewrap(_ repoID: String, project: String, environment: String, machineID: String) async throws {
         try await locked {
             let k = EnvKey(repo: repoID, project: project, env: environment)
@@ -194,7 +245,12 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     func push(_ repoID: String, message: String) async throws {
         try await locked {
             if let e = syncErrors[repoID] { throw VaultError(e) }
+            if let e = nextPushError {
+                nextPushError = nil
+                throw VaultError(e)
+            }
             local[repoID] = nil
+            pushes += 1
         }
     }
 

@@ -73,6 +73,40 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// pkg/mobile RotationPending: machines removed without rotating the key.
+struct RotationStatus: Codable, Hashable, Sendable {
+    struct Removal: Codable, Hashable, Sendable {
+        let machineID: String
+        let removedAt: String
+        let removedBy: String
+
+        enum CodingKeys: String, CodingKey {
+            case machineID = "machine_id"
+            case removedAt = "removed_at"
+            case removedBy = "removed_by"
+        }
+    }
+
+    let pending: Bool
+    let removed: [Removal]
+
+    init(pending: Bool, removed: [Removal]) {
+        self.pending = pending
+        self.removed = removed
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pending = try c.decode(Bool.self, forKey: .pending)
+        removed = try c.decodeIfPresent([Removal].self, forKey: .removed) ?? []
+    }
+
+    /// "Rotation pending: a, b", or nil when nothing is pending.
+    var bannerText: String? {
+        pending ? "Rotation pending: " + removed.map(\.machineID).joined(separator: ", ") : nil
+    }
+}
+
 /// Sync feedback text: Go's SyncMessage of a SyncWithSummary JSON, shown
 /// verbatim (same wording as Android).
 enum SyncText {
@@ -107,6 +141,11 @@ protocol VaultClient: Sendable {
     func listAccess(_ repoID: String, project: String, environment: String) async throws -> [AccessInfo]
     /// Replaces a v1 wrap of `machineID` with a hybrid v2 one (needs unlock); Push publishes it.
     func rewrap(_ repoID: String, project: String, environment: String, machineID: String) async throws
+    /// Removes the machines' access to one environment (needs unlock; Push
+    /// publishes it). rotate: re-encrypt with a new key once; else leave a
+    /// rotation-pending entry.
+    func revoke(_ repoID: String, project: String, environment: String, machineIDs: [String], rotate: Bool) async throws
+    func rotationPending(_ repoID: String, project: String, environment: String) async throws -> RotationStatus
     /// Pulls; returns the SyncWithSummary JSON (`SyncText.message` shows it).
     func sync(_ repoID: String) async throws -> String
     func discardLocal(_ repoID: String) async throws

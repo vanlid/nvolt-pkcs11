@@ -49,6 +49,14 @@ struct SettingsView: View {
                     + "You confirm the repo, and whether a token is stored, before anything is saved.")
             }
             Section("About") {
+                Text(verbatim: About.attribution)
+                    .accessibilityIdentifier("aboutAttribution")
+                Link(destination: About.repoURL) {
+                    Label("github.com/vanlid/nvolt-pkcs11 (issues go here)", systemImage: "link")
+                }
+                .accessibilityIdentifier("aboutRepoLink")
+                NavigationLink("License", value: Route.license)
+                    .accessibilityIdentifier("licenseLink")
                 LabeledContent("Version", value: Self.version)
             }
         }

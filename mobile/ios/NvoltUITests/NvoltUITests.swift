@@ -110,6 +110,63 @@ final class NvoltUITests: XCTestCase {
         XCTAssertFalse(app.buttons["rewrap-acme-mac-AbC12_x"].exists)
     }
 
+    /// Holders are multi-selectable; "Revoke selected" asks for confirmation,
+    /// then revokes with rotation and pushes.
+    func testRevokeWithRotation() {
+        openKeys()
+        tap(app.buttons["grantLink"])
+        XCTAssertFalse(app.buttons["revokeRotateButton"].isEnabled, "nothing selected yet")
+        let select = app.buttons["select-acme-mac-AbC12_x"]
+        tap(select)
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "selected"), object: select)
+        XCTAssertEqual(XCTWaiter().wait(for: [selected], timeout: timeout), .completed)
+        tap(app.buttons["revokeRotateButton"])
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: timeout))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "rotated")).firstMatch.exists)
+        tap(alert.buttons["Revoke and rotate"])
+        let message = app.staticTexts["messageText"]
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@",
+                                                                   "Revoked acme-mac-AbC12_x"), object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: timeout), .completed)
+        XCTAssertFalse(app.staticTexts["access-acme-mac-AbC12_x"].exists)
+        XCTAssertFalse(app.staticTexts["rotationPending"].exists)
+    }
+
+    /// Without rotation: the plain warning, then a "Rotation pending" banner
+    /// on the access screen and the key list.
+    func testRevokeWithoutRotationShowsPending() {
+        openKeys()
+        tap(app.buttons["grantLink"])
+        tap(app.buttons["select-acme-mac-AbC12_x"])
+        tap(app.buttons["revokeNoRotateButton"])
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: timeout))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@",
+                                                               "still know the old key until you rotate")).firstMatch.exists)
+        tap(alert.buttons["Revoke without rotating"])
+        let banner = app.staticTexts["rotationPending"]
+        XCTAssertTrue(banner.waitForExistence(timeout: timeout))
+        XCTAssertEqual(banner.label, "Rotation pending: acme-mac-AbC12_x")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["rotationPending"].waitForExistence(timeout: timeout))
+    }
+
+    func testAboutAndLicense() {
+        launch()
+        tap(app.buttons["settingsButton"])
+        let made = app.staticTexts["aboutAttribution"]
+        for _ in 0..<3 where !made.exists { app.swipeUp() }
+        XCTAssertTrue(made.waitForExistence(timeout: timeout))
+        XCTAssertEqual(made.label,
+                       "Made by vanlid. Unofficial — based on nvolt by iluxav (nvolt.io). Not affiliated with nvolt.io.")
+        XCTAssertTrue(app.buttons["aboutRepoLink"].exists || app.links["aboutRepoLink"].exists)
+        tap(app.buttons["licenseLink"])
+        let text = app.staticTexts["licenseText"]
+        XCTAssertTrue(text.waitForExistence(timeout: timeout))
+        XCTAssertTrue(text.label.contains("Portions Copyright (c) 2025-2026 vanlid"))
+    }
+
     func testRevealRequiresUnlock() {
         openKeys()
         tap(app.buttons["key-API_KEY"])
