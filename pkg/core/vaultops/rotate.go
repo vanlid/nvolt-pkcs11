@@ -37,8 +37,12 @@ const rotateTmpSuffix = ".rotate.tmp"
 // replaces, used to restore them (see ApplyRotations).
 const rotateOldSuffix = ".rotate.old"
 
-// rename is os.Rename; tests swap it to inject failures.
-var rename = os.Rename
+// rename and removeFile are os.Rename and os.Remove; tests swap them to
+// inject failures.
+var (
+	rename     = os.Rename
+	removeFile = os.Remove
+)
 
 // KeyInfoPath returns the path of the project's keyinfo.json.
 func (v Vault) KeyInfoPath() string {
@@ -54,6 +58,7 @@ type fileWrite struct {
 	existed  bool
 	isSecret bool
 	isMarker bool
+	remove   bool // delete path (old holds its content for restore)
 }
 
 // RotatePlan is one environment's rotation, fully computed in memory by
@@ -69,6 +74,8 @@ type RotatePlan struct {
 	marker    bool // a v2 wrap needs the hybrid marker
 	machines  []string
 	stale     []string
+	revoked   []string
+	removes   []fileWrite // wrap files of revoked machines
 }
 
 // Env is the plan's environment.
@@ -79,6 +86,10 @@ func (p *RotatePlan) Secrets() int { return len(p.secrets) }
 
 // Machines lists the machines the new key is wrapped for (sorted).
 func (p *RotatePlan) Machines() []string { return append([]string(nil), p.machines...) }
+
+// Revoked lists the machines whose wrap files the plan deletes (sorted;
+// PrepareRevoke only).
+func (p *RotatePlan) Revoked() []string { return append([]string(nil), p.revoked...) }
 
 // Stale lists wrap files of machines no longer in machines/. They are left
 // as they are (they hold the old key, which opens nothing after the
@@ -105,6 +116,23 @@ func (v Vault) Rotate(env string, oldKey, newKey []byte, grantedBy string) error
 // files. It fails if any secret does not decrypt with oldKey or any machine
 // with access cannot be wrapped for (CheckAll).
 func (v Vault) PrepareRotate(env string, oldKey, newKey []byte, grantedBy string) (*RotatePlan, error) {
+	return v.prepare(env, oldKey, newKey, grantedBy, nil)
+}
+
+// PrepareRevoke is PrepareRotate that also cuts the machines in revoke off:
+// the new key is not wrapped for them and their wrap files in env are
+// deleted when the plan is applied (their machine files are the caller's:
+// Changes.Remove). Every machine in revoke must have a wrap file in env, and
+// grantedBy (the machine rotating, which holds the old key) cannot revoke
+// itself. At least one registered machine keeps access: grantedBy.
+func (v Vault) PrepareRevoke(env string, oldKey, newKey []byte, grantedBy string, revoke []string) (*RotatePlan, error) {
+	if len(revoke) == 0 {
+		return nil, errors.New("revoke: nothing to revoke")
+	}
+	return v.prepare(env, oldKey, newKey, grantedBy, revoke)
+}
+
+func (v Vault) prepare(env string, oldKey, newKey []byte, grantedBy string, revoke []string) (*RotatePlan, error) {
 	if env == "" || strings.ContainsAny(env, `/\`) || env == "." || env == ".." {
 		return nil, fmt.Errorf("rotate: invalid environment %q", env)
 	}
@@ -127,6 +155,28 @@ func (v Vault) PrepareRotate(env string, oldKey, newKey []byte, grantedBy string
 	if len(vers) == 0 {
 		return nil, fmt.Errorf("rotate: no machine has access to environment %q", env)
 	}
+	revoked := map[string]bool{}
+	for _, id := range revoke {
+		if id == grantedBy {
+			return nil, fmt.Errorf("revoke: machine %s cannot revoke itself (run it from another machine with access)", id)
+		}
+		if _, ok := vers[id]; !ok {
+			return nil, fmt.Errorf("revoke: machine %s has no access to environment %s", id, env)
+		}
+		if revoked[id] {
+			continue
+		}
+		revoked[id] = true
+		path := v.wrapPath(env, id)
+		old, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read wrapped key for %s: %w", id, err)
+		}
+		p.removes = append(p.removes, fileWrite{path: path, old: old, existed: true, remove: true})
+		p.revoked = append(p.revoked, id)
+		delete(vers, id)
+	}
+	sort.Strings(p.revoked)
 	ms, err := v.ListMachines()
 	if err != nil {
 		return nil, fmt.Errorf("failed to list machines: %w", err)
@@ -200,9 +250,9 @@ func (v Vault) PrepareRotate(env string, oldKey, newKey []byte, grantedBy string
 	return p, nil
 }
 
-// ApplyRotations writes the plans (all of one vault) as one unit and records
-// one rotation in keyinfo.json (version+1, last_rotated, one history entry
-// naming the envs and grantedBy).
+// ApplyRotations writes the plans (of one vault; Apply with only Rotations)
+// as one unit and records one rotation per project in keyinfo.json
+// (version+1, last_rotated, one history entry naming the envs and grantedBy).
 //
 // Phase 1 stages every file: the new content in <path>.rotate.tmp and, for a
 // file being replaced, its current content in <path>.rotate.old (a copy). A
@@ -231,43 +281,147 @@ func ApplyRotations(plans ...*RotatePlan) error {
 	if len(plans) == 0 {
 		return nil
 	}
-	v := plans[0].v
-	seen := map[string]bool{}
-	var envs []string
-	for _, p := range plans {
+	return Apply(Changes{Rotations: plans})
+}
+
+// Changes is a set of vault changes Apply writes as one unit.
+type Changes struct {
+	// Rotations are plans from PrepareRotate/PrepareRevoke. They may come
+	// from several projects of one vault (same MachinesDir); each project
+	// gets one keyinfo.json rotation record. A rotated environment's
+	// rotation-pending entry is cleared.
+	Rotations []*RotatePlan
+	// Remove lists files to delete (machine files, wrap files of a
+	// revocation without rotation). Absent files are skipped.
+	Remove []string
+	// Pending records removals that still need a rotation (see
+	// RotationPending).
+	Pending []PendingRemoval
+}
+
+// Apply writes c as one unit (see ApplyRotations for the two phases, the
+// restore on failure and crash recovery; deletions are staged as a
+// <path>.rotate.old copy and restored from it). Phase 2 order: hybrid
+// marker, secrets, wraps, deletions, keyinfo.json files, rotation-pending
+// files.
+func Apply(c Changes) error {
+	var mdir string
+	type venv struct {
+		v   Vault
+		env string
+	}
+	rotated := map[venv]bool{}
+	var vaults []Vault // projects touched, first-seen order
+	addVault := func(v Vault) error {
+		if mdir == "" {
+			mdir = v.MachinesDir
+		} else if filepath.Clean(v.MachinesDir) != filepath.Clean(mdir) {
+			return errors.New("rotate: changes span different vaults")
+		}
+		for _, x := range vaults {
+			if x == v {
+				return nil
+			}
+		}
+		vaults = append(vaults, v)
+		return nil
+	}
+	envsOf := map[Vault][]string{}
+	grantedBy := map[Vault]string{}
+	for _, p := range c.Rotations {
 		if p == nil {
 			return errors.New("rotate: nil plan")
 		}
-		if p.v != v {
-			return errors.New("rotate: plans from different vaults")
+		if err := addVault(p.v); err != nil {
+			return err
 		}
-		if seen[p.env] {
+		k := venv{p.v, p.env}
+		if rotated[k] {
 			return fmt.Errorf("rotate: environment %s planned twice", p.env)
 		}
-		seen[p.env] = true
-		envs = append(envs, p.env)
+		rotated[k] = true
+		envsOf[p.v] = append(envsOf[p.v], p.env)
+		if _, ok := grantedBy[p.v]; !ok {
+			grantedBy[p.v] = p.grantedBy
+		}
+	}
+	for _, pr := range c.Pending {
+		if err := addVault(pr.Vault); err != nil {
+			return err
+		}
+		if rotated[venv{pr.Vault, pr.Env}] {
+			return fmt.Errorf("rotate: environment %s both rotated and marked rotation-pending", pr.Env)
+		}
 	}
 
 	var writes []fileWrite
 	needMarker := false
-	for _, p := range plans {
+	for _, p := range c.Rotations {
 		needMarker = needMarker || p.marker
 	}
-	markerPath := filepath.Join(v.MachinesDir, model.MarkerFileName)
-	if needMarker && !exists(markerPath) {
-		writes = append(writes, fileWrite{path: markerPath, data: model.MarkerContent(isProjectVault(v.MachinesDir)), isMarker: true})
+	if needMarker {
+		markerPath := filepath.Join(mdir, model.MarkerFileName)
+		if !exists(markerPath) {
+			writes = append(writes, fileWrite{path: markerPath, data: model.MarkerContent(isProjectVault(mdir)), isMarker: true})
+		}
 	}
-	for _, p := range plans {
+	for _, p := range c.Rotations {
 		writes = append(writes, p.secrets...)
 	}
-	for _, p := range plans {
+	for _, p := range c.Rotations {
 		writes = append(writes, p.wraps...)
 	}
-	ki, err := nextKeyInfo(v.KeyInfoPath(), envs, plans[0].grantedBy)
-	if err != nil {
-		return err
+	removing := map[string]bool{}
+	addRemove := func(w fileWrite) {
+		if !removing[w.path] {
+			removing[w.path] = true
+			writes = append(writes, w)
+		}
 	}
-	writes = append(writes, ki)
+	for _, p := range c.Rotations {
+		for _, w := range p.removes {
+			addRemove(w)
+		}
+	}
+	for _, path := range c.Remove {
+		old, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("failed to read %s: %w", path, err)
+		}
+		addRemove(fileWrite{path: path, old: old, existed: true, remove: true})
+	}
+	for _, v := range vaults {
+		if envs := envsOf[v]; len(envs) > 0 {
+			ki, err := nextKeyInfo(v.KeyInfoPath(), envs, grantedBy[v])
+			if err != nil {
+				return err
+			}
+			writes = append(writes, ki)
+		}
+	}
+	for _, v := range vaults {
+		var add []Removal
+		addEnv := map[string][]Removal{}
+		for _, pr := range c.Pending {
+			if pr.Vault == v {
+				addEnv[pr.Env] = append(addEnv[pr.Env], pr.Removal)
+				add = append(add, pr.Removal)
+			}
+		}
+		if len(add) == 0 && len(envsOf[v]) == 0 {
+			continue
+		}
+		w, changed, err := nextPending(v, envsOf[v], addEnv)
+		if err != nil {
+			return err
+		}
+		if changed {
+			writes = append(writes, w)
+		}
+	}
 
 	// Phase 1: stage new and old contents.
 	for i, w := range writes {
@@ -276,9 +430,15 @@ func ApplyRotations(plans ...*RotatePlan) error {
 			return fmt.Errorf("rotate: nothing changed: %w", err)
 		}
 	}
-	// Phase 2: rename into place.
+	// Phase 2: rename into place (or delete).
 	for i, w := range writes {
-		if err := rename(w.path+rotateTmpSuffix, w.path); err != nil {
+		var err error
+		if w.remove {
+			err = removeFile(w.path)
+		} else {
+			err = rename(w.path+rotateTmpSuffix, w.path)
+		}
+		if err != nil {
 			if rerr := restore(writes[:i]); rerr != nil {
 				return fmt.Errorf("rotate: failed to replace %s: %w; restoring the old files failed too: %v; "+
 					"the vault is half rotated, do not push: %s", w.path, err, rerr, RecoveryHint)
@@ -300,8 +460,10 @@ const RecoveryHint = "rename every *" + rotateOldSuffix + " file over its target
 // stage writes w's new content to <path>.rotate.tmp and, if w replaces a
 // file, that file's content to <path>.rotate.old.
 func stage(w fileWrite) error {
-	if err := writeTemp(w.path+rotateTmpSuffix, w.data); err != nil {
-		return err
+	if !w.remove {
+		if err := writeTemp(w.path+rotateTmpSuffix, w.data); err != nil {
+			return err
+		}
 	}
 	if !w.existed {
 		return nil

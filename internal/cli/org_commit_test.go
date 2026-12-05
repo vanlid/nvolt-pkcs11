@@ -60,7 +60,7 @@ func TestSyncPushRejectedRollsBack(t *testing.T) {
 
 func TestMachineRmOrgVaultCommits(t *testing.T) {
 	f, bare := newOrgUpgradeFixture(t)
-	if out, err := withStdin(t, "yes\n", func() error { return runMachineRm(f.other.ID) }); err != nil {
+	if out, err := withStdin(t, "yes\n", func() error { return runMachineRm([]string{f.other.ID}, false) }); err != nil {
 		t.Fatalf("machine rm: %v\n%s", err, out)
 	}
 	if st := gitRun(t, f.vaultPath, "status", "--porcelain", "--", "machines"); st != "" {

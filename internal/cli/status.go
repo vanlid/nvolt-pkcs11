@@ -95,6 +95,7 @@ func runStatus() error {
 	fmt.Printf("%s %s (%s)\n", labelStyle.Render("Store:"), valueStyle.Render(modeStr), valueStyle.Render(vaultPath))
 	fmt.Printf("%s %s\n", labelStyle.Render("Machine:"), valueStyle.Render(machineID))
 	printPolicyStatus(vaultPath, isGlobal)
+	printRotationPending(vaultPath, isGlobal)
 	fmt.Println()
 
 	if isGlobal {
@@ -480,6 +481,39 @@ func printPolicyStatus(vaultPath string, isGlobal bool) {
 	}
 	if n > 0 {
 		fmt.Println(ui.Yellow(fmt.Sprintf("⚠ %d v1 wraps remain (policy hybrid)", n)))
+	}
+}
+
+// printRotationPending lists environments where machines were removed
+// without a key rotation (all projects and envs, regardless of -p/-e).
+func printRotationPending(vaultPath string, isGlobal bool) {
+	projects := []string{""}
+	if isGlobal {
+		projects = orgProjects(vaultPath)
+	}
+	for _, project := range projects {
+		pend, err := vault.CoreVault(vault.GetVaultPaths(vaultPath, project)).RotationPending()
+		if err != nil {
+			fmt.Printf("%s %s\n", labelStyle.Render("Rotation pending:"), ui.Red(err.Error()))
+			continue
+		}
+		envs := make([]string, 0, len(pend))
+		for env := range pend {
+			envs = append(envs, env)
+		}
+		sort.Strings(envs)
+		for _, env := range envs {
+			var who []string
+			for _, r := range pend[env] {
+				who = append(who, fmt.Sprintf("%s (%s by %s)", r.MachineID, r.RemovedAt.Format("2006-01-02"), r.RemovedBy))
+			}
+			label, flag := env, "-e "+env
+			if project != "" {
+				label, flag = project+"/"+env, "-p "+project+" -e "+env
+			}
+			fmt.Println(ui.Yellow(fmt.Sprintf("⚠ Rotation pending: %s: removed %s can still decrypt with the old key; run `nvolt rotate %s`",
+				label, strings.Join(who, ", "), flag)))
+		}
 	}
 }
 
