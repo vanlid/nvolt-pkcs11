@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.Screen
 
-/** Vault repos (org vault or project repo, detected from the clone); add by GitHub URL or QR (`nvolt mobile link`). */
+/** Vault repos (org vault or project repo, detected from the clone); add by GitHub URL or QR (`pqvolt mobile link`). */
 @Composable
 fun ReposScreen(state: AppState) {
     var url by rememberSaveable { mutableStateOf("") }
