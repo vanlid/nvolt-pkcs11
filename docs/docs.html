@@ -561,7 +561,7 @@ pqvolt vault policy --min-scheme v1</code>
                         <tr><td><code>software</code></td><td>AES-256-GCM keyed from the machine's key file (software and SSH-key-file machines)</td></tr>
                     </tbody>
                 </table>
-                <p><code>auto</code> (default) picks keychain for a Secure Enclave key, tpm for a TPM module, fido2 for OpenSC (YubiKey) and for a token without AES-GCM (PIV) on Windows, or on macOS/Linux when libfido2 is installed (otherwise it says what to install), else software. A PKCS#11 machine without a working sealer stays classical: keep the vault policy at <code>v1</code> for it. The apps seal with StrongBox (Android) or the Secure Enclave/keychain (iOS).</p>
+                <p><code>auto</code> (default) picks keychain for a Secure Enclave key, tpm for a TPM module, fido2 for OpenSC (YubiKey) and for a token without AES-GCM (PIV) on Windows, or on macOS/Linux when libfido2 is installed, it runs in a terminal and exactly one FIDO2 key with a PIN is inserted (otherwise a one-line note says why, e.g. what to install), else software. A PKCS#11 machine without a working sealer stays classical: keep the vault policy at <code>v1</code> for it. The apps seal with StrongBox (Android) or the Secure Enclave/keychain (iOS).</p>
                 <p><code>--publish-sealed</code> also stores the <em>sealed</em> seed (never the seed) in the vault, bound to the machine ID and ML-KEM key, so the same hardware key works on another computer. Default on for fido2, opt-in for tpm and software, not available for keychain. A vault copy is only as strong as its sealer.</p>
             </section>
 

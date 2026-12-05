@@ -82,6 +82,8 @@ type fakeCTAPBackend struct {
 	auth    *fakeAuthenticator
 	devices int // connected keys (default 1 when auth is set)
 	openErr error
+	opened  int // devices opened
+	closed  int // Close calls (each opened device must be closed once)
 }
 
 func (b *fakeCTAPBackend) Devices() ([]string, error) {
@@ -100,14 +102,27 @@ func (b *fakeCTAPBackend) Open(string) (ctapDevice, error) {
 	if b.openErr != nil {
 		return nil, b.openErr
 	}
-	return &fakeCTAPDev{a: b.auth}, nil
+	b.opened++
+	return &fakeCTAPDev{a: b.auth, b: b}, nil
 }
 
-type fakeCTAPDev struct{ a *fakeAuthenticator }
+type fakeCTAPDev struct {
+	a      *fakeAuthenticator
+	b      *fakeCTAPBackend
+	closed bool
+}
 
 func (d *fakeCTAPDev) IsFIDO2() bool { return !d.a.u2fOnly }
 func (d *fakeCTAPDev) HasPIN() bool  { return !d.a.noPIN }
-func (d *fakeCTAPDev) Close()        {}
+
+// Close panics on a second call: every opened device is closed exactly once.
+func (d *fakeCTAPDev) Close() {
+	if d.closed {
+		panic("fake ctap device closed twice")
+	}
+	d.closed = true
+	d.b.closed++
+}
 
 func (d *fakeCTAPDev) checkPIN(op string, pin []byte) error {
 	d.a.pinsReceived = append(d.a.pinsReceived, string(pin))
@@ -214,6 +229,9 @@ func TestLibfido2DeviceRoundTrip(t *testing.T) {
 	}
 	if *asked != 1 {
 		t.Fatalf("PIN asked %d times for one Seal (create + derive), want 1", *asked)
+	}
+	if fb := dev.backend.(*fakeCTAPBackend); fb.opened != 2 || fb.closed != 2 {
+		t.Fatalf("Seal opened %d and closed %d devices, want 2 and 2 (one per create/derive)", fb.opened, fb.closed)
 	}
 	uid := sha256.Sum256([]byte("nvolt/fido2/user|m-29"))
 	if want := fmt.Sprintf("nvolt.local|nvolt|m-29|%x", uid[:]); len(auth.makeCalls) != 1 || auth.makeCalls[0] != want {
@@ -370,13 +388,28 @@ func TestFIDO2CTAPErrorMapping(t *testing.T) {
 }
 
 func TestLibfido2Candidates(t *testing.T) {
-	mac := libfido2Candidates("darwin", "")
-	for _, want := range []string{"/opt/homebrew/lib/libfido2.1.dylib", "/usr/local/lib/libfido2.1.dylib"} {
+	cands := func(goos, env string) []string {
+		t.Helper()
+		c, err := libfido2Candidates(goos, env)
+		if err != nil {
+			t.Fatalf("libfido2Candidates(%s, %q): %v", goos, env, err)
+		}
+		return c
+	}
+	mac := cands("darwin", "")
+	for _, want := range []string{"/opt/homebrew/lib/libfido2.1.dylib", "/usr/local/lib/libfido2.1.dylib", "/opt/local/lib/libfido2.1.dylib"} {
 		if !containsStr(mac, want) {
 			t.Errorf("darwin candidates lack %s: %v", want, mac)
 		}
 	}
-	lin := libfido2Candidates("linux", "")
+	// macOS: absolute paths only (dyld would search the current directory
+	// for a bare name).
+	for _, c := range mac {
+		if !strings.HasPrefix(c, "/") {
+			t.Errorf("darwin candidate %q is not absolute", c)
+		}
+	}
+	lin := cands("linux", "")
 	for _, want := range []string{"/usr/lib/x86_64-linux-gnu/libfido2.so.1", "/usr/lib/aarch64-linux-gnu/libfido2.so.1",
 		"/usr/lib64/libfido2.so.1", "/lib/x86_64-linux-gnu/libfido2.so.1", "libfido2.so.1"} {
 		if !containsStr(lin, want) {
@@ -384,14 +417,21 @@ func TestLibfido2Candidates(t *testing.T) {
 		}
 	}
 	if lin[len(lin)-1] != "libfido2.so.1" {
-		t.Errorf("bare soname must come last: %v", lin)
+		t.Errorf("bare soname must come last on Linux: %v", lin)
 	}
-	if got := libfido2Candidates("linux", "/opt/x/libfido2.so.1"); len(got) != 1 || got[0] != "/opt/x/libfido2.so.1" {
+	if got := cands("linux", "/opt/x/libfido2.so.1"); len(got) != 1 || got[0] != "/opt/x/libfido2.so.1" {
 		t.Errorf("LIBFIDO2_PATH file: %v", got)
 	}
 	dir := t.TempDir()
-	if got := libfido2Candidates("darwin", dir); len(got) != 2 || got[0] != filepath.Join(dir, "libfido2.1.dylib") {
+	if got := cands("darwin", dir); len(got) != 2 || got[0] != filepath.Join(dir, "libfido2.1.dylib") {
 		t.Errorf("LIBFIDO2_PATH dir: %v", got)
+	}
+	for _, rel := range []string{"libfido2.dylib", "./libfido2.1.dylib", "lib/libfido2.so.1"} {
+		for _, goos := range []string{"darwin", "linux"} {
+			if _, err := libfido2Candidates(goos, rel); err == nil || !strings.Contains(err.Error(), "absolute") {
+				t.Errorf("%s LIBFIDO2_PATH=%q: %v, want refused", goos, rel, err)
+			}
+		}
 	}
 	if !strings.Contains(libfido2InstallHint("darwin"), "brew install libfido2") ||
 		!strings.Contains(libfido2InstallHint("linux"), "apt install libfido2-1") ||
@@ -613,4 +653,91 @@ func TestGenerateFIDO2CrossVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("wrote %s", path)
+}
+
+// TestLibfido2PINWipedAfterUse (review item 29, minor 3): the FIDO2 PIN is
+// kept only within one Seal/Unseal and wiped when it returns, success
+// included; the next operation asks again.
+func TestLibfido2PINWipedAfterUse(t *testing.T) {
+	auth := newFakeAuthenticator("246810")
+	var given [][]byte
+	dev := &libfido2Device{
+		backend: &fakeCTAPBackend{auth: auth},
+		readPIN: func() ([]byte, error) {
+			b := []byte("246810")
+			given = append(given, b)
+			return b, nil
+		},
+		notify: func(string) {},
+	}
+	s, _ := newFIDO2Sealer(dev, "m-pin", nil)
+	blob, err := seal.SealSeed(s, fido2Seed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(given) != 1 {
+		t.Fatalf("PIN asked %d times for one Seal, want 1", len(given))
+	}
+	if dev.pin != nil || !bytes.Equal(given[0], make([]byte, 6)) {
+		t.Fatalf("PIN not wiped after a successful Seal: kept=%q buffer=%q", dev.pin, given[0])
+	}
+	if _, err := seal.UnsealSeed(s, blob); err != nil {
+		t.Fatal(err)
+	}
+	if len(given) != 2 || dev.pin != nil || !bytes.Equal(given[1], make([]byte, 6)) {
+		t.Fatalf("Unseal: PIN asked %d times (want 2 in total), kept=%q", len(given), dev.pin)
+	}
+}
+
+// TestProbeOneKeyWithPIN (review item 29, minor 4): --sealer auto picks
+// fido2 on macOS/Linux only with exactly one FIDO2 key that has a PIN.
+func TestProbeOneKeyWithPIN(t *testing.T) {
+	ok := newFakeAuthenticator("1234")
+	noPIN := newFakeAuthenticator("")
+	noPIN.noPIN = true
+	u2f := newFakeAuthenticator("1234")
+	u2f.u2fOnly = true
+	for _, c := range []struct {
+		name string
+		b    *fakeCTAPBackend
+		want string
+	}{
+		{"one key with PIN", &fakeCTAPBackend{auth: ok}, ""},
+		{"no key", &fakeCTAPBackend{}, "no FIDO2 security key is connected"},
+		{"two keys", &fakeCTAPBackend{auth: ok, devices: 2}, "2 FIDO security keys"},
+		{"no PIN", &fakeCTAPBackend{auth: noPIN}, "no FIDO2 PIN"},
+		{"U2F only", &fakeCTAPBackend{auth: u2f}, "does not support FIDO2"},
+		{"open fails", &fakeCTAPBackend{auth: ok, openErr: errors.New("permission denied")}, "cannot open"},
+	} {
+		err := probeOneKeyWithPIN(c.b)
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", c.name, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+		if c.b.opened != c.b.closed {
+			t.Errorf("%s: opened %d, closed %d", c.name, c.b.opened, c.b.closed)
+		}
+	}
+	if len(ok.makeCalls) != 0 || len(ok.pinsReceived) != 0 {
+		t.Fatal("the probe made a credential or sent a PIN")
+	}
+}
+
+// TestFIDO2AutoReadyInTests: the auto probe never reaches a device from a
+// test binary (no panic, fido2 not chosen) on any OS but Windows.
+func TestFIDO2AutoReadyInTests(t *testing.T) {
+	t.Setenv("NVOLT_TEST_REAL_FIDO2", "")
+	err := fido2AutoReady()
+	if runtime.GOOS == "windows" {
+		if err != nil {
+			t.Fatalf("Windows: %v", err)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatal("fido2AutoReady chose fido2 in a test binary")
+	}
 }

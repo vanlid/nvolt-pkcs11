@@ -141,7 +141,7 @@ type libfido2Device struct {
 	readPIN func() ([]byte, error)
 	// notify tells the user to touch the key (stderr).
 	notify func(msg string)
-	pin    []byte // the PIN, kept for this sealer's run (Seal needs two touches)
+	pin    []byte // the PIN, kept within one Seal/Unseal (Seal: create + derive); wiped when it returns
 }
 
 // fido2PINAttempts bounds the PIN prompts in one call: a YubiKey blocks
@@ -176,6 +176,42 @@ func (d *libfido2Device) open() (ctapDevice, error) {
 			"the fido2 sealer always uses user verification (as Windows does), so the sealed seed opens on every OS")
 	}
 	return dev, nil
+}
+
+// forgetSecrets wipes the PIN (fido2Sealer calls it when a Seal or Unseal
+// returns, success or not).
+func (d *libfido2Device) forgetSecrets() {
+	clear(d.pin)
+	d.pin = nil
+}
+
+// probeOneKeyWithPIN is --sealer auto's check on macOS/Linux: exactly one
+// FIDO2 key with a FIDO2 PIN is connected. It opens the key only for the
+// CTAPHID init and getInfo libfido2 does on open (no touch, no PIN).
+func probeOneKeyWithPIN(b ctapBackend) error {
+	paths, err := b.Devices()
+	if err != nil {
+		return &fallbackError{reason: "cannot list FIDO2 security keys: " + err.Error()}
+	}
+	switch len(paths) {
+	case 0:
+		return &fallbackError{reason: "no FIDO2 security key is connected (insert the YubiKey, or pass --sealer fido2)" + fido2UdevHint()}
+	case 1:
+	default:
+		return &fallbackError{reason: fmt.Sprintf("%d FIDO security keys are connected (leave one inserted, or pass --sealer fido2)", len(paths))}
+	}
+	dev, err := b.Open(paths[0])
+	if err != nil {
+		return &fallbackError{reason: fmt.Sprintf("cannot open the security key (%v)%s", err, fido2UdevHint())}
+	}
+	defer dev.Close()
+	if !dev.IsFIDO2() {
+		return &fallbackError{reason: "the security key does not support FIDO2"}
+	}
+	if !dev.HasPIN() {
+		return &fallbackError{reason: "the security key has no FIDO2 PIN (set one: `ykman fido access change-pin`)"}
+	}
+	return nil
 }
 
 // withPIN runs op with the FIDO2 PIN, asking for it (again) when it is not
@@ -317,9 +353,13 @@ func fido2UdevHint() string {
 const libfido2EnvPath = "LIBFIDO2_PATH"
 
 // libfido2Candidates is the libfido2 search order for goos: LIBFIDO2_PATH
-// alone when set; else absolute paths in the usual library directories,
-// then the bare soname (the dynamic loader's own search).
-func libfido2Candidates(goos, env string) []string {
+// alone when set (it must be absolute: a relative or bare name would make
+// the dynamic loader search the current directory); else absolute paths in
+// the usual library directories. Only on Linux the bare soname comes last
+// (glibc's loader search: ld.so.cache, LD_LIBRARY_PATH; never the current
+// directory). macOS gets no bare name: dyld would also try the current
+// directory, so a repository could plant a libfido2.1.dylib (review item 29).
+func libfido2Candidates(goos, env string) ([]string, error) {
 	var names, dirs []string
 	switch goos {
 	case "darwin":
@@ -334,14 +374,18 @@ func libfido2Candidates(goos, env string) []string {
 		}
 	}
 	if env != "" {
+		if !filepath.IsAbs(env) {
+			return nil, fmt.Errorf("%s must be an absolute path (got %q): a relative or bare name would be searched "+
+				"for in the current directory", libfido2EnvPath, env)
+		}
 		if st, err := os.Stat(env); err == nil && st.IsDir() {
 			out := make([]string, 0, len(names))
 			for _, n := range names {
 				out = append(out, filepath.Join(env, n))
 			}
-			return out
+			return out, nil
 		}
-		return []string{env}
+		return []string{env}, nil
 	}
 	var out []string
 	for _, d := range dirs {
@@ -349,7 +393,10 @@ func libfido2Candidates(goos, env string) []string {
 			out = append(out, filepath.Join(d, n))
 		}
 	}
-	return append(out, names[0])
+	if goos == "linux" {
+		out = append(out, names[0])
+	}
+	return out, nil
 }
 
 // libfido2InstallHint says how to get libfido2 on goos.

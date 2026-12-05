@@ -230,6 +230,9 @@ for _ in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/2321) 2>/dev/null && break;
 (exec 3<>/dev/tcp/127.0.0.1/2321) 2>/dev/null || { echo "swtpm-test: swtpm did not start" >&2; cat "$NVOLT_SWTPM_TMP/swtpm.log" >&2; exit 1; }
 
 export NVOLT_TEST_SWTPM=1 NVOLT_TEST_TPM=1
+# Test binaries may open the built-in wolfPKCS11-TPM module (internal/testguard):
+# the TPM here is swtpm.
+export NVOLT_TEST_BUILTIN_MODULE=1
 export NVOLT_SWTPM_MODULE=/work/src/internal/pkcs11/dist/module.bin
 export WOLFPKCS11_TOKEN_PATH="$NVOLT_SWTPM_TMP/token" NVOLT_CONFIG="$NVOLT_SWTPM_TMP/config"
 export NVOLT_PKCS11_PIN="$SWTPM_PIN" NVOLT_SWTPM_PIN="$SWTPM_PIN"

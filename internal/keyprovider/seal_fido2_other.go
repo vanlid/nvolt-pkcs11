@@ -24,6 +24,9 @@ func fido2Unavailable() error {
 // fido2Available reports whether the fido2 sealer can work here.
 func fido2Available() error { return fido2Unavailable() }
 
+// fido2AutoReady: --sealer auto never picks fido2 in this build.
+func fido2AutoReady() error { return fido2Unavailable() }
+
 // NewFIDO2Sealer is the stub of seal_fido2_windows.go / seal_fido2_libfido2.go.
 func NewFIDO2Sealer(_ string) (seal.Sealer, error) { return nil, fido2Unavailable() }
 

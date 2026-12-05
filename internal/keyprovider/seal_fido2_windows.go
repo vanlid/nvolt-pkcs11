@@ -487,3 +487,7 @@ func NewFIDO2SealerWithCredential(machineID string, credID []byte) (seal.Sealer,
 // always (webauthn.dll; its API version is checked when the sealer is built,
 // as before rc2 item 29).
 func fido2Available() error { return nil }
+
+// fido2AutoReady: --sealer auto may pick fido2 on Windows as before item 29
+// (the Windows Security dialog asks for the key and PIN, no terminal needed).
+func fido2AutoReady() error { return nil }

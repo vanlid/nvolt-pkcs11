@@ -23,3 +23,14 @@ func TestOpenRefusesRealModulesInTests(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenRefusesBuiltinModuleInTests: the built-in wolfPKCS11-TPM module
+// (the real TPM and token store on a developer machine) needs the explicit
+// NVOLT_TEST_BUILTIN_MODULE=1 opt-in in a test binary.
+func TestOpenRefusesBuiltinModuleInTests(t *testing.T) {
+	t.Setenv("NVOLT_TEST_BUILTIN_MODULE", "")
+	t.Setenv("NVOLT_TEST_REAL_PKCS11", "")
+	if _, err := Open(embeddedModuleSentinel); err == nil || !strings.Contains(err.Error(), "NVOLT_TEST_BUILTIN_MODULE") {
+		t.Fatalf("Open(embedded) in a test: %v, want the test-guard refusal", err)
+	}
+}

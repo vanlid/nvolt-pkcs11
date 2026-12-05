@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"sync"
 	"unsafe"
+
+	"github.com/iluxav/nvolt/internal/testguard"
 )
 
 // wolfPKCS11 is linked in as a single process-global library, so C_Initialize /
@@ -77,6 +79,11 @@ var staticWolfVersion = wolfVersion{
 // (and the TPM it needs) is a later concern; Open only proves the module is
 // reachable and hands back a usable function list.
 func Open(_ string) (*Module, error) {
+	// Test binaries only with NVOLT_TEST_BUILTIN_MODULE=1 (swtpm scripts):
+	// the linked-in module reaches the real TPM (internal/testguard).
+	if err := testguard.BuiltinModuleError(); err != nil {
+		return nil, err
+	}
 	initMu.Lock()
 	defer initMu.Unlock()
 	// The linked-in library is nvolt's own wolfPKCS11 build: back up a

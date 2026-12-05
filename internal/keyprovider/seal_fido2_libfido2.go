@@ -20,8 +20,10 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"golang.org/x/term"
 
 	"github.com/iluxav/nvolt/internal/pinentry"
+	"github.com/iluxav/nvolt/internal/testguard"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 )
 
@@ -83,7 +85,12 @@ var (
 // opens no device (only fido_init runs).
 func loadLibfido2() (*libfido2, error) {
 	libfido2Once.Do(func() {
-		libfido2Lib, libfido2Err = openLibfido2(libfido2Candidates(runtime.GOOS, os.Getenv(libfido2EnvPath)))
+		c, err := libfido2Candidates(runtime.GOOS, os.Getenv(libfido2EnvPath))
+		if err != nil {
+			libfido2Err = libfido2Missing(err.Error())
+			return
+		}
+		libfido2Lib, libfido2Err = openLibfido2(c)
 	})
 	return libfido2Lib, libfido2Err
 }
@@ -347,6 +354,26 @@ func (d *libfido2Dev) GetAssertion(rpID string, credID, cdh, hmacSalt, pin []byt
 func fido2Available() error {
 	_, err := loadLibfido2()
 	return err
+}
+
+// fido2AutoReady is whether --sealer auto may pick fido2 here: libfido2
+// loads, stdin is a terminal (the FIDO2 PIN is asked there; a
+// non-interactive upgrade keeps falling back as before item 29), and exactly
+// one FIDO2 key with a PIN is connected. In a test binary the device probe is
+// never run (realFIDO2Guard would panic): fido2 is not chosen.
+func fido2AutoReady() error {
+	l, err := loadLibfido2()
+	if err != nil {
+		return err
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return &fallbackError{reason: "stdin is not a terminal, and the FIDO2 PIN is asked there " +
+			"(run it in a terminal, or pass --sealer fido2 there)"}
+	}
+	if !testguard.RealFIDO2Allowed() {
+		return &fallbackError{reason: "no FIDO2 device probe in a test binary"}
+	}
+	return probeOneKeyWithPIN(libfido2Backend{l: l})
 }
 
 func notifyStderr(msg string) { fmt.Fprintln(os.Stderr, msg) }

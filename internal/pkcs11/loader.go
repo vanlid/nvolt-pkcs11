@@ -153,6 +153,12 @@ func (m *Module) initialize() error {
 func Open(path string) (*Module, error) {
 	name := filepath.Base(path)
 	if path == embeddedModuleSentinel {
+		// Test binaries open the built-in module only with
+		// NVOLT_TEST_BUILTIN_MODULE=1 (swtpm scripts): it reaches the real
+		// TPM and token store (internal/testguard).
+		if err := testguard.BuiltinModuleError(); err != nil {
+			return nil, err
+		}
 		name = "built-in wolfPKCS11 (TPM)"
 		extracted, err := extractEmbeddedModule()
 		if err != nil {

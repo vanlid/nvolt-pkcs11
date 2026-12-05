@@ -247,7 +247,8 @@ The key type never forces ML-KEM; the vault policy decides (`pqvolt vault policy
 
 `--sealer auto` (default) picks keychain for a Secure Enclave key, tpm for a wolfPKCS11/TPM module, fido2 for OpenSC
 (YubiKey), else software. A token that cannot hold AES-GCM keys (PIV/OpenPGP cards) gets fido2 (Windows, or macOS/Linux
-with libfido2; without libfido2 pqvolt says what to install) or, with an SSH key file, software. A PKCS#11 machine without any working sealer stays classical (`v1`/`classical-v1`): keep the vault
+with libfido2, in a terminal, with exactly one FIDO2 key that has a PIN; otherwise the one-line note says why, e.g.
+what to install) or, with an SSH key file, software. An explicit `--sealer fido2` skips those checks. A PKCS#11 machine without any working sealer stays classical (`v1`/`classical-v1`): keep the vault
 policy at `v1` for it. The apps seal with the phone's hardware (StrongBox on Android, Secure Enclave/keychain on iOS).
 
 With `--publish-sealed`, the **sealed** seed (never the seed itself) is also stored in the vault, bound to the machine ID and
