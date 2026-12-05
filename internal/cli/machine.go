@@ -105,7 +105,7 @@ func machineAddPublicKey(s machineAddSource) (*rsa.PublicKey, error) {
 	return pub, nil
 }
 
-var machineRmNoRotate bool
+var machineRmNoRotate, machineRmForce bool
 
 var machineRmCmd = &cobra.Command{
 	Use:   "rm <name> [<name>...]",
@@ -120,8 +120,13 @@ written. Org vaults are committed and pushed once at the end; a failed push
 rolls the local changes back.
 
 Refused: removing the current machine, removing every machine that holds an
-environment's key, and (without --no-rotate) an affected environment this
-machine has no access to (it cannot rotate it).
+environment's key (unless --force), and (without --no-rotate) an affected
+environment this machine has no access to (it cannot rotate it).
+
+--force removes the last machines that can open an environment anyway: that
+environment's secrets stay in the vault but nobody can decrypt them any more
+(they are not rotated; there is nobody to wrap a new key for). Only for
+retiring an environment; the confirmation names each such environment.
 
 --no-rotate removes without rotating. In vaults this fork manages (hybrid
 marker, policy file or ML-KEM machines) it records a "rotation pending" entry
@@ -131,10 +136,11 @@ upstream nvolt), shown by 'pqvolt status' and cleared by 'pqvolt rotate'.
 Example:
   pqvolt machine rm ci-server
   pqvolt machine rm alice-laptop old-ci
-  pqvolt machine rm --no-rotate alice-laptop`,
+  pqvolt machine rm --no-rotate alice-laptop
+  pqvolt machine rm --force last-ci   # retires environments only it can open`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runMachineRm(args, machineRmNoRotate)
+		return runMachineRmWith(args, machineRmNoRotate, machineRmForce)
 	},
 }
 
@@ -299,7 +305,14 @@ func (e rmEnv) label() string {
 	return e.project + "/" + e.env
 }
 
-func runMachineRm(names []string, noRotate bool) (err error) {
+func runMachineRm(names []string, noRotate bool) error {
+	return runMachineRmWith(names, noRotate, false)
+}
+
+// runMachineRmWith is `machine rm`. force allows removing the last machines
+// holding an environment's key (rc2 item 25 D): those environments are not
+// rotated or marked rotation-pending, their wraps are just removed.
+func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 	vaultPath, err := findVaultPath()
 	if err != nil {
 		return err
@@ -367,6 +380,7 @@ func runMachineRm(names []string, noRotate bool) (err error) {
 	}
 
 	var orphaned, cannot []string
+	isOrphaned := map[string]bool{}
 	for _, e := range affected {
 		holders, err := e.cv.HoldersAfter(e.env, ids)
 		if err != nil {
@@ -374,13 +388,15 @@ func runMachineRm(names []string, noRotate bool) (err error) {
 		}
 		if len(holders) == 0 {
 			orphaned = append(orphaned, e.label())
+			isOrphaned[e.label()] = true
+			continue // nobody left to rotate for; with --force its wraps are just removed
 		}
 		if self == "" || !vault.FileExists(e.paths.GetWrappedKeyPath(e.env, self)) {
 			cannot = append(cannot, e.label())
 		}
 	}
-	if len(orphaned) > 0 {
-		return fmt.Errorf("refusing: removing %s would leave no machine holding the key of %s (its secrets would become unreadable); grant another machine first (nothing changed)",
+	if len(orphaned) > 0 && !force {
+		return fmt.Errorf("refusing: removing %s would leave no machine holding the key of %s (its secrets would become unreadable); grant another machine first, or pass --force to retire it (nothing changed)",
 			strings.Join(ids, ", "), strings.Join(orphaned, ", "))
 	}
 	if !noRotate && len(cannot) > 0 {
@@ -400,7 +416,18 @@ func runMachineRm(names []string, noRotate bool) (err error) {
 		if noRotate {
 			ui.Info("Access removed without key rotation in: %s", strings.Join(labels, ", "))
 		} else {
-			ui.Info("Master key rotated once in: %s", strings.Join(labels, ", "))
+			var rot []string
+			for _, l := range labels {
+				if !isOrphaned[l] {
+					rot = append(rot, l)
+				}
+			}
+			if len(rot) > 0 {
+				ui.Info("Master key rotated once in: %s", strings.Join(rot, ", "))
+			}
+		}
+		if len(orphaned) > 0 {
+			ui.Warning("--force: NO machine will be able to open %s any more (its secrets stay, unreadable for everyone)", strings.Join(orphaned, ", "))
 		}
 	}
 	fmt.Printf("\n%s %s? This cannot be undone. (yes/no): ", ui.Yellow("Remove"), ui.Cyan(strings.Join(ids, ", ")))
@@ -428,13 +455,13 @@ func runMachineRm(names []string, noRotate bool) (err error) {
 		for _, e := range affected {
 			for _, id := range e.ids {
 				ch.Remove = append(ch.Remove, e.paths.GetWrappedKeyPath(e.env, id))
-				if managed {
+				if managed && !isOrphaned[e.label()] {
 					ch.Pending = append(ch.Pending, vaultops.PendingRemoval{Vault: e.cv, Env: e.env,
 						Removal: vaultops.Removal{MachineID: id, RemovedAt: now, RemovedBy: by}})
 				}
 			}
 		}
-	} else if len(affected) > 0 {
+	} else if len(affected) > len(orphaned) {
 		if err := EnsureMachineInitialized(); err != nil {
 			return err
 		}
@@ -451,12 +478,25 @@ func runMachineRm(names []string, noRotate bool) (err error) {
 			return fmt.Errorf("failed to load machine pq key: %w", err)
 		}
 		for _, e := range affected {
+			if isOrphaned[e.label()] {
+				continue // removed below, not rotated
+			}
 			ui.Step("%s", fmt.Sprintf("Preparing new master key for %s", ui.Cyan(e.label())))
 			p, err := prepareRevocation(e.paths, e.cv, e.env, ck, pq, self, e.ids)
 			if err != nil {
 				return fmt.Errorf("%s: %w (nothing changed)", e.label(), err)
 			}
 			ch.Rotations = append(ch.Rotations, p)
+		}
+	}
+
+	if !noRotate {
+		for _, e := range affected {
+			if isOrphaned[e.label()] {
+				for _, id := range e.ids {
+					ch.Remove = append(ch.Remove, e.paths.GetWrappedKeyPath(e.env, id))
+				}
+			}
 		}
 	}
 
@@ -882,6 +922,7 @@ func init() {
 	machineCmd.AddCommand(machineGrantCmd)
 
 	machineRmCmd.Flags().BoolVar(&machineRmNoRotate, "no-rotate", false, "Remove without rotating the master keys (records a pending rotation)")
+	machineRmCmd.Flags().BoolVar(&machineRmForce, "force", false, "Also remove the last machines that can open an environment (its secrets become unreadable)")
 
 	// --pubkey/--pkcs11 let `machine add` register an existing public key
 	// instead of generating a software one; mutually exclusive (enforced in
