@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/types"
 	"github.com/spf13/cobra"
 )
 
@@ -85,19 +90,22 @@ func decidePKCS11InitAction(initialized bool, existingSource string) pkcs11InitA
 // ensurePKCS11MachineInitialized establishes a PKCS#11-backed identity for
 // init/join, mirroring EnsureMachineInitialized's idempotency: re-running init
 // on an already-enrolled hardware machine is a no-op that proceeds to vault
-// setup, an existing software identity is reported as a conflict (never
-// silently replaced), and a first-time run enrolls the on-card key.
-func ensurePKCS11MachineInitialized(opts *pkcs11EnrollOpts) error {
+// setup (nil pending), an existing software identity is reported as a
+// conflict (never silently replaced), and a first-time run reads the on-card
+// key and returns it as a pending identity: nothing is named or saved yet,
+// so init/join can first check whether the vault already knows the key
+// (settleIdentity).
+func ensurePKCS11MachineInitialized(opts *pkcs11EnrollOpts) (*pendingMachine, error) {
 	initialized, err := vault.IsMachineInitialized()
 	if err != nil {
-		return fmt.Errorf("failed to check machine state: %w", err)
+		return nil, fmt.Errorf("failed to check machine state: %w", err)
 	}
 
 	var existingID, existingSource string
 	if initialized {
 		mi, err := vault.LoadMachineInfo()
 		if err != nil {
-			return fmt.Errorf("failed to load machine info: %w", err)
+			return nil, fmt.Errorf("failed to load machine info: %w", err)
 		}
 		existingID = mi.ID
 		if mi.KeySource != nil {
@@ -108,13 +116,13 @@ func ensurePKCS11MachineInitialized(opts *pkcs11EnrollOpts) error {
 	switch decidePKCS11InitAction(initialized, existingSource) {
 	case pkcs11ActionReuse:
 		ui.Step("Reusing existing PKCS#11-backed machine identity")
-		return nil
+		return nil, nil
 	case pkcs11ActionSoftwareConflict:
 		homePaths, err := vault.GetHomePaths()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return fmt.Errorf("this machine already has a software identity %q; switching it to a PKCS#11 key isn't supported yet (it would orphan secrets wrapped to the software key). To re-initialize from scratch, remove %s first", existingID, homePaths.MachineInfo)
+		return nil, fmt.Errorf("this machine already has a software identity %q; switching it to a PKCS#11 key isn't supported yet (it would orphan secrets wrapped to the software key). To re-initialize from scratch, remove %s first", existingID, homePaths.MachineInfo)
 	default: // pkcs11ActionEnroll
 		ui.Step("Enrolling PKCS#11-backed machine identity")
 		// Resolve the module/URI LAZILY — only now that a fresh enrollment is
@@ -125,13 +133,202 @@ func ensurePKCS11MachineInitialized(opts *pkcs11EnrollOpts) error {
 		// machine's existing identity key).
 		module, uri, err := resolveEnrollTarget(opts.flagModule, opts.flagURI, nil)
 		if err != nil {
-			return fmt.Errorf("--pkcs11 target resolution failed: %w", err)
+			return nil, fmt.Errorf("--pkcs11 target resolution failed: %w", err)
 		}
-		if err := enrollPKCS11Machine(module, uri, opts.pinMode); err != nil {
-			return fmt.Errorf("failed to enroll PKCS#11 machine: %w", err)
+		p, err := stagePKCS11Machine(module, uri, opts.pinMode)
+		if err != nil {
+			return nil, fmt.Errorf("failed to enroll PKCS#11 machine: %w", err)
 		}
-		return nil
+		return p, nil
 	}
+}
+
+// enrollPKCS11Machine enrolls the on-card key at uri (via module) as this
+// machine's new identity without looking at any vault (`machine init
+// --pkcs11`, and tests): stage it, then name and save it.
+func enrollPKCS11Machine(module, uri, pinMode string) error {
+	p, err := stagePKCS11Machine(module, uri, pinMode)
+	if err != nil {
+		return err
+	}
+	_, err = p.commit(true)
+	return err
+}
+
+// pendingMachine is a freshly read identity (rc2 join naming UX, PC finding
+// 1): the key is known, but no machine ID is chosen and nothing is written
+// until settleIdentity has checked whether a vault already lists the key.
+// Before, join printed "Machine <new id> is now backed by the on-card key"
+// and saved that new local identity first, and a refused adoption then left
+// it behind, which read as "it created a new machine".
+type pendingMachine struct {
+	mi       types.MachineInfo // ID empty until commit or adoption
+	home     *vault.HomePaths
+	existed  map[string]bool // home dirs that existed before (discard keeps them)
+	announce func(*types.MachineInfo)
+}
+
+func newPendingMachine(home *vault.HomePaths, mi *types.MachineInfo) *pendingMachine {
+	p := &pendingMachine{mi: *mi, home: home, existed: map[string]bool{}}
+	for _, d := range []string{home.Root, home.Machines, home.Orgs} {
+		p.existed[d] = vault.FileExists(d)
+	}
+	return p
+}
+
+// defaultID is the ID a new identity gets without a custom name.
+func (p *pendingMachine) defaultID() string {
+	return vault.GenerateMachineID("", p.mi.Hostname, p.mi.Fingerprint)
+}
+
+// commit makes the pending identity this machine's identity: it asks for a
+// machine name (askName, at a terminal; scripted runs use the hostname-derived
+// default) unless an ID is already set, saves machine-info and announces it.
+func (p *pendingMachine) commit(askName bool) (*types.MachineInfo, error) {
+	mi := p.mi
+	if mi.ID == "" {
+		// Offer a custom machine name, mirroring software init's first-time
+		// setup. Gated on a terminal so scripted and headless runs silently
+		// fall back to the hostname-derived default rather than blocking on
+		// stdin. Asked after the key was read so we never ask a user to name
+		// a machine whose card/PIN just failed, and only for a key no vault
+		// lists (a known key keeps the vault's ID).
+		customName := ""
+		if askName && stdinIsTerminal() {
+			name, err := ui.PromptMachineName()
+			if err != nil {
+				return nil, fmt.Errorf("failed to read machine name: %w", err)
+			}
+			if err := vault.ValidateMachineName(name); err != nil {
+				return nil, err
+			}
+			customName = name
+		}
+		mi.ID = vault.GenerateMachineID(customName, mi.Hostname, mi.Fingerprint)
+	}
+	mi.CreatedAt = time.Now()
+	if err := vault.InitializeHomeDirectory(); err != nil {
+		return nil, fmt.Errorf("failed to initialize home directory: %w", err)
+	}
+	if err := vault.SaveMachineInfo(p.home.MachineInfo, &mi); err != nil {
+		return nil, fmt.Errorf("failed to save machine info: %w", err)
+	}
+
+	// We only reach here when no machine-info existed, but a stray software
+	// private_key.pem can still be on disk from a half-finished software init.
+	// The identity is now backed by the card, so nothing needs that file
+	// anymore, but pqvolt never deletes a user's key file on their behalf
+	// (same non-destructive principle as `pqvolt rebind`): inform instead, and
+	// let the user remove it once they've confirmed the card works.
+	if vault.FileExists(p.home.PrivateKey) {
+		ui.Info("A software private key remains at %s; it can still decrypt your secrets.", p.home.PrivateKey)
+		ui.Info("Remove it once you've confirmed the card works: rm %s", p.home.PrivateKey)
+	}
+	if p.announce != nil {
+		p.announce(&mi)
+	}
+	return &mi, nil
+}
+
+// discard undoes what this run created while the identity was pending, so
+// a retry starts clean: a fresh clone (created), then the home directories
+// that did not exist before, each only when empty (anything else in them,
+// such as a TPM token store, is kept). No machine-info exists yet: it is
+// written only once the identity is settled.
+func (p *pendingMachine) discard(created ...string) {
+	for _, c := range created {
+		_ = os.RemoveAll(c)
+		// The org directory a clone created, when it is now empty.
+		if parent := filepath.Dir(c); parent != p.home.Orgs && filepath.Dir(parent) == p.home.Orgs {
+			_ = os.Remove(parent)
+		}
+	}
+	for _, d := range []string{p.home.Orgs, p.home.Machines, p.home.Root} {
+		if !p.existed[d] {
+			_ = os.Remove(d) // fails (and keeps it) when not empty
+		}
+	}
+}
+
+// settleIdentity is where init/join meets the vault at paths. An existing
+// identity (pending nil) goes through adoptVaultIdentity as before. A fresh
+// enrollment first checks whether the vault already lists the key: if it
+// does, that identity is adopted (only its ID is printed; a refusal leaves
+// no identity behind and the caller discards the pending one); if not, the
+// new identity is named, saved and printed as before. nil paths is a vault
+// that is only being created (it knows no key).
+func settleIdentity(paths *vault.Paths, pending *pendingMachine, local bool) (*types.MachineInfo, bool, error) {
+	if pending == nil {
+		mi, err := vault.LoadMachineInfo()
+		if err != nil {
+			return nil, false, fmt.Errorf("failed to load machine info: %w", err)
+		}
+		if paths == nil {
+			return mi, false, nil
+		}
+		return adoptVaultIdentity(paths, mi, local)
+	}
+	known := false
+	if paths != nil {
+		ui.Step("Checking whether the vault already knows this key...")
+		var err error
+		if known, err = vaultKnowsKey(paths, pending.mi.PublicKey); err != nil {
+			return nil, false, err
+		}
+	}
+	if !known {
+		mi, err := pending.commit(true)
+		if err != nil {
+			return nil, false, err
+		}
+		printMachineReady(mi)
+		return mi, false, nil
+	}
+	// The default ID keeps adoptVaultIdentity's "same ID" handling: a fresh
+	// home on the computer that registered this key derives the same ID.
+	mi := pending.mi
+	mi.ID = pending.defaultID()
+	adopted, ok, err := adoptVaultIdentity(paths, &mi, local)
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok {
+		// The vault lists this very ID with this key (nothing to take over):
+		// keep that ID, no name to ask.
+		if adopted, err = pending.commit(false); err != nil {
+			return nil, false, err
+		}
+	} else if err := vault.InitializeHomeDirectory(); err != nil {
+		return nil, false, fmt.Errorf("failed to initialize home directory: %w", err)
+	}
+	printMachineReady(adopted)
+	return adopted, ok, nil
+}
+
+// vaultKnowsKey reports whether a machine in the vault at paths has the
+// public key pubPEM.
+func vaultKnowsKey(paths *vault.Paths, pubPEM string) (bool, error) {
+	own := spkiOf(pubPEM)
+	if own == nil {
+		return false, nil
+	}
+	ms, err := vault.ListMachines(paths)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range ms {
+		if bytes.Equal(spkiOf(m.PublicKey), own) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// printMachineReady prints the identity init/join goes on with.
+func printMachineReady(mi *types.MachineInfo) {
+	ui.Success("Machine keypair ready")
+	ui.PrintKeyValue("  Machine ID", mi.ID)
+	ui.PrintKeyValue("  Fingerprint", mi.Fingerprint)
 }
 
 var (
@@ -246,7 +443,13 @@ func runMachineInitPKCS11(opts *pkcs11EnrollOpts) error {
 	if err != nil {
 		return fmt.Errorf("--pkcs11 target resolution failed: %w", err)
 	}
-	return enrollPKCS11Machine(module, uri, opts.pinMode)
+	if err := enrollPKCS11Machine(module, uri, opts.pinMode); err != nil {
+		return err
+	}
+	// No vault is looked at here: say so, since join then takes over the
+	// vault's ID for a key it already lists (rc2 join naming UX).
+	ui.Info("Not checked against any vault: if a vault already lists this key, 'pqvolt join' uses that machine's ID instead.")
+	return nil
 }
 
 // runMachineInit creates this machine's identity: a software RSA key, or a

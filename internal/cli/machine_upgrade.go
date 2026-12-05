@@ -253,7 +253,7 @@ type rewrapJob struct {
 // vault under ~/.nvolt/orgs/<org>/<repo> (a repo with machines/ at its root).
 func candidateVaults() ([]upgradeVault, error) {
 	var out []upgradeVault
-	if local, err := vault.GetLocalVaultPath(); err == nil && vault.IsVaultInitialized(local) {
+	if local, ok := vault.FindLocalVault(); ok {
 		out = append(out, upgradeVault{vaultPath: local, projects: []string{""}})
 	}
 	hp, err := vault.GetHomePaths()

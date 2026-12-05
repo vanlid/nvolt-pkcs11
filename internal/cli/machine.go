@@ -813,8 +813,7 @@ func preflightGrant(paths *vault.Paths, environment, machineID string) error {
 // findVaultPath tries to find the vault in local or global mode
 func findVaultPath() (string, error) {
 	// Try local mode first
-	localPath, err := vault.GetLocalVaultPath()
-	if err == nil && vault.IsVaultInitialized(localPath) {
+	if localPath, ok := vault.FindLocalVault(); ok {
 		return localPath, nil
 	}
 
@@ -843,6 +842,7 @@ type ProjectResolvedInfo struct {
 	ProjectName string // The project name used for vault paths (empty for local mode)
 	VaultPath   string // The vault path (either local .nvolt or global ~/.nvolt/orgs/org/repo)
 	DisplayName string // The display name for UI messages
+	Local       bool   // the cwd's project vault (./.nvolt), loaded as the base layer
 }
 
 // resolveProjects resolves a list of project names into their vault paths
@@ -851,8 +851,8 @@ func resolveProjects(projectNames []string) ([]ProjectResolvedInfo, error) {
 	var result []ProjectResolvedInfo
 
 	// Always check for local .nvolt first
-	localPath, err := vault.GetLocalVaultPath()
-	hasLocal := err == nil && vault.IsVaultInitialized(localPath)
+	// (never the config home: run from $HOME, ./.nvolt is ~/.nvolt)
+	localPath, hasLocal := vault.FindLocalVault()
 
 	if hasLocal {
 		// Local mode available - add it as base layer
@@ -860,6 +860,7 @@ func resolveProjects(projectNames []string) ([]ProjectResolvedInfo, error) {
 			ProjectName: "",
 			VaultPath:   localPath,
 			DisplayName: "(local)",
+			Local:       true,
 		})
 	}
 
@@ -896,8 +897,14 @@ func resolveProjects(projectNames []string) ([]ProjectResolvedInfo, error) {
 	}
 
 	// Projects specified - add them all from global mode
-	// (on top of local if it exists)
-	vaultPath, err := findVaultPath()
+	// (on top of local if it exists). A named project lives in an org
+	// vault: with a local vault in the cwd, findVaultPath would answer the
+	// local one, whose layout has no projects; it stays the fallback when
+	// there is no org vault.
+	vaultPath, err := findOrgVaultPath()
+	if err != nil {
+		vaultPath, err = findVaultPath()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to find global vault: %w", err)
 	}
@@ -911,6 +918,16 @@ func resolveProjects(projectNames []string) ([]ProjectResolvedInfo, error) {
 	}
 
 	return result, nil
+}
+
+// findOrgVaultPath finds the org vault under ~/.nvolt/orgs (not the cwd's
+// local vault).
+func findOrgVaultPath() (string, error) {
+	homePaths, err := vault.GetHomePaths()
+	if err != nil {
+		return "", err
+	}
+	return findGlobalVault(homePaths.Orgs)
 }
 
 // findGlobalVault searches for a vault in ~/.nvolt/orgs/

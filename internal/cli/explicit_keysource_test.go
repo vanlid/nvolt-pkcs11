@@ -21,6 +21,13 @@ import (
 // may have set (cobra keeps flag values between Execute calls).
 func runCLIArgs(t *testing.T, args ...string) error {
 	t.Helper()
+	_, err := runCLIArgsOut(t, args...)
+	return err
+}
+
+// runCLIArgsOut is runCLIArgs returning the command's output too.
+func runCLIArgsOut(t *testing.T, args ...string) (string, error) {
+	t.Helper()
 	t.Cleanup(func() {
 		var reset func(c *cobra.Command)
 		reset = func(c *cobra.Command) {
@@ -42,8 +49,7 @@ func runCLIArgs(t *testing.T, args ...string) error {
 	})
 	rootCmd.SilenceErrors, rootCmd.SilenceUsage = true, true
 	rootCmd.SetArgs(args)
-	_, err := captureStdout(func() error { return rootCmd.Execute() })
-	return err
+	return captureStdout(func() error { return rootCmd.Execute() })
 }
 
 // assertNothingCreated fails when the home or the working directory holds

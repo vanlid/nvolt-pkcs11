@@ -91,6 +91,9 @@ func runPull(environment string, projects []string, write bool) error {
 		// Unwrap master key for this project
 		masterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)
 		if err != nil {
+			if skipLocalLayer(projectInfo, projects, err) {
+				continue
+			}
 			return fmt.Errorf("failed to unwrap master key for project '%s': %w\nMake sure you have pushed secrets first", projectInfo.DisplayName, err)
 		}
 
@@ -182,6 +185,18 @@ func runPull(environment string, projects []string, write bool) error {
 	}
 
 	return nil
+}
+
+// skipLocalLayer reports whether a failed unwrap may be skipped, with a
+// warning: the cwd's local vault (./.nvolt) is only the base layer when -p
+// names projects, so it must not abort loading them (rc2 home .nvolt
+// finding). Without -p the local vault is what was asked for: no skip.
+func skipLocalLayer(p ProjectResolvedInfo, named []string, err error) bool {
+	if !p.Local || len(named) == 0 {
+		return false
+	}
+	ui.Warning("%s", fmt.Sprintf("Skipping the local vault %s: %v", p.VaultPath, err))
+	return true
 }
 
 func init() {
