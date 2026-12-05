@@ -45,6 +45,9 @@
 #                        local cache, fresh home on the same token, tampered copy refused),
 #                        TestSwtpmForgetCLI (item 26: machine forget <id> --yes in process:
 #                        key pair, seal key, sealed file and machine-info gone);
+#                        TestSwtpmCLISealerTwoProcesses (rc2 blocker: upgrade --sealer tpm,
+#                        then run in fresh processes; a TPM proxy checks every TPM2_Unseal
+#                        is response-encrypted by a separate, non-authorizing session);
 #                        each e2e run uses its own token store
 set -euo pipefail
 : "${NVOLT_TEST_SWTPM:?run inside scripts/swtpm-test.sh or the tpm-swtpm CI job}"

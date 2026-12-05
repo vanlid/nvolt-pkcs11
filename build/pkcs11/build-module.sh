@@ -281,6 +281,70 @@ patch_tpm_sealed_key() {
   ' "$p/src/internal.c"
 }
 
+# wolfTPM 4.2 computes the command HMAC of every session from its own nonces
+# only. TPM 2.0 Part 1 ("HMAC Computation") also puts into the HMAC of the
+# FIRST session, when it authorizes a handle, the nonceTPM of a later decrypt
+# session and of a later, different encrypt session (ComputeCommandHMAC in the
+# TCG reference code). Without that a command authorized by an HMAC/policy
+# session at index 0 with parameter encryption on a separate session at index
+# 1 fails with TPM_RC_AUTH_FAIL. patches/tpm-sealed-key.c needs exactly that
+# shape for TPM2_Unseal (policy session authorizes, a non-authorizing HMAC
+# session encrypts the unsealed token key; see wp11_Tpm_Unseal for why: the
+# rc2 blocker "Linux TPM sealer across processes"). Only commands with a
+# second decrypt/encrypt session change; every other HMAC is byte-identical.
+# The extra nonces are appended to nonceOlder, which TPM2_CalcHmac hashes
+# right before sessionAttributes, i.e. exactly where the spec puts them.
+# Fails the build if the anchor moved upstream.
+patch_wolftpm_hmac_nonces() {
+  perl -0pi -e '
+    s^(            /\* this is done after encryption \*/\n)            rc = TPM2_CalcHmac\(session->authHash, &session->auth, &hash,\n                &session->nonceCaller, &session->nonceTPM,\n                authCmd.sessionAttributes, &authCmd.hmac\);\n^$1            {
+                /* nvolt patch: nonceTPMdecrypt / nonceTPMencrypt of later
+                 * sessions in the HMAC of an authorizing first session. */
+                struct { UINT16 size; BYTE buffer[3 * sizeof(TPMU_HA)]; } nvOld;
+                int nvDec = -1, nvEnc = -1, nvJ;
+                nvOld.size = session->nonceTPM.size;
+                if (nvOld.size > sizeof(TPMU_HA))
+                    nvOld.size = sizeof(TPMU_HA);
+                XMEMCPY(nvOld.buffer, session->nonceTPM.buffer, nvOld.size);
+                if (i == 0 && (info->flags & (CMD_FLAG_AUTH_USER1 |
+                        CMD_FLAG_AUTH_ADMIN | CMD_FLAG_AUTH_DUP)) != 0) {
+                    for (nvJ = 1; nvJ < info->authCnt; nvJ++) {
+                        TPM2_AUTH_SESSION* nvS = &ctx->session[nvJ];
+                        TPMA_SESSION nvA = nvS->sessionAttributes;
+                        if (nvS->sessionHandle == TPM_RS_PW)
+                            continue;
+                        if ((info->flags & (CMD_FLAG_ENC2 | CMD_FLAG_ENC4)) == 0)
+                            nvA &= ~TPMA_SESSION_decrypt;
+                        if ((info->flags & (CMD_FLAG_DEC2 | CMD_FLAG_DEC4)) == 0)
+                            nvA &= ~TPMA_SESSION_encrypt;
+                        if (nvDec < 0 && (nvA & TPMA_SESSION_decrypt))
+                            nvDec = nvJ;
+                        if (nvEnc < 0 && (nvA & TPMA_SESSION_encrypt))
+                            nvEnc = nvJ;
+                    }
+                    if (nvEnc == nvDec)
+                        nvEnc = -1;
+                    for (nvJ = 0; nvJ < 2; nvJ++) {
+                        int nvIdx = (nvJ == 0) ? nvDec : nvEnc;
+                        UINT16 nvSz;
+                        if (nvIdx < 0)
+                            continue;
+                        nvSz = ctx->session[nvIdx].nonceTPM.size;
+                        if (nvSz > sizeof(TPMU_HA))
+                            nvSz = sizeof(TPMU_HA);
+                        XMEMCPY(&nvOld.buffer[nvOld.size],
+                            ctx->session[nvIdx].nonceTPM.buffer, nvSz);
+                        nvOld.size += nvSz;
+                    }
+                }
+                rc = TPM2_CalcHmac(session->authHash, &session->auth, &hash,
+                    &session->nonceCaller, (const TPM2B_NONCE*)&nvOld,
+                    authCmd.sessionAttributes, &authCmd.hmac);
+            }
+^ or die "patch_wolftpm_hmac_nonces: command HMAC anchor not found\n";
+  ' "$WORK/wolfTPM/src/tpm2.c"
+}
+
 # =============================================================================
 # Windows targets: CMake cross-build (separate from the autotools path below).
 # -----------------------------------------------------------------------------
@@ -351,6 +415,7 @@ EOF
 
   log "wolfTPM $WOLFTPM_TAG (static, WINAPI/TBS interface)"
   git clone --depth 1 --branch "$WOLFTPM_TAG" https://github.com/wolfSSL/wolfTPM.git "$WORK/wolfTPM"
+  patch_wolftpm_hmac_nonces   # spec HMAC with a separate encrypt session (rc2 sealer blocker)
   cmake_build "$WORK/wolfTPM" -DBUILD_SHARED_LIBS=OFF \
     -DWOLFTPM_EXAMPLES=OFF -DWOLFTPM_INTERFACE=WINAPI -DWOLFTPM_SINGLE_THREADED=yes \
     -DWOLFTPM_NO_ACTIVE_THREAD_LS=yes \
@@ -467,6 +532,7 @@ make install
 
 log "wolfTPM $WOLFTPM_TAG (interface: $TPM_INTERFACE)"
 git clone --depth 1 --branch "$WOLFTPM_TAG" https://github.com/wolfSSL/wolfTPM.git "$WORK/wolfTPM"
+patch_wolftpm_hmac_nonces   # spec HMAC with a separate encrypt session (rc2 sealer blocker)
 cd "$WORK/wolfTPM"
 ./autogen.sh
 ./configure $HOST_FLAG --prefix="$PREFIX" --enable-static --disable-shared "$TPM_FLAG" \
