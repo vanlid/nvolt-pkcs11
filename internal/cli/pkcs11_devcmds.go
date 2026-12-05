@@ -99,7 +99,7 @@ func runPKCS11Delete(module, token, idHex, pinMode string) error {
 	// ui.Success double-formats (Sprintf then Info re-parses), so escape "%" in
 	// the user-controlled token; idHex is hex-only and n an int, both safe.
 	ui.Success("Destroyed %d object(s) with id %s on token %s",
-		n, idHex, strings.ReplaceAll(token, "%", "%%"))
+		n, idHex, token)
 	return nil
 }
 
@@ -129,7 +129,7 @@ func runPKCS11Relabel(module, token, idHex, label, pinMode string) error {
 	}
 	// ui.Success double-formats: escape "%" in the user-controlled token/label.
 	ui.Success("Relabeled %d object(s) with id %s to %s on token %s",
-		n, idHex, strings.ReplaceAll(label, "%", "%%"), strings.ReplaceAll(token, "%", "%%"))
+		n, idHex, label, token)
 	return nil
 }
 

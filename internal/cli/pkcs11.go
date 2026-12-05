@@ -1087,14 +1087,13 @@ func runPKCS11Generate(module, token, label, idHex, keyType, pinMode string) err
 	}
 	scheme, _ := keyprovider.CheckKey(hw, want.KeyType, want.Bits, nil)
 
-	// Headline via ui.Success, which double-formats (Sprintf then Info re-parses),
-	// so the user-controlled token/label are "%"->"%%" escaped; idHex is hex-only
-	// and desc/scheme fixed strings, so all are safe unescaped.
+	// Headline via ui.Success: formats once, so user-controlled token/label are
+	// plain %s arguments (no escaping).
 	ui.Success("Created %s key (%s)  label=%s  id=%s  on token %s",
 		desc, scheme,
-		strings.ReplaceAll(label, "%", "%%"),
+		label,
 		idHex,
-		strings.ReplaceAll(token, "%", "%%"))
+		token)
 	if defaulted {
 		ui.Info("%s is the default for new keys on this token; pass --key-type to choose another.", desc)
 	}
@@ -1256,15 +1255,13 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 		return err
 	}
 
-	// Same headline + next-step block as runPKCS11Generate. ui.Success
-	// double-formats (Sprintf then Info re-parses), so the user-controlled
-	// token/label are "%"->"%%" escaped; idHex is hex-only and the bit length an
-	// int, so both are safe unescaped.
+	// Same headline + next-step block as runPKCS11Generate (ui.Success formats
+	// once; token/label are plain %s arguments).
 	ui.Success("Imported %s key  label=%s  id=%s  onto token %s",
 		imp.desc,
-		strings.ReplaceAll(label, "%", "%%"),
+		label,
 		idHex,
-		strings.ReplaceAll(token, "%", "%%"))
+		token)
 
 	// Point the user at how to adopt this exact key as the machine identity.
 	// ui.Info is single-pass Printf (format+args), so module and the "%"-bearing
