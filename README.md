@@ -14,13 +14,20 @@
 **GitHub-native, Zero-Trust CLI for managing encrypted environment variables**
 
 [![Go Version](https://img.shields.io/github/go-mod/go-version/iluxav/nvolt)](https://golang.org/doc/devel/release.html)
-[![Release](https://img.shields.io/github/v/release/iluxav/nvolt)](https://github.com/iluxav/nvolt/releases)
+[![Release](https://img.shields.io/github/v/release/vanlid/nvolt-pkcs11)](https://github.com/vanlid/nvolt-pkcs11/releases)
 [![License](https://img.shields.io/github/license/iluxav/nvolt)](LICENSE)
 [![Go Report Card](https://goreportcard.com/badge/github.com/iluxav/nvolt)](https://goreportcard.com/report/github.com/iluxav/nvolt)
 
 [Website](https://nvolt.io) • [Documentation](https://nvolt.io/docs.html) • [Quick Start](#quick-start)
 
 </div>
+
+> **nvolt-pkcs11** is an unofficial fork of [nvolt](https://github.com/iluxav/nvolt), maintained by
+> [vanlid](https://github.com/vanlid). It adds PKCS#11 hardware keys (TPM, YubiKey), hybrid
+> post-quantum machine keys (RSA/P-256 + ML-KEM-768) and Android/iOS apps.
+> nvolt itself is created by [iluxav](https://github.com/iluxav) ([nvolt.io](https://nvolt.io)).
+> This fork is not affiliated with nvolt.io: please report problems with it
+> [here](https://github.com/vanlid/nvolt-pkcs11/issues), not upstream.
 
 **`nvolt`** is a cryptographically enforced secret manager built entirely around Git and local files. No server, no login, no organization model - just Git, encryption, and per-machine keypairs.
 
@@ -469,7 +476,8 @@ nvolt/
 
 ## Contributing
 
-Contributions are welcome! Here's how you can help:
+Contributions to this fork are welcome here; changes that belong in nvolt itself are best
+proposed to [upstream](https://github.com/iluxav/nvolt). Here's how you can help:
 
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/amazing-feature`)
@@ -483,19 +491,28 @@ Please ensure your code follows the existing style and includes tests for new fu
 
 ## Links
 
+nvolt (upstream, by iluxav):
+
 - 🌐 [Website](https://nvolt.io)
 - 📖 [Documentation](https://nvolt.io/docs.html)
 - 💬 [Discussions](https://github.com/iluxav/nvolt/discussions)
-- 🐛 [Issue Tracker](https://github.com/iluxav/nvolt/issues)
-- 📦 [Releases](https://github.com/iluxav/nvolt/releases)
+- 📦 [Repository and releases](https://github.com/iluxav/nvolt)
+
+This fork (nvolt-pkcs11, by vanlid):
+
+- 🐛 [Issue Tracker](https://github.com/vanlid/nvolt-pkcs11/issues): problems with PKCS#11, hybrid keys or the apps go here
+- 📦 [Releases](https://github.com/vanlid/nvolt-pkcs11/releases)
 
 ## Status
 
-nvolt is in **active development**. Current stable version: [v1.0.21](https://github.com/iluxav/nvolt/releases)
+nvolt is in **active development** upstream ([releases](https://github.com/iluxav/nvolt/releases)).
+This fork's releases are tagged `-p11` (see [Releases](https://github.com/vanlid/nvolt-pkcs11/releases)).
 
 ## License
 
-MIT - see [LICENSE](LICENSE) file for details.
+MIT License with Commons Clause, see [LICENSE](LICENSE). Copyright (c) 2025 nvolt.io; the fork's
+changes are under the same license. The Commons Clause means you may not sell it, or a paid product or service whose value comes
+mainly from it.
 
 ---
 
