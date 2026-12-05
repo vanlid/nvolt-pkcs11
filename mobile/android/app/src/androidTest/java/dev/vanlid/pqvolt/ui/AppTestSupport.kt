@@ -41,6 +41,13 @@ object AppUnderTest {
         SecretClipboard.clearAfterMillis = SecretClipboard.CLEAR_AFTER_MILLIS
     }
 
+    /** Sets the primary clip as another app would (main thread). */
+    fun setPrimaryClip(clip: ClipData) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        }
+    }
+
     /** The current primary clip, read on the main thread (the app has input focus). */
     fun primaryClip(): ClipData? {
         var clip: ClipData? = null

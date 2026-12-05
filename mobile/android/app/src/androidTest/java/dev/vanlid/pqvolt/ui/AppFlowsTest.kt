@@ -1,5 +1,6 @@
 package dev.vanlid.pqvolt.ui
 
+import android.content.ClipData
 import android.content.ClipDescription
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
@@ -121,11 +122,63 @@ class AppFlowsTest {
         reveal()
         rule.clickText("Copy")
         rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
-        rule.waitUntil(WAIT_MS) {
-            val c = AppUnderTest.primaryClip()
-            c == null || c.description.label != SecretClipboard.LABEL || c.itemCount == 0 ||
-                c.getItemAt(0).text.isNullOrEmpty()
-        }
+        rule.waitUntil(WAIT_MS) { clipboardCleared() }
+    }
+
+    private fun clipboardCleared(): Boolean {
+        val c = AppUnderTest.primaryClip()
+        return c == null || c.itemCount == 0 || c.getItemAt(0).text.isNullOrEmpty()
+    }
+
+    /** Another app's clip set before the timer fires is never touched. */
+    @Test
+    fun replacedClipIsLeftAlone() {
+        SecretClipboard.clearAfterMillis = 2_000
+        joined()
+        launch()
+        openSecret()
+        reveal()
+        rule.clickText("Copy")
+        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        AppUnderTest.setPrimaryClip(ClipData.newPlainText("other app", "copied elsewhere"))
+        Thread.sleep(5_000) // well past the 2 s timer
+        assertEquals("copied elsewhere", AppUnderTest.primaryClip()?.getItemAt(0)?.text?.toString())
+    }
+
+    /** Same label, other text (e.g. a second pqvolt copy's text changed by hand): not ours, left alone. */
+    @Test
+    fun sameLabelOtherTextIsLeftAlone() {
+        SecretClipboard.clearAfterMillis = 2_000
+        joined()
+        launch()
+        openSecret()
+        reveal()
+        rule.clickText("Copy")
+        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        AppUnderTest.setPrimaryClip(ClipData.newPlainText(SecretClipboard.LABEL, "not the secret"))
+        Thread.sleep(5_000)
+        assertEquals("not the secret", AppUnderTest.primaryClip()?.getItemAt(0)?.text?.toString())
+    }
+
+    /**
+     * The timer fires while MainActivity is stopped; cleared by the time it is
+     * back. Note: ActivityScenario stops it by starting a helper activity of
+     * the SAME app, which keeps clipboard access, so the deferred-until-focus
+     * path (another app in front) is only exercised on a device (full test 5.4b2).
+     */
+    @Test
+    fun expiryWhileStoppedStillClears() {
+        SecretClipboard.clearAfterMillis = 2_000
+        joined()
+        launch()
+        openSecret()
+        reveal()
+        rule.clickText("Copy")
+        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        Thread.sleep(5_000)
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        rule.waitUntil(WAIT_MS) { clipboardCleared() }
     }
 
     @Test
