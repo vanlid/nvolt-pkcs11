@@ -890,8 +890,11 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 			return err
 		}
 	}
+	// Item 25 C's staged writer (temp + fsync + rename, old copy kept until
+	// the rename): one wrap per environment; the vault as a whole is still
+	// put back by the restore below if a later job or the push fails.
 	for _, j := range jobs {
-		if err := vault.CoreVault(j.paths).WrapFor(m, j.env, j.masterKey, j.grantedBy); err != nil {
+		if err := vault.CoreVault(j.paths).WrapAll([]*types.MachineInfo{m}, j.env, j.masterKey, j.grantedBy); err != nil {
 			return err
 		}
 	}
