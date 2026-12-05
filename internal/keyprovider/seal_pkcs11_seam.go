@@ -20,6 +20,11 @@ import (
 //
 // GCM AAD = "nvolt/seal/tpm|" + machineID, binding the payload to the
 // machine (and its key label) without touching the core header.
+//
+// Bound blobs (item 20G, core "NVPQ2" framing; SealBound/UnsealBound): same
+// payload layout, GCM AAD = "nvolt/seal/tpm|" + machineID || the core
+// bound-blob header (which carries the machine ID and pq fingerprint). The
+// outer magic tells the reader which AAD applies.
 
 const (
 	tpmSealerName         = "tpm"
@@ -143,7 +148,25 @@ func (s *pkcs11Sealer) sealingKey() (uintptr, error) {
 }
 
 // Seal encrypts seed under the token sealing key (finding or creating it).
-func (s *pkcs11Sealer) Seal(seed []byte) ([]byte, error) {
+func (s *pkcs11Sealer) Seal(seed []byte) ([]byte, error) { return s.seal(seed, s.aad) }
+
+// SealBound is Seal with the core bound-blob header appended to the AAD.
+func (s *pkcs11Sealer) SealBound(seed, outer []byte) ([]byte, error) {
+	if len(outer) == 0 {
+		return nil, errors.New("tpm sealer: empty binding")
+	}
+	return s.seal(seed, append(append([]byte{}, s.aad...), outer...))
+}
+
+// UnsealBound opens a SealBound payload.
+func (s *pkcs11Sealer) UnsealBound(payload, outer []byte) ([]byte, error) {
+	if len(outer) == 0 {
+		return nil, errors.New("tpm sealer: empty binding")
+	}
+	return s.unseal(payload, append(append([]byte{}, s.aad...), outer...))
+}
+
+func (s *pkcs11Sealer) seal(seed, aad []byte) ([]byte, error) {
 	if len(seed) == 0 {
 		return nil, errors.New("tpm sealer: empty seed")
 	}
@@ -155,7 +178,7 @@ func (s *pkcs11Sealer) Seal(seed []byte) ([]byte, error) {
 	if _, err := rand.Read(iv); err != nil {
 		return nil, err
 	}
-	ct, err := s.tok.EncryptAESGCM(key, iv, s.aad, seed)
+	ct, err := s.tok.EncryptAESGCM(key, iv, aad, seed)
 	if err != nil {
 		if errors.Is(err, errTokenUnsupported) {
 			return nil, pkcs11Fallback(fmt.Sprintf("tpm sealer: token cannot encrypt with AES-GCM (%v)", err))
@@ -171,7 +194,9 @@ func (s *pkcs11Sealer) Seal(seed []byte) ([]byte, error) {
 
 // Unseal decrypts a payload produced by Seal. It never creates a key: a
 // missing key means this token can no longer open the seed.
-func (s *pkcs11Sealer) Unseal(payload []byte) ([]byte, error) {
+func (s *pkcs11Sealer) Unseal(payload []byte) ([]byte, error) { return s.unseal(payload, s.aad) }
+
+func (s *pkcs11Sealer) unseal(payload, aad []byte) ([]byte, error) {
 	if len(payload) < tpmIVSize+tpmTagSize+1 {
 		return nil, fmt.Errorf("tpm sealer: truncated payload (%d bytes)", len(payload))
 	}
@@ -184,7 +209,7 @@ func (s *pkcs11Sealer) Unseal(payload []byte) ([]byte, error) {
 			"unrecoverable here; re-run `pqvolt machine upgrade --force` after another machine re-grants access",
 			s.label)
 	}
-	seed, err := s.tok.DecryptAESGCM(key, payload[:tpmIVSize], s.aad, payload[tpmIVSize:])
+	seed, err := s.tok.DecryptAESGCM(key, payload[:tpmIVSize], aad, payload[tpmIVSize:])
 	if err != nil {
 		return nil, fmt.Errorf("tpm sealer: unseal failed (wrong token or machine, or corrupted blob): %w", err)
 	}

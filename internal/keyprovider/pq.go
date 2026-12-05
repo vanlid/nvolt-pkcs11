@@ -187,27 +187,115 @@ func LoadPQKey(machineID string) (hybrid.PQKey, error) {
 	return key, nil
 }
 
-// UnsealSeed reads and unseals this machine's sealed seed with the sealer
-// named by src.PQSealer. The caller clears the returned seed.
+// VaultSealedSeeds, when set (by the cli), returns the sealed seeds
+// published for machineID in the vaults this process can see
+// (machines/<id>.json pq.sealed_seed), in preference order. UnsealSeed uses
+// them when the local cache is missing or unusable.
+var VaultSealedSeeds func(machineID string) []*types.SealedSeed
+
+// UnsealSeed returns this machine's ML-KEM seed, unsealed with the sealer
+// named by src.PQSealer. Sources, in order (item 20G):
+//
+//  1. the local cache <nvolt root>/pq/<id>.sealed (bound "NVPQ2" or legacy
+//     "NVPQ1" blob), when present and it unseals;
+//  2. the published copy in machine-info.json pq.sealed_seed;
+//  3. the published copies in the vaults (VaultSealedSeeds).
+//
+// A published copy must be a bound blob for this machine ID and its pq
+// fingerprint (from machine-info.json); after it unseals, it is written back
+// as the local cache. The caller clears the returned seed.
 func UnsealSeed(machineID string, src *types.KeySource) ([]byte, error) {
 	p, err := SealedPath(machineID)
 	if err != nil {
 		return nil, err
 	}
-	blob, err := os.ReadFile(p)
-	if err != nil {
-		return nil, fmt.Errorf("pq key: cannot read sealed seed %s: %w", p, err)
+	var want *seal.Binding
+	var homeCopy *types.SealedSeed
+	if hp, err := vault.GetHomePaths(); err == nil && vault.FileExists(hp.MachineInfo) {
+		if mi, err := vault.LoadMachineInfoFromFile(hp.MachineInfo); err == nil && mi.ID == machineID && mi.PQ != nil {
+			want = &seal.Binding{MachineID: machineID, PQFingerprint: mi.PQ.Fingerprint}
+			homeCopy = mi.PQ.SealedSeed
+		}
 	}
 	s, err := SealerFor(machineID, src)
 	if err != nil {
 		return nil, err
 	}
 	defer CloseSealer(s)
-	seed, err := seal.UnsealSeed(s, blob)
+
+	var localErr error
+	blob, err := os.ReadFile(p)
 	if err != nil {
-		return nil, fmt.Errorf("pq key: unseal %s: %w", p, err)
+		localErr = fmt.Errorf("cannot read sealed seed %s: %w", p, err)
+	} else {
+		seed, err := seal.UnsealSeedAny(s, blob, want)
+		if err == nil {
+			return seed, nil
+		}
+		localErr = fmt.Errorf("unseal %s: %w", p, err)
 	}
-	return seed, nil
+
+	var copies []*types.SealedSeed
+	if homeCopy != nil {
+		copies = append(copies, homeCopy)
+	}
+	if VaultSealedSeeds != nil {
+		copies = append(copies, VaultSealedSeeds(machineID)...)
+	}
+	if len(copies) == 0 || want == nil {
+		return nil, fmt.Errorf("pq key: %w", localErr)
+	}
+	errs := []string{localErr.Error()}
+	tried := map[string]bool{}
+	for _, c := range copies {
+		if c == nil || tried[c.Blob] {
+			continue
+		}
+		tried[c.Blob] = true
+		pub, err := decodePublishedSeed(c)
+		if err != nil {
+			errs = append(errs, "published copy: "+err.Error())
+			continue
+		}
+		seed, err := seal.UnsealSeedBound(s, pub, *want)
+		if err != nil {
+			errs = append(errs, "published copy: "+err.Error())
+			continue
+		}
+		_ = seal.WriteSealed(p, pub) // refresh the local cache (best effort)
+		return seed, nil
+	}
+	return nil, fmt.Errorf("pq key: %s", strings.Join(errs, "; "))
+}
+
+// decodePublishedSeed checks and decodes a pq.sealed_seed record.
+func decodePublishedSeed(c *types.SealedSeed) ([]byte, error) {
+	if c.V != 1 {
+		return nil, fmt.Errorf("unsupported sealed_seed version %d", c.V)
+	}
+	b, err := base64.StdEncoding.DecodeString(c.Blob)
+	if err != nil {
+		return nil, fmt.Errorf("bad sealed_seed blob: %w", err)
+	}
+	if !seal.IsBound(b) {
+		return nil, errors.New("sealed_seed blob is not a bound blob")
+	}
+	if name, err := seal.BlobSealerName(b); err != nil || name != c.Sealer {
+		return nil, fmt.Errorf("sealed_seed names sealer %q but the blob was sealed by %q", c.Sealer, name)
+	}
+	return b, nil
+}
+
+// PublishedSealedSeed builds the pq.sealed_seed record of a bound blob.
+func PublishedSealedSeed(blob []byte) (*types.SealedSeed, error) {
+	if !seal.IsBound(blob) {
+		return nil, errors.New("only a bound sealed seed can be published")
+	}
+	name, err := seal.BlobSealerName(blob)
+	if err != nil {
+		return nil, err
+	}
+	return &types.SealedSeed{V: 1, Sealer: name, Blob: base64.StdEncoding.EncodeToString(blob)}, nil
 }
 
 // LazyPQKey returns this machine's ML-KEM key without unsealing it yet: the
