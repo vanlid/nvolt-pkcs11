@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
 # pqvolt-signer: signs attested release APKs (pull model; see ../README.md).
 #
-#   signer.sh            loop: one pass every $INTERVAL seconds (the service)
-#   signer.sh --once     one pass, then exit (tests, manual runs)
+#   signer.sh [--listen] the service: a full check at start, on every ntfy
+#                        trigger (coalesced: at most one per $TRIGGER_MIN_GAP s)
+#                        and at least every $FALLBACK_INTERVAL s
+#   signer.sh --once     one check (pass), then exit (tests, manual runs)
 #
 # Internal modes (started by the script itself):
 #   --pass               one pass, already inside `pqvolt run -p $SECRETS_PROJECT`
 #   --release <tag>      handle one release (own process, so a failure in one
 #                        release never blocks the others and `set -e` holds)
+#   --stream-secrets     inside `pqvolt run`: hand the trigger topic and the
+#                        optional ntfy token to the listener (over a pipe)
 #
 # Exit codes of --release: 0 done/nothing to do, 3 refused (alert sent),
 # 4 error (alert sent). Anything else is alerted by the pass.
+# Exit codes of --pass/--once: 0 ok (refusals included), 5 a release hit an
+# error (retried sooner), 1 the pass itself failed (vault, listing).
+#
+# The trigger is NOT trusted: a message on the trigger topic only starts a
+# check, and a check signs nothing that is not attested (release_main).
 set -Eeuo pipefail
 
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
@@ -24,16 +33,42 @@ export STATE_DIR WORK_DIR NVOLT_CONFIG
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 
-# ntfy <title> <priority> <tags> <message>. The topic is a secret: it goes to
-# curl through a config file on a pipe, never on a command line or in a log.
+# ntfy topic names: A-Z a-z 0-9 _ - (max 64); tokens: base64/url-safe chars.
+# Both are checked before they go into a curl config (no injection).
+valid_topic() { [[ $1 =~ ^[A-Za-z0-9_-]{1,64}$ ]]; }
+valid_auth() { [[ $1 =~ ^[A-Za-z0-9._~+/=-]{1,512}$ ]]; }
+valid_id() { [[ $1 =~ ^[A-Za-z0-9_-]{1,64}$ ]]; }
+
+# curl_cfg <url> [token]: a curl config for -K. Topic (in the url) and token are
+# secrets: they reach curl only this way, never on a command line or in a log.
+curl_cfg() {
+  printf 'url = "%s"\n' "$1"
+  if [ -n "${2:-}" ]; then printf 'header = "Authorization: Bearer %s"\n' "$2"; fi
+}
+
+# ntfy_auth: NTFY_AUTH when set and well-formed, else "".
+ntfy_auth() {
+  if [ -n "${NTFY_AUTH:-}" ] && valid_auth "$NTFY_AUTH"; then printf '%s' "$NTFY_AUTH"; fi
+}
+
+# ntfy <title> <priority> <tags> <message>: a notification to the phone topic
+# (NTFY_TOPIC). Never to the trigger topic: the two must differ.
 ntfy() {
   if [ -z "${NTFY_TOPIC:-}" ]; then
     log "ntfy: NTFY_TOPIC not set, notification not sent: $1"
     return 0
   fi
+  if ! valid_topic "$NTFY_TOPIC"; then
+    log "ntfy: NTFY_TOPIC is not a valid ntfy topic name, notification not sent: $1"
+    return 0
+  fi
+  if [ "$NTFY_TOPIC" = "${PQVOLT_SIGNER_TOPIC:-}" ]; then
+    log "ntfy: NTFY_TOPIC equals PQVOLT_SIGNER_TOPIC, notification not sent: $1"
+    return 0
+  fi
   if ! printf '%s' "$4" | curl -fsS -m 30 --retry 2 -o /dev/null \
       -H "Title: $1" -H "Priority: $2" -H "Tags: $3" --data-binary @- \
-      -K <(printf 'url = "%s/%s"\n' "${NTFY_SERVER%/}" "$NTFY_TOPIC"); then
+      -K <(curl_cfg "${NTFY_SERVER%/}/$NTFY_TOPIC" "$(ntfy_auth)"); then
     log "ntfy: sending failed: $1"
   fi
 }
@@ -175,9 +210,9 @@ release_main() {
   log "$tag: attestation OK ($REPO/$SIGNER_WORKFLOW@refs/tags/$tag), unsigned sha256 $usha"
 
   # Sign: the keystore exists only inside this pqvolt run (sign-apk.sh), which
-  # sees neither the GitHub token nor the ntfy topic.
+  # sees neither the GitHub token nor the ntfy topics/token.
   log "$tag: signing (pqvolt run -p $SIGNING_PROJECT)"
-  env -u GH_TOKEN -u GITHUB_TOKEN -u NTFY_TOPIC \
+  env -u GH_TOKEN -u GITHUB_TOKEN -u NTFY_TOPIC -u PQVOLT_SIGNER_TOPIC -u NTFY_AUTH \
     pqvolt run -q -p "$SIGNING_PROJECT" -- "$BIN/sign-apk.sh" "$apk" "$w/new/$SIGNED_ASSET"
   got=$(cert_of "$w/new/$SIGNED_ASSET") || refuse "signed APK does not verify"
   [ "$got" = "$EXPECTED_CERT" ] || refuse "signed APK has an unexpected certificate $got (expected $EXPECTED_CERT); not uploaded"
@@ -231,8 +266,14 @@ pass_main() {
     log "error: GH_TOKEN and NTFY_TOPIC must come from vault project $SECRETS_PROJECT"
     return 1
   fi
+  # No signing without a working phone channel: a mixed-up topic would send the
+  # notifications to the signer's own trigger topic (and nobody would see them).
+  if [ "$NTFY_TOPIC" = "${PQVOLT_SIGNER_TOPIC:-}" ]; then
+    log "error: NTFY_TOPIC and PQVOLT_SIGNER_TOPIC are the same topic in vault project $SECRETS_PROJECT; they must differ (see README)"
+    return 1
+  fi
   mkdir -p "$STATE_DIR/done"
-  local list tag unsigned signed rc n=0
+  local list tag unsigned signed rc n=0 errors=0
   if ! list=$(gh api --paginate "repos/$REPO/releases?per_page=100" | jq -rs \
        --arg u "$UNSIGNED_ASSET" --arg s "$SIGNED_ASSET" '
        add // [] | .[] | select(.draft | not) | select(.tag_name | startswith("v")) |
@@ -251,12 +292,19 @@ pass_main() {
     rc=0
     "$SELF" --release "$tag" || rc=$?
     case $rc in
-      0|3|4) ;;
-      *) alert "$tag" "pqvolt signer error ($tag)" "release handler exited $rc, see container logs" ;;
+      0|3) ;;
+      4) errors=$((errors + 1)) ;;
+      *) errors=$((errors + 1))
+         alert "$tag" "pqvolt signer error ($tag)" "release handler exited $rc, see container logs" ;;
     esac
   done <<<"$list"
-  log "pass done ($n release(s) needed work)"
+  if [ "$errors" -eq 0 ]; then
+    log "pass done ($n release(s) needed work)"
+  else
+    log "pass done ($n release(s) needed work, $errors with errors)"
+  fi
   date +%s >"$STATE_DIR/heartbeat"
+  [ "$errors" -eq 0 ] || return 5
 }
 
 # Refresh the vault clone (read-only deploy key), so rotated secrets and new
@@ -273,7 +321,7 @@ outer_pass() {
   if ! flock -n 9; then
     log "another signer pass holds the lock, skipping"
     exec 9>&-
-    return 0
+    return 75
   fi
   local rc=0
   refresh_vault
@@ -283,16 +331,226 @@ outer_pass() {
   return "$rc"
 }
 
+# ---------------------------------------------------------------- trigger listener
+# The listener holds an ntfy JSON stream open on the TRIGGER topic
+# (PQVOLT_SIGNER_TOPIC; never the phone topic) and runs a full check:
+#   - at start, then at least every $FALLBACK_INTERVAL s (also when ntfy is down);
+#   - after a trigger message, at most once per $TRIGGER_MIN_GAP s (a flood
+#     coalesces into one check per gap);
+#   - $CHECK_RETRY s after a check that failed or hit a release error.
+# Checks run one at a time in this process (and under the flock of outer_pass,
+# so a manual `--once` never overlaps). A message's content is only log text,
+# sanitised; the last message id is kept in $STATE_DIR/ntfy-since, and every
+# (re)connect asks for `?since=<that id>`, so nothing in ntfy's cache is missed.
+# This process never holds the GitHub token; the trigger topic and the optional
+# ntfy token are read from the vault on each connect (so rotations arrive).
+
+# --stream-secrets (inside pqvolt run -p $SECRETS_PROJECT): two lines on stdout
+# (a pipe to the listener): the trigger topic and the ntfy token (may be empty).
+stream_secrets_main() {
+  local t=${PQVOLT_SIGNER_TOPIC:-} a=${NTFY_AUTH:-}
+  if [ -z "$t" ]; then
+    log "PQVOLT_SIGNER_TOPIC is not in vault project $SECRETS_PROJECT: no trigger stream, checks at start and every ${FALLBACK_INTERVAL}s only" >&2
+    exit 3
+  fi
+  if ! valid_topic "$t"; then
+    log "PQVOLT_SIGNER_TOPIC is not a valid ntfy topic name (A-Z a-z 0-9 _ -, at most 64): no trigger stream" >&2
+    exit 3
+  fi
+  if [ "$t" = "${NTFY_TOPIC:-}" ]; then
+    log "PQVOLT_SIGNER_TOPIC equals NTFY_TOPIC: not subscribing (the phone topic must never be the trigger topic)" >&2
+    exit 3
+  fi
+  if [ -n "$a" ] && ! valid_auth "$a"; then
+    log "NTFY_AUTH has unexpected characters and is ignored" >&2
+    a=""
+  fi
+  printf '%s\n%s\n' "$t" "$a"
+}
+
+# Listener state (globals: the TERM trap and the helpers share them).
+S_PID="" S_FD="" S_TOPIC="" S_AUTH="" S_OPEN=0 S_OPENED_AT=0 S_LAST_DATA=0 S_PARTIAL=""
+S_NEXT_CONNECT=0 S_BACKOFF=0 S_RC=0 S_START=0
+S_PENDING=0 S_TRIGGERS=0 S_LAST_CHECK=0 S_NEXT_FULL=0 S_FULL_WHY="start"
+
+# stream_err: curl's last error, printable only, secrets blanked.
+stream_err() {
+  local e
+  e=$(tr -cd '[:print:]\n' <"$WORK_DIR/stream.err" 2>/dev/null | tail -n 2 | tr '\n' ' ' | cut -c1-200) || true
+  if [ -n "$S_TOPIC" ]; then e=${e//"$S_TOPIC"/***}; fi
+  if [ -n "$S_AUTH" ]; then e=${e//"$S_AUTH"/***}; fi
+  printf '%s' "${e:-no output}"
+}
+
+# schedule_reconnect ok|fail: a connection that was open for a while reconnects
+# after RECONNECT_MIN; anything else backs off (doubling up to RECONNECT_MAX).
+schedule_reconnect() {
+  if [ "$1" = ok ]; then
+    S_BACKOFF=$RECONNECT_MIN
+    S_NEXT_CONNECT=$((EPOCHSECONDS + RECONNECT_MIN))
+  else
+    S_NEXT_CONNECT=$((EPOCHSECONDS + S_BACKOFF))
+    S_BACKOFF=$((S_BACKOFF * 2))
+    if [ "$S_BACKOFF" -gt "$RECONNECT_MAX" ]; then S_BACKOFF=$RECONNECT_MAX; fi
+  fi
+}
+
+connect() {
+  local secrets since url
+  refresh_vault
+  S_TOPIC="" S_AUTH=""
+  if secrets=$(pqvolt run -q -p "$SECRETS_PROJECT" -- "$SELF" --stream-secrets); then
+    { IFS= read -r S_TOPIC; IFS= read -r S_AUTH; } <<<"$secrets" || true
+  fi
+  if [ -z "$S_TOPIC" ]; then
+    log "trigger stream: no trigger topic (see above), next try in ${S_BACKOFF}s"
+    return 1
+  fi
+  since=$(cat "$STATE_DIR/ntfy-since" 2>/dev/null) || true
+  if valid_id "$since"; then
+    log "trigger stream: connecting (since message $since)"
+  else
+    since=$S_START
+    log "trigger stream: connecting (since the listener started)"
+  fi
+  url="${NTFY_SERVER%/}/$S_TOPIC/json?since=$since"
+  mkdir -p "$WORK_DIR"
+  exec {S_FD}< <(exec curl -sS -N -f --connect-timeout 20 -m "$STREAM_MAX_SECONDS" \
+    -K <(curl_cfg "$url" "$S_AUTH") 2>"$WORK_DIR/stream.err")
+  S_PID=$!
+  S_OPEN=0 S_PARTIAL="" S_LAST_DATA=$EPOCHSECONDS
+}
+
+disconnect() {
+  [ -n "$S_PID" ] || return 0
+  exec {S_FD}<&-
+  kill "$S_PID" 2>/dev/null || true
+  S_RC=0
+  wait "$S_PID" 2>/dev/null || S_RC=$?
+  S_PID="" S_FD=""
+}
+
+save_since() {
+  printf '%s\n' "$1" >"$STATE_DIR/ntfy-since.tmp" && mv -f "$STATE_DIR/ntfy-since.tmp" "$STATE_DIR/ntfy-since"
+}
+
+# handle_line <json>: one ntfy stream line. Only the event type, id, topic and a
+# sanitised, truncated message text are taken from it.
+handle_line() {
+  local f ev id topic msg
+  touch "$STATE_DIR/stream.alive"
+  if ! f=$(jq -r 'def clean($n): tostring | gsub("[^A-Za-z0-9 ._:+/-]"; "") | .[0:$n];
+        if type == "object" then
+          [(.event // "" | clean(32)), (.id // "" | clean(64)),
+           (.topic // "" | tostring | gsub("[^A-Za-z0-9_-]"; "") | .[0:80]),
+           (.message // "" | clean(120))] | join("\u001f")
+        else error("not an object") end' <<<"$1" 2>/dev/null) || [ -z "$f" ]; then
+    log "trigger stream: unreadable line ignored"
+    return 0
+  fi
+  IFS=$'\x1f' read -r ev id topic msg <<<"$f" || true
+  S_OPEN=1
+  if [ "$S_OPENED_AT" -eq 0 ]; then S_OPENED_AT=$EPOCHSECONDS; fi
+  case $ev in
+    open) log "trigger stream: connected" ;;
+    keepalive) ;;
+    message)
+      if [ "$topic" != "$S_TOPIC" ]; then
+        log "trigger stream: message for another topic ignored"
+        return 0
+      fi
+      if valid_id "$id"; then save_since "$id"; else id="?"; fi
+      S_PENDING=1
+      S_TRIGGERS=$((S_TRIGGERS + 1))
+      if [ "$S_TRIGGERS" -le 3 ]; then
+        log "trigger: message $id \"$msg\" (only starts a check)"
+      elif [ "$S_TRIGGERS" -eq 4 ]; then
+        log "trigger: more messages, coalesced into the next check (not logged)"
+      fi ;;
+    *) ;;   # poll_request, message_delete, ...: not triggers
+  esac
+}
+
+# read_stream: wait up to 1 s for a line (the listener's clock tick).
+read_stream() {
+  local line="" rc=0
+  IFS= read -r -t 1 -u "$S_FD" line || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    S_LAST_DATA=$EPOCHSECONDS
+    handle_line "$S_PARTIAL$line"
+    S_PARTIAL=""
+    return 0
+  fi
+  if [ "$rc" -gt 128 ]; then                 # timeout: keep a partial line
+    if [ -n "$line" ]; then S_PARTIAL+=$line; S_LAST_DATA=$EPOCHSECONDS; fi
+    if [ $((EPOCHSECONDS - S_LAST_DATA)) -gt "$STREAM_IDLE_TIMEOUT" ]; then
+      disconnect
+      log "trigger stream: nothing received for ${STREAM_IDLE_TIMEOUT}s, reconnecting in ${S_BACKOFF}s"
+      schedule_reconnect fail
+    fi
+    return 0
+  fi
+  # end of stream
+  if [ -n "$S_PARTIAL$line" ]; then handle_line "$S_PARTIAL$line"; fi
+  S_PARTIAL=""
+  disconnect
+  if [ "$S_OPEN" = 1 ] && [ $((EPOCHSECONDS - S_OPENED_AT)) -ge 60 ]; then
+    log "trigger stream: connection closed (curl exit $S_RC), reconnecting in ${RECONNECT_MIN}s"
+    schedule_reconnect ok
+  else
+    log "trigger stream: connection failed (curl exit $S_RC: $(stream_err)), next try in ${S_BACKOFF}s"
+    schedule_reconnect fail
+  fi
+  S_OPENED_AT=0
+}
+
+maybe_check() {
+  local why rc=0
+  if [ "$EPOCHSECONDS" -ge "$S_NEXT_FULL" ]; then
+    why=$S_FULL_WHY
+  elif [ "$S_PENDING" = 1 ] && [ $((EPOCHSECONDS - S_LAST_CHECK)) -ge "$TRIGGER_MIN_GAP" ]; then
+    why="$S_TRIGGERS trigger message(s)"
+  else
+    return 0
+  fi
+  log "check ($why)"
+  S_LAST_CHECK=$EPOCHSECONDS S_PENDING=0 S_TRIGGERS=0
+  outer_pass || rc=$?
+  case $rc in
+    0)  S_NEXT_FULL=$((EPOCHSECONDS + FALLBACK_INTERVAL)) S_FULL_WHY="fallback, last check ${FALLBACK_INTERVAL}s ago" ;;
+    75) S_PENDING=1 ;;                       # another pass held the lock: retry after the gap
+    *)  S_NEXT_FULL=$((EPOCHSECONDS + CHECK_RETRY)) S_FULL_WHY="retry after a failed check" ;;
+  esac
+}
+
+listen_main() {
+  : "${TRIGGER_MIN_GAP:=60}" "${FALLBACK_INTERVAL:=86400}" "${CHECK_RETRY:=900}" "${STREAM_IDLE_TIMEOUT:=150}"
+  : "${STREAM_MAX_SECONDS:=21600}" "${RECONNECT_MIN:=5}" "${RECONNECT_MAX:=600}"
+  mkdir -p "$STATE_DIR"
+  S_START=$EPOCHSECONDS S_BACKOFF=$RECONNECT_MIN
+  log "pqvolt-signer started: repo $REPO, workflow $SIGNER_WORKFLOW; checks at start, on ntfy triggers (at most one per ${TRIGGER_MIN_GAP}s) and every ${FALLBACK_INTERVAL}s"
+  trap 'log "stopping"; disconnect; exit 0' TERM INT
+  while :; do
+    maybe_check
+    if [ -z "$S_PID" ] && [ "$EPOCHSECONDS" -ge "$S_NEXT_CONNECT" ]; then
+      connect || schedule_reconnect fail
+    fi
+    if [ -n "$S_PID" ]; then
+      read_stream
+    else
+      sleep 1 & wait $! || true
+    fi
+  done
+}
+
 case "${1:-}" in
   --release) release_main "$2" ;;
   --pass) pass_main ;;
-  --once) outer_pass ;;
-  "")
-    log "pqvolt-signer started: repo $REPO, workflow $SIGNER_WORKFLOW, every ${INTERVAL}s"
-    trap 'log "stopping"; exit 0' TERM INT
-    while :; do
-      outer_pass || true
-      sleep "$INTERVAL" & wait $! || true
-    done ;;
-  *) echo "usage: signer.sh [--once]" >&2; exit 2 ;;
+  --stream-secrets) stream_secrets_main ;;
+  --once)
+    rc=0; outer_pass || rc=$?
+    if [ "$rc" -eq 75 ]; then rc=0; fi
+    exit "$rc" ;;
+  ""|--listen) listen_main ;;
+  *) echo "usage: signer.sh [--listen | --once]" >&2; exit 2 ;;
 esac

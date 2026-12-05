@@ -34,9 +34,17 @@ docker run --rm --platform linux/amd64 --read-only --tmpfs /work:uid=10001,gid=1
   --entrypoint /opt/signer/bin/entrypoint.sh "$IMAGE" bash -c \
   'set -e; id -u; pqvolt version; gh --version | head -1; apksigner --version; java -version 2>&1 | head -1; zipalign 2>&1 | sed -n 1p || true'
 
-echo "== test suite (read-only root fs, tmpfs work dir, tests mounted read-only)"
+echo "== lint: release.yml (actionlint, incl. shellcheck of the run: blocks)"
+if command -v actionlint >/dev/null; then
+  actionlint ../../.github/workflows/release.yml && echo "  ok   actionlint release.yml"
+else
+  echo "  skip (actionlint not installed: brew install actionlint)"
+fi
+
+echo "== test suite (read-only root fs, tmpfs work dir, tests + release.yml mounted read-only)"
 docker run --rm --platform linux/amd64 --read-only --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /work:uid=10001,gid=10001,mode=0700,size=256m \
   --tmpfs /data:uid=10001,gid=10001,mode=0700 \
   -v "$PWD/tests:/opt/signer/tests:ro" \
+  -v "$PWD/../../.github/workflows/release.yml:/opt/signer/release.yml:ro" \
   --entrypoint /opt/signer/bin/entrypoint.sh "$IMAGE" /opt/signer/tests/run-tests.sh

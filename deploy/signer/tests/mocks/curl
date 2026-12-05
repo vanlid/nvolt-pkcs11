@@ -1,14 +1,88 @@
 #!/usr/bin/env bash
-# Mock curl (ntfy only): appends "url<TAB>title<TAB>priority<TAB>body" to $MOCK_CURL_LOG.
+# Mock curl = a tiny ntfy server for the signer tests (no network).
+#
+# Publish (POST): appends "url<TAB>title<TAB>priority<TAB>body<TAB>auth" to
+#   $MOCK_CURL_LOG, and when $MOCK_NTFY_DIR is set also stores the message in
+#   that topic's cache ($MOCK_NTFY_DIR/<topic>.jsonl), like ntfy.
+# Subscribe (url .../<topic>/json?since=X): appends "url<TAB>auth" to
+#   $MOCK_NTFY_DIR/connects.log, sends an "open" event, the cached messages after
+#   X (a message id; a number = unix time; an unknown id = the whole cache), then
+#   follows the cache and sends a keepalive every second, like `curl -N` on ntfy.
+# Knobs in $MOCK_NTFY_DIR: down (refuse every request, exit 7; a publish with
+#   MOCK_NTFY_IGNORE_DOWN=1 still lands: "CI posted while the Mac was offline"), drop (end the
+#   next stream at once, file removed), stall (stream sends nothing).
+# Every argv goes to $MOCK_CURL_ARGV (if set): the tests check that no secret is there.
 set -euo pipefail
-url="" title="" prio="" body=""
+if [ -n "${MOCK_CURL_ARGV:-}" ]; then printf '%s\n' "$*" >>"$MOCK_CURL_ARGV"; fi
+url="" auth="" title="" prio="" body="" maxtime=""
+cfg() { # parse a curl config (url = "...", header = "Authorization: ...")
+  local l
+  while IFS= read -r l; do
+    case $l in
+      'url = "'*'"') url=${l#url = \"}; url=${url%\"} ;;
+      'header = "Authorization: '*'"') auth=${l#header = \"Authorization: }; auth=${auth%\"} ;;
+    esac
+  done
+}
 while [ $# -gt 0 ]; do
   case $1 in
-    -K) url=$(sed -n 's/^url = "\(.*\)"$/\1/p' "$2"); shift 2 ;;
+    -K) if [ "$2" = - ]; then cfg; else cfg <"$2"; fi; shift 2 ;;
     -H) case $2 in "Title: "*) title=${2#Title: };; "Priority: "*) prio=${2#Priority: };; esac; shift 2 ;;
-    --data-binary) [ "$2" = @- ] && body=$(cat); shift 2 ;;
-    -m|-o|--retry) shift 2 ;;
+    --data-binary) if [ "$2" = @- ]; then body=$(cat); else body=$2; fi; shift 2 ;;
+    -m) maxtime=$2; shift 2 ;;
+    -o|--retry|--retry-delay|--connect-timeout) shift 2 ;;
     *) shift ;;
   esac
 done
-printf '%s\t%s\t%s\t%s\n' "$url" "$title" "$prio" "$body" >>"${MOCK_CURL_LOG:?}"
+D=${MOCK_NTFY_DIR:-}
+if [ -n "$D" ] && [ -e "$D/down" ] && [ -z "${MOCK_NTFY_IGNORE_DOWN:-}" ]; then
+  echo "curl: (7) Failed to connect to ntfy.test port 443 after 2 ms: Couldn't connect to server" >&2
+  exit 7
+fi
+
+if [[ $url != */json\?since=* ]]; then
+  # publish
+  printf '%s\t%s\t%s\t%s\t%s\n' "$url" "$title" "$prio" "$body" "$auth" >>"${MOCK_CURL_LOG:?}"
+  if [ -n "$D" ]; then
+    topic=${url##*/}
+    touch "$D/$topic.jsonl"; n=$(wc -l <"$D/$topic.jsonl")
+    jq -cn --arg id "$(printf 'M%05d' $((n + 1)))" --arg t "$topic" --arg m "$body" --argjson now "$(date +%s)" \
+      '{id: $id, time: $now, event: "message", topic: $t, message: $m}' >>"$D/$topic.jsonl"
+  fi
+  exit 0
+fi
+
+# subscribe
+: "${D:?MOCK_NTFY_DIR not set}"
+printf '%s\t%s\n' "$url" "$auth" >>"$D/connects.log"
+path=${url%/json\?since=*}; topic=${path##*/}; since=${url##*since=}
+cache=$D/$topic.jsonl; touch "$cache"
+start=$(date +%s)
+printf '{"id":"open%s","time":%s,"event":"open","topic":"%s"}\n' "$RANDOM" "$start" "$topic"
+if grep -qF "\"id\":\"$since\"" "$cache"; then
+  pos=$(grep -nF "\"id\":\"$since\"" "$cache" | cut -d: -f1)
+elif [[ $since =~ ^[0-9]+$ ]]; then
+  pos=0
+  while IFS= read -r l; do
+    [ "$(jq -r .time <<<"$l")" -lt "$since" ] || break
+    pos=$((pos + 1))
+  done <"$cache"
+else
+  pos=0
+fi
+last_ka=$start
+while :; do
+  [ ! -e "$D/down" ] || exit 56
+  if [ -e "$D/drop" ]; then rm -f "$D/drop"; exit 18; fi
+  if [ ! -e "$D/stall" ]; then
+    n=$(wc -l <"$cache")
+    if [ "$n" -gt "$pos" ]; then sed -n "$((pos + 1)),${n}p" "$cache"; pos=$n; fi
+    now=$(date +%s)
+    if [ "$now" -gt "$last_ka" ]; then
+      printf '{"id":"ka%s","time":%s,"event":"keepalive","topic":"%s"}\n' "$RANDOM" "$now" "$topic"
+      last_ka=$now
+    fi
+  fi
+  if [ -n "$maxtime" ] && [ $(( $(date +%s) - start )) -ge "$maxtime" ]; then exit 28; fi
+  sleep 0.2
+done
