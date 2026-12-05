@@ -89,7 +89,7 @@ var pkcs11ListCases = []struct {
 	}},
 	{"yubikey-p256-retired-95", pkcs11ListView{
 		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: true,
-			Keys: []pkcs11.KeyInfo{rsaKey("PIV_II", 3), ecKey("PIV_II", 0x18, "p256", 256)}})},
+			Keys: []pkcs11.KeyInfo{rsaKey("PIV_II", 3), ecKey("PIV_II", 0x24, "p256", 256)}})},
 	}},
 	{"yubikey-only-ed25519", pkcs11ListView{
 		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: true, ObjectIDs: [][]byte{{2}},
@@ -275,8 +275,20 @@ func TestRetiredSlotHint(t *testing.T) {
 	// A usable key: no hint at all.
 	var b bytes.Buffer
 	renderPKCS11List(&b, pkcs11ListView{Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II",
-		Keys: []pkcs11.KeyInfo{ecKey("PIV_II", 0x18, "p256", 256)}})}})
+		Keys: []pkcs11.KeyInfo{ecKey("PIV_II", 0x24, "p256", 256)}})}})
 	if strings.Contains(b.String(), "KEY_HISTORY") || !strings.Contains(b.String(), "(PIV slot 95)") {
 		t.Errorf("usable retired-slot key:\n%s", b.String())
+	}
+}
+
+// rc2 blocker: OpenSC replaces the PIV token label with a certificate's CN
+// (the PC's YubiKey showed "Token: nvolt"); the manufacturer "piv_II" still
+// marks it PIV, so slot 95's key (id 24) gets its slot label.
+func TestPIVSlotLabelWithRenamedToken(t *testing.T) {
+	var b bytes.Buffer
+	renderPKCS11List(&b, pkcs11ListView{Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "nvolt", Manufacturer: "piv_II",
+		Model: "PKCS#15 emulated", Keys: []pkcs11.KeyInfo{ecKey("nvolt", 0x24, "p256", 256)}})}})
+	if !strings.Contains(b.String(), "EC P-256  id 24 (PIV slot 95)") {
+		t.Errorf("no slot label:\n%s", b.String())
 	}
 }

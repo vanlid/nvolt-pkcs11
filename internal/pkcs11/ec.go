@@ -333,6 +333,40 @@ func (s *Session) KeyByID(tokenLabel string, id []byte) (KeyInfo, error) {
 	return KeyInfo{}, fmt.Errorf("no key found for id %x on token %q", id, tokenLabel)
 }
 
+// KeysOnToken returns every classified key on the session's token, as
+// KeyByID sees them (call it on a logged-in session).
+func (s *Session) KeysOnToken(tokenLabel string) []KeyInfo {
+	return s.listKeysOnToken(tokenLabel, true)
+}
+
+// KeyClassByID returns the CKA_KEY_TYPE (CKK_*) of the key with CKA_ID id,
+// read from its private-key object (any key type) or, when no private
+// object with that id is visible, from its public-key object. found is false
+// when no key object with that id is visible at all. EnrollKey uses it when
+// the listing (KeyByID) cannot classify the key, so the enrol path never
+// guesses a type (rc2 blocker: an EC key id was searched for as RSA).
+func (s *Session) KeyClassByID(id []byte) (ckk uintptr, found bool) {
+	if len(id) == 0 {
+		return 0, false
+	}
+	for _, class := range []uintptr{CKO_PRIVATE_KEY, CKO_PUBLIC_KEY} {
+		objs, err := s.findTyped(class, 0, true, id)
+		if err != nil {
+			continue
+		}
+		for _, obj := range objs {
+			b, err := s.attributeValue(obj, CKA_KEY_TYPE)
+			if err != nil {
+				continue
+			}
+			if kt, ok := decodeULong(b); ok {
+				return kt, true
+			}
+		}
+	}
+	return 0, false
+}
+
 // ECPublicKeyByID reads the curve and public point of the EC key with
 // CKA_ID id and returns them with the key's SubjectPublicKeyInfo DER. The
 // curve must be one of Curves.

@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -35,12 +36,13 @@ func samePublicKey(a, b *rsa.PublicKey) bool {
 	return a != nil && b != nil && a.N.Cmp(b.N) == 0 && a.E == b.E
 }
 
-// isNoMatchingKeyOnToken reports whether err is the "no RSA private key found"
-// error FindRSAPrivateKey produces (internal/pkcs11/session.go) when the
-// requested id has no matching key on the token — as opposed to other Enroll
-// failures (wrong PIN, self-test failure) that should pass through unchanged.
+// isNoMatchingKeyOnToken reports whether err says the requested id has no
+// matching key on the token (keyprovider.ErrNoTokenKey, or the "no RSA
+// private key found" error FindRSAPrivateKey produces in
+// internal/pkcs11/session.go) — as opposed to other Enroll failures (wrong
+// PIN, self-test failure) that should pass through unchanged.
 func isNoMatchingKeyOnToken(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "no RSA private key found")
+	return err != nil && (errors.Is(err, keyprovider.ErrNoTokenKey) || strings.Contains(err.Error(), "no RSA private key found"))
 }
 
 func runRebind() error {
