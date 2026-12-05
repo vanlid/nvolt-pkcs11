@@ -460,16 +460,16 @@ func runMachineRm(names []string, noRotate bool) (err error) {
 		}
 	}
 
-	var head string
+	var cp *git.Checkpoint
 	if global {
-		if head, err = git.HeadCommit(repoPath); err != nil {
+		if cp, err = git.NewCheckpoint(repoPath); err != nil {
 			return err
 		}
 		defer func() {
 			if err == nil {
 				return
 			}
-			if rerr := git.ResetHard(repoPath, head); rerr != nil {
+			if rerr := cp.Rollback(); rerr != nil {
 				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
 			}
 		}()

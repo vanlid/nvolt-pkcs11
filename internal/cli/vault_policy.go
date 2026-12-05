@@ -94,9 +94,9 @@ func runVaultPolicy(scheme string, set bool) (err error) {
 	backup := fileBackup{}
 	backup.add(policyPath)
 	backup.add(markerPath)
-	var head string
+	var cp *git.Checkpoint
 	if global {
-		if head, err = git.HeadCommit(repoPath); err != nil {
+		if cp, err = git.NewCheckpoint(repoPath); err != nil {
 			return err
 		}
 	}
@@ -105,7 +105,7 @@ func runVaultPolicy(scheme string, set bool) (err error) {
 			return
 		}
 		if global {
-			if rerr := git.ResetHard(repoPath, head); rerr != nil {
+			if rerr := cp.Rollback(); rerr != nil {
 				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -264,6 +265,60 @@ func TestMachineRmPushRejectedRollsBack(t *testing.T) {
 	after := snapshot(t, f.vaultPath)
 	if len(after) != len(before) {
 		t.Fatalf("file set changed %d -> %d", len(before), len(after))
+	}
+	for p, b := range before {
+		if after[p] != b {
+			t.Fatalf("changed %s", p)
+		}
+	}
+}
+
+// A failing `git add` (before anything is staged) still rolls back every
+// file Apply created: the reset alone would leave the new untracked
+// .rotation-pending.json behind.
+func TestMachineRmAddFailureRemovesNewFiles(t *testing.T) {
+	f, _ := newOrgUpgradeFixture(t)
+	if err := model.SavePolicy(f.vaultPath, model.Policy{MinScheme: "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, f, "policy")
+	head := gitRun(t, f.vaultPath, "rev-parse", "HEAD")
+	before := snapshot(t, f.vaultPath)
+
+	// A git wrapper on PATH that fails `git -C <repo> add ...`.
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	wrapper := "#!/bin/sh\nif [ \"$1\" = \"-C\" ] && [ \"$3\" = \"add\" ]; then echo 'add refused' >&2; exit 1; fi\nexec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	out, err := machineRm(t, true, "other-1")
+	if err == nil || !strings.Contains(err.Error(), "add") {
+		t.Fatalf("want the add failure, got %v\n%s", err, out)
+	}
+	if strings.Contains(err.Error(), "rollback failed") {
+		t.Fatalf("rollback failed: %v", err)
+	}
+	if got := gitRun(t, f.vaultPath, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD moved")
+	}
+	if _, err := os.Stat(filepath.Join(f.vaultPath, "app", vaultops.PendingFileName)); !os.IsNotExist(err) {
+		t.Fatalf("%s left behind after rollback (stat err %v)", vaultops.PendingFileName, err)
+	}
+	after := snapshot(t, f.vaultPath)
+	if len(after) != len(before) {
+		var extra []string
+		for p := range after {
+			if _, ok := before[p]; !ok {
+				extra = append(extra, p)
+			}
+		}
+		t.Fatalf("file set changed %d -> %d, new: %v", len(before), len(after), extra)
 	}
 	for p, b := range before {
 		if after[p] != b {

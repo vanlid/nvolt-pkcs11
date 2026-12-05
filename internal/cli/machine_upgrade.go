@@ -635,9 +635,9 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 	for _, j := range jobs {
 		backup.add(j.paths.GetWrappedKeyPath(j.env, machineID))
 	}
-	var head string
+	var cp *git.Checkpoint
 	if v.global {
-		if head, err = git.HeadCommit(v.repoPath); err != nil {
+		if cp, err = git.NewCheckpoint(v.repoPath); err != nil {
 			return err
 		}
 	}
@@ -646,7 +646,7 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 			return
 		}
 		if v.global {
-			if rerr := git.ResetHard(v.repoPath, head); rerr != nil {
+			if rerr := cp.Rollback(); rerr != nil {
 				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
 			}
 		}

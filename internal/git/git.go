@@ -2,7 +2,9 @@ package git
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -335,4 +337,74 @@ func ResetHard(repoPath, rev string) error {
 		return fmt.Errorf("git reset --hard failed: %w\nOutput: %s", err, string(output))
 	}
 	return nil
+}
+
+// Checkpoint records a repo's HEAD and its untracked files so a failed
+// operation can be undone with Rollback.
+type Checkpoint struct {
+	repoPath  string
+	Head      string
+	untracked map[string]bool
+}
+
+// NewCheckpoint records HEAD and the untracked (not ignored) files of repoPath.
+func NewCheckpoint(repoPath string) (*Checkpoint, error) {
+	head, err := HeadCommit(repoPath)
+	if err != nil {
+		return nil, err
+	}
+	files, err := untrackedFiles(repoPath)
+	if err != nil {
+		return nil, err
+	}
+	c := &Checkpoint{repoPath: repoPath, Head: head, untracked: map[string]bool{}}
+	for _, f := range files {
+		c.untracked[f] = true
+	}
+	return c, nil
+}
+
+// Rollback resets the repo to the recorded HEAD (ResetHard) and deletes the
+// untracked files created since the checkpoint: a reset only removes files
+// that were staged, so new files written before a failed `git add` (e.g. a
+// rotation-pending file) would otherwise stay behind. Files that were
+// already untracked at the checkpoint are kept.
+func (c *Checkpoint) Rollback() error {
+	if err := ResetHard(c.repoPath, c.Head); err != nil {
+		return err
+	}
+	files, err := untrackedFiles(c.repoPath)
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, f := range files {
+		if c.untracked[f] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(c.repoPath, filepath.FromSlash(f))); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("removing new files: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// untrackedFiles lists untracked, non-ignored files, repo-relative with
+// forward slashes.
+func untrackedFiles(repoPath string) ([]string, error) {
+	cmd := exec.Command("git", "-C", repoPath, "ls-files", "--others", "--exclude-standard", "-z")
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files --others failed: %w", err)
+	}
+	var out []string
+	for _, f := range strings.Split(string(output), "\x00") {
+		if f != "" {
+			out = append(out, f)
+		}
+	}
+	return out, nil
 }

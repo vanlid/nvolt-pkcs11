@@ -109,7 +109,7 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 	// puts the repo back on its previous commit, like `pqvolt rotate`.
 	if vault.IsGlobalMode(vaultPath) {
 		repoPath := vault.GetRepoPathFromVault(vaultPath)
-		head, herr := git.HeadCommit(repoPath)
+		cp, herr := git.NewCheckpoint(repoPath)
 		if herr != nil {
 			return herr
 		}
@@ -117,7 +117,7 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 			if err == nil {
 				return
 			}
-			if rerr := git.ResetHard(repoPath, head); rerr != nil {
+			if rerr := cp.Rollback(); rerr != nil {
 				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
 			}
 		}()
