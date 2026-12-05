@@ -57,7 +57,7 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		ident, _ := m.tokenIdentity(slot)
 		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed,
 			Mechs: mechs, MechsProbed: probed, SealMechs: sealMechs, SealMechsProbed: sealProbed, HWSlot: m.hwSlot(slot),
-			Manufacturer: ident.Manufacturer, Model: ident.Model})
+			Manufacturer: ident.Manufacturer, Model: ident.Model, TokenFlags: ident.Flags})
 	}
 	return out, nil
 }
@@ -142,7 +142,8 @@ func (m *Module) tokenIdentity(slot uintptr) (TokenIdentity, error) {
 		return TokenIdentity{}, fmt.Errorf("C_GetTokenInfo: %s", rvOf(rv))
 	}
 	trim := func(b []byte) string { return string(bytes.TrimRight(b, " \x00")) }
-	return TokenIdentity{Label: trim(info[:32]), Manufacturer: trim(info[32:64]), Model: trim(info[64:80])}, nil
+	return TokenIdentity{Label: trim(info[:32]), Manufacturer: trim(info[32:64]), Model: trim(info[64:80]),
+		Flags: getCKULong(info[96 : 96+ckULongSize])}, nil
 }
 
 // listRSAKeysOnToken enumerates RSA private- then public-key objects on the

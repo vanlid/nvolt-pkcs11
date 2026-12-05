@@ -8,10 +8,9 @@ package pkcs11
 // created with that build works end to end: a PIN token logs in after a module
 // reload (store re-read, token key re-derived), a wrong PIN is refused without
 // damaging the store. Each test uses its own token store directory on the
-// shared swtpm. (An empty-PIN store is not tested: nvolt never initializes the
-// TPM token without a PIN, and on an uninitialized wolfPKCS11 token objects are
-// not persisted across a reload, with the old scrypt build as with this one;
-// see the item 24 ledger.)
+// shared swtpm. With item 24 B the PIN is checked by the TPM (sealed token
+// key) and PBKDF2 remains the KDF of builds without B; this test still covers
+// a fresh store end to end. The empty-PIN store is in swtpm_sealed_test.go.
 
 import (
 	"bytes"

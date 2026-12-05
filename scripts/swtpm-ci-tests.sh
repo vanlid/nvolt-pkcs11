@@ -25,7 +25,10 @@
 #                        TestSwtpmECDH (items 19-20: P-256/P-384 keygen with the TPM template,
 #                        20 ECDH rounds each == crypto/ecdh, no derived-object leak),
 #                        TestSwtpmThreadAffinity + TestSwtpmConcurrentCallers (item 16
-#                        regression), TestCgo* (tpm_static, NVOLT_TEST_TPM)
+#                        regression), TestCgo* (tpm_static, NVOLT_TEST_TPM),
+#                        TestSwtpmSealed* (item 24 B: TPM-sealed token key: wrong PIN
+#                        counted by the TPM, set-PIN re-seal, lockout, empty PIN,
+#                        copied store on another swtpm, no legacy downgrade)
 #   internal/keyprovider TestPKCS11SealerSwtpm (tpm seed sealer, AES-256-GCM),
 #                        TestPKCS11SealerSwtpmBound (item 20G: bound NVPQ2 blobs, binding
 #                        and tamper refusal on the real token)
@@ -42,6 +45,16 @@ set -euo pipefail
 : "${NVOLT_TEST_SWTPM:?run inside scripts/swtpm-test.sh or the tpm-swtpm CI job}"
 
 mode=${1:-all}
+
+# TPM dictionary-attack parameters (rc2 item 24 B): the module's sealed token
+# key is DA-protected, and a fresh swtpm locks out after 3 wrong PINs for 1000
+# s. Allow many tries with a 1 s recovery so tests that use a wrong PIN on
+# purpose do not lock the TPM for the tests after them (the lockout test sets
+# its own limit and restores this). The lockout hierarchy auth is empty here.
+if command -v tpm2_dictionarylockout >/dev/null 2>&1; then
+	tpm2_dictionarylockout -T swtpm:host=127.0.0.1,port=2321 -s -n 1000 -t 1 -l 1 >/dev/null 2>&1 || echo "swtpm: could not set DA parameters" >&2
+	tpm2_dictionarylockout -T swtpm:host=127.0.0.1,port=2321 -c >/dev/null 2>&1 || true
+fi
 pkgs=(./internal/pkcs11/ ./internal/keyprovider/ ./internal/cli/)
 run='Swtpm|Cgo'
 status=0

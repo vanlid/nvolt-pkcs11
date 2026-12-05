@@ -112,7 +112,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/swtpm-module
-          key: swtpm-module-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pkcs11/versions.env', 'build/pkcs11/build-module.sh') }}
+          key: swtpm-module-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pkcs11/versions.env', 'build/pkcs11/build-module.sh', 'build/pkcs11/patches/**') }}
 
       - name: Build wolfPKCS11 module (TPM_INTERFACE=swtpm)
         if: steps.module-cache.outputs.cache-hit != 'true'

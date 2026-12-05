@@ -26,7 +26,7 @@ func (s *Session) OpenSiblingRW() (*Session, error) {
 		return nil, fmt.Errorf("C_OpenSession (RW): %s", rvOf(rv))
 	}
 	return &Session{m: s.m, handle: handle.get(), flags: s.flags, slot: s.slot,
-		ctxPIN: append([]byte(nil), s.ctxPIN...), ctxProtected: s.ctxProtected}, nil
+		ctxPIN: append([]byte(nil), s.ctxPIN...), ctxProtected: s.ctxProtected, rw: true}, nil
 }
 
 // aesKeyAttrs is the C_GenerateKey template for a sealing key: a persistent,

@@ -201,6 +201,12 @@ const (
 const (
 	CKF_TOKEN_INITIALIZED    uintptr = 0x00000400
 	CKF_USER_PIN_INITIALIZED uintptr = 0x00000008
+	// CKF_USER_PIN_TO_BE_CHANGED / CKF_SO_PIN_TO_BE_CHANGED: the built-in
+	// module (TPM-sealed token key, rc2 item 24 B) sets them while a PIN is
+	// still on the legacy software scheme (a store written by p11/rc1);
+	// C_SetPIN moves it to the TPM-sealed scheme (see legacy.go).
+	CKF_USER_PIN_TO_BE_CHANGED uintptr = 0x00080000
+	CKF_SO_PIN_TO_BE_CHANGED   uintptr = 0x00800000
 )
 
 // tokenNeedsInit reports whether a token's CK_TOKEN_INFO.flags indicate it must
@@ -493,12 +499,27 @@ type TokenListing struct {
 	// Manufacturer and Model are CK_TOKEN_INFO.manufacturerID / model,
 	// space-trimmed (the protection classification uses them, rc2 item 24 D).
 	Manufacturer, Model string
+	// TokenFlags is CK_TOKEN_INFO.flags (0 when not read).
+	TokenFlags uintptr
 }
 
 // TokenIdentity is the identifying part of a token's CK_TOKEN_INFO (label,
 // manufacturerID, model), space-trimmed.
 type TokenIdentity struct {
 	Label, Manufacturer, Model string
+	// Flags is CK_TOKEN_INFO.flags.
+	Flags uintptr
+}
+
+// SealedWolfModel is CK_TOKEN_INFO.model of the built-in wolfPKCS11 module
+// built with the TPM-sealed token key (rc2 item 24 B,
+// build/pkcs11/patches/tpm-sealed-key.c): the user PIN is a TPM authValue.
+const SealedWolfModel = "wolfpkcs11-seal"
+
+// LegacyPINScheme reports a token of the sealed built-in module whose user or
+// SO PIN is still on the legacy software scheme (p11/rc1 store).
+func (t TokenIdentity) LegacyPINScheme() bool {
+	return t.Model == SealedWolfModel && t.Flags&(CKF_USER_PIN_TO_BE_CHANGED|CKF_SO_PIN_TO_BE_CHANGED) != 0
 }
 
 // MechInfo is CK_MECHANISM_INFO: key size range (bits for EC and RSA) and

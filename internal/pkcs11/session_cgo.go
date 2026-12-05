@@ -43,6 +43,8 @@ type Session struct {
 	// CKA_ALWAYS_AUTHENTICATE keys (rc2 item 24 F; see session.go).
 	ctxPIN       []byte
 	ctxProtected bool
+	// rw: opened read-write (legacy.go reopens the session the same way).
+	rw bool
 }
 
 // moduleName names the module in error messages.
@@ -164,7 +166,7 @@ func (m *Module) openSession(tokenLabel string, rw bool) (*Session, error) {
 	if rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_OpenSession: %s", rvStr(rv))
 	}
-	return &Session{m: m, handle: handle, flags: tokenFlags, slot: slot}, nil
+	return &Session{m: m, handle: handle, flags: tokenFlags, slot: slot, rw: rw}, nil
 }
 
 // slotList returns the ids of all token-present slots.
@@ -248,7 +250,9 @@ func (m *Module) EnsureTokenInitialized(tokenLabel, pin string, onInit func()) (
 	// CKR_ARGUMENTS_BAD) reject C_InitToken with an empty SO PIN. A no-PIN flow
 	// (pin_mode=none) never performs a user login anyway, so an uninitialized
 	// token is used as-is — exactly the pre-existing behavior.
-	if pin == "" {
+	// Empty pin: only the built-in sealed module's token is initialized
+	// (empty user and SO PIN = empty TPM authValue; see session.go).
+	if pin == "" && !m.sealedWolfSlot(slot) {
 		return false, nil
 	}
 	if onInit != nil {
@@ -267,7 +271,9 @@ func (m *Module) EnsureTokenInitialized(tokenLabel, pin string, onInit func()) (
 // its backing array.
 func pinArg(b []byte) (C.CK_UTF8CHAR_PTR, C.CK_ULONG) {
 	if len(b) == 0 {
-		return nil, 0
+		// A valid pointer with length 0: wolfPKCS11 rejects a NULL PIN even
+		// for an empty one (the sealed module's pin_mode none token, item 24 B).
+		return (C.CK_UTF8CHAR_PTR)(unsafe.Pointer(&emptyPIN[0])), 0
 	}
 	return (C.CK_UTF8CHAR_PTR)(unsafe.Pointer(&b[0])), C.CK_ULONG(len(b))
 }
@@ -423,6 +429,7 @@ func (m *Module) tokenIdentity(slot C.CK_SLOT_ID) (TokenIdentity, error) {
 		Label:        trim(unsafe.Pointer(&info.label[0]), 32),
 		Manufacturer: trim(unsafe.Pointer(&info.manufacturerID[0]), 32),
 		Model:        trim(unsafe.Pointer(&info.model[0]), 16),
+		Flags:        uintptr(info.flags),
 	}, nil
 }
 
@@ -440,7 +447,7 @@ func (m *Module) tokenLabel(slot C.CK_SLOT_ID) (string, error) {
 // also avoids &pinB[0] on an empty slice.
 func (s *Session) Login(pin string) error {
 	if len(pin) == 0 {
-		return nil
+		return s.loginEmptySealed()
 	}
 	pinB := []byte(pin)
 	rv := s.m.c(func() C.CK_RV { return C.C_Login(s.handle, C.CKU_USER, bptr(pinB), C.CK_ULONG(len(pinB))) })
@@ -964,7 +971,7 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		ident, _ := m.tokenIdentity(slot)
 		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed,
 			Mechs: mechs, MechsProbed: probed, SealMechs: sealMechs, SealMechsProbed: sealProbed, HWSlot: m.hwSlot(slot),
-			Manufacturer: ident.Manufacturer, Model: ident.Model})
+			Manufacturer: ident.Manufacturer, Model: ident.Model, TokenFlags: ident.Flags})
 	}
 	return out, nil
 }

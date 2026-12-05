@@ -45,9 +45,9 @@ type ModuleProtection struct {
 }
 
 // tpmSealedPINModels lists CK_TOKEN_INFO.model values of TPM modules whose
-// token key is TPM-sealed with the PIN as authValue. Empty until item 24 B:
-// the patched wolfPKCS11 reports its model string here.
-var tpmSealedPINModels []string
+// token key is TPM-sealed with the PIN as authValue: the built-in wolfPKCS11
+// with the item 24 B patch (build/pkcs11/patches/tpm-sealed-key.c).
+var tpmSealedPINModels = []string{pkcs11.SealedWolfModel}
 
 // ModuleProtectionFor returns the PIN capability of a TPM module from its
 // file name and its token's CK_TOKEN_INFO.model. Non-TPM hardware returns the
@@ -115,9 +115,15 @@ func TokenProtection(module string, tok pkcs11.TokenListing, tpm bool) Protectio
 	if tpm {
 		hw = HardwareTPM
 	}
+	mp := ModuleProtectionFor(hw, module, tok.Model)
+	// A store of the sealed module still on the legacy PIN scheme (p11/rc1,
+	// not migrated yet) is checked in software until its migration.
+	if tok.TokenFlags&pkcs11.CKF_USER_PIN_TO_BE_CHANGED != 0 && tok.Model == pkcs11.SealedWolfModel {
+		mp.TPMChecksPIN = false
+	}
 	return ClassifyTokenProtection(TokenProtectionInput{
 		Hardware:       hw,
-		Module:         ModuleProtectionFor(hw, module, tok.Model),
+		Module:         mp,
 		SoftwareModule: softwareModule(module),
 		HWSlot:         tok.HWSlot,
 	})

@@ -30,7 +30,7 @@ func (s *Session) OpenSiblingRW() (*Session, error) {
 		return nil, fmt.Errorf("C_OpenSession (RW): %s", rvStr(rv))
 	}
 	return &Session{m: s.m, handle: handle, flags: s.flags, slot: s.slot,
-		ctxPIN: append([]byte(nil), s.ctxPIN...), ctxProtected: s.ctxProtected}, nil
+		ctxPIN: append([]byte(nil), s.ctxPIN...), ctxProtected: s.ctxProtected, rw: true}, nil
 }
 
 // GenerateAESKey creates a persistent, private, sensitive, non-extractable

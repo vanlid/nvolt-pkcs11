@@ -36,6 +36,8 @@ type Session struct {
 	// context-specific login of CKA_ALWAYS_AUTHENTICATE keys (rc2 item 24 F).
 	ctxPIN       []byte
 	ctxProtected bool
+	// rw: opened read-write (legacy.go reopens the session the same way).
+	rw bool
 }
 
 // moduleName names the module in error messages.
@@ -119,7 +121,7 @@ func (m *Module) openSession(tokenLabel string, rw bool) (*Session, error) {
 	if rvOf(rv) != CKR_OK {
 		return nil, ckErr("C_OpenSession", rvOf(rv))
 	}
-	return &Session{m: m, handle: handle.get(), flags: tokenFlags, slot: slot}, nil
+	return &Session{m: m, handle: handle.get(), flags: tokenFlags, slot: slot, rw: rw}, nil
 }
 
 // EnsureTokenInitialized brings a blank/uninitialized token up so it can be
@@ -151,12 +153,13 @@ func (m *Module) EnsureTokenInitialized(tokenLabel, pin string, onInit func()) (
 	if !tokenNeedsInit(flags) {
 		return false, nil
 	}
-	// A blank token can only be brought up when we have a PIN to set as its SO
-	// and user PIN: PKCS#11 (and wolfPKCS11 in particular, which returns
-	// CKR_ARGUMENTS_BAD) reject C_InitToken with an empty SO PIN. A no-PIN flow
-	// (pin_mode=none) never performs a user login anyway, so an uninitialized
-	// token is used as-is — exactly the pre-existing behavior.
-	if pin == "" {
+	// An empty pin (pin_mode=none) initializes only the built-in sealed
+	// module's token (rc2 item 24 B): an EMPTY user and SO PIN, i.e. an empty
+	// TPM authValue, so the token key is still sealed to this TPM and the
+	// objects persist (an uninitialized wolfPKCS11 token does not keep them
+	// across a reload). Other modules keep the pre-existing behavior: most
+	// reject an empty SO PIN, and pin_mode none never logs in.
+	if pin == "" && !m.sealedWolfSlot(slot) {
 		return false, nil
 	}
 	if onInit != nil {
@@ -180,12 +183,8 @@ func (m *Module) initToken(slot uintptr, label, soPin string) error {
 		lbl[i] = ' '
 	}
 	copy(lbl[:], label)
-	pinB := []byte(soPin)
-	var pinPtr uintptr
-	if len(pinB) > 0 {
-		pinPtr = uintptr(unsafe.Pointer(&pinB[0]))
-	}
-	rv := m.call(idxInitToken, slot, pinPtr, uintptr(len(pinB)),
+	pinB, pinPtr := pinBuf(soPin)
+	rv := m.call(idxInitToken, slot, pinPtr, uintptr(len(soPin)),
 		uintptr(unsafe.Pointer(&lbl[0])))
 	runtime.KeepAlive(pinB)
 	runtime.KeepAlive(&lbl)
@@ -210,18 +209,14 @@ func (m *Module) initUserPIN(slot uintptr, pin string) error {
 	sh := handle.get()
 	defer func() { _ = m.call(idxCloseSession, sh) }()
 
-	pinB := []byte(pin)
-	var pinPtr uintptr
-	if len(pinB) > 0 {
-		pinPtr = uintptr(unsafe.Pointer(&pinB[0]))
-	}
-	rv = m.call(idxLogin, sh, CKU_SO, pinPtr, uintptr(len(pinB)))
+	pinB, pinPtr := pinBuf(pin)
+	rv = m.call(idxLogin, sh, CKU_SO, pinPtr, uintptr(len(pin)))
 	runtime.KeepAlive(pinB)
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_Login (SO): %s", rvOf(rv))
 	}
 
-	rv = m.call(idxInitPIN, sh, pinPtr, uintptr(len(pinB)))
+	rv = m.call(idxInitPIN, sh, pinPtr, uintptr(len(pin)))
 	runtime.KeepAlive(pinB)
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_InitPIN: %s", rvOf(rv))
@@ -314,13 +309,7 @@ func (m *Module) TokenIdentity(tokenLabel string) (TokenIdentity, error) {
 	if err != nil {
 		return TokenIdentity{}, err
 	}
-	var info [256]byte
-	rv := m.call(idxGetTokenInfo, slot, uintptr(unsafe.Pointer(&info[0])))
-	if rvOf(rv) != CKR_OK {
-		return TokenIdentity{}, fmt.Errorf("C_GetTokenInfo: %s", rvOf(rv))
-	}
-	trim := func(b []byte) string { return string(bytes.TrimRight(b, " \x00")) }
-	return TokenIdentity{Label: trim(info[:32]), Manufacturer: trim(info[32:64]), Model: trim(info[64:80])}, nil
+	return m.tokenIdentity(slot)
 }
 
 // findSlot returns the slot id and CK_TOKEN_INFO.flags of the token whose
@@ -390,7 +379,7 @@ func (m *Module) findSlot(tokenLabel string) (slotID, tokenFlags uintptr, err er
 // Login, but this keeps Login itself safe for any future caller.
 func (s *Session) Login(pin string) error {
 	if pin == "" {
-		return nil
+		return s.loginEmptySealed()
 	}
 	pinB := []byte(pin)
 	rv := s.m.call(idxLogin, s.handle, CKU_USER,

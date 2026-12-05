@@ -64,6 +64,11 @@ func TestTokenProtection(t *testing.T) {
 		{"/usr/lib/opensc-pkcs11.so", pkcs11.TokenListing{Label: "OpenPGP card (User PIN)", HWSlot: bp(true)}, false, ProtectionHardwarePIN},
 		{"/usr/lib/libtpm2_pkcs11.so", pkcs11.TokenListing{Label: "nvolt"}, false, ProtectionTPMPIN},
 		{`C:\Windows\System32\wolfpkcs11.dll`, pkcs11.TokenListing{Label: "wolfPKCS11"}, false, ProtectionTPMSoftPIN},
+		// rc2 item 24 B: the sealed built-in module, migrated or fresh store.
+		{"embedded", pkcs11.TokenListing{Label: "wolfPKCS11", Model: pkcs11.SealedWolfModel}, true, ProtectionTPMPIN},
+		// ... and a p11/rc1 store it has not migrated yet (PIN still in software).
+		{"embedded", pkcs11.TokenListing{Label: "wolfPKCS11", Model: pkcs11.SealedWolfModel,
+			TokenFlags: pkcs11.CKF_USER_PIN_TO_BE_CHANGED}, true, ProtectionTPMSoftPIN},
 	}
 	for _, c := range cases {
 		if got := TokenProtection(c.module, c.tok, c.tpm); got != c.want {

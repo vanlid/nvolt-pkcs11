@@ -415,16 +415,16 @@ func loginSession(sess *pkcs11.Session, pin func() (string, error)) error {
 	case sess.ProtectedAuthPath():
 		return sess.LoginProtected()
 	case !sess.LoginRequired():
-		return nil
+		// The built-in sealed module's empty-PIN token (pin_mode none, rc2
+		// item 24 B) needs C_Login("") to show its private objects;
+		// Login("") is a no-op for every other token.
+		return sess.Login("")
 	default:
 		p, err := pin()
 		if err != nil {
 			return err
 		}
-		if p != "" {
-			return sess.Login(p)
-		}
-		return nil
+		return sess.Login(p) // "" (pin_mode none): see above
 	}
 }
 

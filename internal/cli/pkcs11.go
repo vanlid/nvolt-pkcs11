@@ -1014,10 +1014,10 @@ func runPKCS11Generate(module, token, label, idHex, keyType, pinMode string) err
 	}
 	defer func() { _ = sess.Close() }()
 
-	if pin != "" {
-		if err := sess.Login(pin); err != nil {
-			return fmt.Errorf("failed to log in: %w", err)
-		}
+	// An empty PIN logs in only on the built-in sealed module's empty-PIN
+	// token (pin_mode none, rc2 item 24 B); elsewhere it is a no-op.
+	if err := sess.Login(pin); err != nil {
+		return fmt.Errorf("failed to log in: %w", err)
 	}
 
 	// Empty tokens only (item 19 C): never add a second key next to, or over,
@@ -1209,10 +1209,10 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 	}
 	defer func() { _ = sess.Close() }()
 
-	if pin != "" {
-		if err := sess.Login(pin); err != nil {
-			return fmt.Errorf("failed to log in: %w", err)
-		}
+	// An empty PIN logs in only on the built-in sealed module's empty-PIN
+	// token (pin_mode none, rc2 item 24 B); elsewhere it is a no-op.
+	if err := sess.Login(pin); err != nil {
+		return fmt.Errorf("failed to log in: %w", err)
 	}
 
 	// Resolve the key id: honor an explicit --id (rejecting a collision with an
