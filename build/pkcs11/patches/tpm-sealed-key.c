@@ -127,8 +127,12 @@ static int wp11_Tpm_Seal(WP11_Slot* slot, const char* pin, int pinLen,
     rc = wolfTPM2_GetKeyTemplate_KeySeal(&tmpl, TPM_ALG_SHA256);
     if (rc == 0) {
         /* The template sets noDA; clear it so wrong PINs count toward the
-         * TPM dictionary-attack lockout. */
-        tmpl.objectAttributes &= ~TPMA_OBJECT_noDA;
+         * TPM dictionary-attack lockout. An EMPTY PIN (pin_mode none) keeps
+         * noDA: there is nothing to guess, and a DA lockout (which any local
+         * user can cause with wrong PINs elsewhere) must not stop the
+         * empty-PIN unseal at C_Initialize of an unattended machine. */
+        if (pinLen > 0)
+            tmpl.objectAttributes &= ~TPMA_OBJECT_noDA;
         /* Use only through a policy session with TPM2_PolicyAuthValue: the
          * PIN is then proven by an HMAC (key sessionKey || PIN) and never
          * sent; a password session (PIN in cleartext) is refused. */

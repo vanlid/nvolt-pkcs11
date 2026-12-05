@@ -245,6 +245,36 @@ func TestSwtpmSealedEmptyPIN(t *testing.T) {
 		}
 		aesRoundTrip(t, s, "item24-empty", ct)
 	})
+	// Review fix 6: the empty-PIN blob keeps noDA, so it still opens while
+	// the TPM is in DA lockout (caused here by a wrong PIN on another store).
+	if _, err := exec.LookPath("tpm2_dictionarylockout"); err != nil {
+		return
+	}
+	emptyStore := os.Getenv("WOLFPKCS11_TOKEN_PATH")
+	tpmDictionaryLockout(t, "-c")
+	tpmDictionaryLockout(t, "-s", "-n", "1", "-t", "600", "-l", "1")
+	t.Cleanup(func() {
+		tpmDictionaryLockout(t, "-s", "-n", "1000", "-t", "1", "-l", "1")
+		tpmDictionaryLockout(t, "-c")
+	})
+	pPath, pLabel, _ := sealedStore(t, "seal-other")
+	withSession(t, pPath, pLabel, func(m *Module, s *Session) {
+		if err := s.Login("wrong"); err == nil {
+			t.Fatal("wrong PIN accepted")
+		}
+	})
+	withSession(t, pPath, pLabel, func(m *Module, s *Session) {
+		if err := s.Login("seal-other"); err == nil || !strings.Contains(err.Error(), "CKR_PIN_LOCKED") {
+			t.Fatalf("the TPM should be in DA lockout now: %v", err)
+		}
+	})
+	t.Setenv("WOLFPKCS11_TOKEN_PATH", emptyStore)
+	withSession(t, path, label, func(m *Module, s *Session) {
+		if err := s.Login(""); err != nil {
+			t.Fatalf("empty-PIN token during a TPM DA lockout: %v", err)
+		}
+		aesRoundTrip(t, s, "item24-empty", ct)
+	})
 }
 
 // startSecondSwtpm starts another swtpm (fresh state) on port and returns a stop func.
