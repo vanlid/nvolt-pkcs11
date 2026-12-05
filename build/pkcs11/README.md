@@ -2,22 +2,22 @@
 
 ## Build variants
 
-nvolt ships as three build-tag-selected variants. `internal/pkcs11` (and
+pqvolt ships as three build-tag-selected variants. `internal/pkcs11` (and
 therefore `purego`, which needs `dlopen`/`LoadLibrary`) is compiled in only
 under `pkcs11` or `tpm_static` — the default build never imports it.
 
 | Variant | Build tag(s) | `CGO_ENABLED` | Static binary? | Software keys | External tokens (OpenSC/YubiKey) | TPM (wolfPKCS11) | How to build |
 |---|---|---|---|---|---|---|---|
-| **default** | *(none)* | `0` | Yes (Linux: fully static, `ldd` → "not a dynamic executable") | Yes | No — PKCS#11 code is stubbed out entirely | No | `make build` · `go install github.com/iluxav/nvolt/cmd/nvolt@latest` |
-| **pkcs11** | `pkcs11` (add `tpm_embed` for the bundled TPM module) | `0` | No — `purego` requires a dynamic ELF/PE/Mach-O to `dlopen`/`LoadLibrary` | Yes | Yes | Yes, if built with `tpm_embed` (needs `make module` first; Linux/Windows only, no TPM on darwin) | `go install -tags pkcs11 github.com/iluxav/nvolt/cmd/nvolt@latest` · `make build-pkcs11` (add `tpm_embed` for the TPM module) |
-| **nvolt-tpm-static** | `tpm_static` | `1` (musl) | Yes — fully static, wolfPKCS11 linked in directly (no `dlopen`) | Yes | No — this loader only exposes the linked-in TPM module | Yes | `make build-tpm` (Linux only; needs prebuilt static archives, not `go install`-able) → binary `nvolt-tpm-static` |
+| **default** | *(none)* | `0` | Yes (Linux: fully static, `ldd` → "not a dynamic executable") | Yes | No — PKCS#11 code is stubbed out entirely | No | `make build` · `go install github.com/iluxav/nvolt/cmd/pqvolt@latest` |
+| **pkcs11** | `pkcs11` (add `tpm_embed` for the bundled TPM module) | `0` | No — `purego` requires a dynamic ELF/PE/Mach-O to `dlopen`/`LoadLibrary` | Yes | Yes | Yes, if built with `tpm_embed` (needs `make module` first; Linux/Windows only, no TPM on darwin) | `go install -tags pkcs11 github.com/iluxav/nvolt/cmd/pqvolt@latest` · `make build-pkcs11` (add `tpm_embed` for the TPM module) |
+| **pqvolt-tpm-static** | `tpm_static` | `1` (musl) | Yes — fully static, wolfPKCS11 linked in directly (no `dlopen`) | Yes | No — this loader only exposes the linked-in TPM module | Yes | `make build-tpm` (Linux only; needs prebuilt static archives, not `go install`-able) → binary `pqvolt-tpm-static` |
 
 `pkcs11` and `tpm_static` are mutually exclusive; building with both
 tags fails to compile (`internal/pkcs11/tags_guard.go`).
 
 ### Per-platform reachability
 
-| Platform | Fully-static build possible? | Dynamic `-tags pkcs11` reaches | Fully-static TPM (`nvolt-tpm-static`) |
+| Platform | Fully-static build possible? | Dynamic `-tags pkcs11` reaches | Fully-static TPM (`pqvolt-tpm-static`) |
 |---|---|---|---|
 | **Linux** | Yes — the default build (`CGO_ENABLED=0`, no tags) is fully static | External tokens (OpenSC/YubiKey) + TPM (with `tpm_embed`) | Yes — `tpm_static`/musl, TPM only |
 | **Windows** | N/A — no fully-static concept; `LoadLibrary` is always available, so there's no static/dlopen tension to resolve | External tokens + TPM (with `tpm_embed`) | Not built — unnecessary, the dynamic build already reaches everything |
@@ -36,24 +36,24 @@ tags fails to compile (`internal/pkcs11/tags_guard.go`).
   dynamic `-tags pkcs11` build, for external tokens.
 - **External tokens (OpenSC/YubiKey) are always the dynamic `-tags pkcs11`
   path.** They are never statically linked; static linking is exclusive to
-  the wolfPKCS11-only `nvolt-tpm-static` flavor.
+  the wolfPKCS11-only `pqvolt-tpm-static` flavor.
 
-nvolt can talk to a TPM 2.0 through [wolfPKCS11](https://github.com/wolfSSL/wolfPKCS11),
+pqvolt can talk to a TPM 2.0 through [wolfPKCS11](https://github.com/wolfSSL/wolfPKCS11),
 which routes PKCS#11 key operations down to the chip via
 [wolfTPM](https://github.com/wolfSSL/wolfTPM). `build-module.sh` compiles wolfSSL,
 wolfTPM and wolfPKCS11 into a **single self-contained shared library** (~1.1 MB,
-depends only on libc) that nvolt embeds and loads at runtime.
+depends only on libc) that pqvolt embeds and loads at runtime.
 
 ## The stack
 
 ```
-nvolt ──PKCS#11 (dlopen)──▶ libwolfpkcs11.so ──wolfTPM──▶ TPM 2.0
+pqvolt ─PKCS#11 (dlopen)──▶ libwolfpkcs11.so ──wolfTPM──▶ TPM 2.0
                             (wolfSSL + wolfTPM statically linked in)
 ```
 
-nvolt itself stays cgo-free: it `dlopen`s the module via `purego`, exactly as it
+pqvolt itself stays cgo-free: it `dlopen`s the module via `purego`, exactly as it
 loads OpenSC/YubiKey modules. The only difference is that this module is carried
-*inside* the nvolt binary and extracted on demand (see "How nvolt uses it").
+*inside* the pqvolt binary and extracted on demand (see "How pqvolt uses it").
 
 ## Building the module
 
@@ -91,7 +91,7 @@ Pinned upstream versions (`versions.env`; the top of `build-module.sh` holds the
 - **`-fPIC` on the static deps** — so wolfSSL/wolfTPM archives can be linked into
   a shared object.
 - **`--disable-dh`** — the TPM supports only RSA and ECC (no DH), which is all
-  nvolt needs.
+  pqvolt needs.
 - **`--with-wolfcrypt=$PREFIX`** — points wolfTPM/wolfPKCS11 at our local wolfSSL
   install instead of a system copy.
 - **`WOLFTPM_NO_ACTIVE_THREAD_LS`** (wolfTPM and wolfPKCS11, both build paths) —
@@ -101,13 +101,13 @@ Pinned upstream versions (`versions.env`; the top of `build-module.sh` holds the
   with -173 (`BAD_FUNC_ARG`) and wolfPKCS11 reports `CKR_ENCRYPTED_DATA_INVALID`
   (decrypt), `CKR_FUNCTION_FAILED` (keygen) or `CKR_DEVICE_ERROR` (login). This
   was the intermittent Windows "TPM flakiness" up to v1.0.25.2-rc1, first
-  blamed on the AMD fTPM; it was nvolt calling the module from varying Go
-  threads. The fix is in nvolt (`internal/pkcs11/worker.go`: every call into a
+  blamed on the AMD fTPM; it was pqvolt calling the module from varying Go
+  threads. The fix is in pqvolt (`internal/pkcs11/worker.go`: every call into a
   module runs on one OS-thread-locked goroutine, so calls stay serialised on one
   thread); this define makes the context process-wide as a second line of
   defence. The module is still single-threaded: callers must serialise calls.
 
-## How nvolt uses it
+## How pqvolt uses it
 
 The module is embedded behind a build tag so ordinary builds never need the
 binary blob:
@@ -116,8 +116,8 @@ binary blob:
 # 1. Produce the module at the embed path (internal/pkcs11/dist/module.bin):
 build/pkcs11/build-module.sh
 
-# 2. Build nvolt WITH the embedded module:
-go build -tags "pkcs11 tpm_embed" -o nvolt ./cmd/nvolt
+# 2. Build pqvolt WITH the embedded module:
+go build -tags "pkcs11 tpm_embed" -o pqvolt ./cmd/pqvolt
 #   or: make build-embedded
 ```
 
@@ -126,7 +126,7 @@ go build -tags "pkcs11 tpm_embed" -o nvolt ./cmd/nvolt
 - **`-tags "pkcs11 tpm_embed"`** compiles the ~1.1 MB module into the binary.
 
 When compiled in, the built-in module appears as a **discovered option** like any
-external one — `DetectModules` lists it, so `nvolt pkcs11 list` (and the enroll
+external one — `DetectModules` lists it, so `pqvolt pkcs11 list` (and the enroll
 selection) show it with no flag:
 
 ```
@@ -140,8 +140,8 @@ machine with nothing else installed it becomes the sole default. You can also
 select it explicitly by path — the value is the sentinel **`embedded`**:
 
 ```bash
-nvolt pkcs11 list --module embedded
-NVOLT_PKCS11_MODULE=embedded nvolt init --pkcs11
+pqvolt pkcs11 list --pkcs11-module embedded
+NVOLT_PKCS11_MODULE=embedded pqvolt init --pkcs11   # or PQVOLT_PKCS11_MODULE
 ```
 
 `embedded` behaves as a real module path everywhere: `Open` materializes it to a
@@ -150,7 +150,7 @@ content-addressed file under the user cache dir (`~/.cache/nvolt/` on Linux) and
 never at startup, never for software-key or non-PKCS#11 commands) and idempotent
 (the hash-named file is reused across calls and processes). A machine whose
 `key_source.module` is `"embedded"` therefore carries no absolute path — it just
-means "use nvolt's built-in module."
+means "use pqvolt's built-in module."
 
 ## `dist/module.bin`
 
