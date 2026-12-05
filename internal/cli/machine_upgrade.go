@@ -855,10 +855,9 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 		backup.restore()
 	}()
 
-	// Test hook (swtpm e2e, rc2 item 24 C): a vault update that fails
-	// before anything is written, as an interrupted rotation would.
-	if os.Getenv("NVOLT_TEST_INJECT_UPGRADE_FAILURE") != "" {
-		return errors.New("injected failure (NVOLT_TEST_INJECT_UPGRADE_FAILURE)")
+	// Test hook, swtpm e2e builds only (testhook_inject_on.go).
+	if err := injectedUpgradeFailure(); err != nil {
+		return err
 	}
 	if !pqPublished {
 		if err := vault.PublishMachinePQ(mp, machineID, pqInfo); err != nil {

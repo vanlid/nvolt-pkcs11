@@ -186,7 +186,8 @@ func buildEmbedding(t *testing.T, root, module, out string) {
 			}
 		}()
 	}
-	cmd := exec.Command("go", "build", "-tags", "pkcs11 tpm_embed", "-o", out, "./cmd/nvolt")
+	// swtpm_e2e: the rotation-failure test hook (testhook_inject_on.go).
+	cmd := exec.Command("go", "build", "-tags", "pkcs11 tpm_embed swtpm_e2e", "-o", out, "./cmd/nvolt")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if b, err := cmd.CombinedOutput(); err != nil {
