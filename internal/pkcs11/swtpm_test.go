@@ -207,6 +207,10 @@ var swtpmCKR = regexp.MustCompile(`CKR_[A-Z_]+|0x[0-9a-fA-F]+`)
 // THREAD_LS_T gActiveTPM); without it the calls are also concurrent, which a
 // single-threaded module only survives if the loader serialises them.
 func swtpmThreadRun(t *testing.T, serialize bool) {
+	// Skip before locking the thread: t.Skip is runtime.Goexit, and a
+	// goroutine that exits while LockOSThread'd crashes a CGO_ENABLED=0
+	// purego binary (fakecgo thread exit), e.g. in scripts/softhsm-test.sh.
+	hsmtest.Swtpm(t)
 	// Setup (C_Initialize, token init, login, keygen) on one locked thread so it
 	// is deterministic; only the workload below is exposed to thread migration.
 	runtime.LockOSThread()
