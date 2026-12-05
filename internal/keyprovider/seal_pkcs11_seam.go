@@ -138,7 +138,7 @@ func (s *pkcs11Sealer) sealingKey() (uintptr, error) {
 	key, err128 := s.tok.GenerateAESKey(s.label, 128)
 	if err128 != nil {
 		if errors.Is(err128, errTokenUnsupported) {
-			return 0, pkcs11Fallback(fmt.Sprintf("tpm sealer: token cannot generate an AES sealing key "+
+			return 0, tokenUnsupported(fmt.Sprintf("tpm sealer: token cannot generate an AES sealing key "+
 				"(AES-256: %v; AES-128: %v)", err, err128))
 		}
 		return 0, fmt.Errorf("tpm sealer: generate AES-128 sealing key: %w", err128)
@@ -181,7 +181,7 @@ func (s *pkcs11Sealer) seal(seed, aad []byte) ([]byte, error) {
 	ct, err := s.tok.EncryptAESGCM(key, iv, aad, seed)
 	if err != nil {
 		if errors.Is(err, errTokenUnsupported) {
-			return nil, pkcs11Fallback(fmt.Sprintf("tpm sealer: token cannot encrypt with AES-GCM (%v)", err))
+			return nil, tokenUnsupported(fmt.Sprintf("tpm sealer: token cannot encrypt with AES-GCM (%v)", err))
 		}
 		return nil, fmt.Errorf("tpm sealer: encrypt: %w", err)
 	}

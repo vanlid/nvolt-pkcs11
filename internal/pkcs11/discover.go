@@ -52,10 +52,11 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		keys := s.listKeysOnToken(label, false)
 		ids, listed := s.listObjectIDsOnToken()
 		mechs, probed := s.ProbeMechanisms()
+		sealMechs, sealProbed := s.ProbeSealMechanisms()
 		_ = s.Close()
 		ident, _ := m.tokenIdentity(slot)
 		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed,
-			Mechs: mechs, MechsProbed: probed, HWSlot: m.hwSlot(slot),
+			Mechs: mechs, MechsProbed: probed, SealMechs: sealMechs, SealMechsProbed: sealProbed, HWSlot: m.hwSlot(slot),
 			Manufacturer: ident.Manufacturer, Model: ident.Model})
 	}
 	return out, nil

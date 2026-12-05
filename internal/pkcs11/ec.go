@@ -92,9 +92,20 @@ func (s *Session) MechanismInfo(mech uintptr) (MechInfo, error) {
 // cannot tell, e.g. CKR_FUNCTION_NOT_SUPPORTED): callers then fall back to
 // the static capability table.
 func (s *Session) ProbeMechanisms() (mechs map[uintptr]MechInfo, probed bool) {
+	return s.probeMechList(ProbeMechs)
+}
+
+// ProbeSealMechanisms is ProbeMechanisms for SealProbeMechs (AES key
+// generation and AES-GCM, rc2 item 24 E), kept separate so a module that
+// cannot answer for AES does not hide its EC/RSA answers.
+func (s *Session) ProbeSealMechanisms() (mechs map[uintptr]MechInfo, probed bool) {
+	return s.probeMechList(SealProbeMechs)
+}
+
+func (s *Session) probeMechList(list []uintptr) (mechs map[uintptr]MechInfo, probed bool) {
 	mechs = map[uintptr]MechInfo{}
 	probed = true
-	for _, m := range ProbeMechs {
+	for _, m := range list {
 		mi, rv := s.mechanismInfo(m)
 		switch rv {
 		case CKR_OK:

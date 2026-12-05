@@ -500,3 +500,47 @@ func loadPKCS11ClassicalKey(src *types.KeySource, kt, spkiPEM string) (hybrid.Cl
 	}
 	return &pkcs11ECKey{kt: kt, curve: c, sess: sess, priv: priv}, release, nil
 }
+
+// TokenAESGCMProbe returns the SealerCaps.TokenAESGCM probe for src's token
+// (rc2 item 24 E): a no-login listing of the module and the token's
+// AES-KEY-GEN / AES-GCM mechanism info. The built-in TPM module is not
+// probed (nil): the TPM sealer is its usual choice and opening it a second
+// time in the same process is avoided.
+func TokenAESGCMProbe(src *types.KeySource) func() Tri {
+	if src == nil || src.Source != sourcePKCS11 {
+		return nil
+	}
+	token, _, err := ParsePKCS11URI(src.URI)
+	if err != nil || HardwareForModule(src.Module, token) == HardwareTPM {
+		return nil
+	}
+	return func() Tri {
+		toks, err := pkcs11.ListTokensAndKeys(src.Module)
+		if err != nil {
+			return TriUnknown
+		}
+		for _, t := range toks {
+			if t.Label != token {
+				continue
+			}
+			switch ok, known := t.AESGCMSupport(); {
+			case !known:
+				return TriUnknown
+			case ok:
+				return TriYes
+			default:
+				return TriNo
+			}
+		}
+		return TriUnknown
+	}
+}
+
+// sealerTokenLabel is the token label in a PKCS#11 URI ("" if unparsable).
+func sealerTokenLabel(uri string) string {
+	tok, _, err := ParsePKCS11URI(uri)
+	if err != nil {
+		return ""
+	}
+	return tok
+}

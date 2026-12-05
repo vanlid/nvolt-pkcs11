@@ -65,6 +65,10 @@ func TestSoftHSMProtectionAttrs(t *testing.T) {
 		if tok.Label != hsmtest.TokenLabel {
 			continue
 		}
+		// rc2 item 24 E: SoftHSM can hold AES keys and do AES-GCM.
+		if ok, known := tok.AESGCMSupport(); !ok || !known {
+			t.Errorf("SoftHSM AESGCMSupport = %v, %v; want true, true (mechs %v)", ok, known, tok.SealMechs)
+		}
 		if tok.HWSlot == nil || *tok.HWSlot {
 			t.Errorf("SoftHSM slot: HWSlot=%v, want false", tok.HWSlot)
 		}

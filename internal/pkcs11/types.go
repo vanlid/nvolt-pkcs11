@@ -406,6 +406,9 @@ type TokenListing struct {
 	// when the module did not answer definitively (then nothing is known).
 	Mechs       map[uintptr]MechInfo
 	MechsProbed bool
+	// SealMechs / SealMechsProbed: as Mechs, for SealProbeMechs.
+	SealMechs       map[uintptr]MechInfo
+	SealMechsProbed bool
 	// HWSlot is CKF_HW_SLOT of the slot's CK_SLOT_INFO (nil: not read).
 	HWSlot *bool
 	// Manufacturer and Model are CK_TOKEN_INFO.manufacturerID / model,
@@ -428,3 +431,25 @@ type MechInfo struct {
 // ProbeMechs are the mechanisms whose CK_MECHANISM_INFO discovery reads
 // (TokenListing.Mechs): ECDH, EC and RSA key generation.
 var ProbeMechs = []uintptr{CKM_ECDH1_DERIVE, CKM_EC_KEY_PAIR_GEN, CKM_RSA_PKCS_KEY_PAIR_GEN}
+
+// SealProbeMechs are the mechanisms the token seed sealer needs
+// (TokenListing.SealMechs, rc2 item 24 E): AES key generation and AES-GCM.
+var SealProbeMechs = []uintptr{CKM_AES_KEY_GEN, CKM_AES_GCM}
+
+// CK_MECHANISM_INFO.flags bits for the sealer probe.
+const (
+	CKF_ENCRYPT  uintptr = 0x00000100
+	CKF_GENERATE uintptr = 0x00008000
+)
+
+// AESGCMSupport says whether the token can hold an AES key and do AES-GCM
+// with it, from TokenListing.SealMechs: (true, true) yes, (false, true) no,
+// (_, false) the module did not tell.
+func (t TokenListing) AESGCMSupport() (supported, known bool) {
+	if !t.SealMechsProbed {
+		return false, false
+	}
+	gen, okG := t.SealMechs[CKM_AES_KEY_GEN]
+	gcm, okC := t.SealMechs[CKM_AES_GCM]
+	return okG && okC && gen.Flags&CKF_GENERATE != 0 && gcm.Flags&(CKF_ENCRYPT|CKF_DECRYPT) == CKF_ENCRYPT|CKF_DECRYPT, true
+}

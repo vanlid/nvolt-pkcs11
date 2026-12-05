@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -61,7 +62,10 @@ ML-KEM key from 'pqvolt machine init'; if its login-keychain seed is lost,
 
 Sealers (--sealer):
   auto      keychain on macOS with a Secure Enclave key, tpm for a PKCS#11
-            wolfPKCS11/TPM module, fido2 for OpenSC (YubiKey), else software
+            wolfPKCS11/TPM module, fido2 for OpenSC (YubiKey), else software;
+            a token that cannot hold AES-GCM keys (PIV/OpenPGP cards) gets
+            fido2 (Windows) or, with an SSH key file, software (one line
+            says so)
   software  AES-256-GCM keyed from ~/.nvolt/private_key.pem (software-key
             machines only); for a machine whose key is an SSH key file
             (machine init --privkey), keyed from that key (not the file's
@@ -98,9 +102,49 @@ Examples:
 	},
 }
 
-// autoSealer picks the sealer for --sealer auto from the machine's key
-// source (keyprovider.AutoSealer).
-func autoSealer(src *types.KeySource) (string, error) { return keyprovider.AutoSealer(src) }
+// autoSealer picks the sealer for --sealer auto from the machine's key source
+// and what the token and the OS can do (keyprovider.ChooseAutoSealer, rc2
+// item 24 E); note is the one-line message when it fell back.
+func autoSealer(src *types.KeySource) (name, note string, err error) {
+	return keyprovider.ChooseAutoSealer(src, sealerCaps(src))
+}
+
+// tokenSealFallback test-seals a throwaway seed with the token sealer s. If
+// the token cannot do it (keyprovider.IsTokenSealUnsupported) it returns the
+// fallback sealer and its one-line note; "" when s works; an error when s
+// fails otherwise or no fallback exists.
+func tokenSealFallback(src *types.KeySource, s seal.Sealer) (name, note string, err error) {
+	probe := make([]byte, 32)
+	if _, err := rand.Read(probe); err != nil {
+		return "", "", err
+	}
+	_, serr := s.Seal(probe)
+	clear(probe)
+	if serr == nil {
+		return "", "", nil
+	}
+	if !keyprovider.IsTokenSealUnsupported(serr) {
+		return "", "", fmt.Errorf("pq sealer %q: %w", keyprovider.SealerTPM, serr)
+	}
+	caps := sealerCaps(src)
+	caps.TokenAESGCM = func() keyprovider.Tri { return keyprovider.TriNo }
+	name, note, err = keyprovider.ChooseAutoSealer(src, caps)
+	if err != nil {
+		return "", "", fmt.Errorf("%w (%v)", err, serr)
+	}
+	if name == keyprovider.SealerTPM {
+		return "", "", serr
+	}
+	return name, note, nil
+}
+
+// sealerCaps builds the capabilities for the auto choice; a variable so tests
+// can stand in a token without AES-GCM.
+var sealerCaps = func(src *types.KeySource) keyprovider.SealerCaps {
+	caps := keyprovider.DefaultSealerCaps(src)
+	caps.TokenAESGCM = keyprovider.TokenAESGCMProbe(src)
+	return caps
+}
 
 // sealerFor builds a pq sealer (keyprovider.SealerFor); a variable so tests
 // can stand in a sealer that fails like a locked keychain.
@@ -341,11 +385,19 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	if sealerName == "" {
 		sealerName = sealerAuto
 	}
+	autoChosen := false
 	if sealerName == sealerAuto {
 		if st.seed != nil && !force {
 			sealerName = st.sealerName // keep the sealer of the existing key
-		} else if sealerName, err = autoSealer(&src); err != nil {
-			return err
+		} else {
+			var note string
+			if sealerName, note, err = autoSealer(&src); err != nil {
+				return err
+			}
+			autoChosen = true
+			if note != "" {
+				ui.Info("%s", note)
+			}
 		}
 	}
 	if st.seed != nil && !force && sealerName != st.sealerName {
@@ -356,6 +408,21 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	sealer, err := sealers.get(sealerName)
 	if err != nil {
 		return fmt.Errorf("pq sealer %q: %w", sealerName, err)
+	}
+	if autoChosen && sealerName == keyprovider.SealerTPM {
+		// rc2 item 24 E: a token that advertises (or does not say) AES-GCM
+		// but cannot actually make the sealing key or seal: try once now,
+		// before any vault is touched, and fall back like a token without it.
+		if fb, note, ferr := tokenSealFallback(&src, sealer); ferr != nil {
+			return ferr
+		} else if fb != "" {
+			ui.Info("%s", note)
+			sealerName = fb
+			newSrc.PQSealer = fb
+			if sealer, err = sealers.get(fb); err != nil {
+				return fmt.Errorf("pq sealer %q: %w", fb, err)
+			}
+		}
 	}
 
 	// --- vaults this machine belongs to (pull org vaults first) ---
