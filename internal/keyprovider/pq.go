@@ -351,3 +351,12 @@ func (l *lazyPQKey) Decapsulate(ct []byte) ([]byte, error) {
 	l.mu.Unlock()
 	return k.Decapsulate(ct)
 }
+
+// SetFIDO2SealerForTest replaces the fido2 sealer constructor (tests of
+// other packages drive the fido2 flows with a fake authenticator) and
+// returns a function restoring the real one.
+func SetFIDO2SealerForTest(f func(machineID string) (seal.Sealer, error)) (restore func()) {
+	old := newFIDO2SealerFn
+	newFIDO2SealerFn = f
+	return func() { newFIDO2SealerFn = old }
+}

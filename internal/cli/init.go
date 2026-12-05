@@ -145,6 +145,9 @@ func initLocalMode() error {
 
 		// Check if current machine is already in the vault
 		paths := vault.GetVaultPaths(vaultPath, "")
+		if machineInfo, _, err = adoptVaultIdentity(paths, machineInfo); err != nil {
+			return err
+		}
 		machinePath := paths.GetMachineInfoPath(machineInfo.ID)
 		if vault.FileExists(machinePath) {
 			ui.Success("Machine already registered in vault")
@@ -227,7 +230,11 @@ func initGlobalMode(repoSpec string) error {
 			}
 		}
 
-		// Check if current machine is already registered
+		// Check if current machine is already registered (or registered
+		// under another ID with this same key: adopt that identity)
+		if machineInfo, _, err = adoptVaultIdentity(vault.GetVaultPaths(repoPath, ""), machineInfo); err != nil {
+			return err
+		}
 		machinePath := filepath.Join(machinesDir, fmt.Sprintf("%s.json", machineInfo.ID))
 		machineExists := vault.FileExists(machinePath)
 
@@ -279,8 +286,21 @@ func initGlobalMode(repoSpec string) error {
 		return fmt.Errorf("failed to create machines directory: %w", err)
 	}
 
-	// Add current machine to vault (use empty project name for machines at root level)
+	// Add current machine to vault (use empty project name for machines at
+	// root level), unless the vault already lists this key under another ID
+	// (same hardware key on a new computer): then adopt that identity.
 	paths := vault.GetVaultPaths(repoPath, "")
+	machineInfo, adopted, err := adoptVaultIdentity(paths, machineInfo)
+	if err != nil {
+		return err
+	}
+	if adopted || vault.FileExists(paths.GetMachineInfoPath(machineInfo.ID)) {
+		ui.Success("Machine already registered in vault")
+		ui.Success("Global vault joined")
+		ui.Section("Next steps:")
+		ui.PrintGlobalUsage()
+		return nil
+	}
 	if err := vault.AddMachineToVault(paths, machineInfo); err != nil {
 		return fmt.Errorf("failed to add machine to vault: %w", err)
 	}

@@ -27,6 +27,11 @@ const sealerAuto = "auto"
 var machineUpgradeSealer string
 var machineUpgradeForce bool
 
+// machineUpgradePublish is --publish-sealed: "" (default: publish for the
+// fido2 sealer, or when this machine's sealed seed is already published),
+// "true" or "false".
+var machineUpgradePublish string
+
 var machineUpgradeCmd = &cobra.Command{
 	Use:   "upgrade",
 	Short: "Give this machine a post-quantum (ML-KEM-768) key",
@@ -72,9 +77,21 @@ the software sealer is not an option for it, and there is no TPM fallback
 yet (TPM2 seal is not built): such a machine stays v1 (keep the
 vault policy at v1), or use a YubiKey (--sealer fido2) or another machine.
 
+Sealed seed in the vault (--publish-sealed):
+  The SEALED seed (never the seed) can be published as pq.sealed_seed in
+  machines/<id>.json, bound to the machine ID and pq key fingerprint, so the
+  same hardware works on another computer (or after losing ~/.nvolt): join
+  with the same key finds this machine and unseals the vault copy.
+  Default: on for fido2 (YubiKey) and for a machine already published; off
+  for tpm (the TPM key never leaves that TPM: useful only to recover a lost
+  ~/.nvolt on the same PC) and software (protected by the key file only).
+  Not available for keychain (the seed stays in the login keychain).
+  --publish-sealed=false removes a published copy.
+
 Examples:
   pqvolt machine upgrade
-  pqvolt machine upgrade --sealer software   # software-key machines only`,
+  pqvolt machine upgrade --sealer software   # software-key machines only
+  pqvolt machine upgrade --publish-sealed    # also publish a tpm/software sealed seed`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMachineUpgrade(machineUpgradeSealer, machineUpgradeForce)
@@ -203,7 +220,8 @@ type sealedState struct {
 }
 
 // readSealedState reads the sealed blob at p and unseals it with the sealer
-// named in its header.
+// named in its header. A bound blob must be bound to this machine (its pq
+// fingerprint is checked against the unsealed seed).
 func readSealedState(sealers *upgradeSealers, p string) (*sealedState, error) {
 	blob, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
@@ -213,7 +231,7 @@ func readSealedState(sealers *upgradeSealers, p string) (*sealedState, error) {
 		return nil, fmt.Errorf("read %s: %w", p, err)
 	}
 	st := &sealedState{blob: blob, exists: true}
-	name, _, err := seal.DecodeBlob(blob)
+	name, err := seal.BlobSealerName(blob)
 	if err != nil {
 		st.unsealErr = err
 		return st, nil
@@ -224,7 +242,20 @@ func readSealedState(sealers *upgradeSealers, p string) (*sealedState, error) {
 		st.unsealErr = err
 		return st, nil
 	}
-	st.seed, st.unsealErr = seal.UnsealSeed(s, blob)
+	var want *seal.Binding
+	if seal.IsBound(blob) {
+		_, b, _, _, err := seal.DecodeBoundBlob(blob)
+		if err != nil {
+			st.unsealErr = err
+			return st, nil
+		}
+		if b.MachineID != sealers.machineID {
+			st.unsealErr = fmt.Errorf("sealed seed belongs to machine %q, not %q", b.MachineID, sealers.machineID)
+			return st, nil
+		}
+		want = &b
+	}
+	st.seed, st.unsealErr = seal.UnsealSeedAny(s, blob, want)
 	return st, nil
 }
 
@@ -275,6 +306,20 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	st, err := readSealedState(sealers, sealedPath)
 	if err != nil {
 		return err
+	}
+	// Local cache missing or unusable but a sealed seed is published (in
+	// machine-info.json or a vault): recover it (keyprovider.UnsealSeed
+	// rewrites the cache), then read the cache again.
+	if (st.seed == nil) && !force && src.PQSealer != "" && mi.PQ != nil {
+		if seed, rerr := keyprovider.UnsealSeed(mi.ID, &src); rerr == nil {
+			clear(seed)
+			if st, err = readSealedState(sealers, sealedPath); err != nil {
+				return err
+			}
+			if st.seed != nil {
+				ui.Info("%s", "Recovered the sealed pq seed from its published copy")
+			}
+		}
 	}
 	defer func() { clear(st.seed) }()
 	prev, err := readSealedState(sealers, prevPath)
@@ -337,6 +382,8 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 
 	// Has any vault (or machine-info.json) already got a pq key for us?
 	published := map[string]string{} // vault -> published pq public key
+	publishedPQ := map[string]*types.PQInfo{}
+	sealedPublished := mi.PQ != nil && mi.PQ.SealedSeed != nil
 	for _, v := range vaults {
 		m, err := findVaultMachine(v.machinesPaths(), mi.ID)
 		if err != nil {
@@ -344,7 +391,20 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		}
 		if m.PQ != nil {
 			published[v.name()] = m.PQ.PublicKey
+			publishedPQ[v.name()] = m.PQ
+			sealedPublished = sealedPublished || m.PQ.SealedSeed != nil
 		}
+	}
+	// Publish the sealed seed? (item 20G)
+	publish := sealerName == keyprovider.SealerFIDO2 || sealedPublished
+	switch machineUpgradePublish {
+	case "true":
+		publish = true
+	case "false":
+		publish = false
+	}
+	if publish && sealerName == keyprovider.SealerKeychain {
+		return errors.New("--publish-sealed: the keychain sealer keeps the seed in the login keychain (not exportable), so it cannot be published")
 	}
 
 	// --- choose the seed: reuse, refuse, or generate ---
@@ -491,12 +551,22 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		}
 	}
 
-	homeDone := !newKey && mi.PQ != nil && mi.PQ.PublicKey == pqInfo.PublicKey && src.PQSealer == sealerName
+	// The local blob must be a bound (NVPQ2) blob when publishing: an
+	// existing unbound one is re-sealed (same seed).
+	binding := seal.Binding{MachineID: mi.ID, PQFingerprint: pqInfo.Fingerprint}
+	reseal := newKey || !st.exists || (publish && !seal.IsBound(st.blob))
+	if !reseal && publish {
+		if pqInfo.SealedSeed, err = keyprovider.PublishedSealedSeed(st.blob); err != nil {
+			return err
+		}
+	}
+
+	homeDone := !newKey && pqSame(mi.PQ, pqInfo) && src.PQSealer == sealerName
 	allPublished := true
 	for _, v := range vaults {
-		allPublished = allPublished && published[v.name()] == pqInfo.PublicKey
+		allPublished = allPublished && pqSame(publishedPQ[v.name()], pqInfo)
 	}
-	if !newKey && st.exists && homeDone && allPublished && pending == 0 {
+	if !reseal && st.exists && homeDone && allPublished && pending == 0 {
 		if prev.exists {
 			_ = os.Remove(prevPath) // every vault is on the new key
 		}
@@ -506,12 +576,17 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 
 	// --- seal first, so the seed is on disk before any vault references it ---
 	var newBlob []byte
-	if newKey || !st.exists {
-		blob, err := seal.SealSeed(sealer, seed)
+	if reseal {
+		var blob []byte
+		if publish {
+			blob, err = seal.SealSeedBound(sealer, seed, binding)
+		} else {
+			blob, err = seal.SealSeed(sealer, seed)
+		}
 		if err != nil {
 			return fmt.Errorf("seal pq seed: %w", err)
 		}
-		if back, err := seal.UnsealSeed(sealer, blob); err != nil || !bytes.Equal(back, seed) {
+		if back, err := seal.UnsealSeedAny(sealer, blob, &binding); err != nil || !bytes.Equal(back, seed) {
 			if err == nil {
 				err = errors.New("seed mismatch")
 			}
@@ -526,6 +601,11 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 			return fmt.Errorf("write %s: %w", sealedPath, err)
 		}
 		newBlob = blob
+		if publish {
+			if pqInfo.SealedSeed, err = keyprovider.PublishedSealedSeed(blob); err != nil {
+				return err
+			}
+		}
 	}
 	// undoForce puts back the seed a --force run replaced when no vault took
 	// the new key, keeping the new seed in <id>.sealed.new: should a push have
@@ -556,7 +636,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	var failures []string
 	done := 0
 	for _, v := range vaults {
-		if err := upgradeOneVault(v, mi.ID, pqInfo, jobs[v.name()], published[v.name()] == pqInfo.PublicKey); err != nil {
+		if err := upgradeOneVault(v, mi.ID, pqInfo, jobs[v.name()], pqSame(publishedPQ[v.name()], pqInfo)); err != nil {
 			ui.Error("%s", fmt.Sprintf("%s: %v", v.name(), err))
 			failures = append(failures, fmt.Sprintf("%s: %v", v.name(), err))
 			continue
@@ -584,6 +664,9 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		_ = os.Remove(prevPath) // every vault is on the new key
 	}
 	ui.Success("%s", fmt.Sprintf("Machine %s upgraded: pq %s (sealer %s), %d wrap(s) rewritten as v2", mi.ID, pqInfo.Fingerprint, sealerName, pending-len(skipped)))
+	if pqInfo.SealedSeed != nil {
+		ui.Info("%s", "The sealed pq seed is published in the vault (pq.sealed_seed): the same "+sealerName+" sealer can recover it on another computer or after losing ~/.nvolt.")
+	}
 	ui.Info("%s", otherVaultsNote)
 	return nil
 }
@@ -698,5 +781,31 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 func init() {
 	machineUpgradeCmd.Flags().StringVar(&machineUpgradeSealer, "sealer", sealerAuto, "Seed sealer: auto|software|keychain|tpm|fido2")
 	machineUpgradeCmd.Flags().BoolVar(&machineUpgradeForce, "force", false, "Create a new pq key even if one exists (v2 wraps under the old key are lost)")
+	machineUpgradeCmd.Flags().Var(publishFlag{&machineUpgradePublish}, "publish-sealed", "Publish the sealed pq seed in the vault (default: fido2 or already published); =false removes it")
+	machineUpgradeCmd.Flags().Lookup("publish-sealed").NoOptDefVal = "true"
 	machineCmd.AddCommand(machineUpgradeCmd)
 }
+
+// publishFlag is the tri-state --publish-sealed flag ("" unset, "true", "false").
+type publishFlag struct{ v *string }
+
+func (f publishFlag) String() string {
+	if f.v == nil {
+		return ""
+	}
+	return *f.v
+}
+
+func (f publishFlag) Set(s string) error {
+	switch strings.ToLower(s) {
+	case "true", "1", "yes":
+		*f.v = "true"
+	case "false", "0", "no":
+		*f.v = "false"
+	default:
+		return fmt.Errorf("--publish-sealed takes true or false, not %q", s)
+	}
+	return nil
+}
+
+func (publishFlag) Type() string { return "bool" }

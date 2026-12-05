@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -295,5 +296,62 @@ func TestUnlockClassicalWrap(t *testing.T) {
 	got, _, err := e.phone.masterKey(e.phID, "demo", "staging")
 	if err != nil || !bytes.Equal(got, mk) {
 		t.Fatalf("staging key: %v", err)
+	}
+}
+
+// TestMachinesWithSealedSeedField: machines carrying pq.sealed_seed (item
+// 20G, published by desktop machines) are listed and granted normally; the
+// phone never needs or touches the field.
+func TestMachinesWithSealedSeedField(t *testing.T) {
+	e := setupOrg(t, true)
+	lapDir := e.lap.repoDir(e.lapID)
+	lapV := vaultops.Vault{MachinesDir: filepath.Join(lapDir, "machines"),
+		WrappedKeysDir: filepath.Join(lapDir, "demo", "wrapped_keys"),
+		SecretsDir:     filepath.Join(lapDir, "demo", "secrets"), Project: "demo"}
+	sm := newSchemeMachine(t, "yubi-pc", "p384", 0)
+	sm.m.PQ.Sealer = "fido2"
+	sm.m.PQ.SealedSeed = &types.SealedSeed{V: 1, Sealer: "fido2", Blob: base64.StdEncoding.EncodeToString([]byte("NVPQ2-opaque"))}
+	if err := lapV.AddMachine(sm.m); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Push(e.lapID, "yubikey machine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Sync(e.phID); err != nil {
+		t.Fatal(err)
+	}
+	s, err := e.phone.ListMachines(e.phID)
+	if err != nil || !strings.Contains(s, `"yubi-pc"`) {
+		t.Fatalf("ListMachines: %v %s", err, s)
+	}
+	found := false
+	for _, r := range listAccess(t, e.phone, e.phID) {
+		if r.ID == "yubi-pc" {
+			found = true
+			if !r.CanGrant || !r.HasPQ {
+				t.Fatalf("row %+v", r)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("not listed")
+	}
+	if err := e.phone.Grant(e.phID, "demo", "default", "yubi-pc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Push(e.phID, "grant"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Sync(e.lapID); err != nil {
+		t.Fatal(err)
+	}
+	mk, _, _ := e.lap.masterKey(e.lapID, "demo", "default")
+	if got, err := lapV.Unwrap("default", "yubi-pc", sm.ck, sm.pq); err != nil || !bytes.Equal(got, mk) {
+		t.Fatalf("unwrap: %v", err)
+	}
+	// the phone's grant left the published sealed seed untouched
+	b, _ := os.ReadFile(filepath.Join(lapV.MachinesDir, "yubi-pc.json"))
+	if !strings.Contains(string(b), `"sealed_seed"`) {
+		t.Fatal("sealed_seed lost")
 	}
 }

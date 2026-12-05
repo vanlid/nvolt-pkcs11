@@ -1,6 +1,8 @@
 // Package seal protects the 64-byte ML-KEM seed at rest. A Sealer turns the
 // seed into an opaque payload; the core frames it into a blob stored on the
-// device (never in a repo).
+// device. Since rc2 (item 20G) a bound blob (bound.go) may also be published
+// in the vault as machines/<id>.json pq.sealed_seed; the seed itself never
+// leaves the device unsealed.
 //
 // Blob layout (shared by every sealer):
 //
