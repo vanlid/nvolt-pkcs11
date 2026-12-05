@@ -5,6 +5,7 @@
 package pkcs11
 
 import (
+	"path/filepath"
 	"fmt"
 	"sync"
 	"unsafe"
@@ -28,6 +29,10 @@ type Module struct {
 	// CK_FUNCTION_LIST, detected at Open (see detectHeaderOffset) rather than
 	// assumed per platform.
 	headerOffset int
+
+	// name is the module's file name (or the built-in module's name), for
+	// error messages that name the module (rc2 item 24 F).
+	name string
 
 	initOnce    sync.Once
 	initErr     error
@@ -62,6 +67,12 @@ type libWorker struct {
 // a test can record the OS thread the module is called on).
 var testCallHook func(idx int)
 
+// testCallOverride, when set by a test, may answer a call instead of the
+// module (ok=true: rv is returned and the module is not called), to inject
+// return codes a real module will not produce on demand (token removed, a
+// sensitive derived secret; rc2 item 24 F).
+var testCallOverride func(idx int) (rv uintptr, ok bool)
+
 var (
 	libWorkersMu sync.Mutex
 	libWorkers   = map[uintptr]*libWorker{}
@@ -90,6 +101,12 @@ func (m *Module) call(idx int, args ...uintptr) uintptr {
 		if m.fnList == nil {
 			rv = uintptr(CKR_CRYPTOKI_NOT_INITIALIZED)
 			return
+		}
+		if testCallOverride != nil {
+			if r, ok := testCallOverride(idx); ok {
+				rv = r
+				return
+			}
 		}
 		rv, _, _ = purego.SyscallN(m.fn(idx), args...)
 	}); err != nil {
@@ -128,7 +145,9 @@ func (m *Module) initialize() error {
 // worker; if the library was loaded before (same handle), the Module joins
 // that library's existing worker instead.
 func Open(path string) (*Module, error) {
+	name := filepath.Base(path)
 	if path == embeddedModuleSentinel {
+		name = "built-in wolfPKCS11 (TPM)"
 		extracted, err := extractEmbeddedModule()
 		if err != nil {
 			return nil, err
@@ -157,6 +176,7 @@ func Open(path string) (*Module, error) {
 	lw.refs++
 	m.lib = lw
 	libWorkersMu.Unlock()
+	m.name = name
 	return m, nil
 }
 

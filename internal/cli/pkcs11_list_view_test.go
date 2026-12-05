@@ -126,6 +126,13 @@ func init() {
 				Tokens: []pkcs11.TokenListing{{Label: "nvolt", HWSlot: boolPtr(false)}}},
 			{Kind: moduleOther, Name: "yubihsm_pkcs11.so", Path: "/usr/lib/yubihsm_pkcs11.so", Source: "path",
 				Tokens: []pkcs11.TokenListing{{Label: "YubiHSM", HWSlot: boolPtr(true)}}},
+		}}},
+		struct {
+			name string
+			view pkcs11ListView
+		}{"duplicate-labels", pkcs11ListView{Modules: []moduleView{
+			openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: true, Keys: []pkcs11.KeyInfo{rsaKey("PIV_II", 3)}},
+				pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: true, Keys: []pkcs11.KeyInfo{rsaKey("PIV_II", 3)}}),
 		}}})
 }
 

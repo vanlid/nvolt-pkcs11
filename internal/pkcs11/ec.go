@@ -381,6 +381,19 @@ func (s *Session) CheckECKeyProtected(priv Object) error {
 	return nil
 }
 
+// contextLoginIfNeeded performs the context-specific login (C_Login with
+// CKU_CONTEXT_SPECIFIC) that a CKA_ALWAYS_AUTHENTICATE key requires for each
+// operation (rc2 item 24 F), with the PIN the session logged in with (or the
+// protected authentication path). Call it right after the operation's *Init
+// (or right before C_DeriveKey, which has no Init). A key without the
+// attribute (or whose attribute cannot be read) needs nothing.
+func (s *Session) contextLoginIfNeeded(obj Object) error {
+	if !alwaysAuthenticate(s.attributeValue(obj, CKA_ALWAYS_AUTHENTICATE)) {
+		return nil
+	}
+	return s.contextLogin()
+}
+
 // ECDH computes the ECDH shared secret Z (the x-coordinate, left-padded to
 // the curve's field size) between the token's private key priv on curve c
 // and the peer's uncompressed point. The derived session object is destroyed
@@ -390,15 +403,21 @@ func (s *Session) ECDH(priv Object, c Curve, peer []byte) (z []byte, err error) 
 	if _, perr := c.ecdh.NewPublicKey(peer); perr != nil {
 		return nil, fmt.Errorf("ECDH: peer point is not a valid %s point: %w", c.Name, perr)
 	}
+	if err := s.contextLoginIfNeeded(priv); err != nil {
+		return nil, err
+	}
 	obj, rv := s.deriveECDH(priv, peer, 0)
 	if rv == CKR_TEMPLATE_INCOMPLETE {
 		// Modules such as SoftHSM need CKA_VALUE_LEN for a generic secret.
 		// Never sent by default: a TPM may return Z shorter than the field
 		// size, and wolfPKCS11 then refuses a larger CKA_VALUE_LEN.
+		if err := s.contextLoginIfNeeded(priv); err != nil {
+			return nil, err
+		}
 		obj, rv = s.deriveECDH(priv, peer, c.Size)
 	}
 	if rv != CKR_OK {
-		return nil, fmt.Errorf("C_DeriveKey(CKM_ECDH1_DERIVE): %s", rv)
+		return nil, ecdhDeriveErr(s.moduleName(), rv)
 	}
 	defer func() {
 		if derr := s.destroyObject(obj); derr != nil {
@@ -408,8 +427,7 @@ func (s *Session) ECDH(priv Object, c Curve, peer []byte) (z []byte, err error) 
 	}()
 	v, gerr := s.attributeValue(obj, CKA_VALUE)
 	if gerr != nil {
-		return nil, fmt.Errorf("ECDH: the token derived the shared secret but does not reveal it "+
-			"(the private key is probably CKA_SENSITIVE; wolfPKCS11 makes derived keys inherit that): %w", gerr)
+		return nil, ecdhSensitiveErr(s.moduleName(), gerr)
 	}
 	defer clear(v)
 	out := LeftPad(v, c.Size)
@@ -417,6 +435,30 @@ func (s *Session) ECDH(priv Object, c Curve, peer []byte) (z []byte, err error) 
 		return nil, fmt.Errorf("ECDH: the token returned a %d-byte shared secret for %s (want at most %d)", len(v), c.Name, c.Size)
 	}
 	return out, nil
+}
+
+// ecdhDeriveErr is the error for a failed C_DeriveKey(CKM_ECDH1_DERIVE).
+// A template refusal there usually means the module will not create a
+// readable (CKA_SENSITIVE=false, CKA_EXTRACTABLE=true) derived secret.
+func ecdhDeriveErr(module string, rv CKRV) error {
+	switch rv {
+	case CKR_TEMPLATE_INCONSISTENT, CKR_ATTRIBUTE_VALUE_INVALID:
+		return fmt.Errorf("C_DeriveKey(CKM_ECDH1_DERIVE): %s: the module %s refuses a readable derived secret "+
+			"(pqvolt asks for CKA_SENSITIVE=false, CKA_EXTRACTABLE=true); allow non-sensitive derived keys in the "+
+			"module's key-derivation policy, or use another key source", rv, module)
+	}
+	return ckErr("C_DeriveKey(CKM_ECDH1_DERIVE)", rv)
+}
+
+// ecdhSensitiveErr is the error when the token derived the ECDH secret but
+// will not reveal its CKA_VALUE: the module marked the derived key sensitive
+// (wolfPKCS11 makes derived keys inherit CKA_SENSITIVE from the base key;
+// some HSMs force derived keys sensitive by policy).
+func ecdhSensitiveErr(module string, cause error) error {
+	return fmt.Errorf("ECDH: the module %s derived the shared secret but marked it CKA_SENSITIVE (or not extractable), "+
+		"so pqvolt cannot read it: change the module's setting that makes derived keys sensitive (wolfPKCS11: derived "+
+		"keys inherit CKA_SENSITIVE from the private key; HSMs: the key-derivation / \"derived keys always sensitive\" "+
+		"policy), or use an RSA key on this token: %w", module, cause)
 }
 
 // GenerateECKeyPair creates an ECDH key pair on curve c on the token

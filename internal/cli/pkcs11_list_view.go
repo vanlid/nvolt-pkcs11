@@ -130,8 +130,16 @@ func renderModuleBody(w io.Writer, m moduleView, v pkcs11ListView) {
 		fmt.Fprintln(w, "  No token found (card not inserted, or the module has no slots)")
 		return
 	}
+	labels := map[string]int{}
+	for _, tok := range m.Tokens {
+		labels[tok.Label]++
+	}
 	for _, tok := range m.Tokens {
 		renderToken(w, m, tok, v)
+		if n := labels[tok.Label]; n > 1 {
+			fmt.Fprintf(w, "    warning: %d connected tokens are labelled %q; pqvolt names a token by its label and refuses to guess:\n", n, tok.Label)
+			fmt.Fprintln(w, "      connect only the one you mean, or give one of them another label with its own tool")
+		}
 	}
 }
 

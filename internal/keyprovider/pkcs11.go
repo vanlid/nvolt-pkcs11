@@ -338,17 +338,27 @@ func (d *pkcs11Decrypter) Public() crypto.PublicKey { return d.pub }
 // Decrypt unwraps a ciphertext on the token. All failures return the single
 // opaque errUnwrap so no padding-oracle signal leaks.
 func (d *pkcs11Decrypter) Decrypt(_ io.Reader, wrapped []byte, _ crypto.DecrypterOpts) ([]byte, error) {
+	// opaque keeps every ciphertext-dependent failure the single errUnwrap;
+	// token/PIN state errors (token removed, per-use PIN of a
+	// CKA_ALWAYS_AUTHENTICATE key) carry no padding signal and are shown
+	// (rc2 item 24 F).
+	opaque := func(err error) error {
+		if pkcs11.IsTokenStateError(err) {
+			return fmt.Errorf("pkcs11: unwrap failed: %w", err)
+		}
+		return errUnwrap
+	}
 	switch d.src.OAEPMode {
 	case oaepModeNative:
 		out, err := d.sess.DecryptOAEPSHA256(d.priv, wrapped)
 		if err != nil {
-			return nil, errUnwrap
+			return nil, opaque(err)
 		}
 		return out, nil
 	case oaepModeRaw:
 		raw, err := d.sess.DecryptRawRSA(d.priv, wrapped)
 		if err != nil {
-			return nil, errUnwrap
+			return nil, opaque(err)
 		}
 		out, err := nvcrypto.UnpadOAEPSHA256(raw, (d.pub.N.BitLen()+7)/8)
 		if err != nil {
