@@ -48,8 +48,8 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		if rvOf(rv) != CKR_OK {
 			continue
 		}
-		s := &Session{m: m, handle: handle.get()}
-		keys := s.listRSAKeysOnToken(label)
+		s := &Session{m: m, handle: handle.get(), slot: slot}
+		keys := s.listKeysOnToken(label)
 		ids, listed := s.listObjectIDsOnToken()
 		_ = s.Close()
 		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed})
@@ -181,10 +181,16 @@ func (s *Session) listObjectIDsOnToken() ([][]byte, bool) {
 // findObjects returns all handles of objects of the given class, limited to
 // RSA keys when rsaOnly, optionally filtered to a specific CKA_ID.
 func (s *Session) findObjects(class uintptr, rsaOnly bool, id []byte) ([]Object, error) {
+	return s.findObjectsTmpl(class, CKK_RSA, !rsaOnly, id)
+}
+
+// findObjectsTmpl returns all handles of objects of the given class, limited
+// to keyType unless anyType, optionally filtered to a specific CKA_ID.
+func (s *Session) findObjectsTmpl(class, keyType uintptr, anyType bool, id []byte) ([]Object, error) {
 	// CKA_CLASS/CKA_KEY_TYPE values are CK_ULONGs (encodeCKULong sizes per ABI).
 	attrs := []attr{{typ: CKA_CLASS, val: encodeCKULong(class)}}
-	if rsaOnly {
-		attrs = append(attrs, attr{typ: CKA_KEY_TYPE, val: encodeCKULong(CKK_RSA)})
+	if !anyType {
+		attrs = append(attrs, attr{typ: CKA_KEY_TYPE, val: encodeCKULong(keyType)})
 	}
 	if len(id) > 0 {
 		attrs = append(attrs, attr{typ: CKA_ID, val: id})
