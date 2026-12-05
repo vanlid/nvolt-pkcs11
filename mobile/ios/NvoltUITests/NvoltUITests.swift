@@ -126,22 +126,23 @@ final class NvoltUITests: XCTestCase {
         XCTAssertFalse(app.buttons["rewrap-acme-mac-AbC12_x"].exists)
     }
 
-    /// Holders are multi-selectable; "Revoke selected" asks for confirmation,
-    /// then revokes with rotation and pushes.
+    /// Holders are multi-selectable; "Revoke selected" opens the confirm
+    /// sheet (rotation switch on by default), then revokes with rotation and pushes.
     func testRevokeWithRotation() {
         openKeys()
         tap(app.buttons["grantLink"])
-        XCTAssertFalse(app.buttons["revokeRotateButton"].isEnabled, "nothing selected yet")
+        XCTAssertFalse(app.buttons["revokeButton"].isEnabled, "nothing selected yet")
+        XCTAssertFalse(app.buttons["Revoke without rotating"].exists, "one button; the sheet's switch chooses")
         let select = app.buttons["select-acme-mac-AbC12_x"]
         tap(select)
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "selected"), object: select)
         XCTAssertEqual(XCTWaiter().wait(for: [selected], timeout: timeout), .completed)
-        scrollTo(app.buttons["revokeRotateButton"])
-        tap(app.buttons["revokeRotateButton"])
-        let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: timeout))
-        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "rotated")).firstMatch.exists)
-        tap(alert.buttons["Revoke and rotate"])
+        scrollTo(app.buttons["revokeButton"])
+        tap(app.buttons["revokeButton"])
+        XCTAssertTrue(app.navigationBars["Revoke access?"].waitForExistence(timeout: timeout))
+        XCTAssertEqual(app.switches["rotateToggle"].value as? String, "1", "rotation is the default")
+        XCTAssertTrue(app.staticTexts["revokeExplanation"].label.contains("rotated"))
+        tap(app.buttons["revokeConfirmButton"])
         let message = app.staticTexts["messageText"]
         let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@",
                                                                    "Revoked acme-mac-AbC12_x"), object: message)
@@ -156,13 +157,19 @@ final class NvoltUITests: XCTestCase {
         openKeys()
         tap(app.buttons["grantLink"])
         tap(app.buttons["select-acme-mac-AbC12_x"])
-        scrollTo(app.buttons["revokeNoRotateButton"])
-        tap(app.buttons["revokeNoRotateButton"])
-        let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: timeout))
-        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@",
-                                                               "still know the old key until you rotate")).firstMatch.exists)
-        tap(alert.buttons["Revoke without rotating"])
+        scrollTo(app.buttons["revokeButton"])
+        tap(app.buttons["revokeButton"])
+        let toggle = app.switches["rotateToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        // Tap the switch itself (right edge), not the label.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)
+        XCTAssertEqual(XCTWaiter().wait(for: [off], timeout: timeout), .completed)
+        let warning = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@",
+                                                                      "still know the old key until you rotate"),
+                                                object: app.staticTexts["revokeExplanation"])
+        XCTAssertEqual(XCTWaiter().wait(for: [warning], timeout: timeout), .completed)
+        tap(app.buttons["revokeConfirmButton"])
         // The banner is the list's first section: scroll back to the top.
         let message = app.staticTexts["messageText"]
         XCTAssertTrue(message.waitForExistence(timeout: timeout))

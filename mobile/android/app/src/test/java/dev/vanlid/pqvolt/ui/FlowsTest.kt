@@ -3,6 +3,8 @@ package dev.vanlid.pqvolt.ui
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -185,21 +187,24 @@ class FlowsTest {
 
     // --- rc2: revoke (item 12) -------------------------------------------------------------
 
-    private fun selectAndRevoke(h: Harness, button: String, confirm: String) {
+    private fun selectAndRevoke(h: Harness, rotate: Boolean = true) {
         openGrant(h)
         click("mac-v1") // has access: toggles selection, never grants
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v2"))
         click("mac-v2")
         assertTrue(h.client.calls.none { it.startsWith("grant:") })
-        click(button)
+        click("Revoke selected")
+        seen("Revoke access?")
+        rule.onNodeWithText("Rotate the key (recommended)").assertIsOn() // default
+        if (!rotate) click("Rotate the key (recommended)")
         assertTrue("confirm first", h.client.calls.none { it.startsWith("revoke") })
-        click(confirm)
+        click("Revoke")
     }
 
     @Test
     fun revokeSelectedRotatesOnceAndPushes() {
         val h = joined()
-        selectAndRevoke(h, "Revoke selected", "Yes, revoke and rotate")
+        selectAndRevoke(h)
         seen("rotated", substring = true) // dialog text is gone, message mentions the rotation
         assertEquals(listOf("unlock", "revoke:mac-v1,mac-v2:rotate=true", "push"),
             h.client.calls.filter { it == "unlock" || it.startsWith("revoke") || it == "push" })
@@ -211,11 +216,16 @@ class FlowsTest {
         val h = joined()
         openGrant(h)
         click("mac-v1")
-        click("Revoke without rotating")
+        click("Revoke selected")
+        seen("rotated", substring = true)
+        absent("still know the old key", substring = true)
+        click("Rotate the key (recommended)") // switch off: the warning replaces the rotation text
+        rule.onNodeWithText("Rotate the key (recommended)").assertIsOff()
         seen("still know the old key", substring = true)
         click("Cancel")
         assertTrue(h.client.calls.none { it.startsWith("revoke") })
-        click("Revoke selected")
+        click("Revoke selected") // reopened: rotation is on again
+        rule.onNodeWithText("Rotate the key (recommended)").assertIsOn()
         seen("rotated", substring = true)
         click("Cancel")
         assertTrue(h.client.calls.none { it.startsWith("revoke") })
@@ -224,7 +234,7 @@ class FlowsTest {
     @Test
     fun revokeWithoutRotatingShowsPendingBanner() {
         val h = joined()
-        selectAndRevoke(h, "Revoke without rotating", "Yes, revoke without rotating")
+        selectAndRevoke(h, rotate = false)
         assertTrue("revoke:mac-v1,mac-v2:rotate=false" in h.client.calls)
         assertTrue("push" in h.client.calls)
         seen("Rotation pending: mac-v1, mac-v2", substring = true)
@@ -242,7 +252,7 @@ class FlowsTest {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v1"))
         click("mac-v1")
         click("Revoke selected")
-        click("Yes, revoke and rotate")
+        click("Revoke")
         absent("Rotation pending", substring = true)
     }
 
@@ -250,7 +260,7 @@ class FlowsTest {
     fun revokeRefusalShowsGoMessage() {
         val h = joined()
         h.client.revokeError = "revoke: would leave no machine with access to prod"
-        selectAndRevoke(h, "Revoke selected", "Yes, revoke and rotate")
+        selectAndRevoke(h)
         seen("would leave no machine with access to prod", substring = true)
         assertTrue("push" !in h.client.calls)
     }
@@ -259,16 +269,16 @@ class FlowsTest {
     fun failedPushAfterRevokeOffersPushNow() {
         val h = joined()
         h.client.pushError = "push: network unreachable"
-        selectAndRevoke(h, "Revoke selected", "Yes, revoke and rotate")
+        selectAndRevoke(h)
         seen("network unreachable", substring = true)
         seen("Push now")
     }
 
     @Test
-    fun revokeButtonsNeedASelection() {
+    fun revokeButtonNeedsASelection() {
         openGrant(joined())
         rule.onNodeWithText("Revoke selected").assertIsNotEnabled()
-        rule.onNodeWithText("Revoke without rotating").assertIsNotEnabled()
+        absent("Revoke without rotating") // one button; the dialog's switch chooses
     }
 
     // --- rc2: About (item 13) --------------------------------------------------------------

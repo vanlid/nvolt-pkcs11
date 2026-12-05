@@ -11,7 +11,9 @@ struct GrantView: View {
     @State private var selected: String?
     /// Machines with access selected for revocation.
     @State private var revoking: Set<String> = []
-    @State private var confirm: Bool?   // rotate?
+    /// The confirm sheet is open; its switch picks rotation (on by default).
+    @State private var confirming = false
+    @State private var rotate = true
 
     var body: some View {
         let all = model.access[ref] ?? []
@@ -100,12 +102,12 @@ struct GrantView: View {
                     Text("Tap the circles to select machines for revocation.")
                 }
                 Section {
-                    Button("Revoke selected (rotate key)", role: .destructive) { confirm = true }
-                        .disabled(selectedHolders(granted).isEmpty || model.isBusy)
-                        .accessibilityIdentifier("revokeRotateButton")
-                    Button("Revoke without rotating") { confirm = false }
-                        .disabled(selectedHolders(granted).isEmpty || model.isBusy)
-                        .accessibilityIdentifier("revokeNoRotateButton")
+                    Button("Revoke selected", role: .destructive) {
+                        rotate = true // rotation is the default every time
+                        confirming = true
+                    }
+                    .disabled(selectedHolders(granted).isEmpty || model.isBusy)
+                    .accessibilityIdentifier("revokeButton")
                 } footer: {
                     Text("Removes their access to \(ref.title) only; they stay in the repo. Unlocks with Face ID "
                         + "if needed, then pushes.")
@@ -115,17 +117,14 @@ struct GrantView: View {
         .navigationTitle("Grant")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.loadAccess(ref) }
-        .alert(confirm == true ? "Revoke and rotate?" : "Revoke without rotating?",
-               isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-               presenting: confirm) { rotate in
-            Button(rotate ? "Revoke and rotate" : "Revoke without rotating", role: .destructive) {
+        .sheet(isPresented: $confirming) {
+            RevokeSheet(ids: selectedHolders(granted), env: ref.title, rotate: $rotate) {
                 let ids = selectedHolders(granted)
+                let rotating = rotate
+                confirming = false
                 revoking = []
-                Task { await model.revoke(ref, machineIDs: ids, rotate: rotate) }
+                Task { await model.revoke(ref, machineIDs: ids, rotate: rotating) }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { rotate in
-            Text(RevokeText.confirmation(ids: selectedHolders(granted), env: ref.title, rotate: rotate))
         }
     }
 
@@ -135,7 +134,54 @@ struct GrantView: View {
     }
 }
 
-/// What a revocation does, in plain words (confirmation alert).
+/// Confirms a revocation: the machines, a "Rotate the key (recommended)"
+/// switch (on by default) and what each choice does; without rotation the
+/// warning is shown in red. Revoke / Cancel are full-width, stacked.
+private struct RevokeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let ids: [String]
+    let env: String
+    @Binding var rotate: Bool
+    let onRevoke: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Machines") {
+                    ForEach(ids, id: \.self) { Text($0).font(.body.monospaced()) }
+                }
+                Section {
+                    Toggle("Rotate the key (recommended)", isOn: $rotate)
+                        .accessibilityIdentifier("rotateToggle")
+                    Text(RevokeText.confirmation(ids: ids, env: env, rotate: rotate))
+                        .foregroundStyle(rotate ? Color.primary : Color.red)
+                        .accessibilityIdentifier("revokeExplanation")
+                }
+                Section {
+                    VStack(spacing: 12) {
+                        Button(role: .destructive, action: onRevoke) {
+                            Text("Revoke").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .accessibilityIdentifier("revokeConfirmButton")
+                        Button { dismiss() } label: {
+                            Text("Cancel").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("revokeCancelButton")
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .navigationTitle("Revoke access?")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// What a revocation does, in plain words (revoke confirm sheet).
 enum RevokeText {
     static func confirmation(ids: [String], env: String, rotate: Bool) -> String {
         let who = ids.joined(separator: ", ")

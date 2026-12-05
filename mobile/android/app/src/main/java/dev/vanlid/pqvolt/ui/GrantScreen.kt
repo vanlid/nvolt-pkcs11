@@ -1,6 +1,9 @@
 package dev.vanlid.pqvolt.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,11 +11,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AccessInfo
 import dev.vanlid.pqvolt.AppState
@@ -30,15 +37,16 @@ import dev.vanlid.pqvolt.Screen
 /**
  * Access to one environment (Go ListAccess, grantable first). Machines Grant
  * would accept: tap to grant. Machines with access (not this phone): greyed
- * "has access (v1 | hybrid v2 | classical-v1, <classical alg>)", multi-selectable for Revoke (with or without
- * rotating, confirmed first), plus an explicit "Re-wrap as v2" for a v1 wrap.
+ * "has access (v1 | hybrid v2 | classical-v1, <classical alg>)", multi-selectable for Revoke (one button; the
+ * confirm dialog has a "Rotate the key (recommended)" switch, on by default), plus an explicit "Re-wrap as v2" for a v1 wrap.
  * Refused machines show Go's reason. Grant, re-wrap and revoke need the env
  * unlocked (one fingerprint); revoke pushes right away, the others via Push.
  */
 @Composable
 fun GrantScreen(state: AppState, s: Screen.Grant) {
     var selected by remember(s) { mutableStateOf(setOf<String>()) }
-    var confirm by remember(s) { mutableStateOf<Boolean?>(null) } // rotate?
+    var confirm by remember(s) { mutableStateOf(false) }
+    var rotate by remember(s) { mutableStateOf(true) }
     val rows = state.access.filter { it.id != state.machineId }
     // Drop selections that no longer have access (after a revoke reload).
     val selectable = rows.filter { it.hasAccess }.map { it.id }.toSet()
@@ -51,8 +59,10 @@ fun GrantScreen(state: AppState, s: Screen.Grant) {
             Modifier.padding(vertical = 4.dp),
         )
         ActionRow {
-            OutlinedButton(onClick = { confirm = true }, enabled = chosen.isNotEmpty() && !state.busy) { Text("Revoke selected") }
-            OutlinedButton(onClick = { confirm = false }, enabled = chosen.isNotEmpty() && !state.busy) { Text("Revoke without rotating") }
+            OutlinedButton(
+                onClick = { rotate = true; confirm = true }, // rotation is the default every time
+                enabled = chosen.isNotEmpty() && !state.busy,
+            ) { Text("Revoke selected") }
         }
         LazyColumn(Modifier.fillMaxWidth()) {
             items(rows, key = { it.id }) { m ->
@@ -68,33 +78,51 @@ fun GrantScreen(state: AppState, s: Screen.Grant) {
             }
         }
     }
-    confirm?.let { rotate ->
+    if (confirm) {
         val ids = chosen.sorted().joinToString(", ")
         AlertDialog(
-            onDismissRequest = { confirm = null },
-            title = { Text(if (rotate) "Revoke and rotate?" else "Revoke without rotating?") },
+            onDismissRequest = { confirm = false },
+            title = { Text("Revoke access?") },
             text = {
-                Text(
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Machines: $ids", style = MaterialTheme.typography.bodyLarge)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(value = rotate, role = Role.Switch, onValueChange = { rotate = it })
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Rotate the key (recommended)", Modifier.weight(1f))
+                        Switch(checked = rotate, onCheckedChange = null)
+                    }
                     if (rotate) {
-                        "Removes the access of $ids to ${s.env}. The environment's key is then rotated: every secret " +
-                            "in ${s.env} is re-encrypted with a new key that the removed machines never get, and the " +
-                            "change is pushed. One fingerprint."
+                        Text(
+                            "Removes the access of $ids to ${s.env}. The environment's key is then rotated: every secret " +
+                                "in ${s.env} is re-encrypted with a new key that the removed machines never get, and the " +
+                                "change is pushed. One fingerprint.",
+                        )
                     } else {
-                        "Removes the access of $ids to ${s.env} and pushes, WITHOUT rotating the key. The removed " +
-                            "machines still know the old key and can decrypt every secret of ${s.env} they could read " +
-                            "before, until you rotate (Revoke selected, or `pqvolt rotate`). A \"rotation pending\" " +
-                            "note is recorded. One fingerprint."
-                    },
-                )
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                            Text(
+                                "Removes the access of $ids to ${s.env} and pushes, WITHOUT rotating the key. The removed " +
+                                    "machines still know the old key and can decrypt every secret of ${s.env} they could read " +
+                                    "before, until you rotate (Revoke selected, or `pqvolt rotate`). A \"rotation pending\" " +
+                                    "note is recorded. One fingerprint.",
+                                Modifier.padding(12.dp),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    confirm = null
+                    confirm = false
                     state.revoke(s, chosen.sorted(), rotate)
                     selected = emptySet()
-                }) { Text(if (rotate) "Yes, revoke and rotate" else "Yes, revoke without rotating") }
+                }) { Text("Revoke") }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )
     }
 }
