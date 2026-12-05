@@ -302,6 +302,11 @@ func (v Vault) WrapAll(ms []*types.MachineInfo, env string, masterKey []byte, gr
 	if err := v.CheckAll(ms); err != nil {
 		return err
 	}
+	// Staging reuses the rotation suffixes: never overwrite the .rotate.old
+	// recovery copies an interrupted rotation (or WrapAll) left behind.
+	if err := v.CheckNoRotationLeftovers(); err != nil {
+		return err
+	}
 	var wraps []fileWrite
 	needMarker := false
 	seen := map[string]bool{}

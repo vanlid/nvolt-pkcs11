@@ -163,3 +163,19 @@ func TestRewrapExistingStaged(t *testing.T) {
 	}
 	f.requireOldSet(t, before)
 }
+
+// Leftovers of an interrupted rotation block WrapAll: their .rotate.old
+// recovery copy is never overwritten.
+func TestWrapAllRefusesRotationLeftovers(t *testing.T) {
+	f := newStagedFixture(t)
+	old := wrapPath(f.v, "prod", "a") + rotateOldSuffix
+	if err := os.WriteFile(old, []byte("recovery copy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.wrapAll(t, masterKey(t)); err == nil || !strings.Contains(err.Error(), "interrupted key rotation") {
+		t.Fatalf("want leftover refusal, got %v", err)
+	}
+	if b, _ := os.ReadFile(old); string(b) != "recovery copy" {
+		t.Fatalf("recovery copy overwritten: %q", b)
+	}
+}
