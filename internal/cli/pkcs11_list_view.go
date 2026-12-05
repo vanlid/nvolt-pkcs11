@@ -289,39 +289,29 @@ func renderNoKeyHint(w io.Writer, m moduleView, tok pkcs11.TokenListing) {
 	}
 }
 
-// OpenSC exposes the PIV key slots under fixed object IDs: 01-04 for
-// 9a/9c/9d/9e and 05-18 (hex) for the retired key slots 82-95.
-var pivSlotByID = func() []struct {
-	id   byte
-	slot string
-} {
-	out := []struct {
-		id   byte
-		slot string
-	}{{0x01, "9a"}, {0x02, "9c"}, {0x03, "9d"}, {0x04, "9e"}}
-	for i := 0; i < 20; i++ {
-		out = append(out, struct {
-			id   byte
-			slot string
-		}{byte(0x05 + i), fmt.Sprintf("%x", 0x82+i)})
-	}
-	return out
-}()
-
+// pivToken reports whether tok is OpenSC's PIV emulation (YubiKey, PIV
+// cards). OpenSC labels the token "PIV_II" but replaces the label with the
+// first certificate's CN (a YubiKey showed "nvolt"), so its manufacturer
+// ("piv_II") and model count too.
 func pivToken(m moduleView, tok pkcs11.TokenListing) bool {
-	return m.Kind == moduleOpenSC && strings.Contains(strings.ToUpper(tok.Label), "PIV")
-}
-
-func pivSlot(m moduleView, tok pkcs11.TokenListing, id []byte) string {
-	if !pivToken(m, tok) || len(id) != 1 {
-		return ""
+	if m.Kind != moduleOpenSC {
+		return false
 	}
-	for _, p := range pivSlotByID {
-		if p.id == id[0] {
-			return p.slot
+	for _, f := range []string{tok.Label, tok.Manufacturer, tok.Model} {
+		if strings.Contains(strings.ToUpper(f), "PIV") {
+			return true
 		}
 	}
-	return ""
+	return false
+}
+
+// pivSlot returns the PIV slot of the key with CKA_ID id on an OpenSC PIV
+// token (pkcs11.PIVSlots: slot 95 = id 24), or "".
+func pivSlot(m moduleView, tok pkcs11.TokenListing, id []byte) string {
+	if !pivToken(m, tok) {
+		return ""
+	}
+	return pkcs11.PIVSlotForID(id)
 }
 
 // pivSlotsInUse returns the PIV key slots (9a/9c/9d/9e, then 82-95) that
@@ -344,9 +334,9 @@ func pivSlotsInUse(m moduleView, tok pkcs11.TokenListing) ([]string, bool) {
 		}
 	}
 	var out []string
-	for _, p := range pivSlotByID {
-		if used[p.slot] {
-			out = append(out, p.slot)
+	for _, p := range pkcs11.PIVSlots {
+		if used[p.Slot] {
+			out = append(out, p.Slot)
 		}
 	}
 	return out, tok.ObjectsListed

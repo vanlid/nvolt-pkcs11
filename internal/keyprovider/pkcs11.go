@@ -109,12 +109,11 @@ func EnrollKey(module, uri, pinMode string, pin func() (string, error)) (types.K
 		return types.KeySource{}, nil, err
 	}
 
-	// Classify the key at id. A key the listing cannot see (or an RSA key)
-	// takes the RSA path, which keeps its long-standing errors ("no RSA
-	// private key found ...").
-	kt, bits := keytype.RSA, 0
-	if ki, kerr := sess.KeyByID(token, id); kerr == nil {
-		kt, bits = ki.KeyType, ki.Bits
+	// Classify the key at id from the token's own objects; an id with no key
+	// is ErrNoTokenKey with the ids the token has (never a guessed type).
+	kt, bits, err := classifyTokenKey(sess, module, token, id)
+	if err != nil {
+		return types.KeySource{}, nil, err
 	}
 	hw := HardwareForModule(module, token)
 	mechs, probed := sess.ProbeMechanisms()

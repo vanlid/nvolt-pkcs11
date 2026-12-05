@@ -4,5 +4,5 @@ Module: OpenSC (YubiKey, smart cards)
     Protection: PIN in hardware
     RSA-2048  id 03 (PIV slot 9d)
       usable by pqvolt: yes (rsa-oaep-sha256)
-    EC P-256  id 18 (PIV slot 95)
+    EC P-256  id 24 (PIV slot 95)
       usable by pqvolt: yes (p256-ecdh)
