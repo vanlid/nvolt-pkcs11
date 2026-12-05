@@ -36,7 +36,7 @@ class Biometric(
 
     override fun authorize(cipher: Cipher, title: String): Cipher {
         check(Looper.myLooper() != Looper.getMainLooper()) {
-            "biometric prompt requested on the main thread: call the nvolt Client off the main thread"
+            "biometric prompt requested on the main thread: call the pqvolt Client off the main thread"
         }
         val result = CompletableFuture<Cipher>()
         val main = Handler(Looper.getMainLooper())

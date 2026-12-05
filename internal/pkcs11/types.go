@@ -388,6 +388,12 @@ func alwaysAuthenticate(v []byte, err error) bool {
 	return err == nil && len(v) == 1 && v[0] != 0
 }
 
+// cryptokiCallError formats a failed Cryptoki call as "<fn>: CKR_<NAME>" (the
+// form the release smoke test matches), never a bare hex code.
+func cryptokiCallError(fn string, r CKRV) error {
+	return fmt.Errorf("%s: %s", fn, ckrvName(r))
+}
+
 func ckrvName(r CKRV) string {
 	if name, ok := ckrvNames[r]; ok {
 		return name

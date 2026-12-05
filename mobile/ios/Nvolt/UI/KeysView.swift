@@ -88,7 +88,7 @@ struct RotationPendingSection: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(text).accessibilityIdentifier("rotationPending")
                         Text("The removed machines still know the current key. Rotate it with "
-                            + "`nvolt rotate` on a computer, or revoke with rotation here.")
+                            + "`pqvolt rotate` on a computer, or revoke with rotation here.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {

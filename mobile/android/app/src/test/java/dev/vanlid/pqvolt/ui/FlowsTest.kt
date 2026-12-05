@@ -93,7 +93,7 @@ class FlowsTest {
         assertArrayEquals("blob persisted", byteArrayOf(1, 2, 3), h.blobs.blobs["acme_vault"])
         assertEquals("ID stored for this repo", id, h.ids.ids["acme_vault"])
         seen("Ask another machine to grant $id", substring = true)
-        seen("nvolt machine grant $id", substring = true)
+        seen("pqvolt machine grant $id", substring = true)
         assertEquals(listOf("join:$id"), h.client.calls.filter { it.startsWith("join") })
         assertEquals("device name as hostname", "Pixel 10", h.client.joinHostname)
     }
@@ -127,7 +127,7 @@ class FlowsTest {
         """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
             """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""},""" +
             """{"id":"oldbox","hostname":"old","key_type":"p256","has_pq":false,"has_access":false,""" +
-            """"classical_alg":"p256-ecdh","wrap_scheme":"","can_grant":false,"can_rewrap":false,"reason":"machine oldbox needs `nvolt machine upgrade` (vault policy: hybrid)"},""" +
+            """"classical_alg":"p256-ecdh","wrap_scheme":"","can_grant":false,"can_rewrap":false,"reason":"machine oldbox needs `pqvolt machine upgrade` (vault policy: hybrid)"},""" +
             """{"id":"mac-v1","hostname":"m1","key_type":"p256","has_pq":true,"has_access":true,""" +
             """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"v1","can_grant":false,"can_rewrap":true,"reason":"has access"},""" +
             """{"id":"mac-v2","hostname":"m2","key_type":"p256","has_pq":true,"has_access":true,""" +
@@ -159,7 +159,7 @@ class FlowsTest {
         seen("p384 · p384-ecdh · no access · will get a hybrid v2 wrap", substring = true)
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("laptop"))
         seen("rsa · rsa-oaep-sha256 · no access · will get a classical-v1 wrap", substring = true)
-        seen("needs `nvolt machine upgrade` (vault policy: hybrid)", substring = true)
+        seen("needs `pqvolt machine upgrade` (vault policy: hybrid)", substring = true)
         absent(MACHINE) // this phone is not offered
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("oldbox"))
         click("oldbox")

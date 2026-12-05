@@ -92,7 +92,7 @@ class AppFlowsTest {
         rule.waitText("Machine ID: $id")
         rule.clickText("Join")
         rule.waitText("Ask another machine to grant $id", substring = true)
-        rule.waitText("nvolt machine grant $id", substring = true)
+        rule.waitText("pqvolt machine grant $id", substring = true)
         assertArrayEquals("blob persisted", byteArrayOf(1, 2, 3), blobs.blobs["acme_vault"])
         assertEquals(id, ids.ids["acme_vault"])
     }

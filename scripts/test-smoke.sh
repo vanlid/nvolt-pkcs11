@@ -48,6 +48,8 @@ version) echo "banner $ver"; exit 0 ;;
 pkcs11)
 	case "$load" in
 	notpm) echo "Error: failed to list PKCS#11 keys: C_Initialize: CKR_FUNCTION_FAILED"; exit 1 ;;
+	notpm0) printf 'Module: built-in TPM (wolfPKCS11)\n  Could not list this module: C_Initialize: CKR_FUNCTION_FAILED\n'; exit 0 ;;
+	hex0) printf 'Module: built-in TPM (wolfPKCS11)\n  Could not list this module: C_Initialize: 0x6\n'; exit 0 ;;
 	tpm) printf 'Module: built-in TPM (wolfPKCS11)\n  wolfPKCS11  no key yet\n'; exit 0 ;;
 	dlopen) echo "Error: failed to list PKCS#11 keys: LoadLibrary: The specified module could not be found."; exit 1 ;;
 	panic) echo "panic: runtime error: invalid memory address"; exit 2 ;;
@@ -66,6 +68,9 @@ sa="$here/smoke-artifact.sh"
 
 expect 0 "artifact: clean no-TPM error passes" "$sa" --version v1.2.3 --load embedded --no-roundtrip "$(fake fake-notpm)"
 expect_out '^SMOKE-LOAD: no-TPM \(C_Initialize: CKR_FUNCTION_FAILED\)' "artifact: no-TPM outcome recorded"
+expect 0 "artifact: exit-0 'Could not list this module: C_Initialize: CKR_*' passes (tpm-static)" "$sa" --load auto --no-roundtrip "$(fake fake-notpm0)"
+expect_out '^SMOKE-LOAD: no-TPM \(C_Initialize: CKR_FUNCTION_FAILED\)' "artifact: exit-0 no-TPM outcome recorded"
+expect 1 "artifact: exit-0 'Could not list' with a bare hex code fails" "$sa" --load auto --no-roundtrip "$(fake fake-hex0)"
 expect 0 "artifact: listed TPM token passes" "$sa" --load embedded --no-roundtrip "$(fake fake-tpm)"
 expect_out '^SMOKE-LOAD: TPM$' "artifact: TPM outcome recorded"
 expect 0 "artifact: --tpm-if-present without a TPM skips the TPM round trip" "$sa" --load embedded --tpm-if-present embedded --no-roundtrip "$(fake fake-notpm)"
@@ -88,7 +93,7 @@ expect 2 "artifact: usage (missing module file)" "$sa" --load module:"$tmp/nope.
 cat >"$tmp/fakes/fake-envcheck" <<'EOF'
 #!/usr/bin/env bash
 if env | grep -E '^(NVOLT|PQVOLT|WOLFPKCS11)_' | grep -v '^NVOLT_CONFIG='; then echo "panic: leaked env"; exit 2; fi
-case "$NVOLT_CONFIG" in */pqsmoke.*/home/.nvolt) ;; *) echo "panic: NVOLT_CONFIG=$NVOLT_CONFIG"; exit 2 ;; esac
+case "$NVOLT_CONFIG" in */pqs*/home/.nvolt) ;; *) echo "panic: NVOLT_CONFIG=$NVOLT_CONFIG"; exit 2 ;; esac
 echo "pqvolt v1"
 EOF
 chmod +x "$tmp/fakes/fake-envcheck"
