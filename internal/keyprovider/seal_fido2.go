@@ -71,6 +71,18 @@ func realFIDO2Guard(op string) {
 		"use keyprovider.SetFIDO2SealerForTest or a fake hmacSecretDevice, or set NVOLT_TEST_REAL_FIDO2=1 to opt in")
 }
 
+// secretHolder is a device that keeps a secret (the libfido2 path's FIDO2
+// PIN) between the calls of one Seal or Unseal.
+type secretHolder interface{ forgetSecrets() }
+
+// forgetSecrets wipes what the device kept for the operation that just
+// ended (on success too), so the PIN does not live as long as the sealer.
+func (s *fido2Sealer) forgetSecrets() {
+	if h, ok := s.dev.(secretHolder); ok {
+		h.forgetSecrets()
+	}
+}
+
 // hmacSecretDevice is the FIDO2 surface the sealer needs.
 type hmacSecretDevice interface {
 	// Create makes one hmac-secret credential for rpID/user (touch + PIN)
@@ -168,6 +180,7 @@ func (s *fido2Sealer) UnsealBound(payload, outer []byte) ([]byte, error) {
 }
 
 func (s *fido2Sealer) seal(seed []byte, version byte, outer []byte) ([]byte, error) {
+	defer s.forgetSecrets()
 	if len(seed) == 0 {
 		return nil, errors.New("fido2 sealer: empty seed")
 	}
@@ -266,6 +279,7 @@ func (s *fido2Sealer) Unseal(payload []byte) ([]byte, error) {
 }
 
 func (s *fido2Sealer) unseal(payload []byte, version byte, outer []byte) ([]byte, error) {
+	defer s.forgetSecrets()
 	h, err := parseFIDO2Payload(payload)
 	if err != nil {
 		return nil, err

@@ -636,3 +636,37 @@ func TestGenerateFIDO2CrossVectors(t *testing.T) {
 	}
 	t.Logf("wrote %s", path)
 }
+
+// TestLibfido2PINWipedAfterUse (review item 29, minor 3): the FIDO2 PIN is
+// kept only within one Seal/Unseal and wiped when it returns, success
+// included; the next operation asks again.
+func TestLibfido2PINWipedAfterUse(t *testing.T) {
+	auth := newFakeAuthenticator("246810")
+	var given [][]byte
+	dev := &libfido2Device{
+		backend: &fakeCTAPBackend{auth: auth},
+		readPIN: func() ([]byte, error) {
+			b := []byte("246810")
+			given = append(given, b)
+			return b, nil
+		},
+		notify: func(string) {},
+	}
+	s, _ := newFIDO2Sealer(dev, "m-pin", nil)
+	blob, err := seal.SealSeed(s, fido2Seed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(given) != 1 {
+		t.Fatalf("PIN asked %d times for one Seal, want 1", len(given))
+	}
+	if dev.pin != nil || !bytes.Equal(given[0], make([]byte, 6)) {
+		t.Fatalf("PIN not wiped after a successful Seal: kept=%q buffer=%q", dev.pin, given[0])
+	}
+	if _, err := seal.UnsealSeed(s, blob); err != nil {
+		t.Fatal(err)
+	}
+	if len(given) != 2 || dev.pin != nil || !bytes.Equal(given[1], make([]byte, 6)) {
+		t.Fatalf("Unseal: PIN asked %d times (want 2 in total), kept=%q", len(given), dev.pin)
+	}
+}

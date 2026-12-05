@@ -141,7 +141,7 @@ type libfido2Device struct {
 	readPIN func() ([]byte, error)
 	// notify tells the user to touch the key (stderr).
 	notify func(msg string)
-	pin    []byte // the PIN, kept for this sealer's run (Seal needs two touches)
+	pin    []byte // the PIN, kept within one Seal/Unseal (Seal: create + derive); wiped when it returns
 }
 
 // fido2PINAttempts bounds the PIN prompts in one call: a YubiKey blocks
@@ -176,6 +176,13 @@ func (d *libfido2Device) open() (ctapDevice, error) {
 			"the fido2 sealer always uses user verification (as Windows does), so the sealed seed opens on every OS")
 	}
 	return dev, nil
+}
+
+// forgetSecrets wipes the PIN (fido2Sealer calls it when a Seal or Unseal
+// returns, success or not).
+func (d *libfido2Device) forgetSecrets() {
+	clear(d.pin)
+	d.pin = nil
 }
 
 // withPIN runs op with the FIDO2 PIN, asking for it (again) when it is not
