@@ -20,12 +20,6 @@ import (
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 )
 
-// MechInfo is CK_MECHANISM_INFO: key size range (bits for EC and RSA) and
-// CKF_* flags.
-type MechInfo struct {
-	MinKeySize, MaxKeySize, Flags uintptr
-}
-
 // ErrECScalarExposed is returned when a token reveals an EC private key's
 // scalar (CKA_VALUE returns bytes): the key is not hardware-protected (for
 // example wolfPKCS11's silent software fallback for a curve the TPM lacks).
@@ -90,6 +84,26 @@ func (s *Session) MechanismInfo(mech uintptr) (MechInfo, error) {
 		return MechInfo{}, fmt.Errorf("C_GetMechanismInfo(0x%x): %s: %w", mech, rv, ErrMechanismUnsupported)
 	}
 	return MechInfo{}, fmt.Errorf("C_GetMechanismInfo(0x%x): %s", mech, rv)
+}
+
+// ProbeMechanisms reads CK_MECHANISM_INFO for ProbeMechs. probed is false
+// when any answer was neither CKR_OK nor CKR_MECHANISM_INVALID (the module
+// cannot tell, e.g. CKR_FUNCTION_NOT_SUPPORTED): callers then fall back to
+// the static capability table.
+func (s *Session) ProbeMechanisms() (mechs map[uintptr]MechInfo, probed bool) {
+	mechs = map[uintptr]MechInfo{}
+	probed = true
+	for _, m := range ProbeMechs {
+		mi, rv := s.mechanismInfo(m)
+		switch rv {
+		case CKR_OK:
+			mechs[m] = mi
+		case CKR_MECHANISM_INVALID:
+		default:
+			probed = false
+		}
+	}
+	return mechs, probed
 }
 
 // HasKeys reports whether any private- or public-key object (of any type)

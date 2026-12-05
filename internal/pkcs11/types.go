@@ -369,4 +369,20 @@ type TokenListing struct {
 	// ObjectsListed is true only when that enumeration fully succeeded; when
 	// false, ObjectIDs is incomplete and occupancy is unknown.
 	ObjectsListed bool
+	// Mechs holds C_GetMechanismInfo for the mechanisms the key provider's
+	// capability check needs (ProbeMechs), keyed by CKM_*; a mechanism the
+	// slot answered CKR_MECHANISM_INVALID for is absent. MechsProbed is false
+	// when the module did not answer definitively (then nothing is known).
+	Mechs       map[uintptr]MechInfo
+	MechsProbed bool
 }
+
+// MechInfo is CK_MECHANISM_INFO: key size range (bits for EC and RSA) and
+// CKF_* flags.
+type MechInfo struct {
+	MinKeySize, MaxKeySize, Flags uintptr
+}
+
+// ProbeMechs are the mechanisms whose CK_MECHANISM_INFO discovery reads
+// (TokenListing.Mechs): ECDH, EC and RSA key generation.
+var ProbeMechs = []uintptr{CKM_ECDH1_DERIVE, CKM_EC_KEY_PAIR_GEN, CKM_RSA_PKCS_KEY_PAIR_GEN}

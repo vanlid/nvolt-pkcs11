@@ -6,7 +6,9 @@ package keyprovider
 import (
 	"crypto"
 	"errors"
+	"fmt"
 
+	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -23,6 +25,10 @@ func LoadDecrypter() (crypto.Decrypter, func() error, error) {
 	}
 	switch src.Source {
 	case sourcePKCS11:
+		if mi, err := vault.LoadMachineInfo(); err == nil && isTokenECKeyType(mi.KeyType) {
+			// Never fall back to an RSA decrypter for an EC token machine.
+			return nil, nil, fmt.Errorf("this machine's key is an EC %s key on a PKCS#11 token, not an RSA decrypter (use LoadClassicalKey)", mi.KeyType)
+		}
 		return loadPKCS11Decrypter(&src) // Task 6
 	case types.KeySourceSecureEnclave:
 		// Never fall back to a software RSA key for a P-256 machine.

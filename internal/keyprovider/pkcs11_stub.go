@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"errors"
 
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -34,4 +35,23 @@ func loadPKCS11Decrypter(_ *types.KeySource) (crypto.Decrypter, func() error, er
 // would ever run.
 func Enroll(_, _, _ string, _ func() (string, error)) (types.KeySource, *rsa.PublicKey, error) {
 	return types.KeySource{}, nil, errNoPKCS11
+}
+
+// EnrollKey is the default build's stub for the real pkcs11.go function.
+func EnrollKey(_, _, _ string, _ func() (string, error)) (types.KeySource, *TokenKey, error) {
+	return types.KeySource{}, nil, errNoPKCS11
+}
+
+// TokenKey mirrors the real pkcs11.go type so callers compile in every build.
+type TokenKey struct {
+	KeyType string
+	Bits    int
+	Scheme  string
+	SPKI    []byte
+	RSA     *rsa.PublicKey
+}
+
+// loadPKCS11ClassicalKey is the default build's stub: no PKCS#11 loader.
+func loadPKCS11ClassicalKey(_ *types.KeySource, _, _ string) (hybrid.ClassicalKey, func() error, error) {
+	return nil, nil, errNoPKCS11
 }

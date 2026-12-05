@@ -51,8 +51,10 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		s := &Session{m: m, handle: handle.get(), slot: slot}
 		keys := s.listKeysOnToken(label)
 		ids, listed := s.listObjectIDsOnToken()
+		mechs, probed := s.ProbeMechanisms()
 		_ = s.Close()
-		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed})
+		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed,
+			Mechs: mechs, MechsProbed: probed})
 	}
 	return out, nil
 }
