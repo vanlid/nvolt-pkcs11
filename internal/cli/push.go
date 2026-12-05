@@ -22,11 +22,11 @@ var pushCmd = &cobra.Command{
 	Long: `Encrypt secrets from a .env file or command-line and store them in the vault.
 
 Examples:
-  nvolt push -f .env
-  nvolt push -k FOO=bar -k BAZ=qux
-  nvolt push -f .env -k OVERRIDE=value
-  nvolt push -f .env.production -e production
-  nvolt push -f .env -p myproject -e staging`,
+  pqvolt push -f .env
+  pqvolt push -k FOO=bar -k BAZ=qux
+  pqvolt push -f .env -k OVERRIDE=value
+  pqvolt push -f .env.production -e production
+  pqvolt push -f .env -p myproject -e staging`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		envFile, _ := cmd.Flags().GetString("file")
 		environment, _ := cmd.Flags().GetString("env")
@@ -86,7 +86,7 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 	paths := vault.GetVaultPaths(vaultPath, project)
 
 	// Never write (or commit) next to the staged files of an interrupted
-	// `nvolt rotate`: recovery needs them and they must not be pushed.
+	// `pqvolt rotate`: recovery needs them and they must not be pushed.
 	if err := vault.CoreVault(paths).CheckNoRotationLeftovers(); err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 	}
 
 	// Wrap master key for machines that already have access (and current machine)
-	// Use 'nvolt machine grant <machine-id>' to grant access to new machines
+	// Use 'pqvolt machine grant <machine-id>' to grant access to new machines
 	if dryRun {
 		// Same checks as the real wrap (policy, pq blocks), nothing written.
 		if err := vault.PreflightWrapMasterKeyForMachines(paths, environment, machineInfo.ID, false); err != nil {
@@ -237,7 +237,7 @@ func getOrCreateMasterKey(paths *vault.Paths, environment string) ([]byte, bool,
 			return nil, false, err
 		}
 		if exists {
-			return nil, false, fmt.Errorf("no access to %s: the environment already exists but holds no wrap for this machine (%s); ask a machine with access to grant you: nvolt machine grant %s -e %s", environment, machineID, machineID, environment)
+			return nil, false, fmt.Errorf("no access to %s: the environment already exists but holds no wrap for this machine (%s); ask a machine with access to grant you: pqvolt machine grant %s -e %s", environment, machineID, machineID, environment)
 		}
 		masterKey, err := crypto.GenerateAESKey()
 		if err != nil {

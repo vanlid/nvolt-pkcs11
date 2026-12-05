@@ -20,10 +20,12 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "nvolt",
-	Short: "nvolt - GitHub-native, Zero-Trust encrypted environment variable manager",
-	Long: `nvolt is a Zero-Trust CLI for managing encrypted environment variables
-without a centralized backend, login, or organization model.
+	Use:   "pqvolt",
+	Short: "pqvolt - GitHub-native, Zero-Trust encrypted environment variable manager (post-quantum hybrid)",
+	Long: `pqvolt is a Zero-Trust CLI for managing encrypted environment variables
+without a centralized backend, login, or organization model. It is based
+on nvolt by iluxav and reads and writes the same vaults (.nvolt/, ~/.nvolt);
+the nvolt command name is kept as an alias of pqvolt.
 
 All data lives in Git repositories, with encryption/decryption happening
 locally using per-machine keypairs. Access control is cryptographically
@@ -84,6 +86,7 @@ enforced through wrapped key files.`,
 // doesn't dump the full flag usage — that's only noise for errors like a wrong
 // PIN or an unsupported operation.
 func Execute() error {
+	applyEnvAliases()
 	rootCmd.SilenceErrors = true
 	rootCmd.SilenceUsage = true
 	return userError(rootCmd.Execute())

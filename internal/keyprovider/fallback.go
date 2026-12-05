@@ -7,10 +7,10 @@ import "github.com/iluxav/nvolt/pkg/types"
 // have; a PKCS#11 machine (TPM via wolfPKCS11, YubiKey PIV via OpenSC) keeps
 // its key on the token, so it gets suggestPKCS11 instead.
 const (
-	suggestSoftware = "use `nvolt machine upgrade --sealer software` instead"
+	suggestSoftware = "use `pqvolt machine upgrade --sealer software` instead"
 	suggestPKCS11   = "there is no TPM fallback yet (TPM2 seal is not built) and the software sealer " +
 		"needs ~/.nvolt/private_key.pem, which a PKCS#11 machine does not have: this machine stays v1 " +
-		"— keep the vault policy at v1 — or use a YubiKey (`nvolt machine upgrade --sealer fido2`) " +
+		"— keep the vault policy at v1 — or use a YubiKey (`pqvolt machine upgrade --sealer fido2`) " +
 		"or another machine"
 )
 

@@ -34,10 +34,10 @@ var statusCmd = &cobra.Command{
 The current project and environment are highlighted.
 
 Examples:
-  nvolt status
-  nvolt status -p myproject
-  nvolt status -e production
-  nvolt status -p myproject -e staging`,
+  pqvolt status
+  pqvolt status -p myproject
+  pqvolt status -e production
+  pqvolt status -p myproject -e staging`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runStatus()
 	},
@@ -69,7 +69,7 @@ func runStatus() error {
 	vaultPath, err := findVaultPath()
 	if err != nil {
 		fmt.Println(ui.Gray("No vault initialized"))
-		fmt.Println("\nRun 'nvolt init' to get started")
+		fmt.Println("\nRun 'pqvolt init' to get started")
 		return nil
 	}
 
@@ -511,7 +511,7 @@ func printRotationPending(vaultPath string, isGlobal bool) {
 			if project != "" {
 				label, flag = project+"/"+env, "-p "+project+" -e "+env
 			}
-			fmt.Println(ui.Yellow(fmt.Sprintf("⚠ Rotation pending: %s: removed %s can still decrypt with the old key; run `nvolt rotate %s`",
+			fmt.Println(ui.Yellow(fmt.Sprintf("⚠ Rotation pending: %s: removed %s can still decrypt with the old key; run `pqvolt rotate %s`",
 				label, strings.Join(who, ", "), flag)))
 		}
 	}

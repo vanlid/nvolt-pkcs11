@@ -36,7 +36,7 @@ func TestPolicySetRefusesWhenV1MachinesHaveAccess(t *testing.T) {
 	if err == nil {
 		t.Fatalf("hybrid must be refused while pq-less machines have access\n%s", out)
 	}
-	for _, want := range []string{f.self.ID, f.other.ID, "nvolt machine upgrade"} {
+	for _, want := range []string{f.self.ID, f.other.ID, "pqvolt machine upgrade"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}

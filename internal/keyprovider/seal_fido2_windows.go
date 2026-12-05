@@ -228,7 +228,7 @@ func webauthnHRError(op string, hr uint32) error {
 	case hrNTEUserCancelled, hrCancelled, hrTimeout:
 		return fmt.Errorf("%s: cancelled or timed out (HRESULT %#x); if Windows said this security key "+
 			"is not recognised, the credential is gone and the sealed seed cannot be opened with this key "+
-			"(re-run `nvolt machine upgrade --force` after another machine re-grants access)", op, hr)
+			"(re-run `pqvolt machine upgrade --force` after another machine re-grants access)", op, hr)
 	case hrNTEDeviceNotFound:
 		return fmt.Errorf("%s: no security key found; insert the YubiKey and retry (HRESULT %#x)", op, hr)
 	case hrNTEInvalidParam:

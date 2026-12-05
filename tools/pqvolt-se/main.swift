@@ -1,19 +1,20 @@
-// nvolt-se: Secure Enclave helper for nvolt (macOS, Apple silicon / T2).
+// pqvolt-se: Secure Enclave helper for pqvolt (macOS, Apple silicon / T2).
 //
-// Build: `make nvolt-se` (swiftc, Swift 6). nvolt finds it next to its own
-// executable, then in PATH.
+// Build: `make pqvolt-se` (swiftc, Swift 6). pqvolt finds it next to its own
+// executable, then in PATH. Formerly named nvolt-se; pqvolt still finds an
+// installed nvolt-se. It stores no names of its own (blob paths come from pqvolt).
 //
 // Interface (JSON on stdin/stdout):
 //
-//	nvolt-se create --out <blob-path>
+//	pqvolt-se create --out <blob-path>
 //	    -> stdout {"public_key_der_b64": "<SPKI DER, base64>"}
 //	    Creates a SecureEnclave.P256.KeyAgreement key and writes its
 //	    dataRepresentation (an opaque blob only this Mac's Secure Enclave can
 //	    use) to <blob-path>, mode 0600. Refuses an existing file.
-//	nvolt-se ecdh --key <blob-path>
+//	pqvolt-se ecdh --key <blob-path>
 //	    stdin {"peer_b64": "<65-byte uncompressed P-256 point, base64>"}
 //	    -> stdout {"shared_b64": "<32-byte ECDH x-coordinate, base64>"}
-//	nvolt-se version
+//	pqvolt-se version
 //	    -> stdout {"version": "1"}
 //
 // Errors: exit status 1 and {"error": "<message>"} on stdout (stdout carries
@@ -32,7 +33,7 @@ func emit<T: Encodable>(_ v: T) {
     let enc = JSONEncoder()
     enc.outputFormatting = [.sortedKeys]
     guard let data = try? enc.encode(v) else {
-        FileHandle.standardOutput.write(Data("{\"error\":\"nvolt-se: cannot encode output\"}\n".utf8))
+        FileHandle.standardOutput.write(Data("{\"error\":\"pqvolt-se: cannot encode output\"}\n".utf8))
         exit(1)
     }
     FileHandle.standardOutput.write(data)
@@ -45,7 +46,7 @@ func fail(_ msg: String) -> Never {
 }
 
 func usage() -> Never {
-    fail("usage: nvolt-se create --out <blob-path> | nvolt-se ecdh --key <blob-path> | nvolt-se version")
+    fail("usage: pqvolt-se create --out <blob-path> | pqvolt-se ecdh --key <blob-path> | pqvolt-se version")
 }
 
 /// Value of `--name <value>` in args (exactly one pair expected).

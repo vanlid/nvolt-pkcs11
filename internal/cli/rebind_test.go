@@ -349,7 +349,7 @@ func TestRebindToHardware_NoMatchingKeyOnTokenPrintsImportHint(t *testing.T) {
 	if strings.Contains(err.Error(), "no RSA private key found") {
 		t.Fatalf("expected the bare pkcs11 error to be replaced with the import/ykman hint, got: %v", err)
 	}
-	for _, want := range []string{"put your key on the card first", "nvolt pkcs11 import", "ykman piv keys import"} {
+	for _, want := range []string{"put your key on the card first", "pqvolt pkcs11 import", "ykman piv keys import"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("expected error to contain %q, got: %v", want, err)
 		}

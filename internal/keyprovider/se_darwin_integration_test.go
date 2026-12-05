@@ -2,11 +2,11 @@
 
 package keyprovider
 
-// Live tests on the Mac: real Secure Enclave (via bin/nvolt-se, built with
-// `make nvolt-se`) and the real login keychain (service nvolt-pq-test, every
+// Live tests on the Mac: real Secure Enclave (via bin/pqvolt-se, built with
+// `make pqvolt-se`) and the real login keychain (service nvolt-pq-test, every
 // item deleted afterwards). Run:
 //
-//	make nvolt-se && go test -tags integration ./internal/keyprovider/
+//	make pqvolt-se && go test -tags integration ./internal/keyprovider/
 
 import (
 	"bytes"
@@ -26,15 +26,15 @@ import (
 
 const testKeychainService = "nvolt-pq-test"
 
-// useBuiltHelper points NVOLT_SE_HELPER at <repo>/bin/nvolt-se.
+// useBuiltHelper points NVOLT_SE_HELPER at <repo>/bin/pqvolt-se.
 func useBuiltHelper(t *testing.T) {
 	t.Helper()
-	p, err := filepath.Abs(filepath.Join("..", "..", "bin", "nvolt-se"))
+	p, err := filepath.Abs(filepath.Join("..", "..", "bin", "pqvolt-se"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p); err != nil {
-		t.Fatalf("%s missing: run `make nvolt-se` first (%v)", p, err)
+		t.Fatalf("%s missing: run `make pqvolt-se` first (%v)", p, err)
 	}
 	t.Setenv("NVOLT_SE_HELPER", p)
 }

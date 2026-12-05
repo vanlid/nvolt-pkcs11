@@ -23,8 +23,8 @@ var mobileCmd = &cobra.Command{
 
 var mobileLinkCmd = &cobra.Command{
 	Use:   "link --repo <org/repo | https://github.com/org/repo> [--with-token]",
-	Short: "Show a QR code that adds a vault repo to the nvolt mobile app",
-	Long: `Print a QR code (and the link as text) for the nvolt Android/iOS app's
+	Short: "Show a QR code that adds a vault repo to the pqvolt mobile app",
+	Long: `Print a QR code (and the link as text) for the pqvolt Android/iOS app's
 "Scan QR" button:
 
   nvolt://add?repo=https://github.com/<org>/<repo>[&token=...]
@@ -38,8 +38,8 @@ repo. Show it only to your own phone and delete the token afterwards if it
 was made for this.
 
 Examples:
-  nvolt mobile link --repo myorg/vault
-  NVOLT_GITHUB_TOKEN=github_pat_... nvolt mobile link --repo myorg/vault --with-token`,
+  pqvolt mobile link --repo myorg/vault
+  NVOLT_GITHUB_TOKEN=github_pat_... pqvolt mobile link --repo myorg/vault --with-token`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		plain := os.Getenv("NO_COLOR") != "" || !term.IsTerminal(int(os.Stdout.Fd()))
@@ -93,7 +93,7 @@ func runMobileLink(w io.Writer, repo string, withToken, plain bool, readToken fu
 	}
 	l, _ := link.Parse(public)
 
-	fmt.Fprintln(w, "Scan with the nvolt app (Add repo > Scan QR):")
+	fmt.Fprintln(w, "Scan with the pqvolt app (Add repo > Scan QR):")
 	fmt.Fprintln(w)
 	if err := writeQR(w, full, plain); err != nil {
 		return err

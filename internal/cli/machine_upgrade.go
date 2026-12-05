@@ -50,7 +50,7 @@ plain re-run finishes the switch. If a --force run reaches no vault, the old
 seed is put back and the new one is kept in <id>.sealed.new.
 
 Only RSA machines are upgraded. A Secure Enclave (p256) machine gets its
-ML-KEM key from 'nvolt machine init'; if its login-keychain seed is lost,
+ML-KEM key from 'pqvolt machine init'; if its login-keychain seed is lost,
 --force cannot replace it: re-initialise the machine and have it granted again.
 
 Sealers (--sealer):
@@ -70,8 +70,8 @@ yet (TPM2 seal is not built): such a machine stays v1 (keep the
 vault policy at v1), or use a YubiKey (--sealer fido2) or another machine.
 
 Examples:
-  nvolt machine upgrade
-  nvolt machine upgrade --sealer software   # software-key machines only`,
+  pqvolt machine upgrade
+  pqvolt machine upgrade --sealer software   # software-key machines only`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMachineUpgrade(machineUpgradeSealer, machineUpgradeForce)
@@ -231,7 +231,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		return err
 	}
 	if !initialized {
-		return errors.New("this machine has no nvolt identity yet; run 'nvolt init' first")
+		return errors.New("this machine has no nvolt identity yet; run 'pqvolt init' first")
 	}
 	hp, err := vault.GetHomePaths()
 	if err != nil {
@@ -243,7 +243,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}
 	if mi.KeyType != "" && mi.KeyType != "rsa" {
 		if mi.PQ != nil {
-			return fmt.Errorf("machine %s is a %s machine that already has its ML-KEM key (created by `nvolt machine init`); nothing to upgrade", mi.ID, mi.KeyType)
+			return fmt.Errorf("machine %s is a %s machine that already has its ML-KEM key (created by `pqvolt machine init`); nothing to upgrade", mi.ID, mi.KeyType)
 		}
 		return fmt.Errorf("machine upgrade for %s machines is not supported by this build", mi.KeyType)
 	}
@@ -276,13 +276,13 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}
 	defer func() { clear(prev.seed) }()
 	if force && prev.exists {
-		return fmt.Errorf("an earlier 'machine upgrade --force' is not finished (%s exists)\nRun 'nvolt machine upgrade' without --force to finish it, or delete %s if the old key is no longer needed", prevPath, prevPath)
+		return fmt.Errorf("an earlier 'machine upgrade --force' is not finished (%s exists)\nRun 'pqvolt machine upgrade' without --force to finish it, or delete %s if the old key is no longer needed", prevPath, prevPath)
 	}
 	// <id>.sealed.new holds the seed of a --force run that published nothing
 	// (as far as this client could tell). Never overwrite it with another one.
 	newPath := sealedPath + ".new"
 	if force && vault.FileExists(newPath) {
-		return fmt.Errorf("an earlier 'machine upgrade --force' failed and kept its new seed in %s\nIf no vault lists that key (check the pq fingerprint in machines/%s.json), delete %s and retry; if one does, move it to %s and run 'nvolt machine upgrade'", newPath, mi.ID, newPath, sealedPath)
+		return fmt.Errorf("an earlier 'machine upgrade --force' failed and kept its new seed in %s\nIf no vault lists that key (check the pq fingerprint in machines/%s.json), delete %s and retry; if one does, move it to %s and run 'pqvolt machine upgrade'", newPath, mi.ID, newPath, sealedPath)
 	}
 
 	sealerName := sealerFlag
@@ -368,9 +368,9 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 			seed = st.seed
 		}
 	case st.exists && !force:
-		return fmt.Errorf("cannot open this machine's sealed pq seed %s: %w\nRestore it, or run 'nvolt machine upgrade --force' for a new key (another machine must then re-grant your v2 environments)", sealedPath, st.unsealErr)
+		return fmt.Errorf("cannot open this machine's sealed pq seed %s: %w\nRestore it, or run 'pqvolt machine upgrade --force' for a new key (another machine must then re-grant your v2 environments)", sealedPath, st.unsealErr)
 	case !force && (len(published) > 0 || mi.PQ != nil || src.PQSealer != ""):
-		return fmt.Errorf("this machine's pq key is published but its sealed seed %s is missing\nRestore it, or run 'nvolt machine upgrade --force' for a new key (another machine must then re-grant your v2 environments)", sealedPath)
+		return fmt.Errorf("this machine's pq key is published but its sealed seed %s is missing\nRestore it, or run 'pqvolt machine upgrade --force' for a new key (another machine must then re-grant your v2 environments)", sealedPath)
 	default:
 		newKey = true
 	}
@@ -398,7 +398,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 				if vault.FileExists(newPath) {
 					hint = fmt.Sprintf(" (%s, kept by a failed --force run, may be it)", newPath)
 				}
-				return fmt.Errorf("vault %s lists a different pq key for this machine than the sealed seed %s\nRestore the matching seed%s, or run 'nvolt machine upgrade --force'", name, sealedPath, hint)
+				return fmt.Errorf("vault %s lists a different pq key for this machine than the sealed seed %s\nRestore the matching seed%s, or run 'pqvolt machine upgrade --force'", name, sealedPath, hint)
 			}
 		}
 	}
@@ -557,7 +557,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		done++
 		if done == 1 {
 			if err := saveHome(); err != nil {
-				return fmt.Errorf("pq key published but machine-info.json not updated (re-run 'nvolt machine upgrade'): %w", err)
+				return fmt.Errorf("pq key published but machine-info.json not updated (re-run 'pqvolt machine upgrade'): %w", err)
 			}
 		}
 		ui.Success("%s", fmt.Sprintf("Upgraded in %s", ui.Gray(v.name())))
@@ -571,7 +571,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		ui.Warning("%s", fmt.Sprintf("Could not open %s with the old key; ask another machine to grant this environment again", s))
 	}
 	if len(failures) > 0 {
-		return fmt.Errorf("machine upgrade incomplete; re-run 'nvolt machine upgrade' without --force (it reuses the sealed key):\n  %s", strings.Join(failures, "\n  "))
+		return fmt.Errorf("machine upgrade incomplete; re-run 'pqvolt machine upgrade' without --force (it reuses the sealed key):\n  %s", strings.Join(failures, "\n  "))
 	}
 	if vault.FileExists(prevPath) {
 		_ = os.Remove(prevPath) // every vault is on the new key
@@ -584,7 +584,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 // otherVaultsNote: upgrade only sees ./.nvolt and the org vaults; project
 // vaults in other directories still list this machine without its pq key
 // (push/grant/sync/rotate there refuse until it is upgraded there too).
-const otherVaultsNote = "Project vaults (.nvolt) in other directories are not upgraded: run 'nvolt machine upgrade' in each of them."
+const otherVaultsNote = "Project vaults (.nvolt) in other directories are not upgraded: run 'pqvolt machine upgrade' in each of them."
 
 func findVaultMachine(paths *vault.Paths, id string) (*types.MachineInfo, error) {
 	ms, err := vault.ListMachines(paths)

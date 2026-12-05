@@ -17,14 +17,23 @@ import (
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 )
 
-// seHelperName is the Swift Secure Enclave helper (tools/nvolt-se, built by
-// `make nvolt-se`).
-const seHelperName = "nvolt-se"
+// seHelperName is the Swift Secure Enclave helper (tools/pqvolt-se, built by
+// `make pqvolt-se`). seHelperLegacyName is its pre-rc2 name: an installed
+// nvolt-se is still found, after pqvolt-se at each location. The helper's
+// keys and blobs keep their nvolt names either way.
+const (
+	seHelperName       = "pqvolt-se"
+	seHelperLegacyName = "nvolt-se"
+)
+
+// seHelperNames is the lookup order at each location.
+var seHelperNames = []string{seHelperName, seHelperLegacyName}
 
 // seHelperEnv overrides the helper location (tests, unusual installs).
+// PQVOLT_SE_HELPER is accepted too (applied to this name at CLI startup).
 const seHelperEnv = "NVOLT_SE_HELPER"
 
-const seBuildHint = "build it with `make nvolt-se` and install bin/nvolt-se next to the nvolt binary"
+const seBuildHint = "build it with `make pqvolt-se` and install bin/pqvolt-se next to the pqvolt binary"
 
 // NewSecureEnclaveKey creates a P-256 key-agreement key in the Secure Enclave,
 // writes its opaque blob (CryptoKit dataRepresentation, usable only by this
@@ -47,7 +56,7 @@ func NewSecureEnclaveKey(blobPath string) (hybrid.ClassicalKey, []byte, error) {
 	}
 	if err != nil {
 		os.Remove(blobPath)
-		return nil, nil, fmt.Errorf("nvolt-se create returned an unusable public key (%v); rebuild it with `make nvolt-se`", err)
+		return nil, nil, fmt.Errorf("Secure Enclave helper create returned an unusable public key (%v); rebuild it with `make pqvolt-se`", err)
 	}
 	if err := os.Chmod(blobPath, seBlobFileMode); err != nil {
 		os.Remove(blobPath)
@@ -92,14 +101,15 @@ func (k *seKey) Recover(ct []byte) ([]byte, error) {
 	}
 	shared, err := base64.StdEncoding.DecodeString(out.SharedB64)
 	if err != nil || len(shared) != 32 {
-		return nil, fmt.Errorf("nvolt-se ecdh returned an unusable shared secret; rebuild it with `make nvolt-se`")
+		return nil, fmt.Errorf("Secure Enclave helper ecdh returned an unusable shared secret; rebuild it with `make pqvolt-se`")
 	}
 	return shared, nil
 }
 
-// findSEHelper locates nvolt-se: $NVOLT_SE_HELPER, then next to the nvolt
-// executable (as invoked and with symlinks resolved), then PATH. A missing
-// or non-executable helper is an error naming `make nvolt-se`.
+// findSEHelper locates the helper: $NVOLT_SE_HELPER, then next to the
+// pqvolt executable (as invoked and with symlinks resolved), then PATH; at
+// each location pqvolt-se first, then the legacy nvolt-se. A missing or
+// non-executable helper is an error naming `make pqvolt-se`.
 func findSEHelper() (string, error) {
 	if p := os.Getenv(seHelperEnv); p != "" {
 		return checkSEHelper(p)
@@ -112,29 +122,35 @@ func findSEHelper() (string, error) {
 		}
 	}
 	for _, d := range dirs {
-		p := filepath.Join(d, seHelperName)
-		if _, err := os.Lstat(p); err == nil {
-			return checkSEHelper(p)
+		for _, name := range seHelperNames {
+			p := filepath.Join(d, name)
+			if _, err := os.Lstat(p); err == nil {
+				return checkSEHelper(p)
+			}
 		}
 	}
-	if p, err := exec.LookPath(seHelperName); err == nil {
-		return p, nil
+	for _, name := range seHelperNames {
+		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
 	}
 	// LookPath skips non-executable files; name one if it is there.
-	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		if d == "" {
-			continue
-		}
-		p := filepath.Join(d, seHelperName)
-		if _, err := os.Stat(p); err == nil {
-			return checkSEHelper(p)
+	for _, name := range seHelperNames {
+		for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+			if d == "" {
+				continue
+			}
+			p := filepath.Join(d, name)
+			if _, err := os.Stat(p); err == nil {
+				return checkSEHelper(p)
+			}
 		}
 	}
 	where := "in PATH"
 	if len(dirs) > 0 {
 		where = fmt.Sprintf("in %s or in PATH", strings.Join(dirs, ", "))
 	}
-	return "", fmt.Errorf("Secure Enclave helper %s not found (looked %s): %s", seHelperName, where, seBuildHint)
+	return "", fmt.Errorf("Secure Enclave helper %s not found (looked %s; the old name %s is accepted too): %s", seHelperName, where, seHelperLegacyName, seBuildHint)
 }
 
 func checkSEHelper(p string) (string, error) {
@@ -143,7 +159,7 @@ func checkSEHelper(p string) (string, error) {
 		return "", fmt.Errorf("Secure Enclave helper %s: %v: %s", p, err, seBuildHint)
 	}
 	if !st.Mode().IsRegular() || st.Mode().Perm()&0o111 == 0 {
-		return "", fmt.Errorf("Secure Enclave helper %s is not executable: rebuild it with `make nvolt-se` (or chmod +x it)", p)
+		return "", fmt.Errorf("Secure Enclave helper %s is not executable: rebuild it with `make pqvolt-se` (or chmod +x it)", p)
 	}
 	return p, nil
 }
@@ -151,7 +167,7 @@ func checkSEHelper(p string) (string, error) {
 // runSEHelper runs the helper with stdin and decodes its single JSON object
 // from stdout into out. Protocol: exit 0 + result object, or exit 1 +
 // {"error": "..."}. Anything else is reported as a broken helper with the
-// `make nvolt-se` hint, never as a raw JSON decode error.
+// `make pqvolt-se` hint, never as a raw JSON decode error.
 func runSEHelper(helper string, stdin []byte, out any, args ...string) error {
 	cmd := exec.Command(helper, args...)
 	if stdin != nil {
@@ -169,16 +185,16 @@ func runSEHelper(helper string, stdin []byte, out any, args ...string) error {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(so.Bytes(), &e) == nil && e.Error != "" {
-			return fmt.Errorf("nvolt-se %s: %s", args[0], e.Error)
+			return fmt.Errorf("%s %s: %s", filepath.Base(helper), args[0], e.Error)
 		}
 		detail := strings.TrimSpace(se.String())
 		if detail == "" {
 			detail = strings.TrimSpace(so.String())
 		}
-		return fmt.Errorf("Secure Enclave helper %s %s failed (%v): %s; rebuild it with `make nvolt-se`", helper, args[0], runErr, detail)
+		return fmt.Errorf("Secure Enclave helper %s %s failed (%v): %s; rebuild it with `make pqvolt-se`", helper, args[0], runErr, detail)
 	}
 	if err := json.Unmarshal(so.Bytes(), out); err != nil {
-		return fmt.Errorf("Secure Enclave helper %s %s returned unexpected output; rebuild it with `make nvolt-se`", helper, args[0])
+		return fmt.Errorf("Secure Enclave helper %s %s returned unexpected output; rebuild it with `make pqvolt-se`", helper, args[0])
 	}
 	return nil
 }

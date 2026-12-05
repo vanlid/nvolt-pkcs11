@@ -38,10 +38,10 @@ var machineAddCmd = &cobra.Command{
 register one from an existing public key instead of generating a software one.
 
 Example:
-  nvolt machine add ci-server
-  nvolt machine add alice-laptop
-  nvolt machine add alice-laptop --pubkey alice-pub.pem
-  nvolt machine add ci-server --pkcs11 --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
+  pqvolt machine add ci-server
+  pqvolt machine add alice-laptop
+  pqvolt machine add alice-laptop --pubkey alice-pub.pem
+  pqvolt machine add ci-server --pkcs11 --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
     --pkcs11-uri 'pkcs11:token=nvolt-test;id=%01;type=private'`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -126,12 +126,12 @@ machine has no access to (it cannot rotate it).
 --no-rotate removes without rotating. In vaults this fork manages (hybrid
 marker, policy file or ML-KEM machines) it records a "rotation pending" entry
 per environment (.rotation-pending.json next to keyinfo.json, ignored by
-upstream nvolt), shown by 'nvolt status' and cleared by 'nvolt rotate'.
+upstream nvolt), shown by 'pqvolt status' and cleared by 'pqvolt rotate'.
 
 Example:
-  nvolt machine rm ci-server
-  nvolt machine rm alice-laptop old-ci
-  nvolt machine rm --no-rotate alice-laptop`,
+  pqvolt machine rm ci-server
+  pqvolt machine rm alice-laptop old-ci
+  pqvolt machine rm --no-rotate alice-laptop`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMachineRm(args, machineRmNoRotate)
@@ -153,9 +153,9 @@ var machineGrantCmd = &cobra.Command{
 	Long: `Grant a specific machine access to decrypt secrets in an environment.
 
 Examples:
-  nvolt machine grant ci-server
-  nvolt machine grant ci-server -e production
-  nvolt machine grant alice-laptop -p myproject -e staging`,
+  pqvolt machine grant ci-server
+  pqvolt machine grant ci-server -e production
+  pqvolt machine grant alice-laptop -p myproject -e staging`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		machineID := args[0]
@@ -264,7 +264,7 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 			ui.Verbose("  Source: %s", addSource.uri)
 		}
 		ui.Info("Registered %s", machineID)
-		ui.Info("Grant it access to an environment with: nvolt machine grant %s -e <environment>", machineID)
+		ui.Info("Grant it access to an environment with: pqvolt machine grant %s -e <environment>", machineID)
 	}
 
 	// Auto-commit and push in global mode
@@ -334,7 +334,7 @@ func runMachineRm(names []string, noRotate bool) (err error) {
 	}
 	self, _ := vault.GetCurrentMachineID()
 	if self != "" && seen[self] {
-		return fmt.Errorf("refusing to remove the current machine (%s): run 'nvolt machine rm' from another machine", self)
+		return fmt.Errorf("refusing to remove the current machine (%s): run 'pqvolt machine rm' from another machine", self)
 	}
 
 	projects := []string{""}
@@ -483,9 +483,9 @@ func runMachineRm(names []string, noRotate bool) (err error) {
 	}
 	if noRotate && len(affected) > 0 {
 		if managed {
-			ui.Warning("Key rotation pending: the removed machines can still decrypt with the old master key until you run 'nvolt rotate' (shown by 'nvolt status')")
+			ui.Warning("Key rotation pending: the removed machines can still decrypt with the old master key until you run 'pqvolt rotate' (shown by 'pqvolt status')")
 		} else {
-			ui.Warning("Not rotated: the removed machines keep a readable old master key until you run 'nvolt rotate' (no rotation pending marker in a vault not managed by this fork)")
+			ui.Warning("Not rotated: the removed machines keep a readable old master key until you run 'pqvolt rotate' (no rotation pending marker in a vault not managed by this fork)")
 		}
 	}
 
@@ -638,7 +638,7 @@ func runMachineGrant(machineID, environment, project string) error {
 
 	// Refuse before asking: a machine the vault policy cannot wrap for
 	// (policy hybrid and no pq block) gets a clear error naming it and
-	// `nvolt machine upgrade`, and nothing is written.
+	// `pqvolt machine upgrade`, and nothing is written.
 	if err := preflightGrant(paths, environment, machineID); err != nil {
 		return fmt.Errorf("cannot grant access: %w", err)
 	}
@@ -680,7 +680,7 @@ func runMachineGrant(machineID, environment, project string) error {
 			ui.Error("%s", fmt.Sprintf("You don't have access to the '%s' environment", ui.Cyan(environment)))
 			fmt.Println()
 			ui.Info("To grant access to another machine, you must first have access to the environment yourself.")
-			ui.Info(fmt.Sprintf("Ask someone with access to run: %s", ui.Gray(fmt.Sprintf("nvolt machine grant %s -e %s", currentMachine.ID, environment))))
+			ui.Info(fmt.Sprintf("Ask someone with access to run: %s", ui.Gray(fmt.Sprintf("pqvolt machine grant %s -e %s", currentMachine.ID, environment))))
 			return nil
 		}
 		return fmt.Errorf("failed to unwrap master key: %w", err)
@@ -753,18 +753,18 @@ func findVaultPath() (string, error) {
 	// Try to find global vault in ~/.nvolt/orgs
 	homePaths, err := vault.GetHomePaths()
 	if err != nil {
-		return "", fmt.Errorf("vault not found. Run 'nvolt init' first")
+		return "", fmt.Errorf("vault not found. Run 'pqvolt init' first")
 	}
 
 	// Check if orgs directory exists
 	if !vault.FileExists(homePaths.Orgs) {
-		return "", fmt.Errorf("vault not found. Run 'nvolt init' first")
+		return "", fmt.Errorf("vault not found. Run 'pqvolt init' first")
 	}
 
 	// Scan for vaults in ~/.nvolt/orgs/org/repo
 	vaultPath, err := findGlobalVault(homePaths.Orgs)
 	if err != nil {
-		return "", fmt.Errorf("vault not found. Run 'nvolt init' first")
+		return "", fmt.Errorf("vault not found. Run 'pqvolt init' first")
 	}
 
 	return vaultPath, nil

@@ -15,10 +15,10 @@ func TestSEHelperMissing(t *testing.T) {
 	t.Setenv("NVOLT_SE_HELPER", "")
 	t.Setenv("PATH", t.TempDir())
 	_, _, err := NewSecureEnclaveKey(filepath.Join(t.TempDir(), "k.key"))
-	if err == nil || !strings.Contains(err.Error(), "make nvolt-se") {
+	if err == nil || !strings.Contains(err.Error(), "make pqvolt-se") {
 		t.Fatalf("missing helper: %v", err)
 	}
-	if _, err := OpenSecureEnclaveKey(filepath.Join(t.TempDir(), "k.key")); err == nil || !strings.Contains(err.Error(), "make nvolt-se") {
+	if _, err := OpenSecureEnclaveKey(filepath.Join(t.TempDir(), "k.key")); err == nil || !strings.Contains(err.Error(), "make pqvolt-se") {
 		t.Fatalf("missing helper (open): %v", err)
 	}
 }
@@ -30,13 +30,13 @@ func TestSEHelperNotExecutable(t *testing.T) {
 	}
 	t.Setenv("NVOLT_SE_HELPER", p)
 	_, _, err := NewSecureEnclaveKey(filepath.Join(t.TempDir(), "k.key"))
-	if err == nil || !strings.Contains(err.Error(), "make nvolt-se") || !strings.Contains(err.Error(), "not executable") {
+	if err == nil || !strings.Contains(err.Error(), "make pqvolt-se") || !strings.Contains(err.Error(), "not executable") {
 		t.Fatalf("non-executable helper: %v", err)
 	}
 	// Also when found in PATH rather than via the override.
 	t.Setenv("NVOLT_SE_HELPER", "")
 	t.Setenv("PATH", filepath.Dir(p))
-	if _, _, err := NewSecureEnclaveKey(filepath.Join(t.TempDir(), "k.key")); err == nil || !strings.Contains(err.Error(), "make nvolt-se") {
+	if _, _, err := NewSecureEnclaveKey(filepath.Join(t.TempDir(), "k.key")); err == nil || !strings.Contains(err.Error(), "make pqvolt-se") {
 		t.Fatalf("non-executable helper in PATH: %v", err)
 	}
 }
@@ -53,7 +53,7 @@ func writeHelper(t *testing.T, script string) {
 func TestSEHelperGarbageOutput(t *testing.T) {
 	writeHelper(t, "#!/bin/sh\necho 'this is not json'\n")
 	_, _, err := NewSecureEnclaveKey(filepath.Join(t.TempDir(), "k.key"))
-	if err == nil || !strings.Contains(err.Error(), "make nvolt-se") || strings.Contains(err.Error(), "invalid character") {
+	if err == nil || !strings.Contains(err.Error(), "make pqvolt-se") || strings.Contains(err.Error(), "invalid character") {
 		t.Fatalf("garbage output: %v", err)
 	}
 }
@@ -78,5 +78,37 @@ func TestSEKeyRejectsBadPeer(t *testing.T) {
 	}
 	if _, err := k.Recover([]byte{4, 1, 2}); err == nil {
 		t.Fatal("bad peer point accepted")
+	}
+}
+
+// The helper was renamed pqvolt-se (rc2); an installed nvolt-se still works.
+func TestFindSEHelperPrefersPqvoltSeFallsBackToNvoltSe(t *testing.T) {
+	t.Setenv("NVOLT_SE_HELPER", "")
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	old := filepath.Join(dir, "nvolt-se")
+	if err := os.WriteFile(old, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := findSEHelper()
+	if err != nil || got != old {
+		t.Fatalf("only nvolt-se installed: got %q, %v; want %q", got, err, old)
+	}
+	renamed := filepath.Join(dir, "pqvolt-se")
+	if err := os.WriteFile(renamed, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err = findSEHelper()
+	if err != nil || got != renamed {
+		t.Fatalf("both installed: got %q, %v; want %q", got, err, renamed)
+	}
+}
+
+func TestFindSEHelperMissingNamesPqvoltSe(t *testing.T) {
+	t.Setenv("NVOLT_SE_HELPER", "")
+	t.Setenv("PATH", t.TempDir())
+	_, err := findSEHelper()
+	if err == nil || !strings.Contains(err.Error(), "pqvolt-se not found") {
+		t.Fatalf("missing helper: %v", err)
 	}
 }

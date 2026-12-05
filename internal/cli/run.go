@@ -19,10 +19,10 @@ var runCmd = &cobra.Command{
 	Long: `Load decrypted secrets into environment and execute a command.
 
 Examples:
-  nvolt run npm start
-  nvolt run -e production ./app
-  nvolt run -p db-connections -p file-storage node index.js  # Compose multiple projects
-  nvolt run -c "go test ./..."`,
+  pqvolt run npm start
+  pqvolt run -e production ./app
+  pqvolt run -p db-connections -p file-storage node index.js  # Compose multiple projects
+  pqvolt run -c "go test ./..."`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		environment, _ := cmd.Flags().GetString("env")
 		projects, _ := cmd.Flags().GetStringSlice("project")

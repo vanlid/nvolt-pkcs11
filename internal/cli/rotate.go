@@ -32,9 +32,9 @@ Org vaults are committed and pushed once at the end; a failed push rolls the
 local changes back.
 
 Examples:
-  nvolt rotate                    # default environment
-  nvolt rotate -e production
-  nvolt rotate -p myapp --all-envs`,
+  pqvolt rotate                    # default environment
+  pqvolt rotate -e production
+  pqvolt rotate -p myapp --all-envs`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		project, _ := cmd.Flags().GetString("project")

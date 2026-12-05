@@ -47,7 +47,7 @@ func runRebind() error {
 	}
 	mi, err := vault.LoadMachineInfo()
 	if err != nil {
-		return fmt.Errorf("no machine identity yet; use 'nvolt init --pkcs11' or 'nvolt join --pkcs11': %w", err)
+		return fmt.Errorf("no machine identity yet; use 'pqvolt init --pkcs11' or 'pqvolt join --pkcs11': %w", err)
 	}
 	identityPub, err := nvcrypto.DecodePublicKeyPEM([]byte(mi.PublicKey))
 	if err != nil {
@@ -77,7 +77,7 @@ func rebindToHardware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 	if err != nil {
 		if isNoMatchingKeyOnToken(err) {
 			return fmt.Errorf("no key matching this machine's identity was found on the token; " +
-				"put your key on the card first (nvolt pkcs11 import --privkey <your-key.pem> --token <label>, " +
+				"put your key on the card first (pqvolt pkcs11 import --privkey <your-key.pem> --token <label>, " +
 				"or on a YubiKey: ykman piv keys import <slot> <your-key.pem>), then re-run rebind")
 		}
 		return err
@@ -85,7 +85,7 @@ func rebindToHardware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 	if !samePublicKey(cardPub, identityPub) {
 		return fmt.Errorf("the token's public key doesn't match this machine's identity; " +
 			"rebind only relocates the same key. To change to a different key, register it " +
-			"with 'nvolt machine add' and re-grant")
+			"with 'pqvolt machine add' and re-grant")
 	}
 	mi.KeySource = rebindKeySource(mi.KeySource, src)
 	if err := vault.SaveMachineInfo(homePaths.MachineInfo, mi); err != nil {
@@ -146,7 +146,7 @@ func rebindToSoftware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 		if !samePublicKey(&priv.PublicKey, identityPub) {
 			return fmt.Errorf("that key's public key doesn't match this machine's identity; " +
 				"rebind only relocates the same key. To change to a different key, register it " +
-				"with 'nvolt machine add' and re-grant")
+				"with 'pqvolt machine add' and re-grant")
 		}
 		if vault.FileExists(homePaths.PrivateKey) {
 			existing, err := os.ReadFile(homePaths.PrivateKey)
@@ -179,7 +179,7 @@ func rebindToSoftware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 		if err != nil || !samePublicKey(&ep.PublicKey, identityPub) {
 			return fmt.Errorf("the key at %s doesn't match this machine's identity; "+
 				"rebind only relocates the same key. To change to a different key, register it "+
-				"with 'nvolt machine add' and re-grant", homePaths.PrivateKey)
+				"with 'pqvolt machine add' and re-grant", homePaths.PrivateKey)
 		}
 	}
 	mi.KeySource = rebindKeySource(mi.KeySource, types.KeySource{Source: "software"})

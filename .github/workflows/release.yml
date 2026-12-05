@@ -80,47 +80,48 @@ jobs:
           # also embed the wolfPKCS11 module built by build/pkcs11/build-module.sh
           # via the extra tpm_embed tag. Darwin has no TPM, so pkcs11 only. This
           # is the primary binary — dist exists for PKCS#11 support — so it takes
-          # the plain `nvolt-<os>-<arch>` name.
+          # the plain `pqvolt-<os>-<arch>` name. (The windows ones are also
+          # published as nvolt-windows-<arch>.exe, see github-release.)
           # ---------------------------------------------------------------
           - variant: pkcs11
             goos: linux
             goarch: amd64
-            output: nvolt-linux-amd64
+            output: pqvolt-linux-amd64
             tags: "pkcs11 tpm_embed"
             pkcs11_target: linux-amd64
             cross_setup: "" # native gcc/make already on the runner
           - variant: pkcs11
             goos: linux
             goarch: arm64
-            output: nvolt-linux-arm64
+            output: pqvolt-linux-arm64
             tags: "pkcs11 tpm_embed"
             pkcs11_target: linux-arm64
             cross_setup: arm64-gnu
           - variant: pkcs11
             goos: windows
             goarch: amd64
-            output: nvolt-windows-amd64.exe
+            output: pqvolt-windows-amd64.exe
             tags: "pkcs11 tpm_embed"
             pkcs11_target: windows-amd64
             cross_setup: mingw64
           - variant: pkcs11
             goos: windows
             goarch: arm64
-            output: nvolt-windows-arm64.exe
+            output: pqvolt-windows-arm64.exe
             tags: "pkcs11 tpm_embed"
             pkcs11_target: windows-arm64
             cross_setup: llvm-mingw
           - variant: pkcs11
             goos: darwin
             goarch: amd64
-            output: nvolt-darwin-amd64
+            output: pqvolt-darwin-amd64
             tags: "pkcs11"
             pkcs11_target: "" # no TPM on macOS -> no embedded module
             cross_setup: ""
           - variant: pkcs11
             goos: darwin
             goarch: arm64
-            output: nvolt-darwin-arm64
+            output: pqvolt-darwin-arm64
             tags: "pkcs11"
             pkcs11_target: ""
             cross_setup: ""
@@ -137,27 +138,27 @@ jobs:
           - variant: static
             goos: linux
             goarch: amd64
-            output: nvolt-linux-amd64-no-pkcs11-static
+            output: pqvolt-linux-amd64-no-pkcs11-static
           - variant: static
             goos: linux
             goarch: arm64
-            output: nvolt-linux-arm64-no-pkcs11-static
+            output: pqvolt-linux-arm64-no-pkcs11-static
 
           # ---------------------------------------------------------------
-          # Variant 3: nvolt-tpm-static, fully-static cgo binary (musl libc),
+          # Variant 3: pqvolt-<os>-<arch>-tpm-static, fully-static cgo binary (musl libc),
           # Linux only. wolfSSL/wolfTPM/wolfPKCS11 built as static archives and
           # linked in with -tags tpm_static, CGO_ENABLED=1.
           # ---------------------------------------------------------------
           - variant: tpm
             goos: linux
             goarch: amd64
-            output: nvolt-linux-amd64-tpm-static
+            output: pqvolt-linux-amd64-tpm-static
             cross_setup: musl-native
             musl_cc: musl-gcc
           - variant: tpm
             goos: linux
             goarch: arm64
-            output: nvolt-linux-arm64-tpm-static
+            output: pqvolt-linux-arm64-tpm-static
             # Native arm64 runner: build with apt's musl-gcc directly (same as the
             # amd64 tpm-static above), no cross-toolchain download needed.
             runs_on: ubuntu-24.04-arm
@@ -219,7 +220,7 @@ jobs:
           TARGET="$TARGET" build/pkcs11/build-module.sh
 
       # -----------------------------------------------------------------
-      # Build static wolfSSL/wolfTPM/wolfPKCS11 archives (nvolt-tpm-static variant)
+      # Build static wolfSSL/wolfTPM/wolfPKCS11 archives (tpm-static variant)
       # -----------------------------------------------------------------
       - name: Build static wolfPKCS11 archives (musl)
         if: matrix.variant == 'tpm'
@@ -257,9 +258,9 @@ jobs:
             TAGS_ARGS=(-tags "$TAGS")
           fi
 
-          go build -trimpath "${TAGS_ARGS[@]}" -ldflags="-s -w -X github.com/iluxav/nvolt/internal/cli.version=${VERSION}" -o "$OUTPUT" cmd/nvolt/main.go
+          go build -trimpath "${TAGS_ARGS[@]}" -ldflags="-s -w -X github.com/iluxav/nvolt/internal/cli.version=${VERSION}" -o "$OUTPUT" ./cmd/pqvolt
 
-      - name: Build nvolt-tpm-static binary (static musl, cgo)
+      - name: Build pqvolt tpm-static binary (static musl, cgo)
         if: matrix.variant == 'tpm'
         env:
           GOOS: linux
@@ -279,9 +280,9 @@ jobs:
           esac
           go build -trimpath -tags "$TAGS" \
             -ldflags="-s -w -X github.com/iluxav/nvolt/internal/cli.version=${VERSION} -linkmode external -extldflags \"-static\"" \
-            -o "$OUTPUT" cmd/nvolt/main.go
+            -o "$OUTPUT" ./cmd/pqvolt
 
-      - name: Verify nvolt-tpm-static is statically linked
+      - name: Verify the tpm-static binary is statically linked
         if: matrix.variant == 'tpm'
         env:
           OUTPUT: ${{ matrix.output }}
@@ -451,6 +452,15 @@ jobs:
           cp install.sh upload/install.sh
           chmod +x upload/install.sh
 
+          # `nvolt` alias for Windows: install.sh symlinks nvolt -> pqvolt on
+          # unix, but a Windows user downloads the .exe by hand, so publish an
+          # identical copy under the old name (old download links and docs keep
+          # working). Unix assets need no copy: install.sh makes the alias.
+          for f in upload/pqvolt-windows-*.exe; do
+            [ -e "$f" ] || continue
+            cp "$f" "upload/nvolt-${f#upload/pqvolt-}"
+          done
+
           # GPL hygiene for the standalone wolfpkcs11-tpm-<os>-<arch>.{so,dll} modules:
           # wolfSSL / wolfTPM / wolfPKCS11 are GPLv2. Emit one NOTICE covering all
           # targets, with the pinned versions (single source of truth: versions.env)
@@ -505,7 +515,7 @@ jobs:
           else
             # workflow_dispatch: a single rolling "dev" pre-release. The TAG stays
             # "dev" (stable URL, re-pointed at the built commit each run); the
-            # TITLE carries the full SemVer dev version, matching `nvolt version`.
+            # TITLE carries the full SemVer dev version, matching `pqvolt version`.
             gh release delete dev --yes --cleanup-tag 2>/dev/null || true
             gh release create dev ./upload/* \
               --target "$GITHUB_SHA" \

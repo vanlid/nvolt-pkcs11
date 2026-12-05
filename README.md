@@ -1,14 +1,16 @@
-# nvolt
+# pqvolt
+
+*pqvolt, based on nvolt by iluxav*
 
 <div align="center">
 
 ```
-   ███╗   ██╗██╗   ██╗ ██████╗ ██╗  ████████╗
-   ████╗  ██║██║   ██║██╔═══██╗██║  ╚══██╔══╝
-██╔██╗ ██║██║   ██║██║   ██║██║     ██║
-██║╚██╗██║╚██╗ ██╔╝██║   ██║██║     ██║
-██║ ╚████║ ╚████╔╝ ╚██████╔╝███████╗██║
-╚═╝  ╚═══╝  ╚═══╝   ╚═════╝ ╚══════╝╚═╝
+██████╗  ██████╗ ██╗   ██╗ ██████╗ ██╗  ████████╗
+██╔══██╗██╔═══██╗██║   ██║██╔═══██╗██║  ╚══██╔══╝
+██████╔╝██║   ██║██║   ██║██║   ██║██║     ██║
+██╔═══╝ ██║▄▄ ██║╚██╗ ██╔╝██║   ██║██║     ██║
+██║     ╚██████╔╝ ╚████╔╝ ╚██████╔╝███████╗██║
+╚═╝      ╚══▀▀═╝   ╚═══╝   ╚═════╝ ╚══════╝╚═╝
 ```
 
 **GitHub-native, Zero-Trust CLI for managing encrypted environment variables**
@@ -22,14 +24,18 @@
 
 </div>
 
-> **nvolt-pkcs11** is an unofficial fork of [nvolt](https://github.com/iluxav/nvolt), maintained by
+> **pqvolt** (formerly nvolt-pkcs11) is an unofficial fork of [nvolt](https://github.com/iluxav/nvolt), maintained by
 > [vanlid](https://github.com/vanlid). It adds PKCS#11 hardware keys (TPM, YubiKey), hybrid
 > post-quantum machine keys (RSA/P-256 + ML-KEM-768) and Android/iOS apps.
 > nvolt itself is created by [iluxav](https://github.com/iluxav) ([nvolt.io](https://nvolt.io)).
 > This fork is not affiliated with nvolt.io: please report problems with it
 > [here](https://github.com/vanlid/nvolt-pkcs11/issues), not upstream.
+>
+> The command is `pqvolt`; every install also provides `nvolt` as an alias, so existing
+> scripts and nvolt docs keep working. Vaults (`.nvolt/`, `~/.nvolt`) and `NVOLT_*`
+> environment variables are unchanged (`PQVOLT_*` is accepted as an alias and wins).
 
-**`nvolt`** is a cryptographically enforced secret manager built entirely around Git and local files. No server, no login, no organization model - just Git, encryption, and per-machine keypairs.
+**`pqvolt`** is a cryptographically enforced secret manager built entirely around Git and local files. No server, no login, no organization model - just Git, encryption, and per-machine keypairs.
 
 ## Features
 
@@ -62,35 +68,39 @@
 curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh
 ```
 
-Grabs the latest stable (`-p11`) release for your platform from GitHub Releases.
-Set `NVOLT_TAG=dev` to install the rolling development build instead.
+Grabs the latest stable (`-p11`) release for your platform from GitHub Releases,
+installs it as `pqvolt` and adds `nvolt` as an alias (a symlink; a copy on Windows).
+Set `PQVOLT_TAG=dev` (or `NVOLT_TAG=dev`) to install the rolling development build instead,
+and `PQVOLT_INSTALL_DIR` to install somewhere other than `/usr/local/bin`.
 
 ### Build from source
 
 The PKCS#11 support lives on this fork, not the upstream module path, so
 `go install …@latest` would just fetch plain upstream nvolt. Build from a clone
-instead — `go install ./cmd/nvolt` compiles the working tree by directory, so
-the module path doesn't matter:
+instead — `go install ./cmd/pqvolt` compiles the working tree by directory, so
+the module path doesn't matter (`./cmd/nvolt` builds the same program under the
+old name, as the `nvolt` alias):
 
 ```bash
 git clone https://github.com/vanlid/nvolt-pkcs11.git
-cd nvolt
+cd nvolt-pkcs11
 
 # PKCS#11 (default): external hardware tokens (YubiKey/OpenSC) + external TPM
 # modules (e.g. tpm2-pkcs11). cgo-free (purego); builds on Linux/Windows/macOS.
-go install -tags pkcs11 ./cmd/nvolt
+go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt
 
-# Software keys only, no PKCS#11 — fully static (matches nvolt-*-no-pkcs11-static):
-CGO_ENABLED=0 go install ./cmd/nvolt
+# Software keys only, no PKCS#11 — fully static (matches pqvolt-*-no-pkcs11-static):
+CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt
 
 # PKCS#11 + the BUNDLED wolfPKCS11 TPM module (Linux/Windows):
 make install-embedded
 
-# Fully-static, TPM-only binary (Linux/musl, matches nvolt-*-tpm-static):
+# Fully-static, TPM-only binary (Linux/musl, matches pqvolt-*-tpm-static):
 make build-tpm    # needs prebuilt static archives — see build/pkcs11/README.md
 ```
 
-Prefer no build? Download `nvolt-<os>-<arch>` for your platform from the
+Prefer no build? Download `pqvolt-<os>-<arch>` (Windows: `pqvolt-windows-<arch>.exe`,
+also published as `nvolt-windows-<arch>.exe`) for your platform from the
 [Releases](https://github.com/vanlid/nvolt-pkcs11/releases) page — see
 [Which binary do I need?](#using-a-hardware-key-pkcs11) below.
 
@@ -100,22 +110,22 @@ Prefer no build? Download `nvolt-<os>-<arch>` for your platform from the
 
 ```bash
 # Initialize vault in current directory
-$ nvolt init
+$ pqvolt init
 ✓ Machine keypair generated
 ✓ Vault initialized at .nvolt/
 
 # Push secrets from .env file
-$ nvolt push -f .env
+$ pqvolt push -f .env
 ✓ Encrypted 12 secrets
 ✓ Secrets pushed to vault
 
 # Pull and view secrets
-$ nvolt pull
+$ pqvolt pull
 API_KEY=abc123
 DB_PASSWORD=secret
 
 # Run a command with secrets loaded
-$ nvolt run npm start
+$ pqvolt run npm start
 ✓ Loaded 12 secrets
 🚀 Server running on port 3000
 ```
@@ -124,13 +134,13 @@ $ nvolt run npm start
 
 ```bash
 # Initialize with a GitHub repository
-nvolt init --repo org/secrets-repo
+pqvolt init --repo org/secrets-repo
 
 # Push secrets to production environment
-nvolt push -f .env.production -e production
+pqvolt push -f .env.production -e production
 
 # Pull secrets from production
-nvolt pull -e production
+pqvolt pull -e production
 ```
 
 ## Use Cases
@@ -142,16 +152,16 @@ nvolt pull -e production
 
 ## Commands
 
-### `nvolt init`
+### `pqvolt init`
 
 Initialize a new vault and generate machine keypair.
 
 ```bash
 # Local mode (current directory)
-nvolt init
+pqvolt init
 
 # Global mode (dedicated GitHub repo)
-nvolt init --repo org/secrets-repo
+pqvolt init --repo org/secrets-repo
 ```
 
 **Flags:**
@@ -161,18 +171,18 @@ nvolt init --repo org/secrets-repo
 
 ---
 
-### `nvolt join`
+### `pqvolt join`
 
 Join an existing vault and register this machine.
 
 ```bash
 # Local mode (vault in current directory)
-nvolt join
+pqvolt join
 
 # Global mode (vault in GitHub repo)
-nvolt join org/secrets-repo
+pqvolt join org/secrets-repo
 # or
-nvolt join --repo org/secrets-repo
+pqvolt join --repo org/secrets-repo
 ```
 
 **Flags:**
@@ -180,23 +190,23 @@ nvolt join --repo org/secrets-repo
 - `--repo` - GitHub repository URL for global vault
 - `--pkcs11` - Back this machine's identity with a PKCS#11 hardware token instead of a software keypair (see [Using a hardware key](#using-a-hardware-key-pkcs11))
 
-**Note:** After joining, you'll need someone with push access to grant your machine access to specific environments using `nvolt machine grant <your-machine-id>`.
+**Note:** After joining, you'll need someone with push access to grant your machine access to specific environments using `pqvolt machine grant <your-machine-id>`.
 
 ---
 
-### `nvolt push`
+### `pqvolt push`
 
 Encrypt and push secrets to the vault.
 
 ```bash
 # From .env file
-nvolt push -f .env.production -e production
+pqvolt push -f .env.production -e production
 
 # Set individual secrets with -k flag
-nvolt push -k API_KEY=abc123 -k DB_PASSWORD=secret
+pqvolt push -k API_KEY=abc123 -k DB_PASSWORD=secret
 
 # Multiple secrets with custom project name
-nvolt push -k API_KEY=abc123 -k DB_SECRET=xyz789 -p my-backend -e staging
+pqvolt push -k API_KEY=abc123 -k DB_SECRET=xyz789 -p my-backend -e staging
 ```
 
 **Flags:**
@@ -208,19 +218,19 @@ nvolt push -k API_KEY=abc123 -k DB_SECRET=xyz789 -p my-backend -e staging
 
 ---
 
-### `nvolt pull`
+### `pqvolt pull`
 
 Decrypt and retrieve secrets from the vault.
 
 ```bash
 # View secrets for default environment
-nvolt pull
+pqvolt pull
 
 # View secrets for specific environment
-nvolt pull -e production
+pqvolt pull -e production
 
 # Write to .env file
-nvolt pull -e production > .env.local
+pqvolt pull -e production > .env.local
 ```
 
 **Flags:**
@@ -230,19 +240,19 @@ nvolt pull -e production > .env.local
 
 ---
 
-### `nvolt run`
+### `pqvolt run`
 
 Run a command with decrypted secrets loaded as environment variables.
 
 ```bash
 # Run development server
-nvolt run npm start
+pqvolt run npm start
 
 # Run with specific environment
-nvolt run -e production npm start
+pqvolt run -e production npm start
 
 # Run arbitrary commands
-nvolt run python app.py
+pqvolt run python app.py
 ```
 
 **Flags:**
@@ -252,30 +262,30 @@ nvolt run python app.py
 
 ---
 
-### `nvolt machine add`
+### `pqvolt machine add`
 
 Generate a new keypair for CI or another device.
 
 ```bash
-nvolt machine add ci-server
-nvolt machine add alice-laptop
+pqvolt machine add ci-server
+pqvolt machine add alice-laptop
 ```
 
 ---
 
-### `nvolt machine grant`
+### `pqvolt machine grant`
 
 Grant a machine access to decrypt secrets in an environment.
 
 ```bash
 # Grant access to default environment
-nvolt machine grant ci-server
+pqvolt machine grant ci-server
 
 # Grant access to specific environment
-nvolt machine grant ci-server -e production
+pqvolt machine grant ci-server -e production
 
 # Grant access with project and environment
-nvolt machine grant alice-laptop -p myproject -e staging
+pqvolt machine grant alice-laptop -p myproject -e staging
 ```
 
 **Flags:**
@@ -285,46 +295,46 @@ nvolt machine grant alice-laptop -p myproject -e staging
 
 ---
 
-### `nvolt machine rm`
+### `pqvolt machine rm`
 
 Revoke machine access and re-wrap master keys.
 
 ```bash
-nvolt machine rm old-laptop
+pqvolt machine rm old-laptop
 ```
 
 ---
 
-### `nvolt vault show`
+### `pqvolt vault show`
 
 Display vault information and machine access.
 
 ```bash
-nvolt vault show
+pqvolt vault show
 ```
 
 ---
 
-### `nvolt vault verify`
+### `pqvolt vault verify`
 
 Verify integrity of encrypted files and keys.
 
 ```bash
-nvolt vault verify
+pqvolt vault verify
 ```
 
 ---
 
-### `nvolt sync`
+### `pqvolt sync`
 
 Re-wrap or rotate master keys.
 
 ```bash
 # Re-wrap keys for all machines
-nvolt sync
+pqvolt sync
 
 # Rotate master key
-nvolt sync --rotate
+pqvolt sync --rotate
 ```
 
 **Flags:**
@@ -333,28 +343,28 @@ nvolt sync --rotate
 
 ---
 
-### `nvolt pkcs11`
+### `pqvolt pkcs11`
 
 Discover and use RSA keys stored on a PKCS#11 hardware token (YubiKey, SoftHSM, etc.).
 
 ```bash
 # List RSA keys visible on the token
-nvolt pkcs11 list
+pqvolt pkcs11 list
 
 # Enroll an on-card key as a *new* machine's identity (fresh init/join):
 # with no flags, this walks you through picking a token and key;
 # or name the key directly with --pkcs11-uri:
-nvolt init --pkcs11 --pkcs11-uri 'pkcs11:token=my-yubikey;id=%01;type=private'
+pqvolt init --pkcs11 --pkcs11-uri 'pkcs11:token=my-yubikey;id=%01;type=private'
 
 # Already have a machine? Swap its existing identity onto the same
-# key's hardware/software backing with `nvolt rebind` instead:
-nvolt rebind --pkcs11 --pkcs11-uri 'pkcs11:token=my-yubikey;id=%01;type=private'
+# key's hardware/software backing with `pqvolt rebind` instead:
+pqvolt rebind --pkcs11 --pkcs11-uri 'pkcs11:token=my-yubikey;id=%01;type=private'
 
 # Generate a new RSA keypair on the token (--id auto-assigns; --label defaults to nvolt)
-nvolt pkcs11 generate --token my-yubikey
+pqvolt pkcs11 generate --token my-yubikey
 
 # Import an existing RSA private key (PKCS#1 or PKCS#8) onto the token
-nvolt pkcs11 import --token my-yubikey --privkey key.pem
+pqvolt pkcs11 import --token my-yubikey --privkey key.pem
 ```
 
 **Flags:**
@@ -367,20 +377,20 @@ nvolt pkcs11 import --token my-yubikey --privkey key.pem
 
 nvolt can keep this machine's private key on a hardware token (like a YubiKey) instead of in a file. The key is created on the device and never leaves it — nvolt only sees the public key, and the token itself does the decryption.
 
-**Which binary do I need?** This fork's default release binary — `nvolt-<os>-<arch>` on the [Releases](https://github.com/vanlid/nvolt-pkcs11/releases) page — **is** the PKCS#11 build, so on every platform you have hardware/TPM support out of the box. The three variants:
+**Which binary do I need?** This fork's default release binary — `pqvolt-<os>-<arch>` on the [Releases](https://github.com/vanlid/nvolt-pkcs11/releases) page — **is** the PKCS#11 build, so on every platform you have hardware/TPM support out of the box. The three variants:
 
-- **`nvolt-<os>-<arch>` (default)** — PKCS#11: hardware tokens (YubiKey, OpenSC) plus, on Linux/Windows, a **bundled** TPM module. cgo-free, so it's cross-platform (Linux, Windows, macOS). From a clone, `go install -tags pkcs11 ./cmd/nvolt` gets PKCS#11 for external tokens/modules but *not* the bundled TPM module — download this release, or run `make install-embedded`, for that.
-- **`nvolt-linux-<arch>-no-pkcs11-static`** — software keys only, minimal pure-Go fully-static binary (Alpine/scratch/musl containers). No PKCS#11. Linux only. From a clone, `CGO_ENABLED=0 go install ./cmd/nvolt` reproduces this exact static binary (a plain build is **dynamically linked**); the upstream `install.nvolt.io` script ships an equivalent software-only binary. (`-tpm-static` is a functional superset but links the wolfSSL/wolfTPM C stack; this is the small pure-Go build.)
-- **`nvolt-linux-<arch>-tpm-static`** — TPM only, fully static with wolfPKCS11 linked in (`-tags tpm_static`). Linux only; built from a clone with `make build-tpm` (needs prebuilt wolfPKCS11 static archives).
+- **`pqvolt-<os>-<arch>` (default)** — PKCS#11: hardware tokens (YubiKey, OpenSC) plus, on Linux/Windows, a **bundled** TPM module. cgo-free, so it's cross-platform (Linux, Windows, macOS). From a clone, `go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt` gets PKCS#11 for external tokens/modules but *not* the bundled TPM module — download this release, or run `make install-embedded`, for that.
+- **`pqvolt-linux-<arch>-no-pkcs11-static`** — software keys only, minimal pure-Go fully-static binary (Alpine/scratch/musl containers). No PKCS#11. Linux only. From a clone, `CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt` reproduces this exact static binary (a plain build is **dynamically linked**); the upstream `install.nvolt.io` script ships an equivalent software-only binary. (`-tpm-static` is a functional superset but links the wolfSSL/wolfTPM C stack; this is the small pure-Go build.)
+- **`pqvolt-linux-<arch>-tpm-static`** — TPM only, fully static with wolfPKCS11 linked in (`-tags tpm_static`). Linux only; built from a clone with `make build-tpm` (needs prebuilt wolfPKCS11 static archives).
 
 See [`build/pkcs11/README.md`](build/pkcs11/README.md#build-variants) for the full variant matrix and per-platform details.
 
 A typical setup looks like this:
 
 ```bash
-nvolt pkcs11 list      # show the tokens and keys nvolt can find
-nvolt init --pkcs11    # pick one and make it this machine's identity
-nvolt push             # push/pull/run then work as usual — the token unwraps your secrets
+pqvolt pkcs11 list      # show the tokens and keys nvolt can find
+pqvolt init --pkcs11    # pick one and make it this machine's identity
+pqvolt push             # push/pull/run then work as usual — the token unwraps your secrets
 ```
 
 **Finding the module.** nvolt talks to the token through a PKCS#11 module — a `.so` file on Linux/macOS or a `.dll` on Windows, installed by OpenSC or your YubiKey software. nvolt checks the common install locations automatically, so you usually don't pass anything. If it can't find yours, point it at the file:
@@ -396,7 +406,7 @@ Or set `NVOLT_PKCS11_MODULE` once in your shell profile so you never type it aga
 - macOS: `brew install opensc`
 - Windows: install OpenSC from its [releases page](https://github.com/OpenSC/OpenSC/releases), or run `winget install OpenSC.OpenSC`
 
-Then plug in the token and run `nvolt pkcs11 list` again. (`pkcs11-tool --list-slots`, which comes with OpenSC, is a quick way to confirm the card is detected at all.)
+Then plug in the token and run `pqvolt pkcs11 list` again. (`pkcs11-tool --list-slots`, which comes with OpenSC, is a quick way to confirm the card is detected at all.)
 
 **Entering your PIN.** By default nvolt asks for the token PIN and hides it as you type. For automation, use `--pkcs11-pin-mode env` to read it from `NVOLT_PKCS11_PIN`, or `--pkcs11-pin-mode none` for tokens that don't require a PIN.
 
@@ -406,13 +416,13 @@ This fork's default binary ships a self-contained wolfPKCS11 module backed by yo
 
 ```bash
 # Auto-inits the blank token, picks id 01, and prints the next-step command
-nvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
+pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
 
-nvolt init --pkcs11 --pkcs11-module embedded --pkcs11-uri 'pkcs11:token=wolfPKCS11;id=%01;type=private'
-nvolt push -k KEY=value && nvolt pull
+pqvolt init --pkcs11 --pkcs11-module embedded --pkcs11-uri 'pkcs11:token=wolfPKCS11;id=%01;type=private'
+pqvolt push -k KEY=value && pqvolt pull
 ```
 
-`nvolt pkcs11 import --pkcs11-module embedded --token wolfPKCS11 --privkey key.pem` imports an existing key the same way (PKCS#1 or PKCS#8).
+`pqvolt pkcs11 import --pkcs11-module embedded --token wolfPKCS11 --privkey key.pem` imports an existing key the same way (PKCS#1 or PKCS#8).
 
 Some firmware TPMs (notably AMD fTPM) intermittently fail an OAEP decrypt; nvolt retries automatically, and a persistent failure may need a BIOS/fTPM firmware update.
 
@@ -445,7 +455,7 @@ make lint
 # Run tests
 make test
 
-# Build binary
+# Build binary (bin/pqvolt + bin/nvolt alias symlink)
 make build
 
 # Run all checks
@@ -456,7 +466,7 @@ make check
 
 ```
 nvolt/
-├── cmd/nvolt/          # Main entry point
+├── cmd/pqvolt/         # Main entry point (cmd/nvolt: same program, old name)
 ├── internal/
 │   ├── cli/            # CLI commands
 │   ├── crypto/         # Cryptographic operations

@@ -173,7 +173,7 @@ func TestMachineRmNoRotateUnmanagedWarns(t *testing.T) {
 	if _, err := os.Stat(vault.CoreVault(f.paths).PendingPath()); !os.IsNotExist(err) {
 		t.Fatalf("pending file in an unmanaged vault: %v", err)
 	}
-	if !strings.Contains(out, "nvolt rotate") || !strings.Contains(out, "old master key") {
+	if !strings.Contains(out, "pqvolt rotate") || !strings.Contains(out, "old master key") {
 		t.Fatalf("no warning:\n%s", out)
 	}
 	if a := accessList(t, f, "prod"); strings.Join(a, ",") != f.self.ID {

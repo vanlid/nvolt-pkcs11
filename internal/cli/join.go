@@ -10,11 +10,11 @@ var joinCmd = &cobra.Command{
 	Long: `Register this machine to an existing nvolt vault.
 
 For local mode (vault in current directory):
-  nvolt join
+  pqvolt join
 
 For global mode (shared vault repository):
-  nvolt join org/repo
-  nvolt join --repo org/repo
+  pqvolt join org/repo
+  pqvolt join --repo org/repo
 
 This command:
 1. Generates a keypair for this machine (if not already present)
@@ -23,7 +23,7 @@ This command:
 
 After joining, you'll need someone with push access to grant you
 access to specific environments using:
-  nvolt machine grant <your-machine-id> -e <environment>`,
+  pqvolt machine grant <your-machine-id> -e <environment>`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Get repo from flag or positional argument

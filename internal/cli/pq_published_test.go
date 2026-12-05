@@ -36,8 +36,8 @@ func TestWritersRefuseVaultWithoutOwnPQ(t *testing.T) {
 	}
 	for name, run := range cmds {
 		_, err := withStdin(t, "y\n", run)
-		if err == nil || !strings.Contains(err.Error(), "nvolt machine upgrade") {
-			t.Errorf("%s: want a refusal naming `nvolt machine upgrade`, got %v", name, err)
+		if err == nil || !strings.Contains(err.Error(), "pqvolt machine upgrade") {
+			t.Errorf("%s: want a refusal naming `pqvolt machine upgrade`, got %v", name, err)
 		}
 		assertUnchanged(t, name, before, snapshot(t, b.vaultPath))
 	}

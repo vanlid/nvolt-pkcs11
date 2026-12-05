@@ -233,7 +233,7 @@ func TestFIDO2CredentialMissingUnrecoverable(t *testing.T) {
 	if err == nil {
 		t.Fatal("Unseal succeeded without the credential")
 	}
-	for _, want := range []string{"unrecoverable", "nvolt machine upgrade --force", "re-grants access"} {
+	for _, want := range []string{"unrecoverable", "pqvolt machine upgrade --force", "re-grants access"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
 		}

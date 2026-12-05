@@ -20,11 +20,11 @@ var pullCmd = &cobra.Command{
 	Long: `Decrypt secrets from the vault and output them in .env format.
 
 Examples:
-  nvolt pull
-  nvolt pull -e production
-  nvolt pull -e staging -p myproject
-  nvolt pull -p db-connections -p file-storage  # Compose multiple projects
-  nvolt pull --write  # Write to .env file`,
+  pqvolt pull
+  pqvolt pull -e production
+  pqvolt pull -e staging -p myproject
+  pqvolt pull -p db-connections -p file-storage  # Compose multiple projects
+  pqvolt pull --write  # Write to .env file`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		environment, _ := cmd.Flags().GetString("env")
 		projects, _ := cmd.Flags().GetStringSlice("project")

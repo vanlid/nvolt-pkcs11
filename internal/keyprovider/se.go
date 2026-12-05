@@ -47,7 +47,7 @@ func SEBlobPath(machineID string) (string, error) {
 	return filepath.Join(hp.Root, "se", machineID+".key"), nil
 }
 
-// InitSecureEnclaveMachine creates this machine's identity for `nvolt machine
+// InitSecureEnclaveMachine creates this machine's identity for `pqvolt machine
 // init --key-type p256 --secure-enclave` in one go:
 //
 //  1. a P-256 key in the Secure Enclave (blob at ~/.nvolt/se/<id>.key, 0600),

@@ -17,10 +17,10 @@ var initCmd = &cobra.Command{
 	Long: `Initialize a new nvolt vault and generate machine keypair if needed.
 
 Local mode (current directory):
-  nvolt init
+  pqvolt init
 
 Global mode (dedicated GitHub repo):
-  nvolt init --repo org/repo
+  pqvolt init --repo org/repo
 
 This command will:
 - Generate an RSA/Ed25519 keypair for this machine (if not exists)
@@ -54,11 +54,11 @@ type pkcs11EnrollOpts struct {
 
 // addPKCS11EnrollFlags registers the shared --pkcs11/--pkcs11-module/
 // --pkcs11-uri/--pkcs11-pin-mode flags on init and join. The flag names
-// deliberately match the `nvolt pkcs11` subcommands so a given option reads
+// deliberately match the `pqvolt pkcs11` subcommands so a given option reads
 // the same on every command.
 // There is intentionally no --force here: re-running init on an already-enrolled
 // PKCS#11 machine is idempotent, and replacing a software identity with a
-// hardware one (or vice versa) is done explicitly via `nvolt rebind --pkcs11`.
+// hardware one (or vice versa) is done explicitly via `pqvolt rebind --pkcs11`.
 func addPKCS11EnrollFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("pkcs11", false, "Back this machine's identity with a PKCS#11 token instead of a software keypair")
 	cmd.Flags().String("pkcs11-module", "", "Path to PKCS#11 module (.so) (with --pkcs11); autodetected if omitted")

@@ -20,10 +20,10 @@ var syncCmd = &cobra.Command{
 Use --rotate to generate a new master key and re-encrypt all secrets.
 
 Examples:
-  nvolt sync                    # Re-wrap existing keys for default environment
-  nvolt sync -e production      # Re-wrap keys for production environment
-  nvolt sync --rotate           # Rotate master key for default environment
-  nvolt sync -e prod --rotate   # Rotate master key for production environment`,
+  pqvolt sync                    # Re-wrap existing keys for default environment
+  pqvolt sync -e production      # Re-wrap keys for production environment
+  pqvolt sync --rotate           # Rotate master key for default environment
+  pqvolt sync -e prod --rotate   # Rotate master key for production environment`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		rotate, _ := cmd.Flags().GetBool("rotate")
 		environment, _ := cmd.Flags().GetString("env")
@@ -99,14 +99,14 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 
 	// Refuse before anything changes: --rotate re-encrypts the secrets before
 	// wrapping, so a wrap refused afterwards (vault policy hybrid and a
-	// machine without pq, see `nvolt machine upgrade`) would leave them under
+	// machine without pq, see `pqvolt machine upgrade`) would leave them under
 	// a key no machine holds.
 	if err := vault.PreflightWrapMasterKeyForMachines(paths, environment, machineInfo.ID, autoGrant); err != nil {
 		return fmt.Errorf("cannot wrap the master key, nothing changed: %w", err)
 	}
 
 	// Org vaults: any failure from here on (a write, the commit or the push)
-	// puts the repo back on its previous commit, like `nvolt rotate`.
+	// puts the repo back on its previous commit, like `pqvolt rotate`.
 	if vault.IsGlobalMode(vaultPath) {
 		repoPath := vault.GetRepoPathFromVault(vaultPath)
 		head, herr := git.HeadCommit(repoPath)
@@ -141,7 +141,7 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 
 		// Re-encrypt every secret and rewrap the new key for every machine
 		// that has access, all computed in memory before anything is written
-		// (shared with `nvolt rotate`). Machines without access are offered
+		// (shared with `pqvolt rotate`). Machines without access are offered
 		// the new key below, as before.
 		err = vault.CoreVault(paths).Rotate(environment, oldMasterKey, masterKey, machineInfo.ID)
 		if err != nil {

@@ -1,47 +1,57 @@
-.PHONY: build test lint fmt clean install module build-embedded install-embedded build-pkcs11 build-tpm nvolt-se
+.PHONY: build test lint fmt clean install module build-embedded install-embedded build-pkcs11 build-tpm pqvolt-se nvolt-se nvolt-alias
 
-# Build the binary
+# Build the binary (pqvolt; `nvolt` is kept as an alias, see nvolt-alias)
 build:
-	go build -o bin/nvolt ./cmd/nvolt
+	go build -o bin/pqvolt ./cmd/pqvolt
+	@ln -sf pqvolt bin/nvolt
 
-# Build the macOS Secure Enclave helper (Swift 6, CryptoKit) to bin/nvolt-se.
-# nvolt looks for it next to its own executable, then in PATH, so install it
-# in the same directory as nvolt.
-nvolt-se:
+# bin/nvolt -> pqvolt symlink, so scripts and docs that call `nvolt` keep working.
+nvolt-alias:
+	@ln -sf pqvolt bin/nvolt
+
+# Build the macOS Secure Enclave helper (Swift 6, CryptoKit) to bin/pqvolt-se.
+# pqvolt looks for it next to its own executable, then in PATH (pqvolt-se
+# first, then the old name nvolt-se), so install it next to pqvolt.
+pqvolt-se:
 	@mkdir -p bin
-	swiftc -swift-version 6 -O -o bin/nvolt-se tools/nvolt-se/main.swift
+	swiftc -swift-version 6 -O -o bin/pqvolt-se tools/pqvolt-se/main.swift
+
+# Old target name.
+nvolt-se: pqvolt-se
 
 # Compile the self-contained wolfPKCS11 module to the //go:embed path.
 # Set TPM_INTERFACE=swtpm to build without TPM hardware (CI/testing).
 module:
 	build/pkcs11/build-module.sh
 
-# Build nvolt with the wolfPKCS11 module embedded (requires `make module` first).
+# Build pqvolt with the wolfPKCS11 module embedded (requires `make module` first).
 build-embedded:
-	go build -tags "pkcs11 tpm_embed" -o bin/nvolt ./cmd/nvolt
+	go build -tags "pkcs11 tpm_embed" -o bin/pqvolt ./cmd/pqvolt
+	@ln -sf pqvolt bin/nvolt
 
-# Install nvolt WITH the embedded TPM module to GOBIN, in one command: build the
+# Install pqvolt (and the nvolt alias) WITH the embedded TPM module to GOBIN, in one command: build the
 # module blob, then `go install` it from this checkout. This is the only way to
 # `go install` the embedded variant — the `@latest` form can't work because
 # module.bin is a gitignored build artifact the module proxy never sees.
 install-embedded: module
-	go install -tags "pkcs11 tpm_embed" ./cmd/nvolt
+	go install -tags "pkcs11 tpm_embed" ./cmd/pqvolt ./cmd/nvolt
 
-# Build nvolt with dynamic PKCS#11 support (-tags pkcs11): purego dlopen/
+# Build pqvolt with dynamic PKCS#11 support (-tags pkcs11): purego dlopen/
 # LoadLibrary, cgo-free. Reaches external tokens (OpenSC/YubiKey) on Linux,
 # Windows and macOS. Add tpm_embed (after `make module`) to also bundle
 # the bundled TPM module: go build -tags "pkcs11 tpm_embed" ...
 build-pkcs11:
-	go build -tags pkcs11 -o bin/nvolt ./cmd/nvolt
+	go build -tags pkcs11 -o bin/pqvolt ./cmd/pqvolt
+	@ln -sf pqvolt bin/nvolt
 
-# Build the fully-static nvolt-tpm-static binary (cgo, musl libc, TPM only,
+# Build the fully-static pqvolt-tpm-static binary (cgo, musl libc, TPM only,
 # Linux only). Requires prebuilt wolfPKCS11 static archives first:
 #   STATIC_ARCHIVES=internal/pkcs11/dist/static TPM_INTERFACE=devtpm build/pkcs11/build-module.sh /dev/null
 # then a musl C compiler as CC (e.g. CC=musl-gcc make build-tpm).
 build-tpm:
 	CGO_ENABLED=1 go build -tags "tpm_static netgo osusergo" \
 		-ldflags '-linkmode external -extldflags "-static"' \
-		-o bin/nvolt-tpm-static ./cmd/nvolt
+		-o bin/pqvolt-tpm-static ./cmd/pqvolt
 
 # Run tests
 test:
@@ -68,13 +78,13 @@ deps:
 	go mod download
 	go mod tidy
 
-# Install the binary locally
+# Install the binary locally (pqvolt, plus nvolt built from cmd/nvolt as the alias)
 install:
-	go install ./cmd/nvolt
+	go install ./cmd/pqvolt ./cmd/nvolt
 
 # Run all checks (format, lint, test)
 check: fmt lint test
 
 # Development build with race detector
 dev:
-	go build -race -o bin/nvolt-dev ./cmd/nvolt
+	go build -race -o bin/pqvolt-dev ./cmd/pqvolt

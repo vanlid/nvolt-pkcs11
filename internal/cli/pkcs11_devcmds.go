@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// This file adds two DEV-BUILD-ONLY (build tag nvolt_dev) `nvolt pkcs11`
+// This file adds two DEV-BUILD-ONLY (build tag nvolt_dev) `pqvolt pkcs11`
 // subcommands — `delete` and `relabel` — for destructive token maintenance while
 // iterating on nvolt itself. They are deliberately absent from released binaries:
 // without the nvolt_dev tag this file is not compiled, so cobra simply reports
@@ -44,7 +44,7 @@ CKA_ID on a token, via C_DestroyObject. Logs in first (private objects need the
 PIN). Dev-build-only maintenance command.
 
 Example:
-  nvolt pkcs11 delete --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
+  pqvolt pkcs11 delete --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
     --token nvolt-test --id 03`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := pkcs11.ResolveModulePath(pkcs11DelModule)
@@ -63,7 +63,7 @@ RSA key with the given CKA_ID on a token, via C_SetAttributeValue. Logs in first
 Dev-build-only maintenance command.
 
 Example:
-  nvolt pkcs11 relabel --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
+  pqvolt pkcs11 relabel --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
     --token nvolt-test --id 03 --label renamed-key`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := pkcs11.ResolveModulePath(pkcs11RelModule)

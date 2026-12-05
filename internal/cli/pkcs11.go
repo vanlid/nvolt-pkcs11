@@ -117,7 +117,7 @@ Discovery does not log in, so it reports whatever RSA key objects the token
 exposes without a PIN.
 
 Example:
-  nvolt pkcs11 list --pkcs11-module /usr/lib/softhsm/libsofthsm2.so`,
+  pqvolt pkcs11 list --pkcs11-module /usr/lib/softhsm/libsofthsm2.so`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// `pkcs11 list` is where the embedded wolfPKCS11 module's TPM device caps
 		// banner is wanted (it identifies the TPM behind the token), so enable it
@@ -273,7 +273,7 @@ func printTokenListing(tok pkcs11.TokenListing, module string) {
 		// argument: escaping it would print a literal "%%" in the command
 		// example instead of "%".
 		ui.Info("    No RSA key yet. Create one on the card with:")
-		ui.Info("      nvolt pkcs11 generate --pkcs11-module %s --token %s", module, tok.Label)
+		ui.Info("      pqvolt pkcs11 generate --pkcs11-module %s --token %s", module, tok.Label)
 		ui.Info("    (On a YubiKey you can instead use: ykman piv keys generate --algorithm RSA2048 9d pub.pem")
 		ui.Info("     && ykman piv certificates generate --subject \"CN=nvolt\" 9d pub.pem)")
 		fmt.Println()
@@ -312,7 +312,7 @@ func printTokenListing(tok pkcs11.TokenListing, module string) {
 // machine's identity, mirroring vault.InitializeMachine's machine-info
 // construction but sourcing the keypair from the token instead of generating a
 // software one. It is the fresh-enrollment path used by the --pkcs11 branch
-// of init/join (via ensurePKCS11MachineInitialized); `nvolt rebind --pkcs11`
+// of init/join (via ensurePKCS11MachineInitialized); `pqvolt rebind --pkcs11`
 // swaps an already-enrolled machine's backing and calls keyprovider.Enroll
 // directly instead, since it must preserve the existing machine-info rather
 // than create a new identity.
@@ -400,7 +400,7 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 	// private_key.pem can still be on disk from a half-finished software init.
 	// The identity is now backed by the card, so nothing needs that file
 	// anymore, but nvolt never deletes a user's key file on their behalf
-	// (same non-destructive principle as `nvolt rebind`): inform instead, and
+	// (same non-destructive principle as `pqvolt rebind`): inform instead, and
 	// let the user remove it once they've confirmed the card works.
 	if vault.FileExists(homePaths.PrivateKey) {
 		ui.Info("A software private key remains at %s; it can still decrypt your secrets.", homePaths.PrivateKey)
@@ -596,10 +596,10 @@ func resolveEnrollFlattened(flagModule string, identityPub *rsa.PublicKey) (modu
 	if len(toks) == 0 {
 		if identityPub != nil {
 			return "", "", fmt.Errorf("no token holding a key matching this machine's identity was found; " +
-				"put your key on the card first (nvolt pkcs11 import --privkey <your-key.pem> --token <label>, " +
+				"put your key on the card first (pqvolt pkcs11 import --privkey <your-key.pem> --token <label>, " +
 				"or on a YubiKey: ykman piv keys import <slot> <your-key.pem>), then re-run")
 		}
-		return "", "", fmt.Errorf("no PKCS#11 token with an RSA key was found; create one with 'nvolt pkcs11 generate' or pass --pkcs11-uri")
+		return "", "", fmt.Errorf("no PKCS#11 token with an RSA key was found; create one with 'pqvolt pkcs11 generate' or pass --pkcs11-uri")
 	}
 
 	// Pick the token (auto-select the sole candidate).
@@ -638,7 +638,7 @@ func selectKeyURIOnToken(t enrollTokenChoice, identityPub *rsa.PublicKey) (strin
 		switch len(matches) {
 		case 0:
 			return "", fmt.Errorf("no key matching this machine's identity was found on token %q; "+
-				"put your key on the card first (nvolt pkcs11 import --privkey <your-key.pem> --token <label>, "+
+				"put your key on the card first (pqvolt pkcs11 import --privkey <your-key.pem> --token <label>, "+
 				"or on a YubiKey: ykman piv keys import <slot> <your-key.pem>), then re-run", t.label)
 		case 1:
 			k := matches[0]
@@ -815,7 +815,7 @@ var pkcs11GenerateCmd = &cobra.Command{
 tokens that expose C_GenerateKeyPair). The private key never leaves the device.
 
 Example:
-  nvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
+  pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
     --token nvolt-test --label my-key --id 03 --bits 2048`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := resolveModuleForToken(pkcs11GenModule, pkcs11GenToken)
@@ -916,7 +916,7 @@ func runPKCS11Generate(module, token, label, idHex string, bits int, pinMode str
 	uri := fmt.Sprintf("pkcs11:token=%s;id=%s;type=private",
 		pctEncodePKCS11Attr(token), pctEncodeID(id))
 	ui.Info("Use this key as this machine's identity:")
-	ui.Info("  nvolt init --pkcs11 --pkcs11-module %s --pkcs11-uri '%s'", module, uri)
+	ui.Info("  pqvolt init --pkcs11 --pkcs11-module %s --pkcs11-uri '%s'", module, uri)
 
 	ui.Verbose("  Bits: %d", bits)
 
@@ -961,7 +961,7 @@ C_CreateObject. Not every token supports this (e.g. a YubiKey via OpenSC
 refuses PKCS#11 key import; use the device's own tool instead).
 
 Example:
-  nvolt pkcs11 import --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
+  pqvolt pkcs11 import --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
     --token nvolt-test --label my-key --id 03 --privkey key.pem`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := resolveModuleForToken(pkcs11ImportModule, pkcs11ImportToken)
@@ -978,7 +978,7 @@ Example:
 // two commands differ only in where the key comes from (created on-card vs loaded
 // from a PEM): label defaults to "nvolt", an omitted --id auto-assigns the next
 // free CKA_ID (an explicit --id that collides is rejected), and on success it
-// prints the chosen label+id plus the copy-paste `nvolt init --pkcs11` line.
+// prints the chosen label+id plus the copy-paste `pqvolt init --pkcs11` line.
 func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error {
 	if token == "" {
 		return fmt.Errorf("no PKCS#11 token specified; use --token")
@@ -1080,7 +1080,7 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 	uri := fmt.Sprintf("pkcs11:token=%s;id=%s;type=private",
 		pctEncodePKCS11Attr(token), pctEncodeID(id))
 	ui.Info("Use this key as this machine's identity:")
-	ui.Info("  nvolt init --pkcs11 --pkcs11-module %s --pkcs11-uri '%s'", module, uri)
+	ui.Info("  pqvolt init --pkcs11 --pkcs11-module %s --pkcs11-uri '%s'", module, uri)
 
 	ui.Verbose("  Bits: %d", priv.N.BitLen())
 

@@ -181,7 +181,7 @@ func (s *pkcs11Sealer) Unseal(payload []byte) ([]byte, error) {
 	}
 	if !found {
 		return nil, fmt.Errorf("tpm sealer: sealing key %q is not on this token, so the sealed seed is "+
-			"unrecoverable here; re-run `nvolt machine upgrade --force` after another machine re-grants access",
+			"unrecoverable here; re-run `pqvolt machine upgrade --force` after another machine re-grants access",
 			s.label)
 	}
 	seed, err := s.tok.DecryptAESGCM(key, payload[:tpmIVSize], s.aad, payload[tpmIVSize:])

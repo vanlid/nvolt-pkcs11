@@ -1,3 +1,5 @@
+// Command nvolt is the pqvolt CLI under its old name (compatibility alias;
+// cmd/pqvolt is the primary entry point and builds the identical program).
 package main
 
 import (

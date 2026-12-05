@@ -196,7 +196,7 @@ func TestPKCS11GenerateShowsChosenKeyAndNextStep(t *testing.T) {
 	}
 	// The next-step line must give the exact init command with the PKCS#11
 	// %-hex id (id 0x05 -> id=%05) so it can be copy-pasted.
-	if !strings.Contains(out, "nvolt init --pkcs11") || !strings.Contains(out, "id=%05") {
+	if !strings.Contains(out, "pqvolt init --pkcs11") || !strings.Contains(out, "id=%05") {
 		t.Fatalf("expected the copy-paste init next-step with id=%%05 at Info level:\n%s", out)
 	}
 	// Bits is technical detail: Verbose only.
@@ -309,7 +309,7 @@ func TestPKCS11ImportShowsChosenKeyAndNextStep(t *testing.T) {
 	if !strings.Contains(out, "id=07") {
 		t.Fatalf("expected the chosen id at Info level:\n%s", out)
 	}
-	if !strings.Contains(out, "nvolt init --pkcs11") || !strings.Contains(out, "id=%07") {
+	if !strings.Contains(out, "pqvolt init --pkcs11") || !strings.Contains(out, "id=%07") {
 		t.Fatalf("expected the copy-paste init next-step with id=%%07 at Info level:\n%s", out)
 	}
 	if strings.Contains(out, "%!") {

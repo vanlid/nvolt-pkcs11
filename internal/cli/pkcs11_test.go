@@ -77,7 +77,7 @@ func TestPrintTokenListingShowsEmptyTokenWithGenerateHint(t *testing.T) {
 	if !strings.Contains(out, "No RSA key yet") {
 		t.Fatalf("expected a 'no RSA key yet' hint in output:\n%s", out)
 	}
-	if !strings.Contains(out, "nvolt pkcs11 generate --pkcs11-module embedded --token PIV_II") {
+	if !strings.Contains(out, "pqvolt pkcs11 generate --pkcs11-module embedded --token PIV_II") {
 		t.Fatalf("expected the generate command naming the token in output:\n%s", out)
 	}
 }

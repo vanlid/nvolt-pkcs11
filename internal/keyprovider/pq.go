@@ -47,7 +47,7 @@ func SealedPath(machineID string) (string, error) {
 // session); release it with CloseSealer when done.
 func SealerFor(machineID string, src *types.KeySource) (seal.Sealer, error) {
 	if src == nil || src.PQSealer == "" {
-		return nil, errors.New("no pq sealer configured for this machine (run `nvolt machine upgrade`)")
+		return nil, errors.New("no pq sealer configured for this machine (run `pqvolt machine upgrade`)")
 	}
 	switch src.PQSealer {
 	case SealerSoftware:
@@ -63,7 +63,7 @@ func SealerFor(machineID string, src *types.KeySource) (seal.Sealer, error) {
 		// wolfPKCS11 TPM module): AES-GCM under a non-extractable key on it.
 		if src.Source != sourcePKCS11 {
 			return nil, errors.New("the tpm sealer needs a machine whose key is on a PKCS#11 TPM token " +
-				"(nvolt init/rebind --pkcs11 with the built-in TPM module); " + suggestSoftware)
+				"(pqvolt init/rebind --pkcs11 with the built-in TPM module); " + suggestSoftware)
 		}
 		s, err := newTPMSealer(src, machineID)
 		return s, withKeySourceFallback(err, src)
@@ -142,7 +142,7 @@ func newSoftwareSealer() (seal.Sealer, error) {
 //
 // A machine without key_source.pq_sealer has no PQ key: LoadPQKey returns
 // nil, nil (v1 wraps need none). pq_sealer is only written by a successful
-// `nvolt machine upgrade`, so once it is set a missing or unreadable sealed
+// `pqvolt machine upgrade`, so once it is set a missing or unreadable sealed
 // file is an error, never a silent nil: the machine's v2 wraps would be
 // unopenable and the caller must say so.
 func LoadPQKey(machineID string) (hybrid.PQKey, error) {

@@ -316,7 +316,7 @@ func loginSession(sess *pkcs11.Session, pin func() (string, error)) error {
 
 // resolvePIN returns the PIN for the given pin_mode. It delegates entirely to
 // internal/pinentry.Read, which implements the identical "env"/"prompt"/
-// "none" logic used at enroll time (init/join --pkcs11, `nvolt rebind
+// "none" logic used at enroll time (init/join --pkcs11, `pqvolt rebind
 // --pkcs11`); kept as its own function since internal/keyprovider call sites
 // reference resolvePIN by name.
 func resolvePIN(mode string) (string, error) {

@@ -297,7 +297,7 @@ func TestPKCS11SealerUnsealMissingKey(t *testing.T) {
 	if err == nil {
 		t.Fatal("unseal without a key succeeded")
 	}
-	for _, want := range []string{"unrecoverable", "nvolt machine upgrade --force", "nvolt-pq-seal-m1"} {
+	for _, want := range []string{"unrecoverable", "pqvolt machine upgrade --force", "nvolt-pq-seal-m1"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("err %q lacks %q", err, want)
 		}

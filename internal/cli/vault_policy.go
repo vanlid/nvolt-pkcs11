@@ -26,14 +26,14 @@ var vaultPolicyCmd = &cobra.Command{
           pushing or syncing for a machine without a pq key is refused
 
 Setting hybrid is refused while a machine with access to any environment
-has no pq key: run 'nvolt machine upgrade' on it first (or remove its access).
+has no pq key: run 'pqvolt machine upgrade' on it first (or remove its access).
 The policy is stored in policy.json next to machines/ (org vault: repo root;
 project vault: .nvolt/) and is committed and pushed in org vaults.
 
 Examples:
-  nvolt vault policy
-  nvolt vault policy --min-scheme hybrid
-  nvolt vault policy --min-scheme v1`,
+  pqvolt vault policy
+  pqvolt vault policy --min-scheme hybrid
+  pqvolt vault policy --min-scheme v1`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runVaultPolicy(vaultPolicyMinScheme, cmd.Flags().Changed("min-scheme"))
@@ -174,7 +174,7 @@ func checkAllAccessHasPQ(vaultPath string, global bool, mp *vault.Paths) error {
 		}
 	}
 	if len(lines) > 0 {
-		return fmt.Errorf("cannot set min_scheme hybrid: %d machine(s) with access have no pq key; run `nvolt machine upgrade` on each (or remove their access):\n%s",
+		return fmt.Errorf("cannot set min_scheme hybrid: %d machine(s) with access have no pq key; run `pqvolt machine upgrade` on each (or remove their access):\n%s",
 			len(lines), strings.Join(lines, "\n"))
 	}
 	return nil

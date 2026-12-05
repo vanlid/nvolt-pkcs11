@@ -25,7 +25,7 @@ func EnsureMachineInitialized() error {
 	// First time setup - prompt for machine name
 	ui.Info("")
 	ui.Info(ui.Gold("⚙️  First-time Machine Setup"))
-	ui.Info("This machine needs to be initialized before using nvolt.")
+	ui.Info("This machine needs to be initialized before using pqvolt.")
 	ui.Info("")
 
 	customName, err := ui.PromptMachineName()
@@ -47,7 +47,7 @@ func EnsureMachineInitialized() error {
 }
 
 // pkcs11Name is both the machine-info key_source.source value for a
-// hardware-token-backed identity and the `nvolt pkcs11` subcommand name.
+// hardware-token-backed identity and the `pqvolt pkcs11` subcommand name.
 const pkcs11Name = "pkcs11"
 
 // pkcs11InitAction enumerates how init/join should treat this machine's
@@ -143,16 +143,17 @@ var (
 var machineInitCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Create this machine's identity (key pair)",
-	Long: `Create this machine's nvolt identity without touching any vault.
+	Long: `Create this machine's identity without touching any vault.
 
-  nvolt machine init                                    software RSA key (~/.nvolt/private_key.pem)
-  nvolt machine init --key-type p256 --secure-enclave   macOS: P-256 key in the Secure Enclave
-                                                        + ML-KEM-768 seed in the login keychain
+  pqvolt machine init                                   software RSA key (~/.nvolt/private_key.pem)
+  pqvolt machine init --key-type p256 --secure-enclave  macOS: P-256 key in the Secure Enclave
+                                                       + ML-KEM-768 seed in the login keychain
 
-The Secure Enclave variant needs the nvolt-se helper next to nvolt (make
-nvolt-se) and an unlocked login keychain. It creates a hybrid machine in one
-go (key_type p256, pq_sealer keychain); no 'nvolt machine upgrade' needed.
-Add it to a vault afterwards with 'nvolt init' / 'nvolt init --repo org/repo'
+The Secure Enclave variant needs the pqvolt-se helper next to pqvolt (make
+pqvolt-se; an installed nvolt-se also works) and an unlocked login keychain.
+It creates a hybrid machine in one go (key_type p256, pq_sealer keychain);
+no 'pqvolt machine upgrade' needed.
+Add it to a vault afterwards with 'pqvolt init' / 'pqvolt init --repo org/repo'
 and ask a machine with access to grant it.
 
 An existing identity is never replaced.`,
@@ -205,7 +206,7 @@ func runMachineInit(keyType string, secureEnclave bool, name string) error {
 		ui.PrintKeyValue("  Key type", "p256 (Secure Enclave)")
 		ui.PrintKeyValue("  PQ key", mi.PQ.Fingerprint+" (sealer keychain)")
 		ui.Verbose("  Key blob: %s", blob)
-		ui.Info("Add it to a vault with 'nvolt init' (or 'nvolt init --repo org/repo'), then ask a machine with access to run: nvolt machine grant %s -e <environment>", mi.ID)
+		ui.Info("Add it to a vault with 'pqvolt init' (or 'pqvolt init --repo org/repo'), then ask a machine with access to run: pqvolt machine grant %s -e <environment>", mi.ID)
 		return nil
 	}
 

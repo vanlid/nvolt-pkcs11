@@ -138,7 +138,7 @@ func (s *fido2Sealer) Seal(seed []byte) ([]byte, error) {
 		if s.supplied && errors.Is(err, errFIDO2CredentialMissing) {
 			return nil, fmt.Errorf("fido2 sealer: the given FIDO2 credential is not on this security key "+
 				"(deleted, the key was reset, or this is another key); seal with a fresh credential "+
-				"(NewFIDO2Sealer, as `nvolt machine upgrade --force` does) instead of reusing it (%w)", err)
+				"(NewFIDO2Sealer, as `pqvolt machine upgrade --force` does) instead of reusing it (%w)", err)
 		}
 		return nil, fmt.Errorf("fido2 sealer: derive sealing key: %w", err)
 	}
@@ -213,7 +213,7 @@ func (s *fido2Sealer) Unseal(payload []byte) ([]byte, error) {
 		if errors.Is(err, errFIDO2CredentialMissing) {
 			return nil, fmt.Errorf("fido2 sealer: the FIDO2 credential is no longer on this security key "+
 				"(deleted, the key was reset, or this is another key), so the sealed seed is unrecoverable; "+
-				"re-run `nvolt machine upgrade --force` after another machine re-grants access (%w)", err)
+				"re-run `pqvolt machine upgrade --force` after another machine re-grants access (%w)", err)
 		}
 		return nil, fmt.Errorf("fido2 sealer: derive sealing key: %w", err)
 	}
