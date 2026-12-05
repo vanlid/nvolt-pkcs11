@@ -295,9 +295,14 @@ func (v Vault) RewrapExisting(env string, masterKey []byte, grantedBy string) er
 // then all new files (hybrid marker first when needed, then the wraps) are
 // written to <path>.rotate.tmp and fsynced, the files they replace copied to
 // <path>.rotate.old, and only then renamed into place. An I/O error at any
-// point leaves the previous set of wrap files (and no new marker) in place;
-// a crash in between leaves staged files that block writers until recovered
-// (CheckNoRotationLeftovers, RecoveryHint), as for a rotation.
+// point (reported by a syscall) restores the previous set of wrap files and
+// removes a new marker. A crash (power loss, kill) during the renames is not
+// restored automatically: the staged files then block writers until
+// recovered (CheckNoRotationLeftovers, RecoveryHint, whose message says
+// "interrupted key rotation"). Following the hint restores the replaced
+// wraps; wraps that were newly created stay (as may the marker). That is
+// harmless: they hold the same master key as the rest of the environment,
+// i.e. a grant that had been requested anyway.
 func (v Vault) WrapAll(ms []*types.MachineInfo, env string, masterKey []byte, grantedBy string) error {
 	if err := v.CheckAll(ms); err != nil {
 		return err
