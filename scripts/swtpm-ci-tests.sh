@@ -33,7 +33,8 @@
 #                        copied store on another swtpm, no legacy downgrade)
 #   internal/keyprovider TestPKCS11SealerSwtpm (tpm seed sealer, AES-256-GCM),
 #                        TestPKCS11SealerSwtpmBound (item 20G: bound NVPQ2 blobs, binding
-#                        and tamper refusal on the real token)
+#                        and tamper refusal on the real token), TestForgetTokenObjectsSwtpm
+#                        (item 26: machine forget destroys EC/RSA key pairs and seal keys)
 #   internal/cli         TestSwtpmCLIEndToEnd (built binary: generate/init/join/push/
 #                        machine upgrade --sealer tpm/run/pull on a local vault),
 #                        TestSwtpmCLIECEndToEnd (items 19-20: TPM P-256 (default type) and
@@ -41,7 +42,9 @@
 #                        machine as classical-v1, run/push, machine upgrade --sealer tpm ->
 #                        hybrid-v1), TestSwtpmCLISealedSeedVaultCopy (item 20G: upgrade
 #                        --sealer tpm --publish-sealed, run from the vault copy with no
-#                        local cache, fresh home on the same token, tampered copy refused);
+#                        local cache, fresh home on the same token, tampered copy refused),
+#                        TestSwtpmForgetCLI (item 26: machine forget <id> --yes in process:
+#                        key pair, seal key, sealed file and machine-info gone);
 #                        each e2e run uses its own token store
 set -euo pipefail
 : "${NVOLT_TEST_SWTPM:?run inside scripts/swtpm-test.sh or the tpm-swtpm CI job}"

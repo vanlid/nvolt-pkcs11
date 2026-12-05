@@ -129,6 +129,7 @@ Examples:
 				return err
 			}
 			ui.Info("%s", historyLimit)
+			offerForget(mi.ID, true, mi.KeySource.PinMode) // rc2 item 26: leftovers of an unfinished rotation
 			return nil
 		}
 		return runMachineUpgrade(machineUpgradeSealer, machineUpgradeForce)

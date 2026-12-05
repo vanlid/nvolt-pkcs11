@@ -161,6 +161,10 @@ func afterTokenMigration(src *types.KeySource, _ *pkcs11.Migration) {
 		return
 	}
 	ui.Info("%s", historyLimit)
+	// rc2 item 26: a completed rotation already destroyed the old sealing key
+	// and seed; leftovers of an unfinished one are offered (never deleted
+	// automatically).
+	offerForget(mi.ID, true, src.PinMode)
 }
 
 // rotatePQKey makes a new pq keypair for the machine (machine upgrade
