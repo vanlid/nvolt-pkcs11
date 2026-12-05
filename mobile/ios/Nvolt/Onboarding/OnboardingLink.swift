@@ -1,7 +1,7 @@
 import Foundation
 import NvoltCore
 
-/// What a scanned `nvolt mobile link` QR code asks for: add `repo`, and
+/// What a scanned `pqvolt mobile link` QR code asks for: add `repo`, and
 /// optionally store `token` as the GitHub token. Parsed only by Go
 /// (`MobileParseLink`, strict); never stored or acted on before the user
 /// confirms. Its descriptions never contain the token.
