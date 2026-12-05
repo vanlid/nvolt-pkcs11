@@ -462,7 +462,9 @@ nvolt uses industry-standard cryptography to protect your secrets:
 
 ### Reporting Vulnerabilities
 
-If you discover a security vulnerability, please email [security@nvolt.io](mailto:security@nvolt.io). We take security seriously and will respond promptly.
+For this fork (pqvolt), report vulnerabilities privately through
+[GitHub's private vulnerability reporting](https://github.com/vanlid/nvolt-pkcs11/security/advisories/new),
+not upstream. See [SECURITY.md](SECURITY.md) for what to include, supported versions and scope.
 
 ## Development
 
