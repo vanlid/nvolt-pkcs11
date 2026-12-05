@@ -5,9 +5,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.vanlid.nvolt.hw.HardwareUnavailable
-import dev.vanlid.nvolt.hw.MachineId
 import dev.vanlid.nvolt.vault.BlobStore
 import dev.vanlid.nvolt.vault.Device
+import dev.vanlid.nvolt.vault.GoNaming
+import dev.vanlid.nvolt.vault.MachineIdStore
+import dev.vanlid.nvolt.vault.Naming
+import dev.vanlid.nvolt.vault.OnboardingLink
+import dev.vanlid.nvolt.vault.Rc1MachineId
 import dev.vanlid.nvolt.vault.TokenStore
 import dev.vanlid.nvolt.vault.VaultClient
 import kotlin.coroutines.CoroutineContext
@@ -35,6 +39,18 @@ sealed interface Screen {
 data class RepoInfo(val id: String, val url: String, val kind: String)
 data class MachineInfo(val id: String, val hostname: String, val keyType: String, val hasPq: Boolean)
 
+/** One ListAccess entry: [scheme] "v1" | "v2" | ""; [reason] why not grantable (or "has access"). */
+data class AccessInfo(
+    val id: String,
+    val hostname: String,
+    val keyType: String,
+    val hasAccess: Boolean,
+    val scheme: String,
+    val canGrant: Boolean,
+    val canRewrap: Boolean,
+    val reason: String,
+)
+
 /** This phone vs one repo: is our machine JSON there, is our sealed blob here. */
 enum class JoinStatus {
     UNKNOWN,
@@ -46,7 +62,11 @@ enum class JoinStatus {
     MISSING_REMOTE,
 }
 
-data class UiMessage(val text: String, val kind: Kind, val repoId: String? = null) {
+/** One environment of one repo. */
+data class EnvRef(val repoId: String, val project: String, val env: String)
+
+/** [pushRepo]: a local change in that repo waits for Push (the banner offers "Push now"). */
+data class UiMessage(val text: String, val kind: Kind, val repoId: String? = null, val pushRepo: String? = null) {
     enum class Kind { INFO, ERROR, BIOMETRIC, CONFLICT }
 }
 
@@ -60,6 +80,8 @@ class AppState(
     private val device: Device,
     private val blobs: BlobStore,
     private val tokens: TokenStore,
+    private val ids: MachineIdStore,
+    private val naming: Naming = GoNaming,
     private val main: CoroutineContext = Dispatchers.Main.immediate,
     private val io: CoroutineContext = Dispatchers.IO,
 ) {
@@ -75,7 +97,15 @@ class AppState(
     var message by mutableStateOf<UiMessage?>(null); private set
     /** Hardware error: the app cannot work on this phone (no fallback). */
     var fatal by mutableStateOf<String?>(null); private set
+    /** The device key's fingerprint ("SHA256:..."): the suffix source of every machine ID of this phone. */
+    var fingerprint by mutableStateOf<String?>(null); private set
+    /** The device display name (hostname for Join, prefill source). */
+    var deviceName by mutableStateOf(""); private set
+    private var publicDer: ByteArray? = null
+    /** The machine ID this phone has (or had) in the open repo; null = never joined it. */
     var machineId by mutableStateOf<String?>(null); private set
+    /** Join screen: the name to prefill (Go SuggestMachineName). */
+    var suggestedName by mutableStateOf<String?>(null); private set
     var hasToken by mutableStateOf(false); private set
 
     var repos by mutableStateOf<List<RepoInfo>>(emptyList()); private set
@@ -83,9 +113,33 @@ class AppState(
     var envs by mutableStateOf<List<String>>(emptyList()); private set
     var keys by mutableStateOf<List<String>>(emptyList()); private set
     var machines by mutableStateOf<List<MachineInfo>>(emptyList()); private set
+    /** Grant screen: every machine with its access to the env, in Go's order (grantable first). */
+    var access by mutableStateOf<List<AccessInfo>>(emptyList()); private set
     var joinStatus by mutableStateOf(JoinStatus.UNKNOWN); private set
     /** Shown on the Join screen once the blob is stored. */
     var grantHint by mutableStateOf<String?>(null); private set
+
+    /**
+     * Environments this session unlocked (Go holds their keys; it has no query, so
+     * the app tracks it like iOS). Cleared by Lock, onStop, a new Client and
+     * DiscardLocal; a Go "locked" error (e.g. key dropped on a remote rotation)
+     * removes the entry before the automatic re-unlock.
+     */
+    var unlocked by mutableStateOf<Set<EnvRef>>(emptySet()); private set
+
+    fun isUnlocked(repoId: String, project: String, env: String) = EnvRef(repoId, project, env) in unlocked
+
+    /** Lock button: zeroes every unlocked environment's key (Go Client.Lock); the next reveal asks again. */
+    fun lock() = launchOp {
+        unlocked = emptySet()
+        val c = client ?: return@launchOp
+        withContext(io) { c.lock() }
+    }
+
+    /** Camera scanner shown (Scan QR). */
+    var scanning by mutableStateOf(false); private set
+    /** A scanned, parsed link awaiting the user's confirmation: nothing is stored before that. */
+    var pendingLink by mutableStateOf<OnboardingLink?>(null); private set
 
     /** The one revealed secret value (auto-hidden by the Secret screen after 30 s). */
     var revealed by mutableStateOf<String?>(null); private set
@@ -93,7 +147,10 @@ class AppState(
     var stops by mutableStateOf(0); private set
 
     fun start() = launchOp {
-        machineId = withContext(io) { device.machineId }
+        val (der, name) = withContext(io) { device.publicDer() to device.name }
+        publicDer = der
+        fingerprint = naming.fingerprint(der)
+        deviceName = name
         val token = try {
             withContext(io) { tokens.load() }
         } catch (e: HardwareUnavailable) {
@@ -131,6 +188,9 @@ class AppState(
         grantHint = null
         joinStatus = JoinStatus.UNKNOWN
         projects = emptyList()
+        access = emptyList()
+        machineId = null
+        suggestedName = null
     }
 
     private fun load(s: Screen) = launchOp(repoOf(s)) {
@@ -141,15 +201,24 @@ class AppState(
                 // Fresh remote state first (machine list for the join check);
                 // a failed sync still shows the local clone.
                 try {
-                    withContext(io) { c.sync(s.repoId) }
+                    val summary = withContext(io) { c.syncWithSummary(s.repoId) }
+                    if (screen == s) message = UiMessage(naming.syncMessage(summary), UiMessage.Kind.INFO)
                 } finally {
                     loadRepo(s.repoId)
                 }
             }
             is Screen.Envs -> envs = strings(withContext(io) { c.listEnvs(s.repoId, s.project) })
             is Screen.Keys -> keys = strings(withContext(io) { c.listKeys(s.repoId, s.project, s.env) })
-            is Screen.Grant -> machines = parseMachines(withContext(io) { c.listMachines(s.repoId) })
-            is Screen.Join -> machines = parseMachines(withContext(io) { c.listMachines(s.repoId) })
+            is Screen.Grant -> loadAccess(s)
+            is Screen.Join -> {
+                val json = withContext(io) { c.listMachines(s.repoId) }
+                val ms = parseMachines(json)
+                val id = machineIdFor(s.repoId, ms)
+                if (screen != s) return@launchOp
+                machines = ms
+                machineId = id
+                suggestedName = naming.suggestName(json, deviceName)
+            }
             is Screen.Secret, Screen.Settings -> Unit
         }
     }
@@ -166,17 +235,33 @@ class AppState(
         val c = requireClient()
         val ps = strings(withContext(io) { c.listProjects(repoId) })
         val ms = parseMachines(withContext(io) { c.listMachines(repoId) })
-        val id = machineId
+        val id = machineIdFor(repoId, ms)
         val present = id != null && ms.any { it.id == id }
         val haveBlob = withContext(io) { blobs.load(repoId) } != null
         if (repoOf(screen) != repoId) return // the user moved on: never show this repo's state elsewhere
         projects = ps
         machines = ms
+        machineId = id
         joinStatus = when {
             present && haveBlob -> JoinStatus.JOINED
             present -> JoinStatus.INTERRUPTED
             haveBlob -> JoinStatus.MISSING_REMOTE
             else -> JoinStatus.NOT_JOINED
+        }
+    }
+
+    /**
+     * The machine ID this phone uses in [repoId]: the one stored at join, else an
+     * rc1 join (rc1 stored nothing; its ID was `<prefix>-<8 hex sha256(DER)>`): a
+     * repo machine with that suffix whose sealing key exists on this phone is
+     * adopted and stored. null = this phone never joined the repo.
+     */
+    private suspend fun machineIdFor(repoId: String, ms: List<MachineInfo>): String? = withContext(io) {
+        ids.load(repoId) ?: run {
+            val der = publicDer ?: return@run null
+            ms.map { it.id }
+                .firstOrNull { Rc1MachineId.matches(it, der) && device.hasSealer(it) }
+                ?.also { ids.save(repoId, it) }
         }
     }
 
@@ -190,15 +275,15 @@ class AppState(
 
     fun sync(repoId: String) = launchOp(repoId) {
         try {
-            withContext(io) { requireClient().sync(repoId) }
-            message = UiMessage("Up to date", UiMessage.Kind.INFO)
+            val summary = withContext(io) { requireClient().syncWithSummary(repoId) }
+            message = UiMessage(naming.syncMessage(summary), UiMessage.Kind.INFO)
         } finally {
             loadRepo(repoId)
         }
     }
 
     fun push(repoId: String) = launchOp(repoId) {
-        withContext(io) { requireClient().push(repoId, "nvolt mobile: update from ${MachineId.HOSTNAME}") }
+        withContext(io) { requireClient().push(repoId, "nvolt mobile: update from ${deviceName.ifBlank { "phone" }}") }
         message = UiMessage("Pushed", UiMessage.Kind.INFO)
         loadRepo(repoId)
     }
@@ -206,20 +291,37 @@ class AppState(
     /** The conflict way out: drop local edits, keep the remote. Confirmed in the UI first. */
     fun discardLocal(repoId: String) = launchOp(repoId) {
         withContext(io) { requireClient().discardLocal(repoId) }
+        unlocked = unlocked.filterTo(mutableSetOf()) { it.repoId != repoId } // Go dropped the repo's keys
         message = UiMessage("Local changes discarded", UiMessage.Kind.INFO)
         reloadCurrent()
     }
 
+    /** Join screen: null when [name] is usable, else the reason (Go's ValidateMachineName). */
+    fun nameError(name: String): String? = naming.nameError(name)
+
+    /** Join screen: the machine ID [name] gives on this phone (Go MachineID). */
+    fun previewMachineId(name: String): String? =
+        fingerprint?.takeIf { nameError(name) == null }?.let { naming.machineId(name, it) }
+
     /**
-     * Joins (or redoes an interrupted join for) this phone. The sealed blob is
-     * stored before anything else; only then is the grant hint shown. The
-     * machine ID always comes from the device key: never a second identity.
+     * Joins this phone. [name] given (Join screen): the machine ID is
+     * Go MachineID(name, fingerprint). [name] null (Redo / Re-join): the ID this
+     * phone already has in the repo, so a re-join never creates a second identity.
+     * The ID is stored before Join pushes; the sealed blob is stored before
+     * anything else afterwards; only then is the grant hint shown.
      */
-    fun join(repoId: String) = launchOp(repoId) {
+    fun join(repoId: String, name: String? = null) = launchOp(repoId) {
         val gen = stops
         val c = requireClient()
-        val id = withContext(io) { device.machineId }
-        val blob = withContext(io) { c.join(repoId, id, MachineId.HOSTNAME, device) }
+        val id = if (name == null) {
+            requireNotNull(machineId ?: withContext(io) { ids.load(repoId) }) { "no machine ID for this repo yet: use Join" }
+        } else {
+            nameError(name)?.let { throw IllegalArgumentException(it) }
+            naming.machineId(name, requireNotNull(fingerprint) { "not ready yet" })
+        }
+        withContext(io) { ids.save(repoId, id) }
+        machineId = id
+        val blob = withContext(io) { c.join(repoId, id, deviceName, device) }
         withContext(io) { blobs.save(repoId, blob) } // always persisted, even if the user left meanwhile
         if (stops != gen || repoOf(screen) != repoId) return@launchOp
         val orgVault = repos.firstOrNull { it.id == repoId }?.kind != "project"
@@ -248,7 +350,7 @@ class AppState(
         val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.put(s.repoId, s.project, s.env, key, value) }
         revealed = null
-        message = UiMessage("Saved $key locally: Push on the repo screen to publish", UiMessage.Kind.INFO)
+        message = UiMessage("Saved $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
         if (stops != gen || screen != s) return@launchOp
         onSaved()
         if (s.key == null) {
@@ -261,25 +363,56 @@ class AppState(
         val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.delete(s.repoId, s.project, s.env, key) }
         if (stops == gen && screen == s) back()
-        message = UiMessage("Deleted $key locally: Push on the repo screen to publish", UiMessage.Kind.INFO)
+        message = UiMessage("Deleted $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
     }
 
     fun grant(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
         withUnlock(s.repoId, s.project, s.env) { it.grant(s.repoId, s.project, s.env, machine) }
-        message = UiMessage("Granted $machine on ${s.env} locally: Push on the repo screen to publish", UiMessage.Kind.INFO)
+        message = UiMessage("Granted $machine on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
+        if (screen == s) loadAccess(s)
+    }
+
+    /** Explicit "re-wrap as v2" for a machine whose wrap is v1 (Go Rewrap; needs the env unlocked, like Grant). */
+    fun rewrap(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
+        withUnlock(s.repoId, s.project, s.env) { it.rewrap(s.repoId, s.project, s.env, machine) }
+        message = UiMessage("Re-wrapped $machine as hybrid v2 on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
+        if (screen == s) loadAccess(s)
+    }
+
+    private suspend fun loadAccess(s: Screen.Grant) {
+        val list = parseAccess(withContext(io) { requireClient().listAccess(s.repoId, s.project, s.env) })
+        if (screen == s) access = list
     }
 
     /** Runs [op]; if the environment is locked, unlocks it (fingerprint) and retries once. */
     private suspend fun <T> withUnlock(repoId: String, project: String, env: String, op: (VaultClient) -> T): T {
         val c = requireClient()
-        return withContext(io) {
+        val ref = EnvRef(repoId, project, env)
+        val gen = stops
+        var sawLocked = false
+        val result = try {
+            withContext(io) { unlockingOp(c, repoId, project, env, op) { sawLocked = true } }
+        } catch (e: Exception) {
+            if (sawLocked) unlocked = unlocked - ref
+            throw e
+        }
+        // Stopped meanwhile: onStop locked (or is locking) the Client, never show Unlocked.
+        if (stops == gen) unlocked = unlocked + ref
+        return result
+    }
+
+    private suspend fun <T> unlockingOp(c: VaultClient, repoId: String, project: String, env: String, op: (VaultClient) -> T, onLocked: () -> Unit): T {
+        return run {
             try {
                 op(c)
             } catch (e: Exception) {
                 if (e.message?.contains(VaultClient.LOCKED) != true) throw e
+                onLocked()
                 val blob = blobs.load(repoId)
                     ?: throw IllegalStateException("this phone has not joined this repo yet: Join it first")
-                c.unlock(repoId, project, env, device.machineId, device, blob)
+                val id = ids.load(repoId) ?: machineIdFor(repoId, parseMachines(c.listMachines(repoId)))
+                    ?: throw IllegalStateException("this phone has not joined this repo yet: Join it first")
+                c.unlock(repoId, project, env, id, device, blob)
                 op(c)
             }
         }
@@ -290,19 +423,72 @@ class AppState(
     /** Stores the token (StrongBox-encrypted) and recreates the Client with it. */
     fun saveToken(token: String) = launchOp {
         val t = token.trim()
+        storeToken(t)
+        message = UiMessage(if (t.isEmpty()) "Token removed" else "Token saved", UiMessage.Kind.INFO)
+        loadRepos()
+    }
+
+    private suspend fun storeToken(t: String) {
+        unlocked = emptySet()
         withContext(io) {
             if (t.isEmpty()) tokens.clear() else tokens.save(t)
             client?.lock()
             client = clientFactory(t)
         }
         hasToken = t.isNotEmpty()
-        message = UiMessage(if (t.isEmpty()) "Token removed" else "Token saved", UiMessage.Kind.INFO)
-        loadRepos()
+    }
+
+    // --- QR onboarding ------------------------------------------------------------
+
+    fun startScan() {
+        message = null
+        pendingLink = null
+        scanning = true
+    }
+
+    fun cancelScan() {
+        scanning = false
+    }
+
+    /**
+     * A decoded QR text. Parsed by Go ParseLink only; anything else is refused
+     * with Go's message (which never contains the token) and changes no state.
+     * A valid link only becomes [pendingLink]: nothing is stored until [confirmLink].
+     */
+    fun onScanned(text: String) {
+        scanning = false
+        pendingLink = try {
+            naming.parseLink(text)
+        } catch (e: Exception) {
+            message = UiMessage("Not an nvolt link: " + (e.message ?: "unreadable"), UiMessage.Kind.ERROR)
+            null
+        }
+    }
+
+    fun dismissLink() {
+        pendingLink = null
+    }
+
+    /** The user confirmed [pendingLink]: store its token (if any), then add the repo. */
+    fun confirmLink() {
+        val link = pendingLink ?: return
+        pendingLink = null
+        launchOp {
+            link.token?.let { storeToken(it) }
+            val c = requireClient()
+            withContext(io) { c.addRepo(link.repo) }
+            message = UiMessage(
+                "Added ${link.repo}" + (if (link.hasToken) "; token saved" else ""),
+                UiMessage.Kind.INFO,
+            )
+            loadRepos()
+        }
     }
 
     /** Activity stopped (background, screen off): zero master keys, drop shown values. */
     fun onStop() {
         dropSecrets()
+        unlocked = emptySet()
         stops++
         val c = client ?: return
         scope.launch(io) { c.lock() }
@@ -371,6 +557,18 @@ class AppState(
         fun strings(json: String): List<String> {
             val a = JSONArray(json)
             return List(a.length()) { a.getString(it) }
+        }
+
+        fun parseAccess(json: String): List<AccessInfo> {
+            val a = JSONArray(json)
+            return List(a.length()) {
+                a.getJSONObject(it).run {
+                    AccessInfo(
+                        getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_access"),
+                        optString("wrap_scheme"), optBoolean("can_grant"), optBoolean("can_rewrap"), optString("reason"),
+                    )
+                }
+            }
         }
 
         fun parseMachines(json: String): List<MachineInfo> {

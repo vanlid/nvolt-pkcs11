@@ -75,6 +75,10 @@ fun MessageBanner(msg: UiMessage, state: AppState) {
                         TextButton(onClick = { confirming = true }) { Text("Discard local changes") }
                     }
                 }
+                val pushRepo = msg.pushRepo
+                if (pushRepo != null && !confirming) {
+                    TextButton(onClick = { state.push(pushRepo) }, enabled = !state.busy) { Text("Push now") }
+                }
                 if (!confirming) TextButton(onClick = { state.dismissMessage() }) { Text("OK") }
             }
         }

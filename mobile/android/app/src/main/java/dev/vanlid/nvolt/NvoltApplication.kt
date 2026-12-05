@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.fragment.app.FragmentActivity
 import dev.vanlid.nvolt.hw.StrongBoxTokenStore
 import dev.vanlid.nvolt.vault.FileBlobStore
+import dev.vanlid.nvolt.vault.FileMachineIdStore
 import dev.vanlid.nvolt.vault.GoVaultClient
 import dev.vanlid.nvolt.vault.StrongBoxDevice
 import java.io.File
@@ -18,9 +19,10 @@ class NvoltApplication : Application() {
     val state: AppState by lazy {
         AppState(
             clientFactory = { token -> GoVaultClient(File(filesDir, "vault").path, token) },
-            device = StrongBoxDevice { host?.get() },
+            device = StrongBoxDevice(this) { host?.get() },
             blobs = FileBlobStore(File(filesDir, "sealed")),
             tokens = StrongBoxTokenStore(File(filesDir, "github-token.enc")),
+            ids = FileMachineIdStore(File(filesDir, "machine-ids")),
         ).also { it.start() }
     }
 }

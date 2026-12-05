@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -18,10 +20,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.vanlid.nvolt.AppState
 import dev.vanlid.nvolt.Screen
+import dev.vanlid.nvolt.vault.OnboardingLink
 
-/** The whole app: the current screen of [state]'s back stack, plus the message banner. */
+/** Shows a camera QR scanner; calls onResult with the decoded text (once) or onCancel. */
+typealias QrScannerUi = @Composable (onResult: (String) -> Unit, onCancel: () -> Unit) -> Unit
+
+/**
+ * The whole app: the current screen of [state]'s back stack, plus the message banner.
+ * [scanner] is the camera seam (tests pass a fake; the camera cannot run on the JVM).
+ */
 @Composable
-fun NvoltRoot(state: AppState) {
+fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> CameraQrScanner(onResult, onCancel) }) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
@@ -30,6 +39,12 @@ fun NvoltRoot(state: AppState) {
                     HardwareErrorScreen(fatal)
                     return@Column
                 }
+                if (state.scanning) {
+                    BackHandler { state.cancelScan() }
+                    scanner({ state.onScanned(it) }, { state.cancelScan() })
+                    return@Column
+                }
+                state.pendingLink?.let { LinkConfirmDialog(it, state) }
                 BackHandler(enabled = state.stack.size > 1) { state.back() }
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 state.message?.let { MessageBanner(it, state) }
@@ -60,4 +75,27 @@ private fun HardwareErrorScreen(message: String) {
             style = MaterialTheme.typography.bodySmall,
         )
     }
+}
+
+/** Shows what a scanned link will do; nothing is stored or cloned before Add. The token itself is never shown. */
+@Composable
+private fun LinkConfirmDialog(link: OnboardingLink, state: AppState) {
+    AlertDialog(
+        onDismissRequest = { state.dismissLink() },
+        title = { Text("Add this repo?") },
+        text = {
+            Column {
+                Text(link.repo)
+                if (link.hasToken) {
+                    Text(
+                        "A GitHub token (hidden) will be stored on this phone, encrypted with a StrongBox key, " +
+                            "replacing the current token.",
+                        Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { state.confirmLink() }) { Text("Add") } },
+        dismissButton = { TextButton(onClick = { state.dismissLink() }) { Text("Cancel") } },
+    )
 }

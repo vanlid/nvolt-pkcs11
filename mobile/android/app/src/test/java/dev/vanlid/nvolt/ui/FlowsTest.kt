@@ -2,9 +2,15 @@ package dev.vanlid.nvolt.ui
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -37,6 +43,7 @@ class FlowsTest {
         rule.onNodeWithText(text, substring = substring).assertDoesNotExist()
 
     private fun joined(h: Harness = Harness()): Harness {
+        h.ids.ids["acme_vault"] = MACHINE
         h.blobs.blobs["acme_vault"] = byteArrayOf(9, 9)
         h.client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
         return h
@@ -76,15 +83,407 @@ class FlowsTest {
     @Test
     fun joinShowsMachineIdToGrant() {
         val h = show(Harness())
+        val id = idFor("m-pixel-10")
         click("acme_vault")
         seen("Not joined", substring = true)
         click("Join this phone")
-        seen(MACHINE, substring = true)
+        seen("Machine ID: $id")
         click("Join")
         assertArrayEquals("blob persisted", byteArrayOf(1, 2, 3), h.blobs.blobs["acme_vault"])
-        seen("Ask another machine to grant $MACHINE", substring = true)
-        seen("nvolt machine grant $MACHINE", substring = true)
-        assertEquals(listOf("join:$MACHINE"), h.client.calls.filter { it.startsWith("join") })
+        assertEquals("ID stored for this repo", id, h.ids.ids["acme_vault"])
+        seen("Ask another machine to grant $id", substring = true)
+        seen("nvolt machine grant $id", substring = true)
+        assertEquals(listOf("join:$id"), h.client.calls.filter { it.startsWith("join") })
+        assertEquals("device name as hostname", "Pixel 10", h.client.joinHostname)
+    }
+
+    // --- rc2: sync summary (item 10) ----------------------------------------------------
+
+    @Test
+    fun syncShowsGoSummaryText() {
+        val h = joined()
+        show(h)
+        click("acme_vault")
+        seen("Already up to date") // opening a repo syncs and reports it too
+        h.client.syncSummary = SYNC_SUMMARIES[1]
+        click("Sync")
+        seen("Updated: 2 new change(s) (latest: add GREETING) · 1 local change(s) not pushed")
+        absent("Up to date")
+    }
+
+    @Test
+    fun openingRepoShowsPulledChanges() {
+        val h = joined()
+        h.client.syncSummary = SYNC_SUMMARIES[2]
+        show(h)
+        click("acme_vault")
+        seen("Updated: 1 new change(s)")
+    }
+
+    // --- rc2: grant screen with access state (item 11) ---------------------------------
+
+    private val accessJson =
+        """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
+            """"wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""},""" +
+            """{"id":"oldbox","hostname":"old","key_type":"p256","has_pq":false,"has_access":false,""" +
+            """"wrap_scheme":"","can_grant":false,"can_rewrap":false,"reason":"machine oldbox needs `nvolt machine upgrade` (vault policy: hybrid)"},""" +
+            """{"id":"mac-v1","hostname":"m1","key_type":"p256","has_pq":true,"has_access":true,""" +
+            """"wrap_scheme":"v1","can_grant":false,"can_rewrap":true,"reason":"has access"},""" +
+            """{"id":"mac-v2","hostname":"m2","key_type":"p256","has_pq":true,"has_access":true,""" +
+            """"wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"},""" +
+            """{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true,"has_access":true,""" +
+            """"wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"}]"""
+
+    private fun openGrant(h: Harness): Harness {
+        h.client.access = accessJson
+        show(h)
+        click("acme_vault"); click("web"); click("prod")
+        click("Grant access")
+        return h
+    }
+
+    @Test
+    fun grantShowsAccessAndOnlyGrantableAreSelectable() {
+        val h = openGrant(joined())
+        seen("has access (v1)", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("has access (hybrid v2)", substring = true))
+        seen("has access (hybrid v2)", substring = true)
+        seen("needs `nvolt machine upgrade` (vault policy: hybrid)", substring = true)
+        absent(MACHINE) // this phone is not offered
+        click("mac-v2")
+        click("oldbox")
+        click("mac-v1")
+        assertTrue("no grant for granted or refused machines", h.client.calls.none { it.startsWith("grant:") })
+        click("laptop")
+        assertEquals(listOf("grant:laptop"), h.client.calls.filter { it.startsWith("grant:") })
+    }
+
+    @Test
+    fun rewrapIsExplicitAndUnlocks() {
+        val h = openGrant(joined())
+        rule.onAllNodesWithText("Re-wrap as v2").assertCountEquals(1) // only the v1 machine
+        click("Re-wrap as v2")
+        assertEquals(listOf("unlock", "rewrap:mac-v1"), h.client.calls.filter { it == "unlock" || it.startsWith("rewrap") })
+        seen("Re-wrapped mac-v1", substring = true)
+        seen("Push now")
+    }
+
+    // --- rc2: lock state on the keys screen (item 7) -------------------------------
+
+    private fun openKeys() {
+        click("acme_vault"); click("web"); click("prod")
+    }
+
+    @Test
+    fun keysScreenShowsLockStateAndLocks() {
+        val h = show(joined())
+        openKeys()
+        seen("Locked")
+        rule.onNodeWithText("Lock").assertIsNotEnabled()
+        click("API_KEY")
+        click("Reveal") // unlocks automatically
+        seen("s3cret-value")
+        click("Back")
+        seen("Unlocked")
+        click("Lock")
+        assertEquals(1, h.client.lockCount)
+        seen("Locked")
+        rule.onNodeWithText("Lock").assertIsNotEnabled()
+        click("API_KEY")
+        click("Reveal")
+        assertEquals("fingerprint again after Lock", 2, h.client.calls.count { it == "unlock" })
+    }
+
+    @Test
+    fun stopShowsLocked() {
+        val h = show(joined())
+        openSecret()
+        click("Reveal")
+        click("Back")
+        seen("Unlocked")
+        rule.runOnIdle { h.state.onStop() }
+        seen("Locked")
+    }
+
+    @Test
+    fun goLockedErrorCorrectsIndicator() {
+        val h = show(joined())
+        openSecret()
+        click("Reveal")
+        rule.runOnIdle { h.client.lock() } // Go dropped the key (e.g. remote rotation on sync)
+        click("Hide")
+        click("Reveal")
+        assertEquals(2, h.client.calls.count { it == "unlock" })
+        click("Back")
+        seen("Unlocked")
+    }
+
+    // --- rc2: Push now (item 9) ---------------------------------------------------------
+
+    private fun saveDraft() {
+        openSecret()
+        rule.onNodeWithText("New value").performTextInput("v2")
+        click("Save")
+    }
+
+    @Test
+    fun saveOffersPushNow() {
+        val h = show(joined())
+        saveDraft()
+        seen("Saved API_KEY locally", substring = true)
+        click("Push now")
+        assertTrue("push" in h.client.calls)
+        seen("Pushed")
+        absent("Push now")
+    }
+
+    @Test
+    fun deleteOffersPushNow() {
+        val h = show(joined())
+        openSecret()
+        click("Delete")
+        click("Yes, delete")
+        seen("Deleted API_KEY locally", substring = true)
+        click("Push now")
+        assertTrue("push" in h.client.calls)
+    }
+
+    @Test
+    fun pushNowConflictShowsDiscard() {
+        val h = joined()
+        h.client.pushError = "push: sync conflict: web/secrets/prod/API_KEY.json changed locally and on the remote"
+        show(h)
+        saveDraft()
+        click("Push now")
+        seen("sync conflict: web/secrets/prod/API_KEY.json", substring = true)
+        seen("Discard local changes")
+    }
+
+    @Test
+    fun pushNowReadOnlyToken() {
+        val h = joined()
+        h.client.pushError = "push: the GitHub token needs contents: write on this repo: authorization failed"
+        show(h)
+        saveDraft()
+        click("Push now")
+        seen("contents: write", substring = true)
+    }
+
+    @Test
+    fun noPushNowWithoutPendingChange() {
+        val h = show(joined())
+        click("acme_vault")
+        click("Sync")
+        seen("Already up to date")
+        absent("Push now")
+        click("Back")
+        click("Settings")
+        rule.onNodeWithText("GitHub token").performTextInput("github_pat_new")
+        click("Save token")
+        seen("Token saved")
+        absent("Push now")
+        assertTrue("push" !in h.client.calls)
+    }
+
+    // --- rc2: machine name ------------------------------------------------------
+
+    private fun nameField() = rule.onNode(hasSetTextAction() and hasText("Machine name"))
+    private fun nameText(): String = nameField().fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    @Test
+    fun joinNamePrefilledWithRepoPrefix() {
+        val h = Harness()
+        h.client.machines = """[{"id":"acme-laptop-AbCdEf1","hostname":"mac","key_type":"rsa","has_pq":false},""" +
+            """{"id":"acme-mac-XyZ1234","hostname":"mac","key_type":"p256","has_pq":true}]"""
+        show(h)
+        click("acme_vault")
+        click("Join this phone")
+        assertEquals("acme-pixel-10", nameText())
+        seen("Machine ID: ${idFor("acme-pixel-10")}")
+    }
+
+    @Test
+    fun editedNameGivesTheMachineId() {
+        val h = show(Harness())
+        click("acme_vault")
+        click("Join this phone")
+        nameField().performTextReplacement("kitchen-phone")
+        seen("Machine ID: ${idFor("kitchen-phone")}")
+        click("Join")
+        assertEquals(listOf("join:${idFor("kitchen-phone")}"), h.client.calls.filter { it.startsWith("join") })
+    }
+
+    @Test
+    fun invalidNameShowsErrorInlineAndBlocksJoin() {
+        val h = show(Harness())
+        click("acme_vault")
+        click("Join this phone")
+        nameField().performTextReplacement("a/b")
+        rule.onNodeWithText("Join").assertIsNotEnabled()
+        seen("invalid machine name", substring = true) // Go's ValidateMachineName text
+        nameField().performTextReplacement("")
+        rule.onNodeWithText("Join").assertIsNotEnabled()
+        seen("enter a machine name", substring = true)
+        assertTrue(h.client.calls.none { it.startsWith("join") })
+        assertTrue(h.ids.ids.isEmpty())
+    }
+
+    @Test
+    fun idStoredBeforeJoinSoAKilledJoinIsRecognised() {
+        val h = Harness()
+        h.client.joinError = "push: network unreachable"
+        show(h)
+        click("acme_vault")
+        click("Join this phone")
+        click("Join")
+        seen("network unreachable", substring = true)
+        assertEquals(idFor("m-pixel-10"), h.ids.ids["acme_vault"])
+        assertTrue(h.blobs.blobs.isEmpty())
+    }
+
+    @Test
+    fun rc1InstallKeepsItsIdAndUnlocks() {
+        // rc1 joined as <prefix>-<8 hex sha256(DER)>, sealing key nvolt-seal-<id>, no stored ID.
+        val device = FakeDevice().apply { sealers += RC1_ID }
+        val h = Harness(device = device)
+        h.blobs.blobs["acme_vault"] = byteArrayOf(9, 9)
+        h.client.machines = """[{"id":"$RC1_ID","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
+        show(h)
+        openSecret()
+        click("Reveal")
+        seen("s3cret-value")
+        assertEquals(RC1_ID, h.client.unlockMachine)
+        assertEquals("adopted", RC1_ID, h.ids.ids["acme_vault"])
+        click("Back"); click("Back"); click("Back")
+        seen("Joined as $RC1_ID", substring = true)
+    }
+
+    @Test
+    fun blobWithUnknownIdRejoinsThroughNameField() {
+        val h = Harness()
+        h.blobs.blobs["acme_vault"] = byteArrayOf(9)
+        show(h)
+        click("acme_vault")
+        seen("not registered in this repo", substring = true)
+        click("Re-join")
+        assertEquals("m-pixel-10", nameText())
+        assertTrue(h.client.calls.none { it.startsWith("join") })
+    }
+
+    @Test
+    fun rc1LookalikeWithoutSealingKeyIsNotAdopted() {
+        val h = Harness()
+        h.client.machines = """[{"id":"$RC1_ID","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
+        show(h)
+        click("acme_vault")
+        seen("Not joined", substring = true)
+        assertTrue(h.ids.ids.isEmpty())
+    }
+
+    @Test
+    fun rc1HalfJoinRedoKeepsRc1Id() {
+        val device = FakeDevice().apply { sealers += RC1_ID }
+        val h = Harness(device = device)
+        h.client.machines = """[{"id":"$RC1_ID","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
+        show(h)
+        click("acme_vault")
+        click("Redo join")
+        assertEquals(listOf("join:$RC1_ID"), h.client.calls.filter { it.startsWith("join") })
+    }
+
+    // --- rc2: QR onboarding -------------------------------------------------------
+
+    private val link = LINK
+    private val tokenLink = TOKEN_LINK
+
+    /** Stands in for the camera: the test feeds the decoded text. */
+    private var scanned: ((String) -> Unit)? = null
+
+    private fun showScanning(h: Harness): Harness {
+        rule.setContent {
+            NvoltRoot(h.state, scanner = { onResult, onCancel ->
+                scanned = onResult
+                androidx.compose.material3.TextButton(onClick = onCancel) { androidx.compose.material3.Text("Fake cancel") }
+            })
+        }
+        return h
+    }
+
+    private fun scan(text: String) {
+        rule.runOnIdle { requireNotNull(scanned) { "scanner not shown" }(text) }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun scanLinkWithTokenConfirmsBeforeStoring() {
+        val h = showScanning(Harness())
+        click("Scan QR")
+        scan(tokenLink)
+        seen("https://github.com/acme/new-vault", substring = true)
+        seen("token (hidden) will be stored", substring = true)
+        absent("SECRET123", substring = true)
+        assertEquals("nothing stored before confirm", "github_pat_x", h.tokens.token)
+        assertTrue(h.client.calls.none { it.startsWith("addRepo") })
+        click("Add")
+        assertEquals("github_pat_SECRET123", h.tokens.token)
+        assertEquals("client recreated with the token", "github_pat_SECRET123", h.tokensSeen.last())
+        assertEquals(listOf("addRepo:https://github.com/acme/new-vault"), h.client.calls.filter { it.startsWith("addRepo") })
+        absent("SECRET123", substring = true)
+    }
+
+    @Test
+    fun scanLinkWithoutTokenKeepsToken() {
+        val h = showScanning(Harness())
+        click("Scan QR")
+        scan(link)
+        absent("token (hidden) will be stored", substring = true)
+        click("Add")
+        assertEquals("github_pat_x", h.tokens.token)
+        assertEquals(listOf("addRepo:https://github.com/acme/new-vault"), h.client.calls.filter { it.startsWith("addRepo") })
+    }
+
+    @Test
+    fun scanCancelStoresNothing() {
+        val h = showScanning(Harness())
+        click("Scan QR")
+        scan(tokenLink)
+        click("Cancel")
+        assertEquals("github_pat_x", h.tokens.token)
+        assertTrue(h.client.calls.none { it.startsWith("addRepo") })
+        assertEquals(listOf("github_pat_x"), h.tokensSeen)
+    }
+
+    @Test
+    fun badQrChangesNoState() {
+        val h = showScanning(Harness())
+        click("Scan QR")
+        scan(BAD_LINK)
+        seen("Not an nvolt link", substring = true)
+        absent("SECRET123", substring = true)
+        absent("Add")
+        assertEquals("github_pat_x", h.tokens.token)
+        assertEquals(listOf("github_pat_x"), h.tokensSeen)
+        assertTrue(h.client.calls.none { it.startsWith("addRepo") })
+        assertNull(h.state.pendingLink)
+    }
+
+    @Test
+    fun scanFromSettings() {
+        val h = showScanning(Harness())
+        click("Settings")
+        click("Scan QR")
+        scan(tokenLink)
+        click("Add")
+        assertEquals("github_pat_SECRET123", h.tokens.token)
+        assertTrue(h.client.calls.any { it.startsWith("addRepo:") })
+    }
+
+    @Test
+    fun scannerCancelReturns() {
+        showScanning(Harness())
+        click("Scan QR")
+        click("Fake cancel")
+        seen("Scan QR")
     }
 
     @Test
@@ -106,6 +505,7 @@ class FlowsTest {
     @Test
     fun halfJoinOffersRedoNeverSilently() {
         val h = Harness()
+        h.ids.ids["acme_vault"] = MACHINE
         h.client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
         show(h) // machine JSON pushed, sealed blob never saved
         click("acme_vault")
@@ -120,6 +520,7 @@ class FlowsTest {
     @Test
     fun blobWithoutRemoteMachineOffersRejoin() {
         val h = Harness()
+        h.ids.ids["acme_vault"] = MACHINE
         h.blobs.blobs["acme_vault"] = byteArrayOf(9)
         show(h)
         click("acme_vault")
@@ -229,8 +630,6 @@ class FlowsTest {
     @Test
     fun grantPicksMachine() {
         val h = joined()
-        h.client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true},""" +
-            """{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false}]"""
         show(h)
         click("acme_vault"); click("web"); click("prod")
         click("Grant access")
@@ -249,7 +648,7 @@ class FlowsTest {
             """{"id":"beta_vault","url":"https://github.com/beta/vault","kind":"org"}]"""
         client.repoMachines["acme_vault"] = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
         client.repoMachines["beta_vault"] = "[]"
-        val h = show(Harness(client = client, io = io))
+        val h = show(Harness(client = client, io = io, ids = MemMachineIdStore().apply { ids["acme_vault"] = MACHINE }))
         io.runAll()
         click("acme_vault"); io.runAll()
         seen("Redo join")
@@ -272,7 +671,7 @@ class FlowsTest {
             machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
         }
         val blobs = MemBlobStore().apply { this.blobs["acme_vault"] = byteArrayOf(9, 9) }
-        val h = show(Harness(client = client, blobs = blobs, io = io))
+        val h = show(Harness(client = client, blobs = blobs, io = io, ids = MemMachineIdStore().apply { ids["acme_vault"] = MACHINE }))
         io.runAll()
         click("acme_vault"); io.runAll()
         click("web"); io.runAll()

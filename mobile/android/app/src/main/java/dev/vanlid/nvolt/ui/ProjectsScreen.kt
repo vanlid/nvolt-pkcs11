@@ -23,13 +23,13 @@ import dev.vanlid.nvolt.Screen
 @Composable
 fun ProjectsScreen(state: AppState, s: Screen.Repo) {
     val repo = state.repos.firstOrNull { it.id == s.repoId }
-    val id = state.machineId.orEmpty()
+    val id = state.machineId
     Column {
         Header(state, s.repoId, repo?.let { "${it.kind} vault" })
         when (state.joinStatus) {
             JoinStatus.JOINED -> Text("Joined as $id", Modifier.padding(vertical = 4.dp))
             JoinStatus.NOT_JOINED -> {
-                Text("Not joined: this phone ($id) is not in this repo yet.", Modifier.padding(vertical = 4.dp))
+                Text("Not joined: this phone is not in this repo yet.", Modifier.padding(vertical = 4.dp))
                 Button(onClick = { state.open(Screen.Join(s.repoId)) }, enabled = !state.busy) { Text("Join this phone") }
             }
             JoinStatus.INTERRUPTED -> Banner(
@@ -39,11 +39,19 @@ fun ProjectsScreen(state: AppState, s: Screen.Repo) {
                 "Redo join",
                 enabled = !state.busy,
             ) { state.join(s.repoId) }
-            JoinStatus.MISSING_REMOTE -> Banner(
-                "This phone ($id) is not registered in this repo any more (removed?). Re-join registers it again with the same machine ID.",
-                "Re-join",
-                enabled = !state.busy,
-            ) { state.join(s.repoId) }
+            JoinStatus.MISSING_REMOTE -> if (id != null) {
+                Banner(
+                    "This phone ($id) is not registered in this repo any more (removed?). Re-join registers it again with the same machine ID.",
+                    "Re-join",
+                    enabled = !state.busy,
+                ) { state.join(s.repoId) }
+            } else {
+                Banner(
+                    "This phone is not registered in this repo any more (removed?). Re-join registers it again; choose its machine name on the next screen.",
+                    "Re-join",
+                    enabled = !state.busy,
+                ) { state.open(Screen.Join(s.repoId)) }
+            }
             JoinStatus.UNKNOWN -> Unit
         }
         ActionRow {

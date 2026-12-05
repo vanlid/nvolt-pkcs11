@@ -22,7 +22,12 @@ interface VaultClient {
     fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray
     fun unlock(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray)
     fun grant(repoId: String, project: String, environment: String, machineId: String)
-    fun sync(repoId: String)
+    /** Sync (unchanged semantics and errors) returning pkg/mobile's summary JSON; render it with [Naming.syncMessage]. */
+    fun syncWithSummary(repoId: String): String
+    /** Per machine: access to project/environment, wrap scheme, can_grant/can_rewrap/reason (Go order). No Unlock needed. */
+    fun listAccess(repoId: String, project: String, environment: String): String
+    /** Replaces machineId's v1 wrap with a hybrid v2 wrap locally (needs Unlock); Push publishes it. */
+    fun rewrap(repoId: String, project: String, environment: String, machineId: String)
     fun push(repoId: String, message: String)
     fun discardLocal(repoId: String)
     fun lock()
@@ -52,12 +57,15 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
         c.delete(repoId, project, environment, key)
     override fun listMachines(repoId: String): String = c.listMachines(repoId)
     override fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray =
-        c.join(repoId, machineId, hostname, device.classicalKey(), device.sealer())
+        c.join(repoId, machineId, hostname, device.classicalKey(), device.sealer(machineId))
     override fun unlock(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray) =
-        c.unlock(repoId, project, environment, machineId, device.classicalKey(), device.sealer(), sealedBlob)
+        c.unlock(repoId, project, environment, machineId, device.classicalKey(), device.sealer(machineId), sealedBlob)
     override fun grant(repoId: String, project: String, environment: String, machineId: String) =
         c.grant(repoId, project, environment, machineId)
-    override fun sync(repoId: String) = c.sync(repoId)
+    override fun syncWithSummary(repoId: String): String = c.syncWithSummary(repoId)
+    override fun listAccess(repoId: String, project: String, environment: String): String = c.listAccess(repoId, project, environment)
+    override fun rewrap(repoId: String, project: String, environment: String, machineId: String) =
+        c.rewrap(repoId, project, environment, machineId)
     override fun push(repoId: String, message: String) = c.push(repoId, message)
     override fun discardLocal(repoId: String) = c.discardLocal(repoId)
     override fun lock() = c.lock()

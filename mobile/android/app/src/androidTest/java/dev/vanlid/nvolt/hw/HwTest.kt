@@ -14,7 +14,6 @@ import javax.crypto.KeyAgreement
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -25,7 +24,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class HwTest {
     private val ecAlias = "nvolt-ec-hwtest"
-    private val sealMachine = "wvanl-pixel-hwtest"
+    private val sealMachine = "hwtest-machine"
 
     @After
     fun cleanup() {
@@ -42,7 +41,6 @@ class HwTest {
     fun ecdhMatchesSoftware() {
         val hw = StrongBoxClassicalKey.getOrCreate(ecAlias)
         assertEquals("p256", hw.keyType())
-        assertTrue(hw.machineId.matches(Regex("wvanl-pixel-[0-9a-f]{8}")))
 
         val soft = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val w = (soft.public as ECPublicKey).w

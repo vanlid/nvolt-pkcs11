@@ -34,7 +34,7 @@ android {
         applicationId = "dev.vanlid.nvolt"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1002502
+        versionCode = 1002503
         versionName = "1.0.25.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -94,8 +94,16 @@ dependencies {
     implementation("androidx.fragment:fragment-ktx:1.8.9")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // Scan QR: CameraX + ZXing core, decoded on the device. Never Google Play services,
+    // ML Kit or any play-services-* artifact (checked below).
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
+    // Plain-JVM tests of GoNaming (android.jar's org.json is a stub there).
+    testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
@@ -104,6 +112,15 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")
+}
+
+// No Google Play services / ML Kit / Firebase anywhere in the app (QR decoding is ZXing core).
+configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
+    incoming.afterResolve {
+        val banned = resolutionResult.allComponents.mapNotNull { it.moduleVersion }
+            .filter { it.group.startsWith("com.google.android.gms") || it.group.startsWith("com.google.mlkit") || it.group.startsWith("com.google.firebase") }
+        if (banned.isNotEmpty()) throw GradleException("banned dependency in $name: ${banned.joinToString()}")
+    }
 }
 
 // Host build of the gomobile JNI glue so JVM unit tests can call Client.
