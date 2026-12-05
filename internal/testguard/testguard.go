@@ -29,6 +29,12 @@ const homeGuardEnv = "NVOLT_TESTHOME_GUARD"
 const (
 	RealFIDO2Env  = "NVOLT_TEST_REAL_FIDO2"
 	RealPKCS11Env = "NVOLT_TEST_REAL_PKCS11"
+	// BuiltinModuleEnv lets a test binary open the built-in wolfPKCS11-TPM
+	// module. scripts/swtpm-test.sh and scripts/swtpm-ci-tests.sh set it
+	// (the TPM there is swtpm); tests with a fake built-in module set it
+	// themselves. On a developer machine the built-in module talks to the
+	// real TPM and token store.
+	BuiltinModuleEnv = "NVOLT_TEST_BUILTIN_MODULE"
 )
 
 // InTest reports whether this process is a test binary or was started by one.
@@ -43,7 +49,7 @@ func RealFIDO2Allowed() bool { return !InTest() || os.Getenv(RealFIDO2Env) == "1
 // (scripts/softhsm-test.sh, scripts/swtpm-test.sh, the CI jobs).
 var testModuleEnvs = []string{
 	"NVOLT_TEST_PKCS11_MODULE", "NVOLT_SWTPM_MODULE", "NVOLT_SWTPM_MODULE_OLD",
-	"NVOLT_RC1_MODULE", "NVOLT_HELPER_MODULE",
+	"NVOLT_RC1_MODULE", "NVOLT_HELPER_MODULE", "NVOLT_TEST_TPM2PKCS11_MODULE",
 }
 
 // hardwareModuleWords mark a module that talks to real hardware tokens.
@@ -82,6 +88,19 @@ func PKCS11ModuleError(path string) error {
 		"(OpenSC/ykcs11 on a YubiKey, where a test PIN burns PIV PIN tries); tests may load only an installed SoftHSM, "+
 		"the swtpm-built module or a module named by NVOLT_TEST_PKCS11_MODULE (and the other test module variables). "+
 		"Set %s=1 to opt in to a real token deliberately", path, RealPKCS11Env)
+}
+
+// BuiltinModuleError returns nil when a process may open the built-in
+// wolfPKCS11-TPM module (embedded or statically linked): always outside
+// tests; in a test binary only with NVOLT_TEST_BUILTIN_MODULE=1 (or
+// NVOLT_TEST_REAL_PKCS11=1), so a test never reaches the developer's real
+// TPM and token store by accident.
+func BuiltinModuleError() error {
+	if !InTest() || os.Getenv(BuiltinModuleEnv) == "1" || os.Getenv(RealPKCS11Env) == "1" {
+		return nil
+	}
+	return fmt.Errorf("test guard: refusing to open the built-in wolfPKCS11-TPM module from a test binary: it uses "+
+		"the machine's real TPM and token store; set %s=1 (the swtpm scripts do) to opt in", BuiltinModuleEnv)
 }
 
 // hardwareName reports whether p's file name names a module for hardware

@@ -99,3 +99,21 @@ func TestRealFIDO2Allowed(t *testing.T) {
 		t.Fatal("a child of a test (NVOLT_TESTHOME_GUARD) must be refused")
 	}
 }
+
+func TestBuiltinModuleError(t *testing.T) {
+	t.Setenv(homeGuardEnv, "")
+	t.Setenv(BuiltinModuleEnv, "")
+	t.Setenv(RealPKCS11Env, "")
+	t.Setenv(MarkerEnv, "")
+	if err := BuiltinModuleError(); err != nil {
+		t.Fatalf("outside tests: %v", err)
+	}
+	t.Setenv(MarkerEnv, "1")
+	if err := BuiltinModuleError(); err == nil || !strings.Contains(err.Error(), BuiltinModuleEnv) {
+		t.Fatalf("test binary without opt-in: %v", err)
+	}
+	t.Setenv(BuiltinModuleEnv, "1")
+	if err := BuiltinModuleError(); err != nil {
+		t.Fatalf("with %s=1: %v", BuiltinModuleEnv, err)
+	}
+}

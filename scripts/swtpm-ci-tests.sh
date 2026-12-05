@@ -48,6 +48,9 @@
 #                        each e2e run uses its own token store
 set -euo pipefail
 : "${NVOLT_TEST_SWTPM:?run inside scripts/swtpm-test.sh or the tpm-swtpm CI job}"
+# The TPM is swtpm, so test binaries may open the built-in wolfPKCS11-TPM
+# module (internal/testguard refuses it otherwise).
+export NVOLT_TEST_BUILTIN_MODULE=1
 
 mode=${1:-all}
 

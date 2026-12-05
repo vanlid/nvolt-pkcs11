@@ -46,6 +46,7 @@ func TestOpenEmbeddedFailsClosedWhenBackupFails(t *testing.T) {
 
 	var m *Module
 
+	t.Setenv("NVOLT_TEST_BUILTIN_MODULE", "1") // a fake built-in module and a temp store
 	m, err = Open(embeddedModuleSentinel)
 	if m != nil {
 		_ = m.Close()
