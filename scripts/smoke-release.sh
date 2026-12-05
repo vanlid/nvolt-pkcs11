@@ -45,16 +45,36 @@ mkdir -p "$out"
 sha256() {
 	if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
 }
-# find_one NAME: the single file called NAME under DIR ("" if none; fails on
-# duplicates).
+# All files under DIR, listed once with a single find into a temp file
+# (NUL-separated). find_one then works on that list in-process: no command or
+# process substitution per lookup. On the windows-11-arm runner (x64 Git-bash
+# emulated on ARM) a per-lookup `f=$(find_one ...)` with `< <(find ...)`
+# inside once failed silently: wolfpkcs11-tpm-linux-amd64.so got no record and
+# no error (ci.yml run 47540602073). A failed listing is now an error, never an
+# empty result, and every lookup failure is named.
+listing=$(mktemp) || { echo "smoke-release: mktemp failed" >&2; exit 1; }
+trap 'rm -f "$listing"' EXIT
+if ! find "$dir" -type f -print0 >"$listing"; then
+	echo "smoke-release: cannot list the files under $dir" >&2
+	exit 1
+fi
+all=()
+while IFS= read -r -d '' f; do all+=("$f"); done <"$listing"
+# find_one NAME: sets found to the single file called NAME under DIR ("" if
+# none); returns 1 (with a message) on duplicates.
+found=
 find_one() {
-	local m=()
-	while IFS= read -r -d '' f; do m+=("$f"); done < <(find "$dir" -type f -name "$1" -print0)
+	local m=() f
+	found=
+	for f in ${all[@]+"${all[@]}"}; do
+		[ "${f##*/}" = "$1" ] && m+=("$f")
+	done
 	if [ "${#m[@]}" -gt 1 ]; then
 		echo "smoke-release: ${#m[@]} copies of $1 under $dir" >&2
 		return 1
 	fi
-	printf '%s' "${m[0]:-}"
+	found=${m[0]:-}
+	return 0
 }
 
 runner="$(uname -s) $(uname -m)${RUNNER_NAME:+ ($RUNNER_NAME)}"
@@ -87,7 +107,8 @@ smoke() {
 }
 
 primary_name=pqvolt-$target$exe
-primary=$(find_one "$primary_name") || exit 1
+find_one "$primary_name" || exit 1
+primary=$found
 if [ -z "$primary" ]; then
 	echo "smoke-release: $primary_name not found under $dir; refusing" >&2
 	rows+=("| \`$primary_name\` | MISSING | | |")
@@ -102,7 +123,8 @@ fi
 
 for variant in no-pkcs11-static tpm-static; do
 	name=pqvolt-$target-$variant
-	f=$(find_one "$name") || { status=1; continue; }
+	find_one "$name" || { status=1; continue; }
+	f=$found
 	[ -n "$f" ] || continue
 	case "$variant" in no-pkcs11-static) l=stub ;; tpm-static) l=auto ;; esac
 	smoke "$name" "$f" --version "$version" --load "$l" "$f"
@@ -110,7 +132,8 @@ done
 
 if [ -n "$modext" ]; then
 	for name in "wolfpkcs11-tpm-$target.$modext" "wolfpkcs11-tpm-$target-debug.$modext"; do
-		f=$(find_one "$name") || { status=1; continue; }
+		find_one "$name" || { status=1; continue; }
+		f=$found
 		[ -n "$f" ] || continue
 		if [ -z "$primary" ]; then
 			rows+=("| \`$name\` | not tested (no $primary_name to load it) | | |")
