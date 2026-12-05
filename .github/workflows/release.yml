@@ -633,11 +633,16 @@ jobs:
     # signed pqvolt-android.apk to SHA256SUMS). attest: assets go public only
     # after their attestations exist.
     needs: [version, build, android-release, ios-release, attest]
-    # Best-effort: publish whatever variants built, even if some matrix jobs
-    # failed (a hard cross-target can flake without blocking the rest). Runs for
-    # every channel — dev, rc, and stable -p11 — as long as the version job
-    # succeeded; failed variants simply upload no artifact and are omitted, and a
-    # later re-run adds them once fixed.
+    # Runs for every channel — dev, rc, and stable -p11 — as long as the
+    # version job succeeded (`always()`, so one flaky secondary variant does not
+    # skip the job). FAIL CLOSED (rc2 item 25 A): the "Require ..." steps below
+    # fail the job, and nothing is published (the rolling dev release is not
+    # even deleted), unless the attest job succeeded and all 6 primary PKCS#11
+    # binaries plus the 4 wolfpkcs11-tpm modules (dev: plus the 4 debug
+    # modules) were built (scripts/check-release-assets.sh; fixture test
+    # scripts/test-check-release-assets.sh, run in ci.yml). The no-pkcs11-static,
+    # tpm-static and app assets stay best effort: a failed one is omitted and a
+    # later re-run adds it.
     if: ${{ always() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -650,6 +655,22 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: ./binaries
+
+      # Assets must never go public without their attestations (the signer
+      # refuses unattested APKs, and users verify the CLI by attestation).
+      - name: Require attestations
+        env:
+          ATTEST_RESULT: ${{ needs.attest.result }}
+        run: |
+          if [[ "$ATTEST_RESULT" != "success" ]]; then
+            echo "::error::attest job result is '$ATTEST_RESULT', not success; refusing to publish"
+            exit 1
+          fi
+
+      - name: Require all PKCS#11 binaries and modules
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/check-release-assets.sh ./binaries "$VERSION"
 
       - name: Collect binaries + checksums
         run: |
