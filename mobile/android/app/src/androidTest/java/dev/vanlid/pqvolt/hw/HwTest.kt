@@ -3,6 +3,7 @@ package dev.vanlid.pqvolt.hw
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.RequiresDevice
 import dev.vanlid.pqvolt.MainActivity
 import java.math.BigInteger
 import java.security.KeyFactory
@@ -19,8 +20,11 @@ import org.junit.runner.RunWith
 
 /**
  * Device-only (Pixel with StrongBox). sealRoundTrip shows two biometric
- * prompts: touch the sensor for each.
+ * prompts: touch the sensor for each. @RequiresDevice: the runner filters
+ * these out on an emulator (connectedAndroidTest in CI, rc2 item 27 G),
+ * which has neither StrongBox nor a fingerprint to touch.
  */
+@RequiresDevice
 @RunWith(AndroidJUnit4::class)
 class HwTest {
     private val ecAlias = "nvolt-ec-hwtest"

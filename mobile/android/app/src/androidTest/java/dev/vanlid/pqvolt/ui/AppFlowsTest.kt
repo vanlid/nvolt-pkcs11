@@ -1,0 +1,151 @@
+package dev.vanlid.pqvolt.ui
+
+import android.content.ClipDescription
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.vanlid.pqvolt.AppState
+import dev.vanlid.pqvolt.MainActivity
+import dev.vanlid.pqvolt.vault.GoNaming
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The real MainActivity on an emulator (rc2 item 27 G), parity with the iOS
+ * NvoltUITests: list, join, reveal/copy, clipboard expiry, lock on
+ * background. The vault client is the shared fake (sharedTest/Fakes.kt);
+ * naming is the REAL Go code (GoNaming over the gomobile library), the
+ * device a fake (no StrongBox on an emulator). RealCoreTest covers the real
+ * Go client.
+ */
+@RunWith(AndroidJUnit4::class)
+class AppFlowsTest {
+    @get:Rule
+    val rule = createEmptyComposeRule()
+
+    private val client = FakeVaultClient()
+    private val blobs = MemBlobStore()
+    private val ids = MemMachineIdStore()
+    private var scenario: ActivityScenario<MainActivity>? = null
+
+    @After
+    fun tearDown() {
+        scenario?.close()
+        AppUnderTest.reset()
+    }
+
+    private fun joined() {
+        ids.ids["acme_vault"] = MACHINE
+        blobs.blobs["acme_vault"] = byteArrayOf(9, 9)
+        client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
+    }
+
+    private fun launch() {
+        scenario = AppUnderTest.launch(
+            AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids),
+        )
+    }
+
+    private fun openSecret() {
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("web")
+        rule.clickText("prod")
+        rule.clickText("API_KEY")
+    }
+
+    private fun reveal() {
+        rule.clickText("Reveal")
+        rule.waitText("s3cret-value")
+    }
+
+    @Test
+    fun listShowsNamesOnly() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("web")
+        rule.clickText("prod")
+        rule.waitText("API_KEY")
+        rule.waitText("DB_URL")
+        rule.waitGone("s3cret-value")
+        assertTrue("names only, no reveal", "reveal" !in client.calls)
+    }
+
+    @Test
+    fun joinShowsMachineIdToGrant() {
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Not joined", substring = true)
+        rule.clickText("Join this phone")
+        // Go SuggestMachineName + MachineID, through the gomobile library.
+        val name = GoNaming.suggestName(client.machines, "Pixel 10")
+        val id = GoNaming.machineId(name, GoNaming.fingerprint(FAKE_DER))
+        rule.waitText("Machine ID: $id")
+        rule.clickText("Join")
+        rule.waitText("Ask another machine to grant $id", substring = true)
+        rule.waitText("nvolt machine grant $id", substring = true)
+        assertArrayEquals("blob persisted", byteArrayOf(1, 2, 3), blobs.blobs["acme_vault"])
+        assertEquals(id, ids.ids["acme_vault"])
+    }
+
+    @Test
+    fun revealAndCopyFlagsTheClipSensitive() {
+        joined()
+        launch()
+        openSecret()
+        rule.waitText("Reveal")
+        assertTrue("no unlock before Reveal", "unlock" !in client.calls)
+        reveal()
+        assertArrayEquals("the stored sealed blob goes to Unlock", byteArrayOf(9, 9), client.unlockBlob)
+        rule.clickText("Copy")
+        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        val clip = AppUnderTest.primaryClip()!!
+        assertEquals("s3cret-value", clip.getItemAt(0).text.toString())
+        assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+    }
+
+    @Test
+    fun copiedValueLeavesTheClipboardAfterTimeout() {
+        SecretClipboard.clearAfterMillis = 2_000
+        joined()
+        launch()
+        openSecret()
+        reveal()
+        rule.clickText("Copy")
+        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        rule.waitUntil(WAIT_MS) {
+            val c = AppUnderTest.primaryClip()
+            c == null || c.description.label != SecretClipboard.LABEL || c.itemCount == 0 ||
+                c.getItemAt(0).text.isNullOrEmpty()
+        }
+    }
+
+    @Test
+    fun backgroundLocksAndDropsTheValue() {
+        joined()
+        launch()
+        openSecret()
+        reveal()
+        val locksBefore = client.lockCount
+        // Home / app switcher: onStop (Lifecycle CREATED), then back to the front.
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        rule.waitUntil(WAIT_MS) { client.lockCount > locksBefore }
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        rule.waitGone("s3cret-value")
+        rule.waitText("Reveal")
+        rule.clickText("Back")
+        rule.waitText("Locked")
+        // Reveal unlocks again.
+        rule.clickText("API_KEY")
+        reveal()
+        assertEquals(2, client.calls.count { it == "unlock" })
+    }
+}

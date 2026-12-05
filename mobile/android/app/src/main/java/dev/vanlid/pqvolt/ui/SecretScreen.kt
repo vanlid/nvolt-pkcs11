@@ -1,10 +1,5 @@
 package dev.vanlid.pqvolt.ui
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.PersistableBundle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -64,9 +59,9 @@ fun SecretScreen(state: AppState, s: Screen.Secret) {
             Button(onClick = { state.reveal(s) }, enabled = !state.busy) { Text("Reveal") }
         } else {
             Text(revealed, Modifier.padding(vertical = 8.dp), fontFamily = FontFamily.Monospace)
-            Text("Hidden again in 30 s.", style = MaterialTheme.typography.bodySmall)
+            Text("Hidden again in 30 s. Copied values leave the clipboard after 60 s.", style = MaterialTheme.typography.bodySmall)
             ActionRow {
-                OutlinedButton(onClick = { copySensitive(context, revealed) }) { Text("Copy") }
+                OutlinedButton(onClick = { SecretClipboard.copy(context, revealed) }) { Text("Copy") }
                 OutlinedButton(onClick = { state.hide() }) { Text("Hide") }
             }
         }
@@ -96,12 +91,4 @@ fun SecretScreen(state: AppState, s: Screen.Secret) {
             }
         }
     }
-}
-
-/** Clipboard copy flagged sensitive, so the system clipboard preview does not show it. */
-private fun copySensitive(context: Context, value: String) {
-    val clip = ClipData.newPlainText("pqvolt secret", value).apply {
-        description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-    }
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }

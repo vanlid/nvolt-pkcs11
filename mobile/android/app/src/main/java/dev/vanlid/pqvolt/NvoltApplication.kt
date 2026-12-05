@@ -1,6 +1,7 @@
 package dev.vanlid.pqvolt
 
 import android.app.Application
+import androidx.annotation.VisibleForTesting
 import androidx.fragment.app.FragmentActivity
 import dev.vanlid.pqvolt.hw.StrongBoxTokenStore
 import dev.vanlid.pqvolt.vault.FileBlobStore
@@ -16,7 +17,18 @@ class NvoltApplication : Application() {
     @Volatile
     var host: WeakReference<FragmentActivity>? = null
 
-    val state: AppState by lazy {
+    /**
+     * Instrumented tests (rc2 item 27 G) set this before launching
+     * [MainActivity] to run the real activity on a fake or software-key
+     * [AppState] (the emulator has no StrongBox). The app never sets it.
+     */
+    @VisibleForTesting
+    @Volatile
+    var stateOverride: AppState? = null
+
+    val state: AppState get() = stateOverride ?: realState
+
+    private val realState: AppState by lazy {
         AppState(
             clientFactory = { token -> GoVaultClient(File(filesDir, "vault").path, token) },
             device = StrongBoxDevice(this) { host?.get() },
