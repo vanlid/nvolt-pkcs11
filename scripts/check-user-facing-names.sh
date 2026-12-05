@@ -16,8 +16,8 @@
 #   - Go/Swift sources outside tests: cmd/, internal/, pkg/, tools/ (help,
 #     prompts, errors, hints); not *_test.go, testdata/, internal/hsmtest,
 #     internal/tools (developer fixtures), internal/compat (pins only)
-#   - install.sh, Makefile, SECURITY.md, docs/*.md (not docs/README.md, see
-#     below), build/pkcs11/README.md, deploy/signer/ (not its tests),
+#   - README.md, install.sh, Makefile, SECURITY.md, docs/*.md, docs/*.html,
+#     build/pkcs11/README.md, deploy/signer/ (not its tests),
 #     .github/workflows/*.yml
 # Comment-only lines and trailing comments ("// ..." in Go/Swift, "# ..." in
 # shell/YAML/Makefile/Dockerfile/conf) are not user-facing and are skipped.
@@ -26,8 +26,6 @@
 # Not scanned:
 #   - scripts/ (developer and CI tooling), tests, testdata, docs/superpowers/
 #     (design notes and the ledger), LICENSE (never changed), go.mod
-#   - TODO(item 28a): README.md, docs/*.html and docs/README.md are being
-#     rewritten by item 28a; add them to the scan list once that is merged.
 #   - TODO(item 28 C apps): mobile/ is being renamed by the Mac agent; add the
 #     app sources (UI strings) once that is merged.
 #
@@ -87,11 +85,11 @@ list_files() {
 			-o -path internal/compat \) -prune -o \
 			-type f \( -name '*.go' -o -name '*.swift' \) ! -name '*_test.go' -print
 	done
-	for f in install.sh Makefile SECURITY.md build/pkcs11/README.md; do
+	for f in README.md install.sh Makefile SECURITY.md build/pkcs11/README.md; do
 		[ -f "$f" ] && echo "$f"
 	done
 	if [ -d docs ]; then
-		find docs -maxdepth 1 -type f -name '*.md' ! -name README.md -print
+		find docs -maxdepth 1 -type f \( -name '*.md' -o -name '*.html' \) -print
 	fi
 	if [ -d deploy/signer ]; then
 		find deploy/signer -path deploy/signer/tests -prune -o -type f -print
@@ -129,7 +127,7 @@ function glob2re(g,   out, i, c) {
 }
 function kind(path) {
 	if (path ~ /\.(go|swift)$/) return "slash"
-	if (path ~ /\.md$/) return "none"
+	if (path ~ /\.(md|html)$/) return "none"
 	return "hash"
 }
 FNR == 1 { cur = FILENAME; k = kind(cur) }

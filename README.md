@@ -427,8 +427,8 @@ cannot go onto a token (use them as a [software identity](#using-an-ssh-key)).
 
 ```bash
 pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
-pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so --token nvolt-test --key-type p384
-pqvolt pkcs11 import --token nvolt-test --privkey ~/.ssh/id_ecdsa
+pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so --token my-token --key-type p384
+pqvolt pkcs11 import --token my-token --privkey ~/.ssh/id_ecdsa
 pqvolt pkcs11 set-pin
 ```
 
@@ -556,7 +556,7 @@ you can. Old wraps in vault git history still open for someone holding an old st
 `pqvolt rotate` in those environments to protect future values.
 
 Builds up to v1.0.25.2-rc1 failed TPM operations intermittently (`CKR_ENCRYPTED_DATA_INVALID`, `CKR_FUNCTION_FAILED`,
-`CKR_DEVICE_ERROR`): an nvolt bug (calls into the module from varying OS threads), fixed in rc2. A failure that still
+`CKR_DEVICE_ERROR`): a bug in our code (calls into the module from varying OS threads), fixed in rc2. A failure that still
 occurs is a real TPM or token error.
 
 ## Environment variables

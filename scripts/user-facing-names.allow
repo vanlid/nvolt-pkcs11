@@ -80,3 +80,35 @@ deploy/signer/Dockerfile :: /data/nvolt :: the signer's config dir in its data v
 
 # --- Docs: links to design notes whose file names contain nvolt -----------------------
 docs/*.md :: superpowers/specs/[0-9-]+nvolt-[a-z0-9-]+\.md :: file name of a design spec (docs/superpowers is not renamed)
+
+# --- README.md and the docs site (item 28a) ----------------------------------------------
+README.md :: formerly nvolt-pkcs11 :: former name of this fork
+docs/docs.html :: formerly nvolt-pkcs11 :: former name of this fork
+README.md :: \[nvolt\]\( :: link to the upstream project (attribution)
+docs/README.md :: \[nvolt\]\( :: link to the upstream project (attribution)
+docs/*.html :: >nvolt</a> :: link to the upstream project (attribution)
+README.md :: nvolt itself :: upstream project (attribution)
+docs/docs.html :: nvolt itself :: upstream project (attribution)
+README.md :: nvolt\.io :: upstream site and LICENSE copyright holder (attribution, "not affiliated")
+docs/*.html :: nvolt\.io :: upstream site and LICENSE copyright holder (attribution, "not affiliated")
+docs/README.md :: nvolt\.io :: removed CNAME for upstream's domain (history)
+README.md :: `nvolt` :: the nvolt alias binary
+docs/*.html :: <code>nvolt</code> :: the nvolt alias binary
+README.md :: nvolt docs :: existing docs written for upstream nvolt keep working with the alias
+README.md :: nvolt-windows- :: Windows alias copies of the release assets
+docs/docs.html :: nvolt-windows- :: Windows alias copies of the release assets
+README.md :: bin/nvolt :: alias symlink of make build
+README.md :: cmd/nvolt :: cmd/nvolt builds the alias binary
+docs/*.html :: cmd/nvolt :: cmd/nvolt builds the alias binary
+README.md :: cd nvolt-pkcs11 :: clone directory of this fork's repository
+docs/*.html :: cd nvolt-pkcs11 :: clone directory of this fork's repository
+README.md :: !requires-nvolt-hybrid :: marker file name in vaults (pinned)
+docs/docs.html :: !requires-nvolt-hybrid :: marker file name in vaults (pinned)
+README.md :: (nvolt/pqvolt|pqvolt/nvolt) :: older binaries were called nvolt
+docs/docs.html :: (nvolt/pqvolt|pqvolt/nvolt) :: older binaries were called nvolt
+README.md :: nvolt \(upstream, by iluxav\) :: upstream links section (attribution)
+docs/*.html :: alt="nvolt logo" :: assets/logo.png is upstream's logo, unchanged by 28a (alt text is accurate)
+docs/*.html :: pqvolt and nvolt :: comparison with the upstream project
+docs/*.html :: nvolt \(upstream\) :: comparison column / footer heading for upstream
+docs/docs.html :: Added on top of nvolt :: comparison with the upstream project
+docs/index.html :: unofficial fork of nvolt :: attribution

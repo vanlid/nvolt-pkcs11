@@ -413,10 +413,10 @@ pqvolt sync -e prod --rotate</code>
 pqvolt pkcs11 list --pkcs11-module /usr/lib/softhsm/libsofthsm2.so
 
 pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
-pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so --token nvolt-test --label my-key --id 03 --key-type p384
+pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so --token my-token --label my-key --id 03 --key-type p384
 
-pqvolt pkcs11 import --token nvolt-test --privkey key.pem
-pqvolt pkcs11 import --token nvolt-test --privkey ~/.ssh/id_ecdsa
+pqvolt pkcs11 import --token my-token --privkey key.pem
+pqvolt pkcs11 import --token my-token --privkey ~/.ssh/id_ecdsa
 
 pqvolt pkcs11 set-pin</code>
                 </div>
