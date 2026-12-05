@@ -109,6 +109,9 @@ func legacyHelper(cmd string) error {
 		return err
 	}
 	defer func() { _ = s.Close() }()
+	if os.Getenv("NVOLT_HELPER_NO_CHOOSER") == "" {
+		ChooseMigrationPIN = func(p string) (string, string, error) { return p, "", nil }
+	}
 	if np := os.Getenv("NVOLT_HELPER_NEW_PIN"); np != "" {
 		ChooseMigrationPIN = func(string) (string, string, error) { return np, "", nil }
 	}
@@ -292,6 +295,14 @@ func TestSwtpmLegacyRc1Migration(t *testing.T) {
 			t.Fatalf("injected failure after the backup: %v %v", err, o)
 		}
 		stillLegacy(st, "injected failure")
+		// Review 7: a login without the migration flow (pkcs11 generate/
+		// import, dev tools) is refused with a message, never a silent
+		// migration.
+		o, err = runLegacyHelper(t, "check", cur, st, "NVOLT_HELPER_NO_CHOOSER=1")
+		if err == nil || !strings.Contains(err.Error(), "pqvolt pkcs11 set-pin") {
+			t.Fatalf("login without the migration flow: %v %v", err, o)
+		}
+		stillLegacy(st, "login without the migration flow")
 		// Both leave a store that still opens with the PIN, still legacy.
 		o, err = runLegacyHelper(t, "check", cur, st, "NVOLT_HELPER_FAIL=1")
 		if o["LEGACY"] != "true" {

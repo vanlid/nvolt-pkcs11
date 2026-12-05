@@ -146,7 +146,27 @@ func finishMigrationBackupAt(store string, keep bool, out io.Writer) error {
 // ChooseMigrationPIN picks the new token PIN during a migration (after the
 // old one was verified and the backup made). It returns the PIN to set
 // (oldPIN to keep it) and an optional extra line for the user. nil: keep.
+//
+// It is consumed by the next login (takeMigrationChooser): a caller that
+// wants the migration sets it right before Login (keyprovider does for every
+// key-source login, set-pin for its own). A login without one never migrates
+// silently: it is refused (ErrLegacyNeedsChooser, review 7).
 var ChooseMigrationPIN func(oldPIN string) (newPIN, note string, err error)
+
+// takeMigrationChooser returns ChooseMigrationPIN and clears it.
+func takeMigrationChooser() func(string) (string, string, error) {
+	migrationMu.Lock()
+	defer migrationMu.Unlock()
+	c := ChooseMigrationPIN
+	ChooseMigrationPIN = nil
+	return c
+}
+
+// ErrLegacyNeedsChooser: a login on a legacy TPM token store from a command
+// that does not run the migration flow (pkcs11 generate/import, dev tools).
+var ErrLegacyNeedsChooser = errors.New("this TPM token store is still on the old PIN scheme (p11/rc1) and this command does not migrate it; " +
+	"run a pqvolt command that uses this machine's key first (e.g. `pqvolt pull` or `pqvolt run`), or `pqvolt pkcs11 set-pin`, " +
+	"which migrate it with a backup and offer a new PIN")
 
 // migrationOut receives the migration lines.
 var migrationOut io.Writer = os.Stderr

@@ -42,6 +42,7 @@ var ErrLegacyMigration = errors.New("pkcs11: could not migrate the TPM token sto
 // migrateLegacyLogin runs the migration when s's token needs it. done=false:
 // not a legacy store, the caller logs in as usual.
 func (s *Session) migrateLegacyLogin(pin string) (done bool, err error) {
+	chooser := takeMigrationChooser() // consumed by this login, migrating or not
 	if pin == "" {
 		return false, nil
 	}
@@ -69,6 +70,9 @@ func (s *Session) migrateLegacyLogin(pin string) (done bool, err error) {
 	if !id.LegacyPINScheme() {
 		return false, nil
 	}
+	if chooser == nil {
+		return true, ErrLegacyNeedsChooser
+	}
 	if rv := s.loginAs(CKU_USER, pin); rv != CKR_OK && rv != CKR_USER_ALREADY_LOGGED_IN {
 		return true, ckErr("C_Login", rv)
 	}
@@ -79,11 +83,9 @@ func (s *Session) migrateLegacyLogin(pin string) (done bool, err error) {
 		return true, err
 	}
 	newPIN, note := pin, ""
-	if ChooseMigrationPIN != nil {
-		if newPIN, note, err = ChooseMigrationPIN(pin); err != nil {
-			_ = s.logoutRaw()
-			return true, err
-		}
+	if newPIN, note, err = chooser(pin); err != nil {
+		_ = s.logoutRaw()
+		return true, err
 	}
 	mig := &Migration{Store: store, Backup: backup, PINChanged: newPIN != pin}
 
