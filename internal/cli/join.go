@@ -7,7 +7,7 @@ import (
 var joinCmd = &cobra.Command{
 	Use:   "join [org/repo]",
 	Short: "Join an existing vault",
-	Long: `Register this machine to an existing nvolt vault.
+	Long: `Register this machine to an existing pqvolt vault.
 
 For local mode (vault in current directory):
   pqvolt join

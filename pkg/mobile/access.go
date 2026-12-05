@@ -57,7 +57,7 @@ type accessJSON struct {
 //	    preflight, so Rewrap can replace the wrap with a v2 one;
 //	  - reason: "" when can_grant; "has access" (plus the parse error for a
 //	    wrap that does not parse) when granted; otherwise why Grant refuses,
-//	    e.g. "machine x needs `nvolt machine upgrade` (vault policy: hybrid)".
+//	    e.g. "machine x needs `pqvolt machine upgrade` (vault policy: hybrid)".
 //
 // Order: machines without access that can be granted, then the others
 // without access, then the granted ones; by id within each group. Needs no
@@ -184,7 +184,7 @@ func (c *Client) Rewrap(repoID, project, environment, machineID string) error {
 	case scheme != schemeV1 && scheme != schemeClassical:
 		return fmt.Errorf("machine %s already has a v2 wrap in %s", machineID, environment)
 	case m.PQ == nil:
-		return fmt.Errorf("machine %s needs `nvolt machine upgrade` before its wrap can become v2", machineID)
+		return fmt.Errorf("machine %s needs `pqvolt machine upgrade` before its wrap can become v2", machineID)
 	}
 	return v.WrapFor(m, environment, mk, grantedBy)
 }

@@ -108,23 +108,24 @@ var pkcs11ImportPinMode string
 var pkcs11Cmd = &cobra.Command{
 	Use:   pkcs11Name,
 	Short: "Interact with PKCS#11 hardware tokens (YubiKey, SoftHSM, etc.)",
-	Long: `Discover and use RSA keys stored on PKCS#11 tokens such as a YubiKey
-or SoftHSM, via a PKCS#11 module (.so).`,
+	Long: `Discover and use RSA and EC keys stored on PKCS#11 tokens such as a
+YubiKey, SoftHSM or the built-in TPM module, via a PKCS#11 module (.so/.dll).`,
 }
 
 var pkcs11ListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List RSA keys visible on a PKCS#11 token",
-	Long: `Enumerate tokens and RSA keys visible through a PKCS#11 module.
+	Short: "List the keys visible on PKCS#11 tokens",
+	Long: `Enumerate tokens and the keys (RSA, EC) visible through a PKCS#11 module.
 
 One heading per module (name and full path; the built-in TPM also shows the
-TPM manufacturer and firmware), its tokens indented below with each RSA key
-("RSA-2048  id 03") or "no key yet", and a marker on the token and key this
-machine's config uses. Hints to create a key are shown only for the module
+TPM manufacturer and firmware), its tokens indented below with each key
+("RSA-2048  id 03", "EC P-256  id 01") and whether pqvolt can use it, or
+"no key yet", and a marker on the token and key this machine's config uses. Hints to create a key are shown only for the module
 they apply to. NVOLT_CONFIG / PQVOLT_CONFIG are printed when set.
 
-Discovery does not log in, so it reports whatever RSA key objects the token
-exposes without a PIN.
+Discovery does not log in, so it reports whatever key objects the token
+exposes without a PIN (with -v it can ask for the PIN to show sizes or curves
+a token hides).
 
 Example:
   pqvolt pkcs11 list --pkcs11-module /usr/lib/softhsm/libsofthsm2.so`,
@@ -915,7 +916,7 @@ vaults without an ML-KEM key (classical-only wraps) and become hybrid with
 Example:
   pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
   pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --label my-key --id 03 --key-type p384`,
+    --token my-token --label my-key --id 03 --key-type p384`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := resolveModuleForToken(pkcs11GenModule, pkcs11GenToken)
 		if err != nil {
@@ -1133,8 +1134,8 @@ key import; use the device's own tool instead).
 
 Example:
   pqvolt pkcs11 import --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --label my-key --id 03 --privkey key.pem
-  pqvolt pkcs11 import --token nvolt-test --privkey ~/.ssh/id_ecdsa`,
+    --token my-token --label my-key --id 03 --privkey key.pem
+  pqvolt pkcs11 import --token my-token --privkey ~/.ssh/id_ecdsa`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := resolveModuleForToken(pkcs11ImportModule, pkcs11ImportToken)
 		if err != nil {

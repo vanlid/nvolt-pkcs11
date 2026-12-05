@@ -164,7 +164,7 @@ func TestCoreRotateRefusalsWriteNothing(t *testing.T) {
 	before = snapshot(t, root)
 	err := f.v.Rotate("prod", f.oldKey, masterKey(t), "a")
 	check("hybrid policy, b without pq", err)
-	if !strings.Contains(err.Error(), "b needs `nvolt machine upgrade`") {
+	if !strings.Contains(err.Error(), "b needs `pqvolt machine upgrade`") {
 		t.Fatalf("refusal %q", err)
 	}
 }

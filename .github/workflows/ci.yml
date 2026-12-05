@@ -95,6 +95,14 @@ jobs:
           .github/scripts/test-eol-watch.sh
           build/pkcs11/test-wolf-vulns.sh
 
+      # User-facing text says pqvolt (rc2 item 28 E): fixture test of the
+      # check, then the check itself on this tree. Fails only on nvolt
+      # mentions outside scripts/user-facing-names.allow (the KEEP list).
+      - name: User-facing names say pqvolt
+        run: |
+          scripts/test-check-user-facing-names.sh
+          scripts/check-user-facing-names.sh
+
       # Proves the static, cgo-free build actually works: this is the whole
       # point of the purego-based PKCS#11 client (no C toolchain required).
       - name: Build (CGO_ENABLED=0)

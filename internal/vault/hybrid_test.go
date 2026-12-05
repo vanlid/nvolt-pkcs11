@@ -301,7 +301,7 @@ func TestWrapMasterKeyForMachinesNoPromptForRefused(t *testing.T) {
 	if strings.Contains(out, "Grant access?") {
 		t.Fatalf("must not prompt for a machine that would be refused:\n%s", out)
 	}
-	if !strings.Contains(out, "ec-nopq") || !strings.Contains(out, "nvolt machine upgrade") {
+	if !strings.Contains(out, "ec-nopq") || !strings.Contains(out, "pqvolt machine upgrade") {
 		t.Fatalf("want a skip notice naming the machine and the fix:\n%s", out)
 	}
 	if !FileExists(paths.GetWrappedKeyPath("default", "m-self")) || FileExists(paths.GetWrappedKeyPath("default", "ec-nopq")) {

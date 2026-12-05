@@ -139,7 +139,7 @@ func TestNoDowngradeWhenPQBlockLost(t *testing.T) {
 	check := func(name string, err error) {
 		t.Helper()
 		if err == nil || !strings.Contains(err.Error(), "machine m1 previously had a v2 wrap but its pq block is missing") ||
-			!strings.Contains(err.Error(), "nvolt machine upgrade --force") || !strings.Contains(err.Error(), "machines/m1.json") {
+			!strings.Contains(err.Error(), "pqvolt machine upgrade --force") || !strings.Contains(err.Error(), "machines/m1.json") {
 			t.Fatalf("%s: want downgrade refusal, got %v", name, err)
 		}
 		if !reflect.DeepEqual(before, snapshot(t, root)) {

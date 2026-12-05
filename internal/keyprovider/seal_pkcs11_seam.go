@@ -123,7 +123,7 @@ func (s *pkcs11Sealer) sealingKey() (uintptr, error) {
 		// (it is not ours to remove).
 		if err := s.tok.VerifySealingKey(key); err != nil {
 			return 0, pkcs11Fallback(fmt.Sprintf("tpm sealer: an existing token key labeled %q is not a sensitive, "+
-				"non-extractable AES key, and nvolt never creates such a key, so it refuses to seal under it "+
+				"non-extractable AES key, and pqvolt never creates such a key, so it refuses to seal under it "+
 				"(%v); inspect it with your PKCS#11 tool and remove it if you know it is unused", s.label, err))
 		}
 		return key, nil

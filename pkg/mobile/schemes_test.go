@@ -258,7 +258,7 @@ func TestGrantClassicalOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range listAccess(t, e.phone, e.phID) {
-		if r.ID == "c-late" && (r.CanGrant || r.Reason != "machine c-late needs `nvolt machine upgrade` (vault policy: hybrid)") {
+		if r.ID == "c-late" && (r.CanGrant || r.Reason != "machine c-late needs `pqvolt machine upgrade` (vault policy: hybrid)") {
 			t.Fatalf("c-late under hybrid: %+v", r)
 		}
 		if r.ID == "c-p256" && (!r.HasAccess || r.WrapScheme != "classical") {

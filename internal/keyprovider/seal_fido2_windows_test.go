@@ -149,7 +149,7 @@ func TestWebAuthnHRESULTClassification(t *testing.T) {
 		}
 	}
 	err := webauthnHRError("x", hrNTEInvalidParam)
-	for _, want := range []string{"rejected the request", "or an nvolt bug", "0x80090027"} {
+	for _, want := range []string{"rejected the request", "or a pqvolt bug", "0x80090027"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("NTE_INVALID_PARAMETER error %q lacks %q", err, want)
 		}

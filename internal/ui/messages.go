@@ -17,7 +17,7 @@ func PrintGlobalUsage() {
 	Info(Gray("  • pqvolt push -k ENV_KEY=<value> -p <project>"))
 	Info(Gray("  • pqvolt pull -p <project>"))
 	fmt.Println()
-	Info(Yellow("  Note: ") + Gray("nvolt automatically commits and pushes to the repository"))
+	Info(Yellow("  Note: ") + Gray("pqvolt automatically commits and pushes to the repository"))
 }
 
 // Section prints a section header

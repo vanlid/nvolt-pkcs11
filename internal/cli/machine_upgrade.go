@@ -343,7 +343,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		return err
 	}
 	if !initialized {
-		return errors.New("this machine has no nvolt identity yet; run 'pqvolt init' first")
+		return errors.New("this machine has no pqvolt identity yet; run 'pqvolt init' first")
 	}
 	hp, err := vault.GetHomePaths()
 	if err != nil {
