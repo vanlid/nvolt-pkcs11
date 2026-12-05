@@ -60,6 +60,11 @@ func TestParseECPointVariants(t *testing.T) {
 		// A raw point whose second byte happens to look like a DER length.
 		tricky := append([]byte(nil), raw...)
 		tricky[1] = byte(len(raw) - 2)
+		if tricky[1] == raw[1] {
+			// The generated X already starts with that byte (1 in 256): the point
+			// would be unchanged and valid. Change it so it is off-curve.
+			tricky[1] ^= 0xff
+		}
 		if _, err := ParseECPoint(tricky, cv); err == nil {
 			// tricky is (almost surely) not on the curve; it must be refused,
 			// never mis-read as DER.
