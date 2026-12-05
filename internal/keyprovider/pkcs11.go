@@ -244,7 +244,13 @@ func ReadTokenPublicKey(module, uri string) (*rsa.PublicKey, error) {
 
 // selfTestOAEP wraps a random AES key to pub and unwraps it on the token to
 // determine which mechanism the token can perform, returning "native" or "raw".
-func selfTestOAEP(sess *pkcs11.Session, priv pkcs11.Object, pub *rsa.PublicKey) (string, error) {
+// oaepTokenOps is the part of *pkcs11.Session selfTestOAEP uses (a seam).
+type oaepTokenOps interface {
+	DecryptOAEPSHA256(priv pkcs11.Object, ct []byte) ([]byte, error)
+	DecryptRawRSA(priv pkcs11.Object, ct []byte) ([]byte, error)
+}
+
+func selfTestOAEP(sess oaepTokenOps, priv pkcs11.Object, pub *rsa.PublicKey) (string, error) {
 	aes, err := nvcrypto.GenerateAESKey()
 	if err != nil {
 		return "", fmt.Errorf("self-test: generate AES key: %w", err)
@@ -260,6 +266,13 @@ func selfTestOAEP(sess *pkcs11.Session, priv pkcs11.Object, pub *rsa.PublicKey) 
 	got, nativeErr := sess.DecryptOAEPSHA256(priv, ct)
 	if nativeErr == nil && bytes.Equal(got, aes) {
 		return oaepModeNative, nil
+	}
+
+	// A token/PIN state error (wrong per-use PIN for a CKA_ALWAYS_AUTHENTICATE
+	// key, token removed, no PIN) is not a mechanism problem: the raw path
+	// would only spend a second per-use login with the same PIN (review 8).
+	if nativeErr != nil && pkcs11.IsTokenStateError(nativeErr) {
+		return "", fmt.Errorf("token cannot perform OAEP-SHA256 unwrap: %w", nativeErr)
 	}
 
 	// Fall back to raw RSA + software OAEP unpad. Reached when the token lacks
