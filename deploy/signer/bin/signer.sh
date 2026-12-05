@@ -64,6 +64,27 @@ cert_of() {
   awk '/Signer #1 certificate SHA-256 digest/{print $NF}' <<<"$out"
 }
 
+# apk_content <apk>: the APK's entries as "crc32 length name" lines, sorted,
+# without the JAR-signature files (apksigner v1 adds them; v2/v3 add nothing).
+# zipalign and signing never change an entry's CRC or length, so a signed APK
+# made from an unsigned one has the same content lines.
+apk_content() {
+  unzip -lv "$1" | awk '
+    NF >= 8 && length($7) == 8 && $7 ~ /^[0-9a-f]+$/ && $1 ~ /^[0-9]+$/ {
+      name = $8; for (i = 9; i <= NF; i++) name = name " " $i
+      if (name ~ /^META-INF\/[^\/]*\.(SF|RSA|DSA|EC)$/ || name == "META-INF/MANIFEST.MF") next
+      print $7, $1, name
+    }' | LC_ALL=C sort
+}
+
+# same_content <unsigned> <signed>: the signed APK holds exactly the unsigned
+# APK's entries (fails closed when either cannot be listed).
+same_content() {
+  local a b
+  a=$(apk_content "$1") && b=$(apk_content "$2") || return 1
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
 # ---------------------------------------------------------------- one release
 release_main() {
   # tag/w/sha are global on purpose: the EXIT trap and update_sums use them.
@@ -97,24 +118,13 @@ release_main() {
     awk -v n="$1" 'substr($0, 67) == n || substr($0, 67) == "*" n {print $1; exit}' "$w/sums/$SUMS_ASSET"
   }
 
-  if has "$SIGNED_ASSET"; then
-    # Signed already (by an earlier pass, or by hand). Make sure it is ours and
-    # that SHA256SUMS lists it (an earlier pass may have died between uploads).
-    gh release download "$tag" -R "$REPO" -p "$SIGNED_ASSET" -D "$w/in"
-    got=$(cert_of "$w/in/$SIGNED_ASSET") || refuse "$SIGNED_ASSET on $tag does not verify"
-    [ "$got" = "$EXPECTED_CERT" ] || refuse "$SIGNED_ASSET on $tag is signed with an unexpected certificate ($got)"
-    sha=$(sha256 "$w/in/$SIGNED_ASSET")
-    case "$(sums_line_for "$SIGNED_ASSET")" in
-      "$sha") log "$tag: already signed, $SUMS_ASSET lists it" ;;
-      "")     update_sums; log "$tag: already signed, added $SIGNED_ASSET to $SUMS_ASSET"
-              ntfy "pqvolt $tag: SHA256SUMS completed" default white_check_mark "$SIGNED_ASSET sha256 $sha" ;;
-      *)      refuse "$SUMS_ASSET on $tag lists a different sha256 for $SIGNED_ASSET than the uploaded file ($sha)" ;;
-    esac
-    touch "$STATE_DIR/done/$tag"
-    return 0
-  fi
-
-  log "$tag$prerelease: new unsigned APK, verifying"
+  # The tag's unsigned APK is verified first, also when a signed APK is already
+  # there: an "already signed" APK is only accepted when it holds exactly this
+  # attested APK (never just any APK signed with $EXPECTED_CERT, e.g. an old
+  # release's, uploaded to a new tag).
+  local signed_already=""
+  if has "$SIGNED_ASSET"; then signed_already=1; fi
+  log "$tag$prerelease: ${signed_already:+signed APK present, }verifying the unsigned APK"
   gh release download "$tag" -R "$REPO" -p "$UNSIGNED_ASSET" -D "$w/in"
   local apk="$w/in/$UNSIGNED_ASSET"
   [ -s "$apk" ] || refuse "downloaded $UNSIGNED_ASSET is empty"
@@ -141,6 +151,27 @@ release_main() {
   if [ -n "$listed" ] && [ "$listed" != "$usha" ]; then
     refuse "$UNSIGNED_ASSET ($usha) does not match the release's $SUMS_ASSET ($listed)"
   fi
+
+  if [ -n "$signed_already" ]; then
+    # Signed already (by an earlier pass, or by hand). Make sure it is ours, made
+    # from this tag's attested APK, and that SHA256SUMS lists it (an earlier
+    # pass may have died between uploads).
+    gh release download "$tag" -R "$REPO" -p "$SIGNED_ASSET" -D "$w/in"
+    got=$(cert_of "$w/in/$SIGNED_ASSET") || refuse "$SIGNED_ASSET on $tag does not verify"
+    [ "$got" = "$EXPECTED_CERT" ] || refuse "$SIGNED_ASSET on $tag is signed with an unexpected certificate ($got)"
+    same_content "$apk" "$w/in/$SIGNED_ASSET" ||
+      refuse "$SIGNED_ASSET on $tag is not made from the tag's attested $UNSIGNED_ASSET ($usha); not accepted"
+    sha=$(sha256 "$w/in/$SIGNED_ASSET")
+    case "$(sums_line_for "$SIGNED_ASSET")" in
+      "$sha") log "$tag: already signed, $SUMS_ASSET lists it" ;;
+      "")     update_sums; log "$tag: already signed, added $SIGNED_ASSET to $SUMS_ASSET"
+              ntfy "pqvolt $tag: SHA256SUMS completed" default white_check_mark "$SIGNED_ASSET sha256 $sha" ;;
+      *)      refuse "$SUMS_ASSET on $tag lists a different sha256 for $SIGNED_ASSET than the uploaded file ($sha)" ;;
+    esac
+    mark_done
+    return 0
+  fi
+
   log "$tag: attestation OK ($REPO/$SIGNER_WORKFLOW@refs/tags/$tag), unsigned sha256 $usha"
 
   # Sign: the keystore exists only inside this pqvolt run (sign-apk.sh), which
@@ -156,9 +187,29 @@ release_main() {
   gh release upload "$tag" "$w/new/$SIGNED_ASSET" -R "$REPO" --clobber
   log "$tag: uploaded $SIGNED_ASSET ($sha)"
   update_sums
-  touch "$STATE_DIR/done/$tag"
+  mark_done
   log "$tag: done"
   ntfy "pqvolt $tag signed" default white_check_mark,android "pqvolt $tag$prerelease signed: $SIGNED_ASSET sha256 $sha"
+}
+
+# mark_done: the done marker holds the signed APK's sha256 ($sha), which
+# later passes compare with the release's SHA256SUMS (check_done).
+mark_done() { printf '%s\n' "$sha" >"$STATE_DIR/done/$tag"; }
+
+# check_done <tag>: a release marked done still lists, in its SHA256SUMS, the
+# sha256 recorded in the marker for $SIGNED_ASSET. Fails (so the release is
+# fully re-checked) on drift, on a marker from an older signer (empty) or
+# when SHA256SUMS cannot be read.
+check_done() {
+  local t=$1 want d line
+  want=$(cat "$STATE_DIR/done/$t" 2>/dev/null) || return 1
+  [[ $want =~ ^[0-9a-f]{64}$ ]] || return 1
+  d=$(mktemp -d "$WORK_DIR/done.XXXXXX")
+  if gh release download "$t" -R "$REPO" -p "$SUMS_ASSET" -D "$d" 2>/dev/null; then
+    line=$(awk -v n="$SIGNED_ASSET" 'substr($0, 67) == n || substr($0, 67) == "*" n {print $1; exit}' "$d/$SUMS_ASSET")
+  fi
+  rm -rf "$d"
+  [ "${line:-}" = "$want" ]
 }
 
 # Replace (or add) the line for $SIGNED_ASSET in SHA256SUMS, keep every other
@@ -191,7 +242,11 @@ pass_main() {
   fi
   while IFS=$'\t' read -r tag unsigned signed; do
     [ -n "$tag" ] && [ "$unsigned" = true ] || continue
-    if [ "$signed" = true ] && [ -e "$STATE_DIR/done/$tag" ]; then continue; fi
+    if [ "$signed" = true ] && [ -e "$STATE_DIR/done/$tag" ]; then
+      check_done "$tag" && continue
+      log "$tag: $SUMS_ASSET no longer lists the signed sha256 recorded when it was done; checking it again"
+      rm -f "$STATE_DIR/done/$tag"
+    fi
     n=$((n + 1))
     rc=0
     "$SELF" --release "$tag" || rc=$?
