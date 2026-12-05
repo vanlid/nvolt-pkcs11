@@ -220,6 +220,15 @@ jobs:
           scripts/test-check-user-facing-names.sh
           scripts/check-user-facing-names.sh
 
+      # Secret text fields in the apps keep the keyboard/autofill protections
+      # (rc2 fix "secret fields vs keyboard suggestions"): fixture test of the
+      # source guard, then the guard on this tree. Also in the android job,
+      # which is the one a mobile-only change runs.
+      - name: App secret fields keep keyboard protections
+        run: |
+          scripts/test-check-secret-fields.sh
+          scripts/check-secret-fields.sh
+
       # scripts/check-build-tags.sh (rc2 item 27 I follow-up): fixture test.
       - name: Build-tags check (fixture test)
         run: scripts/test-check-build-tags.sh
@@ -727,6 +736,11 @@ jobs:
       NDK_VERSION: "28.2.13676358"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Source guard of the secret text fields, Android and iOS (seconds; the
+      # checks job runs it too, but not on a mobile-only change).
+      - name: App secret fields keep keyboard protections
+        run: scripts/check-secret-fields.sh
 
       # GOCACHE shared with android-emulator (same bind, same host-jni build).
       - uses: ./.github/actions/go-setup

@@ -9,9 +9,15 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
+                // Masked (secure entry: no suggestions, no learning); no
+                // AutoFill content type, so no "save password" prompt is asked
+                // for. scripts/check-secret-fields.sh checks these stay.
                 SecureField("github_pat_…", text: $token)
                     .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .autocorrectionDisabled(true)
+                    .keyboardType(.asciiCapable)
+                    .textContentType(nil)
+                    .privacySensitive()
                     .accessibilityIdentifier("tokenField")
                 Button(model.hasToken ? "Replace token" : "Save token") {
                     let t = token

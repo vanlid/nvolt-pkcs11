@@ -18,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.Screen
@@ -66,11 +65,10 @@ fun SecretScreen(state: AppState, s: Screen.Secret) {
             }
         }
 
-        OutlinedTextField(
+        SecretTextField(
             value = value,
             onValueChange = { value = it },
-            label = { Text(if (s.key == null) "Value" else "New value") },
-            visualTransformation = PasswordVisualTransformation(),
+            label = if (s.key == null) "Value" else "New value",
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
         val key = s.key ?: name.trim()

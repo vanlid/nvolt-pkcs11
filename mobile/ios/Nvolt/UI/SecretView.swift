@@ -46,10 +46,20 @@ struct SecretView: View {
                 }
             }
             Section {
+                // A secret value (shown while typed, multi-line on purpose):
+                // no autocorrect, spelling or QuickType learning, no
+                // capitalization, no AutoFill content type (.password would
+                // bring the iCloud Keychain "save password" prompt), no Writing
+                // Tools. asciiCapable keeps language keyboards with their
+                // predictions away; non-ASCII values can still be pasted.
+                // scripts/check-secret-fields.sh checks these stay.
                 TextField(key == nil ? "Value" : "New value", text: $draft, axis: .vertical)
                     .font(.body.monospaced())
                     .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .autocorrectionDisabled(true)
+                    .keyboardType(.asciiCapable)
+                    .textContentType(nil)
+                    .writingToolsBehavior(.disabled)
                     .privacySensitive()
                     .accessibilityIdentifier("valueField")
                 Button("Save") { save() }

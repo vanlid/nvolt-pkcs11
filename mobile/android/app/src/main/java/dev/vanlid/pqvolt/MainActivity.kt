@@ -1,6 +1,7 @@
 package dev.vanlid.pqvolt
 
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.fragment.app.FragmentActivity
@@ -10,7 +11,8 @@ import java.lang.ref.WeakReference
 
 /**
  * The only activity. A FragmentActivity so it can host BiometricPrompt. The
- * whole window is FLAG_SECURE (no screenshots, blank in recents); onStop
+ * whole window is FLAG_SECURE (no screenshots, blank in recents) and out of
+ * autofill; onStop
  * zeroes the Client's master keys and drops any shown value.
  */
 class MainActivity : FragmentActivity() {
@@ -18,6 +20,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // No autofill service sees or offers to save anything typed here (secret
+        // values, the GitHub token); the other fields (repo URL, names) have
+        // nothing worth autofilling either.
+        window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         super.onCreate(savedInstanceState)
         app.host = WeakReference(this)
         setContent { NvoltRoot(app.state) }
