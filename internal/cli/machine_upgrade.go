@@ -241,11 +241,15 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to load machine info: %w", err)
 	}
-	if mi.KeyType != "" && mi.KeyType != "rsa" {
+	// A Secure Enclave machine gets its ML-KEM key from `machine init` (seed
+	// in the keychain). Every other key type, EC token keys included (item
+	// 20F), may run without ML-KEM in a v1 vault and is upgraded here; the
+	// sealer rules are the same as for RSA.
+	if mi.KeySource != nil && mi.KeySource.Source == types.KeySourceSecureEnclave {
 		if mi.PQ != nil {
 			return fmt.Errorf("machine %s is a %s machine that already has its ML-KEM key (created by `pqvolt machine init`); nothing to upgrade", mi.ID, mi.KeyType)
 		}
-		return fmt.Errorf("machine upgrade for %s machines is not supported by this build", mi.KeyType)
+		return fmt.Errorf("machine upgrade for Secure Enclave machines is not supported by this build")
 	}
 	src := types.KeySource{Source: "software"}
 	if mi.KeySource != nil {
@@ -415,11 +419,11 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}()
 	classical := func() (hybrid.ClassicalKey, error) {
 		if ck == nil {
-			dec, c, err := keyprovider.LoadDecrypter()
+			k, c, err := keyprovider.LoadClassicalKey()
 			if err != nil {
 				return nil, fmt.Errorf("failed to load machine key: %w", err)
 			}
-			closeDec, ck = c, vault.ClassicalKeyFromDecrypter(dec)
+			closeDec, ck = c, k
 		}
 		return ck, nil
 	}

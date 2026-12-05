@@ -71,6 +71,34 @@ var pkcs11ListCases = []struct {
 		},
 	}},
 	{"no-modules", pkcs11ListView{}},
+	// rc2 items 19-20: key types and "usable by pqvolt".
+	{"tpm-p256-current", pkcs11ListView{
+		Current: &currentPKCS11Key{Module: "embedded", Token: "wolfPKCS11", ID: []byte{1}},
+		Modules: []moduleView{tpmModule(pkcs11.TokenListing{Label: "wolfPKCS11", Keys: []pkcs11.KeyInfo{ecKey("wolfPKCS11", 1, "p256", 256)}})},
+	}},
+	{"tpm-p521-refused", pkcs11ListView{
+		Modules: []moduleView{tpmModule(pkcs11.TokenListing{Label: "wolfPKCS11", Keys: []pkcs11.KeyInfo{ecKey("wolfPKCS11", 2, "p521", 521)}})},
+	}},
+	{"yubikey-p256-retired-95", pkcs11ListView{
+		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: true,
+			Keys: []pkcs11.KeyInfo{rsaKey("PIV_II", 3), ecKey("PIV_II", 0x18, "p256", 256)}})},
+	}},
+	{"yubikey-only-ed25519", pkcs11ListView{
+		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: true, ObjectIDs: [][]byte{{2}},
+			Keys: []pkcs11.KeyInfo{{TokenLabel: "PIV_II", ID: []byte{2}, KeyType: "ed25519", Bits: 256}}})},
+	}},
+	{"softhsm-no-usable-key", pkcs11ListView{
+		Modules: []moduleView{{Kind: moduleOther, Name: "SoftHSM", Path: "/usr/lib/softhsm/libsofthsm2.so", Source: "path",
+			Tokens: []pkcs11.TokenListing{{Label: "dev", Keys: []pkcs11.KeyInfo{
+				{TokenLabel: "dev", ID: []byte{1}, KeyType: "secp256k1", Bits: 256},
+				{TokenLabel: "dev", ID: []byte{2}, KeyType: "rsa", Bits: 1024},
+			}}}}},
+	}},
+}
+
+func ecKey(tok string, id byte, kt string, bits int) pkcs11.KeyInfo {
+	return pkcs11.KeyInfo{TokenLabel: tok, Label: "ec-" + tok, ID: []byte{id}, KeyType: kt, Bits: bits,
+		Fingerprint: "SHA256:ECabcdefghijklmnopqrstuvwxyz0123456789ABCDE"}
 }
 
 func TestRenderPKCS11ListGolden(t *testing.T) {
@@ -180,5 +208,31 @@ func TestModuleKindOf(t *testing.T) {
 		if got := moduleKindOf(c.path, c.source); got != c.want {
 			t.Errorf("moduleKindOf(%q) = %v, want %v", c.path, got, c.want)
 		}
+	}
+}
+
+// Item 19 D: a PIV token with no usable key explains retired slots and the
+// Key History object, never with a generate over a used slot.
+func TestRetiredSlotHint(t *testing.T) {
+	for _, tok := range []pkcs11.TokenListing{
+		{Label: "PIV_II", ObjectsListed: true},
+		{Label: "PIV_II", ObjectsListed: true, Keys: []pkcs11.KeyInfo{{ID: []byte{2}, KeyType: "ed25519"}}},
+	} {
+		var b bytes.Buffer
+		renderPKCS11List(&b, pkcs11ListView{Modules: []moduleView{openSCModule(tok)}})
+		out := b.String()
+		if !strings.Contains(out, "ykman piv objects import KEY_HISTORY") || !strings.Contains(out, "82-95") {
+			t.Errorf("missing retired-slot hint:\n%s", out)
+		}
+		if strings.Contains(out, "pqvolt pkcs11 generate") {
+			t.Errorf("PIV token got a pqvolt generate hint:\n%s", out)
+		}
+	}
+	// A usable key: no hint at all.
+	var b bytes.Buffer
+	renderPKCS11List(&b, pkcs11ListView{Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II",
+		Keys: []pkcs11.KeyInfo{ecKey("PIV_II", 0x18, "p256", 256)}})}})
+	if strings.Contains(b.String(), "KEY_HISTORY") || !strings.Contains(b.String(), "(PIV slot 95)") {
+		t.Errorf("usable retired-slot key:\n%s", b.String())
 	}
 }

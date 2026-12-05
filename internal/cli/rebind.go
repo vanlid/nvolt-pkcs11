@@ -49,6 +49,13 @@ func runRebind() error {
 	if err != nil {
 		return fmt.Errorf("no machine identity yet; use 'pqvolt init --pkcs11' or 'pqvolt join --pkcs11': %w", err)
 	}
+	if rebindPKCS11 && isECMachine(mi) {
+		homePaths, err := vault.GetHomePaths()
+		if err != nil {
+			return err
+		}
+		return rebindECToHardware(mi, homePaths)
+	}
 	identityPub, err := nvcrypto.DecodePublicKeyPEM([]byte(mi.PublicKey))
 	if err != nil {
 		return fmt.Errorf("parse current identity public key: %w", err)

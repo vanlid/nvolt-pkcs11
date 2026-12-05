@@ -62,7 +62,7 @@ type pkcs11EnrollOpts struct {
 func addPKCS11EnrollFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("pkcs11", false, "Back this machine's identity with a PKCS#11 token instead of a software keypair")
 	cmd.Flags().String("pkcs11-module", "", "Path to PKCS#11 module (.so) (with --pkcs11); autodetected if omitted")
-	cmd.Flags().String("pkcs11-uri", "", "PKCS#11 URI of the RSA key to enroll (with --pkcs11)")
+	cmd.Flags().String("pkcs11-uri", "", "PKCS#11 URI of the key to enroll: RSA or EC, the key already on the token (with --pkcs11)")
 	cmd.Flags().String("pkcs11-pin-mode", "prompt", "How to obtain the PIN: prompt, env, or none (with --pkcs11)")
 }
 

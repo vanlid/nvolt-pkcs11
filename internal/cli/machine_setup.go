@@ -148,6 +148,10 @@ var machineInitCmd = &cobra.Command{
   pqvolt machine init                                   software RSA key (~/.nvolt/private_key.pem)
   pqvolt machine init --key-type p256 --secure-enclave  macOS: P-256 key in the Secure Enclave
                                                        + ML-KEM-768 seed in the login keychain
+  pqvolt machine init --pkcs11 [--pkcs11-module M --pkcs11-uri U]
+                                                       the key already on a PKCS#11 token (TPM,
+                                                       YubiKey, ...): RSA or EC P-256/P-384, as
+                                                       the hardware allows; never generated here
 
 The Secure Enclave variant needs the pqvolt-se helper next to pqvolt (make
 pqvolt-se; an installed nvolt-se also works) and an unlocked login keychain.
@@ -159,8 +163,42 @@ and ask a machine with access to grant it.
 An existing identity is never replaced.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		opts, err := pkcs11OptsFromFlags(cmd)
+		if err != nil {
+			return err
+		}
+		if opts != nil {
+			if cmd.Flags().Changed("key-type") || machineInitSecureEnclave || machineInitName != "" {
+				return fmt.Errorf("--pkcs11 uses the key already on the token (its type picks the scheme); --key-type, --secure-enclave and --name do not apply")
+			}
+			return runMachineInitPKCS11(opts)
+		}
 		return runMachineInit(machineInitKeyType, machineInitSecureEnclave, machineInitName)
 	},
+}
+
+// runMachineInitPKCS11 creates this machine's identity from the key already
+// on a PKCS#11 token (RSA, or EC P-256/P-384/P-521 as the hardware allows),
+// without touching any vault: `pqvolt machine init --pkcs11`. An EC machine
+// can then join a v1 vault without an ML-KEM key (classical-only wraps) or
+// get one with 'pqvolt machine upgrade'.
+func runMachineInitPKCS11(opts *pkcs11EnrollOpts) error {
+	initialized, err := vault.IsMachineInitialized()
+	if err != nil {
+		return err
+	}
+	hp, err := vault.GetHomePaths()
+	if err != nil {
+		return err
+	}
+	if initialized || vault.FileExists(hp.MachineInfo) {
+		return fmt.Errorf("machine already initialized (%s exists); an existing identity is never replaced", hp.MachineInfo)
+	}
+	module, uri, err := resolveEnrollTarget(opts.flagModule, opts.flagURI, nil)
+	if err != nil {
+		return fmt.Errorf("--pkcs11 target resolution failed: %w", err)
+	}
+	return enrollPKCS11Machine(module, uri, opts.pinMode)
 }
 
 // runMachineInit creates this machine's identity: a software RSA key, or a
@@ -223,5 +261,6 @@ func init() {
 	machineInitCmd.Flags().StringVar(&machineInitKeyType, "key-type", "rsa", "Classical key type: rsa or p256")
 	machineInitCmd.Flags().BoolVar(&machineInitSecureEnclave, "secure-enclave", false, "Keep the P-256 key in the Mac's Secure Enclave (macOS, with --key-type p256)")
 	machineInitCmd.Flags().StringVar(&machineInitName, "name", "", "Machine name (default: hostname)")
+	addPKCS11EnrollFlags(machineInitCmd)
 	machineCmd.AddCommand(machineInitCmd)
 }
