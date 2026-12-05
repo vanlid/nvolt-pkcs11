@@ -145,6 +145,7 @@ func seedVault(t *testing.T, dir string, projectVault bool, m *types.MachineInfo
 // returns its file:// URL.
 func newRemote(t *testing.T, name string, fill func(dir string)) string {
 	t.Helper()
+	skipFileRemotesOnWindows(t)
 	base := t.TempDir()
 	bare := filepath.Join(base, "owner", name+".git")
 	if _, err := git.PlainInit(bare, true); err != nil {
