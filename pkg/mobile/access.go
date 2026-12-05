@@ -1,0 +1,174 @@
+package mobile
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"github.com/iluxav/nvolt/pkg/core/model"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
+	"github.com/iluxav/nvolt/pkg/types"
+)
+
+// Wrap schemes reported by ListAccess.
+const (
+	schemeV1 = "v1" // RSA-OAEP wrap
+	schemeV2 = "v2" // hybrid wrap (classical + ML-KEM)
+)
+
+const reasonHasAccess = "has access"
+
+type accessJSON struct {
+	machineJSON
+	HasAccess  bool   `json:"has_access"`
+	WrapScheme string `json:"wrap_scheme"`
+	CanGrant   bool   `json:"can_grant"`
+	CanRewrap  bool   `json:"can_rewrap"`
+	Reason     string `json:"reason"`
+}
+
+// ListAccess returns, for the Grant screen, a JSON array with one entry per
+// registered machine of the repo:
+//
+//		{"id","hostname","key_type","has_pq",   (as ListMachines)
+//		 "has_access","wrap_scheme","can_grant","can_rewrap","reason"}
+//
+//	  - has_access: the machine has a wrap file in project/environment (wrap
+//	    files of machines not registered in machines/ are ignored);
+//	  - wrap_scheme: "v1" (RSA-OAEP) or "v2" (hybrid) from that file; "" without
+//	    access or when the file does not parse;
+//	  - can_grant: no access yet and Grant would accept the machine (the
+//	    vault's preflight: policy, key type, pq block, no downgrade);
+//	  - can_rewrap: has a v1 wrap, has a pq block and passes the preflight, so
+//	    Rewrap can replace the wrap with a v2 one;
+//	  - reason: "" when can_grant; "has access" (plus the parse error for a
+//	    wrap that does not parse) when granted; otherwise why Grant refuses,
+//	    e.g. "machine x needs `nvolt machine upgrade` (vault policy: hybrid)".
+//
+// Order: machines without access that can be granted, then the others
+// without access, then the granted ones; by id within each group. Needs no
+// Unlock (nothing is decrypted).
+func (c *Client) ListAccess(repoID, project, environment string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return "", err
+	}
+	ms, err := v.ListMachines()
+	if err != nil {
+		return "", err
+	}
+	out := []accessJSON{}
+	for _, m := range ms {
+		kt := m.KeyType
+		if kt == "" {
+			kt = "rsa"
+		}
+		a := accessJSON{machineJSON: machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil}}
+		scheme, ok, perr := wrapScheme(v, environment, m.ID)
+		if perr != nil && !ok {
+			return "", perr // unreadable (not just unparsable)
+		}
+		check := v.CheckWrappable(m)
+		switch {
+		case ok:
+			a.HasAccess, a.WrapScheme, a.Reason = true, scheme, reasonHasAccess
+			if perr != nil {
+				a.Reason += " (wrap file does not parse: " + perr.Error() + ")"
+			}
+			a.CanRewrap = scheme == schemeV1 && m.PQ != nil && check == nil
+		case check == nil:
+			a.CanGrant = true
+		default:
+			a.Reason = check.Error()
+		}
+		out = append(out, a)
+	}
+	rank := func(a accessJSON) int {
+		switch {
+		case a.CanGrant:
+			return 0
+		case !a.HasAccess:
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if ri, rj := rank(out[i]), rank(out[j]); ri != rj {
+			return ri < rj
+		}
+		return out[i].ID < out[j].ID
+	})
+	return jsonString(out)
+}
+
+// wrapScheme reads machineID's wrap file in env. ok reports whether the file
+// exists; err with ok=true means it exists but does not parse.
+func wrapScheme(v vaultops.Vault, env, machineID string) (scheme string, ok bool, err error) {
+	b, err := os.ReadFile(filepath.Join(v.WrappedKeysDir, env, machineID+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	v1, _, err := model.ParseWrapped(b)
+	if err != nil {
+		return "", true, err
+	}
+	if v1 != nil {
+		return schemeV1, true, nil
+	}
+	return schemeV2, true, nil
+}
+
+// Rewrap replaces machineID's v1 wrap in environment with a v2 (hybrid) wrap
+// of the same master key, in the local clone; Push publishes it. The
+// environment must be unlocked. It refuses a machine without access (use
+// Grant), one whose wrap is already v2 (or does not parse), and one without a
+// pq block or that the vault preflight refuses. No other wrap is touched.
+// (Grant stays a no-op for a machine that already has access.)
+func (c *Client) Rewrap(repoID, project, environment, machineID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := checkName("machine id", machineID); err != nil {
+		return err
+	}
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	mk, grantedBy, err := c.masterKey(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	defer clear(mk)
+	ms, err := v.ListMachines()
+	if err != nil {
+		return err
+	}
+	var m *types.MachineInfo
+	for _, x := range ms {
+		if x.ID == machineID {
+			m = x
+		}
+	}
+	if m == nil {
+		return fmt.Errorf("machine %s not found in vault", machineID)
+	}
+	scheme, ok, err := wrapScheme(v, environment, machineID)
+	switch {
+	case !ok && err == nil:
+		return fmt.Errorf("machine %s has no access to %s: use Grant", machineID, environment)
+	case err != nil:
+		return fmt.Errorf("rewrap %s: %w", machineID, err)
+	case scheme != schemeV1:
+		return fmt.Errorf("machine %s already has a v2 wrap in %s", machineID, environment)
+	case m.PQ == nil:
+		return fmt.Errorf("machine %s needs `nvolt machine upgrade` before its wrap can become v2", machineID)
+	}
+	return v.WrapFor(m, environment, mk, grantedBy)
+}
