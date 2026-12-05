@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +43,11 @@ fun SettingsScreen(state: AppState) {
             Button(onClick = { state.saveToken(token); token = "" }, enabled = token.isNotBlank() && !state.busy) { Text("Save token") }
             Button(onClick = { state.saveToken("") }, enabled = state.hasToken && !state.busy) { Text("Remove token") }
         }
-        state.machineId?.let { Text("This phone: $it", Modifier.padding(top = 16.dp)) }
+        Text(
+            "Or scan the QR code from `nvolt mobile link --repo <org/repo> --with-token` (repo + token).",
+            Modifier.padding(top = 8.dp),
+        )
+        OutlinedButton(onClick = { state.startScan() }, enabled = !state.busy) { Text("Scan QR") }
+        state.fingerprint?.let { Text("This phone's key: $it", Modifier.padding(top = 16.dp)) }
     }
 }

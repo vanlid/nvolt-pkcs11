@@ -52,9 +52,9 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
         c.delete(repoId, project, environment, key)
     override fun listMachines(repoId: String): String = c.listMachines(repoId)
     override fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray =
-        c.join(repoId, machineId, hostname, device.classicalKey(), device.sealer())
+        c.join(repoId, machineId, hostname, device.classicalKey(), device.sealer(machineId))
     override fun unlock(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray) =
-        c.unlock(repoId, project, environment, machineId, device.classicalKey(), device.sealer(), sealedBlob)
+        c.unlock(repoId, project, environment, machineId, device.classicalKey(), device.sealer(machineId), sealedBlob)
     override fun grant(repoId: String, project: String, environment: String, machineId: String) =
         c.grant(repoId, project, environment, machineId)
     override fun sync(repoId: String) = c.sync(repoId)

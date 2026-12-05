@@ -1,0 +1,73 @@
+package dev.vanlid.nvolt.vault
+
+import java.security.MessageDigest
+import mobile.Mobile
+import org.json.JSONObject
+
+/**
+ * Machine naming and onboarding-link parsing. Every rule lives in the Go core
+ * (pkg/mobile naming.go, shared with the CLI); this app never re-implements
+ * the machine-ID rule or the link format.
+ */
+interface Naming {
+    /** "SHA256:<base64>" of the device's SPKI DER, as the vault records it. */
+    fun fingerprint(spkiDer: ByteArray): String
+
+    /** Join-screen prefill: the repo's shared prefix + the device label, else "m-<label>". */
+    fun suggestName(machinesJson: String, deviceName: String): String
+
+    /** null when [name] is acceptable, else the reason (Go's error text). Empty is refused too. */
+    fun nameError(name: String): String?
+
+    /** The machine ID for [name] and [fingerprint] ("<name>-<7 chars of the fingerprint>"). */
+    fun machineId(name: String, fingerprint: String): String
+
+    /** Strictly parses a scanned `nvolt://add?...` link; throws with Go's error text otherwise. */
+    fun parseLink(uri: String): OnboardingLink
+}
+
+/** [Naming] over the gomobile functions (pkg/mobile). */
+object GoNaming : Naming {
+    override fun fingerprint(spkiDer: ByteArray): String = Mobile.fingerprint(spkiDer)
+
+    override fun suggestName(machinesJson: String, deviceName: String): String =
+        Mobile.suggestMachineName(machinesJson, deviceName)
+
+    override fun nameError(name: String): String? {
+        if (name.isBlank()) return "enter a machine name"
+        return try {
+            Mobile.validateMachineName(name)
+            null
+        } catch (e: Exception) {
+            e.message?.takeIf { it.isNotBlank() } ?: "invalid machine name"
+        }
+    }
+
+    override fun machineId(name: String, fingerprint: String): String = Mobile.machineID(name, fingerprint)
+
+    override fun parseLink(uri: String): OnboardingLink {
+        val o = JSONObject(Mobile.parseLink(uri))
+        return OnboardingLink(o.getString("repo"), o.optString("token").ifEmpty { null })
+    }
+}
+
+/**
+ * A parsed onboarding link. [token] never appears in [toString] (logs, crash
+ * reports); the UI only shows that one is included.
+ */
+class OnboardingLink(val repo: String, val token: String?) {
+    val hasToken: Boolean get() = token != null
+    override fun toString(): String = "OnboardingLink(repo=$repo, token=${if (hasToken) "<hidden>" else "none"})"
+}
+
+/**
+ * rc1 compatibility only: rc1 named the phone `<prefix>-<first 8 hex of sha256(SPKI DER)>`
+ * (the prefix was hard-coded). New IDs come from [Naming.machineId]; this suffix is used
+ * only to recognise an rc1 machine already in a repo (see AppState.machineIdFor).
+ */
+object Rc1MachineId {
+    fun suffix(spkiDer: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(spkiDer).copyOf(4).joinToString("") { "%02x".format(it) }
+
+    fun matches(id: String, spkiDer: ByteArray): Boolean = id.endsWith("-" + suffix(spkiDer)) && id.length > 9
+}

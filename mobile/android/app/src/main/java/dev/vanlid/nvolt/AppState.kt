@@ -5,9 +5,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.vanlid.nvolt.hw.HardwareUnavailable
-import dev.vanlid.nvolt.hw.MachineId
 import dev.vanlid.nvolt.vault.BlobStore
 import dev.vanlid.nvolt.vault.Device
+import dev.vanlid.nvolt.vault.GoNaming
+import dev.vanlid.nvolt.vault.MachineIdStore
+import dev.vanlid.nvolt.vault.Naming
+import dev.vanlid.nvolt.vault.OnboardingLink
+import dev.vanlid.nvolt.vault.Rc1MachineId
 import dev.vanlid.nvolt.vault.TokenStore
 import dev.vanlid.nvolt.vault.VaultClient
 import kotlin.coroutines.CoroutineContext
@@ -60,6 +64,8 @@ class AppState(
     private val device: Device,
     private val blobs: BlobStore,
     private val tokens: TokenStore,
+    private val ids: MachineIdStore,
+    private val naming: Naming = GoNaming,
     private val main: CoroutineContext = Dispatchers.Main.immediate,
     private val io: CoroutineContext = Dispatchers.IO,
 ) {
@@ -75,7 +81,15 @@ class AppState(
     var message by mutableStateOf<UiMessage?>(null); private set
     /** Hardware error: the app cannot work on this phone (no fallback). */
     var fatal by mutableStateOf<String?>(null); private set
+    /** The device key's fingerprint ("SHA256:..."): the suffix source of every machine ID of this phone. */
+    var fingerprint by mutableStateOf<String?>(null); private set
+    /** The device display name (hostname for Join, prefill source). */
+    var deviceName by mutableStateOf(""); private set
+    private var publicDer: ByteArray? = null
+    /** The machine ID this phone has (or had) in the open repo; null = never joined it. */
     var machineId by mutableStateOf<String?>(null); private set
+    /** Join screen: the name to prefill (Go SuggestMachineName). */
+    var suggestedName by mutableStateOf<String?>(null); private set
     var hasToken by mutableStateOf(false); private set
 
     var repos by mutableStateOf<List<RepoInfo>>(emptyList()); private set
@@ -87,13 +101,21 @@ class AppState(
     /** Shown on the Join screen once the blob is stored. */
     var grantHint by mutableStateOf<String?>(null); private set
 
+    /** Camera scanner shown (Scan QR). */
+    var scanning by mutableStateOf(false); private set
+    /** A scanned, parsed link awaiting the user's confirmation: nothing is stored before that. */
+    var pendingLink by mutableStateOf<OnboardingLink?>(null); private set
+
     /** The one revealed secret value (auto-hidden by the Secret screen after 30 s). */
     var revealed by mutableStateOf<String?>(null); private set
     /** Bumped on every [onStop]; screens key typed drafts on it so they are dropped too. */
     var stops by mutableStateOf(0); private set
 
     fun start() = launchOp {
-        machineId = withContext(io) { device.machineId }
+        val (der, name) = withContext(io) { device.publicDer() to device.name }
+        publicDer = der
+        fingerprint = naming.fingerprint(der)
+        deviceName = name
         val token = try {
             withContext(io) { tokens.load() }
         } catch (e: HardwareUnavailable) {
@@ -131,6 +153,8 @@ class AppState(
         grantHint = null
         joinStatus = JoinStatus.UNKNOWN
         projects = emptyList()
+        machineId = null
+        suggestedName = null
     }
 
     private fun load(s: Screen) = launchOp(repoOf(s)) {
@@ -149,7 +173,15 @@ class AppState(
             is Screen.Envs -> envs = strings(withContext(io) { c.listEnvs(s.repoId, s.project) })
             is Screen.Keys -> keys = strings(withContext(io) { c.listKeys(s.repoId, s.project, s.env) })
             is Screen.Grant -> machines = parseMachines(withContext(io) { c.listMachines(s.repoId) })
-            is Screen.Join -> machines = parseMachines(withContext(io) { c.listMachines(s.repoId) })
+            is Screen.Join -> {
+                val json = withContext(io) { c.listMachines(s.repoId) }
+                val ms = parseMachines(json)
+                val id = machineIdFor(s.repoId, ms)
+                if (screen != s) return@launchOp
+                machines = ms
+                machineId = id
+                suggestedName = naming.suggestName(json, deviceName)
+            }
             is Screen.Secret, Screen.Settings -> Unit
         }
     }
@@ -166,17 +198,33 @@ class AppState(
         val c = requireClient()
         val ps = strings(withContext(io) { c.listProjects(repoId) })
         val ms = parseMachines(withContext(io) { c.listMachines(repoId) })
-        val id = machineId
+        val id = machineIdFor(repoId, ms)
         val present = id != null && ms.any { it.id == id }
         val haveBlob = withContext(io) { blobs.load(repoId) } != null
         if (repoOf(screen) != repoId) return // the user moved on: never show this repo's state elsewhere
         projects = ps
         machines = ms
+        machineId = id
         joinStatus = when {
             present && haveBlob -> JoinStatus.JOINED
             present -> JoinStatus.INTERRUPTED
             haveBlob -> JoinStatus.MISSING_REMOTE
             else -> JoinStatus.NOT_JOINED
+        }
+    }
+
+    /**
+     * The machine ID this phone uses in [repoId]: the one stored at join, else an
+     * rc1 join (rc1 stored nothing; its ID was `<prefix>-<8 hex sha256(DER)>`): a
+     * repo machine with that suffix whose sealing key exists on this phone is
+     * adopted and stored. null = this phone never joined the repo.
+     */
+    private suspend fun machineIdFor(repoId: String, ms: List<MachineInfo>): String? = withContext(io) {
+        ids.load(repoId) ?: run {
+            val der = publicDer ?: return@run null
+            ms.map { it.id }
+                .firstOrNull { Rc1MachineId.matches(it, der) && device.hasSealer(it) }
+                ?.also { ids.save(repoId, it) }
         }
     }
 
@@ -198,7 +246,7 @@ class AppState(
     }
 
     fun push(repoId: String) = launchOp(repoId) {
-        withContext(io) { requireClient().push(repoId, "nvolt mobile: update from ${MachineId.HOSTNAME}") }
+        withContext(io) { requireClient().push(repoId, "nvolt mobile: update from ${deviceName.ifBlank { "phone" }}") }
         message = UiMessage("Pushed", UiMessage.Kind.INFO)
         loadRepo(repoId)
     }
@@ -210,16 +258,32 @@ class AppState(
         reloadCurrent()
     }
 
+    /** Join screen: null when [name] is usable, else the reason (Go's ValidateMachineName). */
+    fun nameError(name: String): String? = naming.nameError(name)
+
+    /** Join screen: the machine ID [name] gives on this phone (Go MachineID). */
+    fun previewMachineId(name: String): String? =
+        fingerprint?.takeIf { nameError(name) == null }?.let { naming.machineId(name, it) }
+
     /**
-     * Joins (or redoes an interrupted join for) this phone. The sealed blob is
-     * stored before anything else; only then is the grant hint shown. The
-     * machine ID always comes from the device key: never a second identity.
+     * Joins this phone. [name] given (Join screen): the machine ID is
+     * Go MachineID(name, fingerprint). [name] null (Redo / Re-join): the ID this
+     * phone already has in the repo, so a re-join never creates a second identity.
+     * The ID is stored before Join pushes; the sealed blob is stored before
+     * anything else afterwards; only then is the grant hint shown.
      */
-    fun join(repoId: String) = launchOp(repoId) {
+    fun join(repoId: String, name: String? = null) = launchOp(repoId) {
         val gen = stops
         val c = requireClient()
-        val id = withContext(io) { device.machineId }
-        val blob = withContext(io) { c.join(repoId, id, MachineId.HOSTNAME, device) }
+        val id = if (name == null) {
+            requireNotNull(machineId ?: withContext(io) { ids.load(repoId) }) { "no machine ID for this repo yet: use Join" }
+        } else {
+            nameError(name)?.let { throw IllegalArgumentException(it) }
+            naming.machineId(name, requireNotNull(fingerprint) { "not ready yet" })
+        }
+        withContext(io) { ids.save(repoId, id) }
+        machineId = id
+        val blob = withContext(io) { c.join(repoId, id, deviceName, device) }
         withContext(io) { blobs.save(repoId, blob) } // always persisted, even if the user left meanwhile
         if (stops != gen || repoOf(screen) != repoId) return@launchOp
         val orgVault = repos.firstOrNull { it.id == repoId }?.kind != "project"
@@ -279,7 +343,9 @@ class AppState(
                 if (e.message?.contains(VaultClient.LOCKED) != true) throw e
                 val blob = blobs.load(repoId)
                     ?: throw IllegalStateException("this phone has not joined this repo yet: Join it first")
-                c.unlock(repoId, project, env, device.machineId, device, blob)
+                val id = ids.load(repoId) ?: machineIdFor(repoId, parseMachines(c.listMachines(repoId)))
+                    ?: throw IllegalStateException("this phone has not joined this repo yet: Join it first")
+                c.unlock(repoId, project, env, id, device, blob)
                 op(c)
             }
         }
@@ -290,14 +356,65 @@ class AppState(
     /** Stores the token (StrongBox-encrypted) and recreates the Client with it. */
     fun saveToken(token: String) = launchOp {
         val t = token.trim()
+        storeToken(t)
+        message = UiMessage(if (t.isEmpty()) "Token removed" else "Token saved", UiMessage.Kind.INFO)
+        loadRepos()
+    }
+
+    private suspend fun storeToken(t: String) {
         withContext(io) {
             if (t.isEmpty()) tokens.clear() else tokens.save(t)
             client?.lock()
             client = clientFactory(t)
         }
         hasToken = t.isNotEmpty()
-        message = UiMessage(if (t.isEmpty()) "Token removed" else "Token saved", UiMessage.Kind.INFO)
-        loadRepos()
+    }
+
+    // --- QR onboarding ------------------------------------------------------------
+
+    fun startScan() {
+        message = null
+        pendingLink = null
+        scanning = true
+    }
+
+    fun cancelScan() {
+        scanning = false
+    }
+
+    /**
+     * A decoded QR text. Parsed by Go ParseLink only; anything else is refused
+     * with Go's message (which never contains the token) and changes no state.
+     * A valid link only becomes [pendingLink]: nothing is stored until [confirmLink].
+     */
+    fun onScanned(text: String) {
+        scanning = false
+        pendingLink = try {
+            naming.parseLink(text)
+        } catch (e: Exception) {
+            message = UiMessage("Not an nvolt link: " + (e.message ?: "unreadable"), UiMessage.Kind.ERROR)
+            null
+        }
+    }
+
+    fun dismissLink() {
+        pendingLink = null
+    }
+
+    /** The user confirmed [pendingLink]: store its token (if any), then add the repo. */
+    fun confirmLink() {
+        val link = pendingLink ?: return
+        pendingLink = null
+        launchOp {
+            link.token?.let { storeToken(it) }
+            val c = requireClient()
+            withContext(io) { c.addRepo(link.repo) }
+            message = UiMessage(
+                "Added ${link.repo}" + (if (link.hasToken) "; token saved" else ""),
+                UiMessage.Kind.INFO,
+            )
+            loadRepos()
+        }
     }
 
     /** Activity stopped (background, screen off): zero master keys, drop shown values. */

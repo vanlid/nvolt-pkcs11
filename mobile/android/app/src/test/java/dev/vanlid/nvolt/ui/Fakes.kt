@@ -3,6 +3,10 @@ package dev.vanlid.nvolt.ui
 import dev.vanlid.nvolt.AppState
 import dev.vanlid.nvolt.vault.BlobStore
 import dev.vanlid.nvolt.vault.Device
+import dev.vanlid.nvolt.vault.MachineIdStore
+import dev.vanlid.nvolt.vault.Naming
+import dev.vanlid.nvolt.vault.OnboardingLink
+import dev.vanlid.nvolt.vault.Rc1MachineId
 import dev.vanlid.nvolt.vault.TokenStore
 import dev.vanlid.nvolt.vault.VaultClient
 import kotlin.coroutines.CoroutineContext
@@ -11,7 +15,15 @@ import kotlinx.coroutines.Dispatchers
 import mobile.ClassicalKey
 import mobile.Sealer
 
-const val MACHINE = "wvanl-pixel-1234abcd"
+/** A joined phone's stored machine ID (any name works: the stored ID is used unchanged). */
+const val MACHINE = "m-pixel-10-AbC+1x9"
+
+/** The fake device key's public DER and the IDs the Go rules derive from it. */
+val FAKE_DER = "fake-device-key".toByteArray()
+val FAKE_FP: String get() = FakeNaming().fingerprint(FAKE_DER)
+fun idFor(name: String) = FakeNaming().machineId(name, FAKE_FP)
+/** How rc1 named this phone (prefix was hard-coded then; any prefix is recognised). */
+val RC1_ID: String get() = "acme-pixel-" + Rc1MachineId.suffix(FAKE_DER)
 
 /** Scriptable in-memory stand-in for the gomobile Client. Messages mirror pkg/mobile. */
 class FakeVaultClient : VaultClient {
@@ -33,6 +45,8 @@ class FakeVaultClient : VaultClient {
     private val unlocked = mutableSetOf<String>()
     val calls = mutableListOf<String>()
     var unlockBlob: ByteArray? = null
+    var unlockMachine: String? = null
+    var joinHostname: String? = null
     var lockCount = 0
 
     private fun envKey(r: String, p: String, e: String) = "$r/$p/$e"
@@ -40,7 +54,9 @@ class FakeVaultClient : VaultClient {
         if (envKey(r, p, e) !in unlocked) throw Exception("environment is locked: unlock it first")
     }
 
-    override fun addRepo(url: String): String { calls += "addRepo"; return "x" }
+    var joinError: String? = null
+
+    override fun addRepo(url: String): String { calls += "addRepo:$url"; return "x" }
     override fun listRepos() = repos
     override fun listProjects(repoId: String) = projects
     override fun listEnvs(repoId: String, project: String) = envs
@@ -60,12 +76,15 @@ class FakeVaultClient : VaultClient {
     override fun listMachines(repoId: String) = repoMachines[repoId] ?: machines
     override fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray {
         calls += "join:$machineId"
+        joinHostname = hostname
+        joinError?.let { throw Exception(it) }
         machines = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false},""" +
             """{"id":"$machineId","hostname":"$hostname","key_type":"p256","has_pq":true}]"""
         return byteArrayOf(1, 2, 3)
     }
     override fun unlock(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray) {
         calls += "unlock"
+        unlockMachine = machineId
         unlockError?.let { throw Exception(it) }
         unlockBlob = sealedBlob
         unlocked += envKey(repoId, project, environment)
@@ -80,9 +99,19 @@ class FakeVaultClient : VaultClient {
 }
 
 class FakeDevice(private val error: Exception? = null) : Device {
-    override val machineId: String get() { error?.let { throw it }; return MACHINE }
+    /** Machine IDs whose sealing key exists on this "phone". */
+    val sealers = mutableSetOf<String>()
+    override val name = "Pixel 10"
+    override fun publicDer(): ByteArray { error?.let { throw it }; return FAKE_DER }
+    override fun hasSealer(machineId: String) = machineId in sealers
     override fun classicalKey(): ClassicalKey = throw UnsupportedOperationException("fake")
-    override fun sealer(): Sealer = throw UnsupportedOperationException("fake")
+    override fun sealer(machineId: String): Sealer = throw UnsupportedOperationException("fake")
+}
+
+class MemMachineIdStore : MachineIdStore {
+    val ids = mutableMapOf<String, String>()
+    override fun load(repoId: String) = ids[repoId]
+    override fun save(repoId: String, machineId: String) { ids[repoId] = machineId }
 }
 
 class MemBlobStore(var failSave: Boolean = false) : BlobStore {
@@ -102,10 +131,12 @@ class MemTokenStore(var token: String? = "github_pat_x") : TokenStore {
 
 class Harness(
     val client: FakeVaultClient = FakeVaultClient(),
-    device: Device = FakeDevice(),
+    val device: Device = FakeDevice(),
     val blobs: MemBlobStore = MemBlobStore(),
     val tokens: MemTokenStore = MemTokenStore(),
     io: CoroutineContext = Dispatchers.Unconfined,
+    val ids: MemMachineIdStore = MemMachineIdStore(),
+    naming: Naming = FakeNaming(),
 ) {
     val tokensSeen = mutableListOf<String>()
     val state = AppState(
@@ -113,6 +144,8 @@ class Harness(
         device = device,
         blobs = blobs,
         tokens = tokens,
+        ids = ids,
+        naming = naming,
         main = Dispatchers.Unconfined,
         io = io,
     ).also { it.start() }
@@ -128,5 +161,46 @@ class ManualDispatcher : CoroutineDispatcher() {
     fun runOne() = queue.removeFirst().run()
     fun runAll() {
         while (queue.isNotEmpty()) runOne()
+    }
+}
+
+/** QR links the flow tests scan (FakeNamingContractTest checks Go agrees). */
+const val LINK = "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fnew-vault"
+const val TOKEN_LINK = "$LINK&token=github_pat_SECRET123"
+const val BAD_LINK = "nvolt://add?repo=http%3A%2F%2Fgithub.com%2Facme%2Fvault&token=github_pat_SECRET123"
+
+/**
+ * Stand-in for [dev.vanlid.nvolt.vault.GoNaming] under Robolectric, where the
+ * gomobile library cannot load. It answers only what the flow tests ask, and
+ * FakeNamingContractTest (plain JVM, real Go) asserts it gives Go's answers
+ * for exactly those inputs; the app itself always uses GoNaming.
+ */
+class FakeNaming : Naming {
+    override fun fingerprint(spkiDer: ByteArray): String =
+        "SHA256:" + java.util.Base64.getEncoder()
+            .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(spkiDer))
+
+    override fun suggestName(machinesJson: String, deviceName: String): String {
+        val ids = Regex("\"id\":\"([^\"]*)\"").findAll(machinesJson).map { it.groupValues[1] }.toSet()
+        val segs = ids.map { if ('-' in it && !it.startsWith("-")) it.substringBefore('-') + "-" else "" }.toSet()
+        val prefix = segs.singleOrNull()?.takeIf { ids.size >= 2 && it.isNotEmpty() && it != "m-" } ?: "m-"
+        val label = deviceName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(32).trim('-').ifEmpty { "device" }
+        return prefix + label
+    }
+
+    override fun nameError(name: String): String? = when {
+        name.isBlank() -> "enter a machine name"
+        name.contains('/') || name.contains('\\') || name.contains("..") ->
+            "invalid machine name \"$name\": must not contain '/', '\\' or '..'"
+        else -> null
+    }
+
+    override fun machineId(name: String, fingerprint: String): String =
+        name + "-" + fingerprint.removePrefix("SHA256:").take(7).map { if (it in "/\\:") '_' else it }.joinToString("")
+
+    override fun parseLink(uri: String): OnboardingLink = when (uri) {
+        LINK -> OnboardingLink("https://github.com/acme/new-vault", null)
+        TOKEN_LINK -> OnboardingLink("https://github.com/acme/new-vault", "github_pat_SECRET123")
+        else -> throw Exception("invalid nvolt link: repo must be an https://github.com/<owner>/<repo> URL")
     }
 }

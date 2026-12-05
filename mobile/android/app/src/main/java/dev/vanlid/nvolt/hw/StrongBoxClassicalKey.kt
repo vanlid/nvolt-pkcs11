@@ -12,7 +12,7 @@ import mobile.ClassicalKey
 
 /**
  * The device's StrongBox P-256 key (PURPOSE_AGREE_KEY): the classical half of
- * the hybrid wrap. One per app install; the machine ID is derived from it.
+ * the hybrid wrap. One per app install; machine IDs carry its fingerprint.
  */
 class StrongBoxClassicalKey private constructor(private val alias: String) : ClassicalKey {
 
@@ -31,8 +31,6 @@ class StrongBoxClassicalKey private constructor(private val alias: String) : Cla
             generateSecret()
         }
     }
-
-    val machineId: String get() = MachineId.fromPublicDer(publicDER())
 
     companion object {
         const val ALIAS = "nvolt-ec-device"

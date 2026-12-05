@@ -17,13 +17,16 @@ import androidx.compose.ui.unit.dp
 import dev.vanlid.nvolt.AppState
 import dev.vanlid.nvolt.Screen
 
-/** Vault repos (org vault or project repo, detected from the clone); add by GitHub URL. */
+/** Vault repos (org vault or project repo, detected from the clone); add by GitHub URL or QR (`nvolt mobile link`). */
 @Composable
 fun ReposScreen(state: AppState) {
     var url by rememberSaveable { mutableStateOf("") }
     Column {
-        Header(state, "nvolt", state.machineId?.let { "This phone: $it" })
-        ActionRow { TextButton(onClick = { state.open(Screen.Settings) }) { Text("Settings") } }
+        Header(state, "nvolt", state.deviceName.takeIf { it.isNotBlank() }?.let { "This phone: $it" })
+        ActionRow {
+            TextButton(onClick = { state.open(Screen.Settings) }) { Text("Settings") }
+            TextButton(onClick = { state.startScan() }, enabled = !state.busy) { Text("Scan QR") }
+        }
         if (!state.hasToken) Text("Set a GitHub token in Settings first.", Modifier.padding(vertical = 4.dp))
         OutlinedTextField(
             value = url,
