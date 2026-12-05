@@ -270,6 +270,26 @@ func (s *Session) RelabelKeyByID(id []byte, label string) (int, error) {
 	return count, nil
 }
 
+// TokenIdentity returns the label, manufacturerID and model of the token
+// labelled tokenLabel (CK_TOKEN_INFO: label[32], manufacturerID[32],
+// model[16]; char arrays, so the offsets are the same on every ABI).
+func (m *Module) TokenIdentity(tokenLabel string) (TokenIdentity, error) {
+	if err := m.initialize(); err != nil {
+		return TokenIdentity{}, err
+	}
+	slot, _, err := m.findSlot(tokenLabel)
+	if err != nil {
+		return TokenIdentity{}, err
+	}
+	var info [256]byte
+	rv := m.call(idxGetTokenInfo, slot, uintptr(unsafe.Pointer(&info[0])))
+	if rvOf(rv) != CKR_OK {
+		return TokenIdentity{}, fmt.Errorf("C_GetTokenInfo: %s", rvOf(rv))
+	}
+	trim := func(b []byte) string { return string(bytes.TrimRight(b, " \x00")) }
+	return TokenIdentity{Label: trim(info[:32]), Manufacturer: trim(info[32:64]), Model: trim(info[64:80])}, nil
+}
+
 // findSlot returns the slot id and CK_TOKEN_INFO.flags of the token whose
 // label matches tokenLabel.
 func (m *Module) findSlot(tokenLabel string) (slotID, tokenFlags uintptr, err error) {

@@ -48,6 +48,9 @@ func prepareKeyImport(keyFile string) (*keyImport, error) {
 		if priv.N.BitLen() < 2048 {
 			return nil, fmt.Errorf("RSA key is %d bits; minimum 2048 required", priv.N.BitLen())
 		}
+		if priv.N.BitLen() > 4096 {
+			return nil, fmt.Errorf("%s: RSA-%d is larger than tokens hold (2048-4096 bits)", abs, priv.N.BitLen())
+		}
 		return &keyImport{path: abs, desc: fmt.Sprintf("RSA-%d", priv.N.BitLen()), bits: priv.N.BitLen(), rsa: priv}, nil
 	}
 	// Refuse what cannot go onto a token before asking for a passphrase.
@@ -74,9 +77,11 @@ func prepareKeyImport(keyFile string) (*keyImport, error) {
 	return imp, nil
 }
 
-func (k *keyImport) importTo(sess *pkcs11.Session, label string, id []byte) error {
+// importTo puts the key on the token; tpm selects the wolfPKCS11 TPM recipe
+// for an EC key (keyprovider.HardwareTPM).
+func (k *keyImport) importTo(sess *pkcs11.Session, label string, id []byte, tpm bool) error {
 	if k.ec != nil {
-		_, err := sess.ImportECPrivateKey(label, id, k.ec)
+		_, err := sess.ImportECPrivateKey(label, id, k.ec, tpm)
 		return err
 	}
 	_, err := sess.ImportRSAPrivateKey(label, id, k.rsa)

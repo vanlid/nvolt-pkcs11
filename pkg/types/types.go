@@ -38,6 +38,20 @@ type PQInfo struct {
 	PublicKey   string `json:"public_key"` // base64
 	Fingerprint string `json:"fingerprint"`
 	Sealer      string `json:"sealer"`
+	// SealedSeed is the machine's SEALED ML-KEM seed published in the vault
+	// (rc2 item 20G): never the seed itself. Optional; older builds and
+	// upstream nvolt ignore it.
+	SealedSeed *SealedSeed `json:"sealed_seed,omitempty"`
+}
+
+// SealedSeed is the published copy of a machine's sealed ML-KEM seed:
+// {"v":1,"sealer":"fido2","blob":"<base64 of the NVPQ2 bound blob>"}. The
+// blob is bound (AEAD AAD) to the machine ID and the pq public key
+// fingerprint (pkg/core/seal SealSeedBound).
+type SealedSeed struct {
+	V      int    `json:"v"`
+	Sealer string `json:"sealer"`
+	Blob   string `json:"blob"`
 }
 
 // KeySourceSecureEnclave is key_source.source for a machine whose classical

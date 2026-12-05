@@ -62,7 +62,7 @@ type pkcs11EnrollOpts struct {
 func addPKCS11EnrollFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("pkcs11", false, "Back this machine's identity with a PKCS#11 token instead of a software keypair")
 	cmd.Flags().String("pkcs11-module", "", "Path to PKCS#11 module (.so) (with --pkcs11); autodetected if omitted")
-	cmd.Flags().String("pkcs11-uri", "", "PKCS#11 URI of the RSA key to enroll (with --pkcs11)")
+	cmd.Flags().String("pkcs11-uri", "", "PKCS#11 URI of the key to enroll: RSA or EC, the key already on the token (with --pkcs11)")
 	cmd.Flags().String("pkcs11-pin-mode", "prompt", "How to obtain the PIN: prompt, env, or none (with --pkcs11)")
 }
 
@@ -145,6 +145,9 @@ func initLocalMode() error {
 
 		// Check if current machine is already in the vault
 		paths := vault.GetVaultPaths(vaultPath, "")
+		if machineInfo, _, err = adoptVaultIdentity(paths, machineInfo, true); err != nil {
+			return err
+		}
 		machinePath := paths.GetMachineInfoPath(machineInfo.ID)
 		if vault.FileExists(machinePath) {
 			ui.Success("Machine already registered in vault")
@@ -227,7 +230,11 @@ func initGlobalMode(repoSpec string) error {
 			}
 		}
 
-		// Check if current machine is already registered
+		// Check if current machine is already registered (or registered
+		// under another ID with this same key: adopt that identity)
+		if machineInfo, _, err = adoptVaultIdentity(vault.GetVaultPaths(repoPath, ""), machineInfo, false); err != nil {
+			return err
+		}
 		machinePath := filepath.Join(machinesDir, fmt.Sprintf("%s.json", machineInfo.ID))
 		machineExists := vault.FileExists(machinePath)
 
@@ -279,8 +286,21 @@ func initGlobalMode(repoSpec string) error {
 		return fmt.Errorf("failed to create machines directory: %w", err)
 	}
 
-	// Add current machine to vault (use empty project name for machines at root level)
+	// Add current machine to vault (use empty project name for machines at
+	// root level), unless the vault already lists this key under another ID
+	// (same hardware key on a new computer): then adopt that identity.
 	paths := vault.GetVaultPaths(repoPath, "")
+	machineInfo, adopted, err := adoptVaultIdentity(paths, machineInfo, false)
+	if err != nil {
+		return err
+	}
+	if adopted || vault.FileExists(paths.GetMachineInfoPath(machineInfo.ID)) {
+		ui.Success("Machine already registered in vault")
+		ui.Success("Global vault joined")
+		ui.Section("Next steps:")
+		ui.PrintGlobalUsage()
+		return nil
+	}
 	if err := vault.AddMachineToVault(paths, machineInfo); err != nil {
 		return fmt.Errorf("failed to add machine to vault: %w", err)
 	}
@@ -302,6 +322,7 @@ func initGlobalMode(repoSpec string) error {
 
 func init() {
 	initCmd.Flags().StringP("repo", "r", "", "GitHub repository (org/repo) for global mode")
+	addAdoptIdentityFlag(initCmd)
 	addPKCS11EnrollFlags(initCmd)
 	rootCmd.AddCommand(initCmd)
 }

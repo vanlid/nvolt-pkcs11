@@ -348,6 +348,28 @@ func (s *Session) RelabelKeyByID(id []byte, label string) (int, error) {
 	return count, nil
 }
 
+// TokenIdentity returns the label, manufacturerID and model of the token
+// labelled tokenLabel, space-trimmed.
+func (m *Module) TokenIdentity(tokenLabel string) (TokenIdentity, error) {
+	if err := m.initialize(); err != nil {
+		return TokenIdentity{}, err
+	}
+	slot, _, err := m.findSlot(tokenLabel)
+	if err != nil {
+		return TokenIdentity{}, err
+	}
+	var info C.CK_TOKEN_INFO
+	if rv := m.c(func() C.CK_RV { return C.C_GetTokenInfo(slot, &info) }); rv != C.CKR_OK {
+		return TokenIdentity{}, fmt.Errorf("C_GetTokenInfo: %s", rvStr(rv))
+	}
+	trim := func(p unsafe.Pointer, n int) string { return string(bytes.TrimRight(C.GoBytes(p, C.int(n)), " \x00")) }
+	return TokenIdentity{
+		Label:        trim(unsafe.Pointer(&info.label[0]), 32),
+		Manufacturer: trim(unsafe.Pointer(&info.manufacturerID[0]), 32),
+		Model:        trim(unsafe.Pointer(&info.model[0]), 16),
+	}, nil
+}
+
 // tokenLabel reads the space-trimmed CKA label from a slot's CK_TOKEN_INFO.
 func (m *Module) tokenLabel(slot C.CK_SLOT_ID) (string, error) {
 	var info C.CK_TOKEN_INFO
@@ -468,7 +490,11 @@ func (s *Session) findObjects(class C.CK_ULONG, rsaOnly bool, id []byte) ([]Obje
 		tmpl.addBytes(C.CKA_ID, id)
 	}
 	defer tmpl.free()
+	return s.findWithTemplate(tmpl)
+}
 
+// findWithTemplate runs the C_FindObjects loop for a prepared template.
+func (s *Session) findWithTemplate(tmpl *cTemplate) ([]Object, error) {
 	if rv := s.m.c(func() C.CK_RV { return C.C_FindObjectsInit(s.handle, tmpl.ptr(), tmpl.count()) }); rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_FindObjectsInit: %s", rvStr(rv))
 	}
@@ -852,11 +878,13 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		if rv != C.CKR_OK {
 			continue
 		}
-		s := &Session{m: m, handle: handle}
-		keys := s.listRSAKeysOnToken(label)
+		s := &Session{m: m, handle: handle, slot: slot}
+		keys := s.listKeysOnToken(label, false)
 		ids, listed := s.listObjectIDsOnToken()
+		mechs, probed := s.ProbeMechanisms()
 		_ = s.Close()
-		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed})
+		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed,
+			Mechs: mechs, MechsProbed: probed})
 	}
 	return out, nil
 }

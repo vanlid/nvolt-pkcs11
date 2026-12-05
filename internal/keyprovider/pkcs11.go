@@ -5,7 +5,9 @@ package keyprovider
 import (
 	"bytes"
 	"crypto"
+	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +18,8 @@ import (
 	"github.com/iluxav/nvolt/internal/pinentry"
 	"github.com/iluxav/nvolt/internal/pkcs11"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/keytype"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -47,6 +51,37 @@ const (
 //
 // On success it returns the KeySource to persist plus the card's public key.
 func Enroll(module, uri, pinMode string, pin func() (string, error)) (types.KeySource, *rsa.PublicKey, error) {
+	src, key, err := EnrollKey(module, uri, pinMode, pin)
+	if err != nil {
+		return types.KeySource{}, nil, err
+	}
+	if key.RSA == nil {
+		return types.KeySource{}, nil, fmt.Errorf("the token key is %s, not RSA; this command needs an RSA key", keyTypeName(key.KeyType))
+	}
+	return src, key.RSA, nil
+}
+
+// TokenKey is the machine key EnrollKey found (and self-tested) on a token.
+type TokenKey struct {
+	KeyType string // keytype name: rsa, p256, p384, p521
+	Bits    int
+	Scheme  string         // hybrid classical alg (keytype.SchemeFor)
+	SPKI    []byte         // SubjectPublicKeyInfo DER (the machine's public key)
+	RSA     *rsa.PublicKey // RSA keys only
+}
+
+// EnrollKey validates the key at uri on a PKCS#11 token as this machine's
+// key, whatever its type, and returns the KeySource to persist plus the key.
+// It uses the key that is already there (never generates or changes one),
+// picks the scheme from its type and refuses, with the reason, a type the
+// hardware cannot use (capabilities.go: CheckKey with the module's
+// mechanisms):
+//   - RSA: the Enroll checks (>= 2048 bits) and the OAEP self-test that pins
+//     oaep_mode native/raw;
+//   - EC P-256/P-384/P-521: the private key must be hardware-protected
+//     (CheckECKeyProtected: CKA_VALUE refused or empty), and an ECDH with an
+//     ephemeral software key must give the same Z on both sides.
+func EnrollKey(module, uri, pinMode string, pin func() (string, error)) (types.KeySource, *TokenKey, error) {
 	token, id, err := parsePKCS11URI(uri)
 	if err != nil {
 		return types.KeySource{}, nil, err
@@ -75,6 +110,30 @@ func Enroll(module, uri, pinMode string, pin func() (string, error)) (types.KeyS
 		return types.KeySource{}, nil, err
 	}
 
+	// Classify the key at id. A key the listing cannot see (or an RSA key)
+	// takes the RSA path, which keeps its long-standing errors ("no RSA
+	// private key found ...").
+	kt, bits := keytype.RSA, 0
+	if ki, kerr := sess.KeyByID(token, id); kerr == nil {
+		kt, bits = ki.KeyType, ki.Bits
+	}
+	hw := HardwareForModule(module, token)
+	mechs, probed := sess.ProbeMechanisms()
+	scheme, err := CheckKey(hw, kt, bits, &TokenMechs{Probed: probed, Info: mechs})
+	if err != nil {
+		return types.KeySource{}, nil, fmt.Errorf("the token key %x is %s, which pqvolt cannot use here: %w", id, (pkcs11.KeyInfo{KeyType: kt, Bits: bits}).Describe(), err)
+	}
+
+	src := types.KeySource{Source: sourcePKCS11, Module: module, URI: uri, PinMode: pinMode}
+	if kt != keytype.RSA {
+		key, err := enrollEC(sess, id, kt)
+		if err != nil {
+			return types.KeySource{}, nil, err
+		}
+		key.Scheme = scheme
+		return src, key, nil
+	}
+
 	priv, err := sess.FindRSAPrivateKey(id)
 	if err != nil {
 		return types.KeySource{}, nil, err
@@ -92,15 +151,60 @@ func Enroll(module, uri, pinMode string, pin func() (string, error)) (types.KeyS
 	if err != nil {
 		return types.KeySource{}, nil, err
 	}
-
-	src := types.KeySource{
-		Source:   sourcePKCS11,
-		Module:   module,
-		URI:      uri,
-		PinMode:  pinMode,
-		OAEPMode: mode,
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return types.KeySource{}, nil, err
 	}
-	return src, pub, nil
+	src.OAEPMode = mode
+	return src, &TokenKey{KeyType: keytype.RSA, Bits: pub.N.BitLen(), Scheme: scheme, SPKI: der, RSA: pub}, nil
+}
+
+// enrollEC checks and self-tests the EC key with CKA_ID id.
+func enrollEC(sess *pkcs11.Session, id []byte, kt string) (*TokenKey, error) {
+	priv, err := sess.FindECPrivateKey(id)
+	if err != nil {
+		return nil, err
+	}
+	c, pt, der, err := sess.ECPublicKeyByID(id)
+	if err != nil {
+		return nil, fmt.Errorf("read EC public key from token: %w", err)
+	}
+	if c.KeyType != kt {
+		return nil, fmt.Errorf("token EC key %x: curve %s does not match its listing (%s)", id, c.Name, kt)
+	}
+	if err := sess.CheckECKeyProtected(priv); err != nil {
+		return nil, err
+	}
+	if err := selfTestECDH(sess, priv, c, pt); err != nil {
+		return nil, err
+	}
+	return &TokenKey{KeyType: c.KeyType, Bits: c.Bits, SPKI: der}, nil
+}
+
+// selfTestECDH proves the token key works before it becomes the identity:
+// an ECDH with an ephemeral software key must match on both sides.
+func selfTestECDH(sess *pkcs11.Session, priv pkcs11.Object, c pkcs11.Curve, point []byte) error {
+	pub, err := c.ECDH().NewPublicKey(point)
+	if err != nil {
+		return err
+	}
+	eph, err := c.ECDH().GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	want, err := eph.ECDH(pub)
+	if err != nil {
+		return err
+	}
+	got, err := sess.ECDH(priv, c, eph.PublicKey().Bytes())
+	if err != nil {
+		return fmt.Errorf("token ECDH self-test: %w", err)
+	}
+	defer clear(got)
+	if !bytes.Equal(got, want) {
+		return errors.New("token ECDH self-test: the token's shared secret differs from the public key's")
+	}
+	return nil
 }
 
 // ReadTokenPublicKey reads the RSA public key identified by uri's id from a
@@ -333,4 +437,66 @@ func machinePublicKey() (*rsa.PublicKey, error) {
 		return nil, errors.New("machine info has no public key")
 	}
 	return nvcrypto.DecodePublicKeyPEM([]byte(mi.PublicKey))
+}
+
+// pkcs11ECKey is a hybrid.ClassicalKey backed by an EC private key on a
+// PKCS#11 token: Recover runs ECDH on the token (Session.ECDH: derive, read
+// Z, left-pad to the curve size, destroy the derived object).
+type pkcs11ECKey struct {
+	kt    string
+	curve pkcs11.Curve
+	sess  *pkcs11.Session
+	priv  pkcs11.Object
+}
+
+func (k *pkcs11ECKey) KeyType() string { return k.kt }
+
+// Recover returns Z = ECDH(token key, ephemeral peer point classicalCT).
+func (k *pkcs11ECKey) Recover(classicalCT []byte) ([]byte, error) {
+	if len(classicalCT) != k.curve.PointLen() {
+		return nil, fmt.Errorf("pkcs11: %s classical ciphertext is %d bytes, want %d", k.kt, len(classicalCT), k.curve.PointLen())
+	}
+	return k.sess.ECDH(k.priv, k.curve, classicalCT)
+}
+
+// loadPKCS11ClassicalKey returns the EC machine key on the token named by
+// src (shared logged-in session, acquireToken) for a machine of key_type kt
+// whose published public key is spkiPEM. The token key must still be that
+// key (same SPKI) and hardware-protected.
+func loadPKCS11ClassicalKey(src *types.KeySource, kt, spkiPEM string) (hybrid.ClassicalKey, func() error, error) {
+	c, ok := pkcs11.CurveByKeyType(kt)
+	if !ok {
+		return nil, nil, fmt.Errorf("pkcs11: key_type %q is not an EC token key type", kt)
+	}
+	want, err := spkiFromPEM(spkiPEM)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, id, err := parsePKCS11URI(src.URI)
+	if err != nil {
+		return nil, nil, err
+	}
+	sess, release, err := acquireToken(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	fail := func(err error) (hybrid.ClassicalKey, func() error, error) {
+		_ = release()
+		return nil, nil, err
+	}
+	priv, err := sess.FindECPrivateKey(id)
+	if err != nil {
+		return fail(err)
+	}
+	tc, _, der, err := sess.ECPublicKeyByID(id)
+	if err != nil {
+		return fail(fmt.Errorf("read EC public key from token: %w", err))
+	}
+	if tc.KeyType != kt || !bytes.Equal(der, want) {
+		return fail(errors.New("pkcs11: the token key does not match this machine's public key (machine-info.json); use 'pqvolt rebind --pkcs11' with the right token"))
+	}
+	if err := sess.CheckECKeyProtected(priv); err != nil {
+		return fail(err)
+	}
+	return &pkcs11ECKey{kt: kt, curve: c, sess: sess, priv: priv}, release, nil
 }

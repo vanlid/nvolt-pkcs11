@@ -72,3 +72,10 @@ func (c *ckMech) ptr() unsafe.Pointer { return unsafe.Pointer(&c.buf[0]) }
 func packMechanismGCM(mechanism uintptr, iv, aad []byte, tagBits int, packed bool) *ckMech {
 	return &ckMech{buf: packMechGCMWindows(mechanism, iv, aad, tagBits, packed)}
 }
+
+// packMechanismECDH builds a CKM_ECDH1_DERIVE mechanism with a
+// CK_ECDH1_DERIVE_PARAMS (kdf, no shared data, pub as the peer point) in the
+// module's packing.
+func packMechanismECDH(mechanism, kdf uintptr, pub []byte, packed bool) *ckMech {
+	return &ckMech{buf: packMechECDHWindows(mechanism, kdf, pub, packed)}
+}

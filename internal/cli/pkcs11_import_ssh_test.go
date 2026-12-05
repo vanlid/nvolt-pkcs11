@@ -54,6 +54,16 @@ func TestPKCS11ImportSSHRefusals(t *testing.T) {
 	if err := runPKCS11Import("/nonexistent/module.so", "tok", "", "", big, "none"); err == nil || !strings.Contains(err.Error(), "2048-4096") {
 		t.Fatalf("RSA-4608: %v", err)
 	}
+	// The same refusal for an RSA PEM file (parity with OpenSSH).
+	bigPEM := filepath.Join(dir, "rsa8k.pem")
+	pemBytes, err := nvcrypto.EncodePrivateKeyPEM(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(bigPEM, pemBytes, 0o600)
+	if err := runPKCS11Import("/nonexistent/module.so", "tok", "", "", bigPEM, "none"); err == nil || !strings.Contains(err.Error(), "2048-4096") {
+		t.Fatalf("RSA-4608 PEM: %v", err)
+	}
 }
 
 // SoftHSM: OpenSSH keys (ssh-rsa, nistp256, nistp384; one passphrase-

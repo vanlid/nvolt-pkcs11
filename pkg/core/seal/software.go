@@ -97,3 +97,20 @@ func (s softwareSealer) Unseal(payload []byte) ([]byte, error) {
 	}
 	return seed, nil
 }
+
+// SealBound seals with aad (the bound-blob header, which names the sealer and
+// carries the binding) as GCM AAD. Payload layout as Seal.
+func (s softwareSealer) SealBound(seed, aad []byte) ([]byte, error) {
+	if len(aad) == 0 {
+		return nil, errors.New("seal: empty binding")
+	}
+	return softwareSealer{key: s.key, aad: aad}.Seal(seed)
+}
+
+// UnsealBound opens a SealBound payload under the same aad.
+func (s softwareSealer) UnsealBound(payload, aad []byte) ([]byte, error) {
+	if len(aad) == 0 {
+		return nil, errors.New("seal: empty binding")
+	}
+	return softwareSealer{key: s.key, aad: aad}.Unseal(payload)
+}

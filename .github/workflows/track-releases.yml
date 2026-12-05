@@ -30,10 +30,9 @@ on:
     - cron: "17 4 * * *"
   workflow_dispatch: {}
 
+# Read-only by default; each job gets only the write scopes it uses.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 jobs:
   # ---------------------------------------------------------------------
@@ -42,9 +41,12 @@ jobs:
   wolf-track:
     name: Track wolfSSL/wolfTPM/wolfPKCS11 releases
     runs-on: ubuntu-latest
+    permissions:
+      contents: write        # push the bump branch
+      pull-requests: write   # open the bump PR
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Fetch latest upstream wolf release tags
         id: fetch
@@ -182,7 +184,7 @@ jobs:
 
           # Upstream release notes are untrusted text: fetched into files, parsed
           # by .github/scripts/wolf-vulns.sh (caps length, defuses @mentions) and
-          # only ever passed on via --body-file, never through a ${{ }} splice.
+          # only ever passed on via --body-file, never spliced into the script text via a GitHub expression.
           vulns_file=$(mktemp)
           collect_vulns() {
             local name="$1" repo="$2" old="$3" new="$4" notes section
@@ -237,9 +239,12 @@ jobs:
   upstream-track:
     name: Track upstream iluxav/nvolt releases
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write          # open the tracking issue
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 

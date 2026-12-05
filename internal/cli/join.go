@@ -21,6 +21,10 @@ This command:
 2. Registers the machine's public key to the vault
 3. In global mode: clones the repository to ~/.nvolt/orgs/org/repo
 
+If the local vault (./.nvolt) already lists this machine's key under
+another machine (the same hardware key on a new computer), pqvolt asks
+before taking over that identity; --adopt-identity answers yes (CI).
+
 After joining, you'll need someone with push access to grant you
 access to specific environments using:
   pqvolt machine grant <your-machine-id> -e <environment>`,
@@ -46,6 +50,7 @@ access to specific environments using:
 
 func init() {
 	joinCmd.Flags().StringP("repo", "r", "", "Git repository URL (org/repo format)")
+	addAdoptIdentityFlag(joinCmd)
 	addPKCS11EnrollFlags(joinCmd)
 	rootCmd.AddCommand(joinCmd)
 }

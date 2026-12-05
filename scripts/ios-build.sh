@@ -19,7 +19,9 @@
 # Env overrides:
 #   FORCE=1             rebind even if the xcframework is up to date
 #   GOMOBILE_SHIM_DIR   dir with the xcrun shim (gomobile passes unquoted SDK
-#                       paths, which break on the SSD volume path with spaces)
+#                       paths, which break on the SSD volume path with spaces).
+#                       Used only when the iOS SDK path contains a space (the
+#                       local Xcode on the SSD); CI runners do not need it.
 #   SIM_NAME            simulator name (default "iPhone 16")
 #   SIM_UDID            use this simulator directly
 #   ONLY_TESTING        passed as -only-testing:<value> to xcodebuild test
@@ -82,9 +84,22 @@ cmd_bind() {
 	log "gomobile bind -> $XCFW"
 	mkdir -p "$BUILD"
 	rm -rf "$XCFW"
-	# The xcrun shim only for gomobile (xcodebuild's own xcrun calls bypass it).
-	local shim="${GOMOBILE_SHIM_DIR:-$HOME/dev/work/out/.gomobile-shim}"
-	(cd "$ROOT" && PATH="$shim:$PATH" gomobile bind -target ios,iossimulator -iosversion "$IOS_MIN" \
+	# The xcrun shim only for gomobile (xcodebuild's own xcrun calls bypass it),
+	# and only when the SDK path has a space: gomobile hands it to cgo unquoted.
+	local sdk path="$PATH"
+	sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+	case "$sdk" in
+	*" "*)
+		local shim="${GOMOBILE_SHIM_DIR:-$HOME/dev/work/out/.gomobile-shim}"
+		[ -x "$shim/xcrun" ] || {
+			echo "iOS SDK path has a space ($sdk) and no xcrun shim at $shim/xcrun (set GOMOBILE_SHIM_DIR)" >&2
+			exit 1
+		}
+		log "SDK path has a space: using the xcrun shim in $shim"
+		path="$shim:$PATH"
+		;;
+	esac
+	(cd "$ROOT" && PATH="$path" gomobile bind -target ios,iossimulator -iosversion "$IOS_MIN" \
 		-o "$XCFW" ./pkg/mobile)
 	touch "$XCFW"
 }

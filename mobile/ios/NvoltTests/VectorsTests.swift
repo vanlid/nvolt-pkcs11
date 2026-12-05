@@ -21,6 +21,7 @@ final class VectorsTests: XCTestCase {
             .appendingPathComponent("nvolt-vectors-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dataDir) }
 
+
         let client = try XCTUnwrap(MobileNewClient(dataDir.path, ""))
         // String-returning gomobile methods take an NSErrorPointer (not `throws`).
         // A directory runs every *.json in it.

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/rsa"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/iluxav/nvolt/internal/pkcs11"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/types"
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
@@ -92,6 +94,7 @@ var pkcs11GenToken string
 var pkcs11GenLabel string
 var pkcs11GenID string
 var pkcs11GenBits int
+var pkcs11GenKeyType string
 var pkcs11GenPinMode string
 
 var pkcs11ImportModule string
@@ -267,7 +270,7 @@ func collectModuleView(module, name, source string) (moduleView, error) {
 // during no-login discovery (Bits == 0), i.e. whether a login would reveal more.
 func hasHiddenKey(keys []pkcs11.KeyInfo) bool {
 	for _, k := range keys {
-		if k.Bits == 0 {
+		if (k.Bits == 0 && (k.KeyType == "" || k.KeyType == "rsa")) || k.KeyType == pkcs11.KeyTypeECHidden {
 			return true
 		}
 	}
@@ -341,7 +344,10 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 		return fmt.Errorf("this machine already has an identity (%s); remove it to enroll a different key", homePaths.MachineInfo)
 	}
 
-	src, pub, err := keyprovider.Enroll(module, uri, pinMode, func() (string, error) {
+	// EnrollKey uses the key that is on the token, whatever its type, and
+	// picks the scheme from it (RSA: rsa-oaep-sha256; EC P-256/P-384/P-521:
+	// pNNN-ecdh); a type the hardware cannot use is refused with the reason.
+	src, key, err := keyprovider.EnrollKey(module, uri, pinMode, func() (string, error) {
 		return pinentry.Read(pinMode)
 	})
 	if err != nil {
@@ -352,14 +358,22 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 		return fmt.Errorf("failed to initialize home directory: %w", err)
 	}
 
-	publicKeyPEM, err := nvcrypto.EncodePublicKeyPEM(pub)
-	if err != nil {
-		return fmt.Errorf("failed to encode public key: %w", err)
-	}
-
-	fingerprint, err := nvcrypto.GenerateFingerprint(pub)
-	if err != nil {
-		return fmt.Errorf("failed to generate fingerprint: %w", err)
+	// RSA machines keep exactly the pre-EC machine-info (PKCS#1-less PEM from
+	// EncodePublicKeyPEM, no key_type); EC machines publish their SPKI as a
+	// PEM PUBLIC KEY with key_type p256/p384/p521.
+	var publicKeyPEM []byte
+	var fingerprint, keyType string
+	if key.RSA != nil {
+		if publicKeyPEM, err = nvcrypto.EncodePublicKeyPEM(key.RSA); err != nil {
+			return fmt.Errorf("failed to encode public key: %w", err)
+		}
+		if fingerprint, err = nvcrypto.GenerateFingerprint(key.RSA); err != nil {
+			return fmt.Errorf("failed to generate fingerprint: %w", err)
+		}
+	} else {
+		publicKeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: key.SPKI})
+		fingerprint = hybrid.Fingerprint(key.SPKI)
+		keyType = key.KeyType
 	}
 
 	hostname, err := os.Hostname()
@@ -392,6 +406,7 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 		Description: fmt.Sprintf("Machine: %s", hostname),
 		CreatedAt:   time.Now(),
 		KeySource:   &src,
+		KeyType:     keyType,
 	}
 
 	if err := vault.SaveMachineInfo(homePaths.MachineInfo, machineInfo); err != nil {
@@ -418,8 +433,14 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 	ui.Verbose("  Fingerprint: %s", machineInfo.Fingerprint)
 	ui.Verbose("  Module: %s", module)
 	ui.Verbose("  URI: %s", uri)
-	ui.Verbose("  OAEP mode: %s", src.OAEPMode)
+	if src.OAEPMode != "" {
+		ui.Verbose("  OAEP mode: %s", src.OAEPMode)
+	}
+	ui.Verbose("  Key: %s (%s)", (pkcs11.KeyInfo{KeyType: key.KeyType, Bits: key.Bits}).Describe(), key.Scheme)
 	ui.Success("Machine %s is now backed by the on-card key", machineInfo.ID)
+	if keyType != "" {
+		ui.Info("Key type %s: works in v1 vaults without an ML-KEM key (classical-only wraps); run 'pqvolt machine upgrade' for a hybrid (ML-KEM-768) key.", keyType)
+	}
 
 	return nil
 }
@@ -574,10 +595,13 @@ func resolveEnrollFlattened(flagModule string, identityPub *rsa.PublicKey) (modu
 			continue
 		}
 		for _, t := range tokens {
-			if len(t.Keys) == 0 {
+			// Only keys pqvolt can use on this hardware are offered
+			// (capability table); `pkcs11 list` shows the others with why.
+			keys := usableTokenKeys(m.Path, t)
+			if len(keys) == 0 {
 				continue
 			}
-			toks = append(toks, enrollTokenChoice{module: m.Path, moduleName: m.Name, label: t.Label, keys: t.Keys})
+			toks = append(toks, enrollTokenChoice{module: m.Path, moduleName: m.Name, label: t.Label, keys: keys})
 		}
 	}
 
@@ -601,7 +625,7 @@ func resolveEnrollFlattened(flagModule string, identityPub *rsa.PublicKey) (modu
 				"put your key on the card first (pqvolt pkcs11 import --privkey <your-key.pem> --token <label>, " +
 				"or on a YubiKey: ykman piv keys import <slot> <your-key.pem>), then re-run")
 		}
-		return "", "", fmt.Errorf("no PKCS#11 token with an RSA key was found; create one with 'pqvolt pkcs11 generate' or pass --pkcs11-uri")
+		return "", "", fmt.Errorf("no PKCS#11 token with a key pqvolt can use was found ('pqvolt pkcs11 list' shows why); create one with 'pqvolt pkcs11 generate' or pass --pkcs11-uri")
 	}
 
 	// Pick the token (auto-select the sole candidate).
@@ -695,7 +719,7 @@ func selectKey(onToken []pkcs11.KeyInfo) (pkcs11.KeyInfo, error) {
 	}
 	options := make([]string, len(onToken))
 	for i, k := range onToken {
-		options[i] = fmt.Sprintf("%s (id=%x, %d-bit)", k.Label, k.ID, k.Bits)
+		options[i] = fmt.Sprintf("%s (id=%x, %s)", k.Label, k.ID, k.Describe())
 	}
 	choice, err := selectOptionStdio("Multiple keys found on token; choose one:", options)
 	if err != nil {
@@ -812,33 +836,60 @@ func resolveModuleForToken(flagModule, token string) (string, error) {
 
 var pkcs11GenerateCmd = &cobra.Command{
 	Use:   "generate",
-	Short: "Generate an RSA keypair on a PKCS#11 token",
-	Long: `Generate an RSA keypair directly on a PKCS#11 token (SoftHSM, and
-tokens that expose C_GenerateKeyPair). The private key never leaves the device.
+	Short: "Generate a key pair on an empty PKCS#11 token",
+	Long: `Generate a key pair directly on a PKCS#11 token (the built-in TPM, SoftHSM,
+and tokens that expose C_GenerateKeyPair). The private key never leaves the
+device.
+
+Only on an EMPTY token: if the token already holds a key, nothing is created
+(pqvolt never adds to, overwrites or replaces existing keys; use a key that is
+already there with 'pqvolt init --pkcs11'). pqvolt never generates on a PIV
+card (YubiKey): use ykman there (see 'pqvolt pkcs11 list').
+
+--key-type picks the key: rsa2048, rsa3072, rsa4096, p256, p384 or p521, as
+far as the token supports it. The default for a new key is EC P-256 where the
+token does ECDH (the built-in TPM), RSA-2048 elsewhere. EC keys work in v1
+vaults without an ML-KEM key (classical-only wraps) and become hybrid with
+'pqvolt machine upgrade'.
 
 Example:
+  pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
   pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --label my-key --id 03 --bits 2048`,
+    --token nvolt-test --label my-key --id 03 --key-type p384`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := resolveModuleForToken(pkcs11GenModule, pkcs11GenToken)
 		if err != nil {
 			return err
 		}
-		return runPKCS11Generate(module, pkcs11GenToken, pkcs11GenLabel, pkcs11GenID, pkcs11GenBits, pkcs11GenPinMode)
+		keyType := pkcs11GenKeyType
+		if cmd.Flags().Changed("bits") {
+			if keyType != "" {
+				return fmt.Errorf("use --key-type or --bits, not both")
+			}
+			keyType = fmt.Sprintf("rsa%d", pkcs11GenBits)
+		}
+		return runPKCS11Generate(module, pkcs11GenToken, pkcs11GenLabel, pkcs11GenID, keyType, pkcs11GenPinMode)
 	},
 }
 
-// runPKCS11Generate opens a session on the named token, logs in, and generates
-// an RSA keypair on-card via C_GenerateKeyPair.
-func runPKCS11Generate(module, token, label, idHex string, bits int, pinMode string) error {
+// runPKCS11Generate opens a session on the named token, logs in, checks the
+// token is empty and generates a key pair of keyType ("" = the hardware's
+// default for new keys, keyprovider.DefaultNewKeyType) via C_GenerateKeyPair.
+// tokenIdentityOf reads a token's label/manufacturer/model (a variable so
+// tests can stand in a YubiKey).
+var tokenIdentityOf = func(m *pkcs11.Module, token string) (pkcs11.TokenIdentity, error) {
+	return m.TokenIdentity(token)
+}
+
+func runPKCS11Generate(module, token, label, idHex, keyType, pinMode string) error {
 	if token == "" {
 		return fmt.Errorf("no PKCS#11 token specified; use --token")
 	}
 	if label == "" {
 		label = "nvolt"
 	}
-	// An explicit --id must be valid, non-empty hex. An omitted --id (idHex == "")
-	// is auto-picked from the token's free id space once we can see its keys.
+	// An explicit --id must be valid, non-empty hex. An omitted --id is 01
+	// (the token is empty).
 	var explicitID []byte
 	if idHex != "" {
 		decoded, derr := hex.DecodeString(idHex)
@@ -850,8 +901,21 @@ func runPKCS11Generate(module, token, label, idHex string, bits int, pinMode str
 		}
 		explicitID = decoded
 	}
-	if bits < 2048 {
-		return fmt.Errorf("--bits must be at least 2048 (got %d)", bits)
+	var want *keyprovider.GenKeyType
+	if keyType != "" {
+		g, err := keyprovider.ParseGenKeyType(keyType)
+		if err != nil {
+			return err
+		}
+		want = &g
+	}
+	// Safety rule (item 15/19 D): OpenSC does not show a PIV slot's key
+	// without a certificate, so pqvolt can never know a slot is empty. The
+	// module path and label decide first, then the token's own info (a
+	// YubiKey behind p11-kit-proxy or a renamed module), before any PIN,
+	// init or session.
+	if err := keyprovider.RefusePIVGenerate(module, pkcs11.TokenIdentity{Label: token}); err != nil {
+		return err
 	}
 
 	m, err := pkcs11.Open(module)
@@ -859,6 +923,14 @@ func runPKCS11Generate(module, token, label, idHex string, bits int, pinMode str
 		return fmt.Errorf("failed to open PKCS#11 module: %w", err)
 	}
 	defer func() { _ = m.Close() }()
+	tokID, err := tokenIdentityOf(m, token)
+	if err != nil {
+		return fmt.Errorf("cannot read token %q info: %w", token, err)
+	}
+	if err := keyprovider.RefusePIVGenerate(module, tokID); err != nil {
+		return err
+	}
+	hw := keyprovider.HardwareForModule(module, token)
 
 	pin, err := pinentry.Read(pinMode)
 	if err != nil {
@@ -888,29 +960,59 @@ func runPKCS11Generate(module, token, label, idHex string, bits int, pinMode str
 		}
 	}
 
-	// Resolve the key id: honor an explicit --id (rejecting a collision with an
-	// existing key), or auto-pick the lowest unused single-byte id on the token.
-	existing := sess.ListKeyIDs()
-	id := explicitID
-	if id == nil {
-		id = nextFreeKeyID(existing)
-		idHex = hex.EncodeToString(id)
-	} else if containsID(existing, id) {
-		return fmt.Errorf("a key with id %s already exists on token %q; pass a different --id", idHex, token)
+	// Empty tokens only (item 19 C): never add a second key next to, or over,
+	// an existing one.
+	has, err := sess.HasKeys()
+	if err != nil {
+		return fmt.Errorf("cannot check that token %q is empty: %w", token, err)
+	}
+	if has {
+		return fmt.Errorf("token %q already holds a key; pqvolt only generates on an empty token and never adds to or replaces existing keys "+
+			"('pqvolt pkcs11 list' shows them; use a usable key with 'pqvolt init --pkcs11')", token)
 	}
 
-	if _, err := sess.GenerateRSAKeyPair(label, id, bits); err != nil {
-		return fmt.Errorf("failed to generate RSA keypair: %w", err)
+	mechs, probed := sess.ProbeMechanisms()
+	tm := &keyprovider.TokenMechs{Probed: probed, Info: mechs}
+	defaulted := want == nil
+	if defaulted {
+		g, _ := keyprovider.ParseGenKeyType(keyprovider.DefaultNewKeyType(hw, tm))
+		want = &g
 	}
+	if err := keyprovider.CheckGenerate(hw, *want, tm); err != nil {
+		return err
+	}
+
+	id := explicitID
+	if id == nil {
+		id = nextFreeKeyID(nil)
+		idHex = hex.EncodeToString(id)
+	}
+
+	desc := ""
+	if c, ok := pkcs11.CurveByKeyType(want.KeyType); ok {
+		if _, err := sess.GenerateECKeyPair(label, id, c, hw == keyprovider.HardwareTPM); err != nil {
+			return fmt.Errorf("failed to generate EC %s key pair: %w", c.Name, err)
+		}
+		desc = "EC " + c.Name
+	} else {
+		if _, err := sess.GenerateRSAKeyPair(label, id, want.Bits); err != nil {
+			return fmt.Errorf("failed to generate RSA keypair: %w", err)
+		}
+		desc = fmt.Sprintf("RSA-%d", want.Bits)
+	}
+	scheme, _ := keyprovider.CheckKey(hw, want.KeyType, want.Bits, nil)
 
 	// Headline via ui.Success, which double-formats (Sprintf then Info re-parses),
 	// so the user-controlled token/label are "%"->"%%" escaped; idHex is hex-only
-	// and bits an int, so both are safe unescaped.
-	ui.Success("Created RSA-%d key  label=%s  id=%s  on token %s",
-		bits,
+	// and desc/scheme fixed strings, so all are safe unescaped.
+	ui.Success("Created %s key (%s)  label=%s  id=%s  on token %s",
+		desc, scheme,
 		strings.ReplaceAll(label, "%", "%%"),
 		idHex,
 		strings.ReplaceAll(token, "%", "%%"))
+	if defaulted {
+		ui.Info("%s is the default for new keys on this token; pass --key-type to choose another.", desc)
+	}
 
 	// Point the user at how to adopt this exact key as the machine identity.
 	// ui.Info is single-pass Printf (format+args), so module and the "%"-bearing
@@ -919,8 +1021,6 @@ func runPKCS11Generate(module, token, label, idHex string, bits int, pinMode str
 		pctEncodePKCS11Attr(token), pctEncodeID(id))
 	ui.Info("Use this key as this machine's identity:")
 	ui.Info("  pqvolt init --pkcs11 --pkcs11-module %s --pkcs11-uri '%s'", module, uri)
-
-	ui.Verbose("  Bits: %d", bits)
 
 	return nil
 }
@@ -962,7 +1062,7 @@ var pkcs11ImportCmd = &cobra.Command{
 an RSA key (PEM), or an OpenSSH private key (ssh-rsa 2048-4096,
 ecdsa-sha2-nistp256/384; nistp521 if the token accepts it). A
 passphrase-protected SSH key asks for its passphrase (hidden, 3 attempts;
-NVOLT_SSH_KEY_PASSPHRASE for CI). The key file is never changed or removed:
+NVOLT_SSH_KEY_PASSPHRASE in CI only: ignored when stdin is a terminal). The key file is never changed or removed:
 the token holds a COPY of the private key, and the same key is then used for
 SSH and the vault. ssh-ed25519 keys cannot go onto a token (use them as a
 software identity: pqvolt machine init --privkey), and FIDO2 keys (sk-*)
@@ -1067,7 +1167,7 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 		return fmt.Errorf("a key with id %s already exists on token %q; pass a different --id", idHex, token)
 	}
 
-	if err := imp.importTo(sess, label, id); err != nil {
+	if err := imp.importTo(sess, label, id, keyprovider.HardwareForModule(module, token) == keyprovider.HardwareTPM); err != nil {
 		return err
 	}
 
@@ -1104,7 +1204,8 @@ func init() {
 	pkcs11GenerateCmd.Flags().StringVar(&pkcs11GenToken, "token", "", "Token label to generate the key on (required)")
 	pkcs11GenerateCmd.Flags().StringVar(&pkcs11GenLabel, "label", "nvolt", "CKA_LABEL for the new key")
 	pkcs11GenerateCmd.Flags().StringVar(&pkcs11GenID, "id", "", "CKA_ID for the new key, hex (e.g. 03); auto-assigned (next free id) if omitted")
-	pkcs11GenerateCmd.Flags().IntVar(&pkcs11GenBits, "bits", 2048, "RSA modulus size in bits")
+	pkcs11GenerateCmd.Flags().StringVar(&pkcs11GenKeyType, "key-type", "", "Key type: rsa2048, rsa3072, rsa4096, p256, p384 or p521 (default: P-256 where the token does ECDH, else RSA-2048)")
+	pkcs11GenerateCmd.Flags().IntVar(&pkcs11GenBits, "bits", 2048, "RSA modulus size in bits (same as --key-type rsa<bits>)")
 	pkcs11GenerateCmd.Flags().StringVar(&pkcs11GenPinMode, "pkcs11-pin-mode", "prompt", "How to obtain the PIN: prompt, env, or none")
 	_ = pkcs11GenerateCmd.MarkFlagRequired("token")
 

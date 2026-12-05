@@ -35,6 +35,9 @@ if [ -n "$missing" ]; then
 	yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
 	# shellcheck disable=SC2086 # word splitting intended: one arg per package
 	"$sdkmanager" --sdk_root="$ANDROID_HOME" $missing
+	# CI: tells the workflow to save the SDK cache (nothing to save when the
+	# runner image already had every package).
+	if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "installed=true" >>"$GITHUB_OUTPUT"; fi
 fi
 
 echo "android-env: ready in $ANDROID_HOME"

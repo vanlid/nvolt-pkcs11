@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Mock gh for the signer tests. State: $MOCK_GH_DIR/releases/<tag>/{meta.json,assets/}.
+# Every call is appended to $MOCK_GH_DIR/calls.log (argv only).
+# Knobs: $MOCK_GH_DIR/attest.mode = ok | fail | wrongref ; $MOCK_GH_DIR/upload.fail (exists = uploads fail)
+set -euo pipefail
+D=${MOCK_GH_DIR:?}
+printf '%s\n' "$*" >>"$D/calls.log"
+[ -n "${GH_TOKEN:-}" ] || { echo "mock gh: GH_TOKEN not set (auth required)" >&2; exit 4; }
+rel_json() { # tag
+  local t=$1 r="$D/releases/$1"
+  jq --arg t "$t" --argjson assets "$(cd "$r/assets" && for f in *; do [ -e "$f" ] && jq -n --arg n "$f" '{name:$n}'; done | jq -s .)" \
+     '. + {tag_name:$t, assets:$assets}' "$r/meta.json"
+}
+case "$1 $2" in
+  "api --paginate")
+    for r in "$D"/releases/*/; do [ -d "$r" ] && rel_json "$(basename "$r")"; done | jq -s . ;;
+  api\ repos/*)
+    t=${2##*/releases/tags/}
+    [ -d "$D/releases/$t" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
+    rel_json "$t" ;;
+  "release download")
+    t=$3; shift 3; pat="" dir=.
+    while [ $# -gt 0 ]; do case $1 in -p) pat=$2; shift 2;; -D) dir=$2; shift 2;; *) shift;; esac; done
+    [ -f "$D/releases/$t/assets/$pat" ] || { echo "no assets match the file pattern" >&2; exit 1; }
+    cp "$D/releases/$t/assets/$pat" "$dir/" ;;
+  "release upload")
+    t=$3 f=$4
+    [ ! -e "$D/upload.fail" ] || { echo "HTTP 502: upload failed (mock)" >&2; exit 1; }
+    case "$*" in *--clobber*) ;; *) [ ! -e "$D/releases/$t/assets/$(basename "$f")" ] || { echo "asset exists" >&2; exit 1; } ;; esac
+    cp "$f" "$D/releases/$t/assets/"
+    echo "UPLOAD $t $(basename "$f")" >>"$D/uploads.log" ;;
+  "attestation verify")
+    f=$3; shift 3; ref=""; repo=""; wf=""
+    while [ $# -gt 0 ]; do case $1 in --source-ref) ref=$2; shift 2;; --repo) repo=$2; shift 2;; --signer-workflow) wf=$2; shift 2;; *) shift;; esac; done
+    mode=$(cat "$D/attest.mode" 2>/dev/null || echo ok)
+    case $mode in
+      fail) echo "Error: verifying with issuer \"sigstore.dev\": no matching attestations (mock)" >&2; exit 1 ;;
+      wrongref) ref=refs/heads/main ;;
+    esac
+    sha=$(sha256sum "$f" | cut -d' ' -f1)
+    jq -n --arg ref "$ref" --arg repo "https://github.com/$repo" --arg wf "https://github.com/${wf}@$ref" --arg sha "$sha" '
+      [{verificationResult: {signature: {certificate: {sourceRepositoryRef: $ref, sourceRepositoryURI: $repo,
+        buildSignerURI: $wf, runnerEnvironment: "github-hosted", issuer: "https://token.actions.githubusercontent.com"}},
+        statement: {subject: [{name: "pqvolt-android-unsigned.apk", digest: {sha256: $sha}}]}}}]' ;;
+  *) echo "mock gh: unsupported: $*" >&2; exit 2 ;;
+esac

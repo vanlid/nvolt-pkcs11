@@ -22,7 +22,12 @@ Examples:
   pqvolt run npm start
   pqvolt run -e production ./app
   pqvolt run -p db-connections -p file-storage node index.js  # Compose multiple projects
-  pqvolt run -c "go test ./..."`,
+  pqvolt run -c "go test ./..."
+
+The command does not inherit pqvolt's own credentials: NVOLT_SSH_KEY_PASSPHRASE
+and NVOLT_PKCS11_PIN (and their PQVOLT_ aliases) are removed from its
+environment. NVOLT_SSH_KEY_PASSPHRASE is for CI only: it is ignored when
+stdin is a terminal.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		environment, _ := cmd.Flags().GetString("env")
 		projects, _ := cmd.Flags().GetStringSlice("project")
@@ -140,11 +145,8 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 	ui.Success("%s", fmt.Sprintf("Loaded %d secrets from environment '%s'", len(allSecrets), ui.Cyan(environment)))
 	ui.Info(fmt.Sprintf("Running: %s\n", ui.Gray(strings.Join(cmdArgs, " "))))
 
-	// Prepare environment
-	env := os.Environ()
-	for key, value := range allSecrets {
-		env = append(env, fmt.Sprintf("%s=%s", key, value))
-	}
+	// Prepare environment (without pqvolt's own credentials)
+	env := childEnv(os.Environ(), allSecrets)
 
 	// Execute command
 	cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
@@ -163,6 +165,37 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 	}
 
 	return nil
+}
+
+// scrubbedChildEnv are the credentials pqvolt itself consumes (the CI SSH key
+// passphrase and the PKCS#11 PIN for pin_mode env, with their PQVOLT_
+// aliases). They are never handed to the command `run` starts.
+var scrubbedChildEnv = []string{
+	"NVOLT_SSH_KEY_PASSPHRASE", "PQVOLT_SSH_KEY_PASSPHRASE",
+	"NVOLT_PKCS11_PIN", "PQVOLT_PKCS11_PIN",
+}
+
+// childEnv is base without scrubbedChildEnv, plus the decrypted secrets.
+func childEnv(base []string, secrets map[string]string) []string {
+	env := make([]string, 0, len(base)+len(secrets))
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		scrub := false
+		for _, n := range scrubbedChildEnv {
+			// Windows environment names are case-insensitive.
+			if strings.EqualFold(k, n) {
+				scrub = true
+				break
+			}
+		}
+		if !scrub {
+			env = append(env, kv)
+		}
+	}
+	for key, value := range secrets {
+		env = append(env, fmt.Sprintf("%s=%s", key, value))
+	}
+	return env
 }
 
 func init() {

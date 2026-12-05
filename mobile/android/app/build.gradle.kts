@@ -24,6 +24,13 @@ val releaseKeystorePath: String? = System.getenv("NVOLT_KEYSTORE_FILE")
 val releaseStorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")
 val releaseKeyAlias: String = System.getenv("ANDROID_KEY_ALIAS") ?: "nvolt"
 
+// CI release builds (rc2 item 23 A): `-Pnvolt.unsigned=true` builds the release
+// variant with NO signing config, so AGP writes app-release-unsigned.apk and the
+// keystore env is ignored even if set. The signer (deploy/signer) zipaligns and
+// signs that file later with the nvolt-android-signing key. Opt-in only: a plain
+// assembleRelease without the keystore env still fails (see the check below).
+val unsignedRelease: Boolean = (findProperty("nvolt.unsigned") as String?)?.toBoolean() ?: false
+
 android {
     namespace = "dev.vanlid.pqvolt"
     compileSdk = 36
@@ -53,7 +60,7 @@ android {
             // R8 off: the gomobile JNI classes (go.*, mobile.*) are looked up
             // by name from native code and would need keep rules.
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (unsignedRelease) null else signingConfigs.getByName("release")
             // The Pixel is arm64; debug keeps every ABI (emulators).
             ndk { abiFilters += "arm64-v8a" }
         }
@@ -173,10 +180,11 @@ tasks.named("preBuild") {
     }
 }
 
-// Release builds must be signed with the nvolt key (see top of file).
+// Release builds must be signed with the nvolt key (see top of file), unless
+// -Pnvolt.unsigned=true asks for the unsigned CI artifact.
 tasks.matching { it.name == "preReleaseBuild" || it.name == "validateSigningRelease" }.configureEach {
     doFirst {
-        if (releaseKeystorePath == null || releaseStorePassword == null) {
+        if (!unsignedRelease && (releaseKeystorePath == null || releaseStorePassword == null)) {
             throw GradleException("Release signing needs the key from nvolt project nvolt-android-signing: run scripts/android-release.sh")
         }
     }

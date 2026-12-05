@@ -25,12 +25,18 @@ import (
 // key = HKDF-SHA256(ikm = 32-byte hmac-secret output, salt = nil,
 // info = "nvolt/seal/fido2|" + machineID); GCM AAD = every byte before the
 // nonce (version | len | credID | salt). A new random salt is drawn per Seal.
+//
+// Bound blobs (item 20G, core "NVPQ2" framing; SealBound/UnsealBound):
+// version byte 0x02, same layout; GCM AAD = the core bound-blob header
+// (machine ID + pq fingerprint) || every payload byte before the nonce. A
+// 0x02 payload is refused by Unseal and a 0x01 payload by UnsealBound.
 
 const (
 	fido2SealerName    = "fido2"
 	fido2RPID          = "nvolt.local"
 	fido2InfoPrefix    = "nvolt/seal/fido2|"
 	fido2Version       = 0x01
+	fido2VersionBound  = 0x02
 	fido2SaltSize      = 32
 	fido2NonceSize     = 12
 	fido2TagSize       = 16
@@ -109,7 +115,26 @@ func newFIDO2GCM(key []byte) (cipher.AEAD, error) {
 // on the same sealer reuses it. With a caller-supplied credential that the
 // key no longer holds it fails (no silent fallback to a new credential): the
 // caller must build the sealer with NewFIDO2Sealer instead.
-func (s *fido2Sealer) Seal(seed []byte) ([]byte, error) {
+func (s *fido2Sealer) Seal(seed []byte) ([]byte, error) { return s.seal(seed, fido2Version, nil) }
+
+// SealBound seals into a version-0x02 payload whose AAD starts with outer
+// (the core bound-blob header).
+func (s *fido2Sealer) SealBound(seed, outer []byte) ([]byte, error) {
+	if len(outer) == 0 {
+		return nil, errors.New("fido2 sealer: empty binding")
+	}
+	return s.seal(seed, fido2VersionBound, outer)
+}
+
+// UnsealBound opens a version-0x02 payload sealed with the same outer header.
+func (s *fido2Sealer) UnsealBound(payload, outer []byte) ([]byte, error) {
+	if len(outer) == 0 {
+		return nil, errors.New("fido2 sealer: empty binding")
+	}
+	return s.unseal(payload, fido2VersionBound, outer)
+}
+
+func (s *fido2Sealer) seal(seed []byte, version byte, outer []byte) ([]byte, error) {
 	if len(seed) == 0 {
 		return nil, errors.New("fido2 sealer: empty seed")
 	}
@@ -124,7 +149,7 @@ func (s *fido2Sealer) Seal(seed []byte) ([]byte, error) {
 		s.credID = append([]byte(nil), id...)
 	}
 	header := make([]byte, 0, 3+len(s.credID)+fido2SaltSize)
-	header = append(header, fido2Version)
+	header = append(header, version)
 	header = binary.BigEndian.AppendUint16(header, uint16(len(s.credID)))
 	header = append(header, s.credID...)
 	salt := make([]byte, fido2SaltSize)
@@ -151,7 +176,7 @@ func (s *fido2Sealer) Seal(seed []byte) ([]byte, error) {
 		return nil, err
 	}
 	out := append(header, nonce...)
-	return g.Seal(out, nonce, seed, header), nil
+	return g.Seal(out, nonce, seed, append(append([]byte{}, outer...), header...)), nil
 }
 
 // fido2Header is a parsed payload.
@@ -166,7 +191,7 @@ func parseFIDO2Payload(p []byte) (fido2Header, error) {
 	if len(p) < 3 {
 		return h, fmt.Errorf("fido2 sealer: truncated payload (%d bytes)", len(p))
 	}
-	if p[0] != fido2Version {
+	if p[0] != fido2Version && p[0] != fido2VersionBound {
 		return h, fmt.Errorf("fido2 sealer: unsupported payload version %d", p[0])
 	}
 	n := int(binary.BigEndian.Uint16(p[1:3]))
@@ -204,9 +229,16 @@ func FIDO2CredentialID(payload []byte) ([]byte, error) {
 // Unseal decrypts a payload produced by Seal, using the credential named in
 // the payload. It never creates a credential.
 func (s *fido2Sealer) Unseal(payload []byte) ([]byte, error) {
+	return s.unseal(payload, fido2Version, nil)
+}
+
+func (s *fido2Sealer) unseal(payload []byte, version byte, outer []byte) ([]byte, error) {
 	h, err := parseFIDO2Payload(payload)
 	if err != nil {
 		return nil, err
+	}
+	if payload[0] != version {
+		return nil, fmt.Errorf("fido2 sealer: payload version %d where %d was expected (bound and unbound blobs are not interchangeable)", payload[0], version)
 	}
 	key, err := s.key(h.credID, h.salt)
 	if err != nil {
@@ -221,7 +253,7 @@ func (s *fido2Sealer) Unseal(payload []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	seed, err := g.Open(nil, h.nonce, h.ct, h.aad)
+	seed, err := g.Open(nil, h.nonce, h.ct, append(append([]byte{}, outer...), h.aad...))
 	if err != nil {
 		return nil, errors.New("fido2 sealer: unseal failed (wrong machine or corrupted blob)")
 	}

@@ -30,7 +30,7 @@ func newStore(t *testing.T, files map[string]string) string {
 }
 
 var store21 = map[string]string{
-	"wp11_token_0000000000000001": "token-record",
+	"wp11_token_0000000000000001":                "token-record",
 	"wp11_obj_0000000000000001_0000000000000001": "rsa-key-blob",
 	"wp11_obj_0000000000000001_0000000000000002": "nvolt-pq-seal-aes",
 }

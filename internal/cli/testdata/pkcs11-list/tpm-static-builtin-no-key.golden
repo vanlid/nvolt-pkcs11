@@ -1,0 +1,7 @@
+Module: built-in TPM (wolfPKCS11)
+  Path:  builtin (linked into this pqvolt binary; no --pkcs11-module needed)
+  TPM:   Mfg AMD (0), Vendor AMD, Fw 6.32 (0x20006), FIPS 140-2 0, CC-EAL4 0
+  Token: wolfPKCS11
+    no key yet
+    Create one on the TPM with (EC P-256 by default; --key-type rsa2048|rsa3072|p256|p384):
+      pqvolt pkcs11 generate --token wolfPKCS11
