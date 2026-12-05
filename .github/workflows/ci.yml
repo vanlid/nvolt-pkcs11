@@ -184,6 +184,32 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/swtpm.log" || true
 
+  # rc2 item 24 G: tpm2-pkcs11 (tpm2-software) as a tested alternative TPM
+  # module, on its own swtpm behind tpm2-abrmd (private D-Bus session bus):
+  # protection level, an RSA machine key end to end, the no-AES-GCM sealer
+  # path (item 24 E) and a wrong PIN. Same as scripts/tpm2pkcs11-test.sh.
+  # Not a required check.
+  tpm2-pkcs11:
+    name: tpm2-pkcs11 module on swtpm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.4"
+
+      - name: Install swtpm, tpm2-abrmd, tpm2-pkcs11
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y swtpm swtpm-tools tpm2-tools tpm2-abrmd libtpm2-pkcs11-1 libtpm2-pkcs11-tools \
+            libtss2-tcti-swtpm0t64 libtss2-tcti-tabrmd0 dbus
+
+      - name: tpm2-pkcs11 tests
+        env:
+          TPM2_PKCS11_LOG_LEVEL: "0"
+        run: scripts/tpm2pkcs11-ci-tests.sh
+
   # rc2 item 23 A: the Android app, built + unit-tested on every push/PR.
   # gomobile bind (androidapi 33, the app's minSdk) -> assembleDebug +
   # testDebugUnitTest (Robolectric; VectorsTest loads a host libgojni.so that
