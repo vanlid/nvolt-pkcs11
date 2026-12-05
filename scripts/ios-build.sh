@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build/test the nvolt iOS app (mobile/ios).
+# Build/test the pqvolt iOS app (mobile/ios; targets keep their Nvolt names,
+# the product is pqvolt.app, bundle ID dev.vanlid.pqvolt).
 #
 #   scripts/ios-build.sh bind      gomobile bind -> mobile/ios/build/NvoltCore.xcframework
 #   scripts/ios-build.sh project   bind + xcodegen -> mobile/ios/Nvolt.xcodeproj
@@ -7,8 +8,8 @@
 #                                  iOS simulator (scheme Nvolt: NvoltTests unit tests
 #                                  and the NvoltUITests XCUITests on the fake client)
 #   scripts/ios-build.sh ipa       project + Release build for iphoneos, unsigned
-#                                  (CODE_SIGNING_ALLOWED=NO) -> Payload/Nvolt.app zipped
-#                                  to $IPA_OUT (default ~/dev/work/out/nvolt-ios.ipa);
+#                                  (CODE_SIGNING_ALLOWED=NO) -> Payload/pqvolt.app zipped
+#                                  to $IPA_OUT (default ~/dev/work/out/pqvolt-ios.ipa);
 #                                  Sideloadly signs and installs it
 #   scripts/ios-build.sh device-build
 #                                  project + build-for-testing for generic iOS
@@ -43,6 +44,9 @@ XCFW="$BUILD/NvoltCore.xcframework"
 DERIVED="${DERIVED_DATA:-$HOME/Library/Caches/nvolt-ios/DerivedData}"
 SCHEME="Nvolt"
 DEVICE_SCHEME="NvoltDevice"
+# Product name and bundle ID (project.yml, rc2 item 14).
+APP_NAME="pqvolt"
+BUNDLE_ID="dev.vanlid.pqvolt"
 # Single-use (the test pushes to it): recreated by every `test` run.
 FIXTURE="${FIXTURE_DIR:-$HOME/Library/Caches/nvolt-ios/fixture}"
 SIM_NAME="${SIM_NAME:-iPhone 16}"
@@ -153,7 +157,7 @@ cmd_test() {
 	log "xcodebuild build-for-testing (simulator $udid)"
 	xcodebuild build-for-testing "${common[@]}"
 	# One test bundle per run: run together, the hosted unit tests and the UI
-	# tests launch Nvolt.app at the same time and the simulator refuses one
+	# tests launch pqvolt.app at the same time and the simulator refuses one
 	# of them ("Application failed preflight checks", Busy).
 	local bundles=(NvoltTests NvoltUITests)
 	[ -n "${ONLY_TESTING:-}" ] && bundles=("$ONLY_TESTING")
@@ -162,7 +166,7 @@ cmd_test() {
 	for b in "${bundles[@]}"; do
 		# Back-to-back launches also hit "Busy": settle, and retry that once.
 		for try in 1 2; do
-			xcrun simctl terminate "$udid" com.vanlid.nvolt >/dev/null 2>&1 || true
+			xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
 			sleep 5
 			log "xcodebuild test-without-building -only-testing:$b (attempt $try)"
 			rc=0
@@ -199,7 +203,7 @@ cmd_device_build() {
 
 cmd_ipa() {
 	cmd_project
-	local out="${IPA_OUT:-$HOME/dev/work/out/nvolt-ios.ipa}"
+	local out="${IPA_OUT:-$HOME/dev/work/out/pqvolt-ios.ipa}"
 	# Absolute: the zip runs inside the staging dir.
 	case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 	log "xcodebuild Release for iphoneos (unsigned)"
@@ -211,13 +215,13 @@ cmd_ipa() {
 		-destination "generic/platform=iOS" \
 		-derivedDataPath "$DERIVED" \
 		CODE_SIGNING_ALLOWED=NO
-	local app="$DERIVED/Build/Products/Release-iphoneos/Nvolt.app"
+	local app="$DERIVED/Build/Products/Release-iphoneos/$APP_NAME.app"
 	[ -d "$app" ] || { echo "no $app" >&2; exit 1; }
 	local stage
 	stage="$(mktemp -d "${TMPDIR:-/tmp}/nvolt-ipa.XXXXXX")"
 	mkdir -p "$stage/Payload" "$(dirname "$out")"
 	# ditto keeps symlinks and permissions; no AppleDouble files.
-	ditto "$app" "$stage/Payload/Nvolt.app"
+	ditto "$app" "$stage/Payload/$APP_NAME.app"
 	rm -f "$out"
 	(cd "$stage" && zip -qry -X "$out" Payload)
 	rm -rf "$stage"

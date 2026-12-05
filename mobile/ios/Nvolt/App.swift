@@ -70,7 +70,7 @@ struct PrivacyCover: View {
             Rectangle().fill(.regularMaterial)
             VStack(spacing: 12) {
                 Image(systemName: "lock.shield").font(.system(size: 56))
-                Text("nvolt").font(.title2.bold())
+                Text(Brand.name).font(.title2.bold())
             }
             .foregroundStyle(.secondary)
         }

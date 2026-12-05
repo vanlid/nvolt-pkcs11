@@ -344,7 +344,7 @@ final class AppModel {
     }
 
     private func commitMessage(_ repo: String, _ what: String) -> String {
-        "nvolt iOS: \(what) from \(identities[repo]?.machineID ?? device.label)"
+        "pqvolt iOS: \(what) from \(identities[repo]?.machineID ?? device.label)"
     }
 
     // MARK: - Join
@@ -558,7 +558,7 @@ final class AppModel {
         } catch {
             pendingLink = nil
             // Go's parse errors never contain the token.
-            message = UIMessage(text: "This is not an nvolt QR code (from `nvolt mobile link`): "
+            message = UIMessage(text: "This is not a pqvolt QR code (from `nvolt mobile link`): "
                 + error.localizedDescription, kind: .error)
         }
     }
