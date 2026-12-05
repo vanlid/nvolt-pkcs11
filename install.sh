@@ -68,10 +68,11 @@ detect_arch() {
     echo "$ARCH"
 }
 
-# Release asset name: pqvolt-<os>-<arch>[.exe]
+# Release asset name: <base>-<os>-<arch>[.exe], base pqvolt or (older
+# releases, before the rename) nvolt.
 asset_name() {
-    local name="${BINARY_NAME}-$1-$2"
-    if [ "$1" = "windows" ]; then
+    local name="$1-$2-$3"
+    if [ "$2" = "windows" ]; then
         name="${name}.exe"
     fi
     echo "$name"
@@ -87,13 +88,51 @@ fetch() {
     fi
 }
 
-# Download binary into $TMP_DIR
-download_binary() {
-    local binary_file="$1"
-    local url="${BASE_URL}/${binary_file}"
+# http_get URL FILE: download URL to FILE and print the HTTP status code
+# ("000" when the request itself failed). wget cannot report the code, so
+# any server error is reported as 404 there (it only enables the fallback).
+http_get() {
+    if command -v curl > /dev/null 2>&1; then
+        curl -sSL -o "$2" -w '%{http_code}' "$1" || true
+    elif command -v wget > /dev/null 2>&1; then
+        if wget -q "$1" -O "$2"; then
+            echo "200"
+        elif [ $? -eq 8 ]; then
+            echo "404"
+        else
+            echo "000"
+        fi
+    else
+        error "Neither curl nor wget found. Please install one of them and try again."
+    fi
+}
 
-    info "Downloading pqvolt from ${url}..."
-    fetch "$url" "${TMP_DIR}/${binary_file}" || error "Failed to download binary"
+# download_binary OS ARCH: download the release binary into $TMP_DIR and set
+# ASSET to the name actually downloaded. Releases before the pqvolt rename
+# (including the current `latest` until the first pqvolt -p11 release, and
+# any older NVOLT_TAG) only ship nvolt-<os>-<arch>: on a 404 for the pqvolt
+# name, retry that.
+download_binary() {
+    local name url code
+    for name in "$(asset_name "$BINARY_NAME" "$1" "$2")" "$(asset_name "$ALIAS_NAME" "$1" "$2")"; do
+        url="${BASE_URL}/${name}"
+        info "Downloading ${url}..."
+        code=$(http_get "$url" "${TMP_DIR}/${name}")
+        case "$code" in
+            200)
+                ASSET="$name"
+                return 0
+                ;;
+            404)
+                rm -f "${TMP_DIR}/${name}"
+                warn "${name} not found in this release"
+                ;;
+            *)
+                error "Failed to download ${url} (HTTP ${code})"
+                ;;
+        esac
+    done
+    error "Failed to download binary: no pqvolt or nvolt asset for ${1}-${2} in this release"
 }
 
 # Verify checksum (optional, if SHA256SUMS is available)
@@ -177,8 +216,7 @@ main() {
     TMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t pqvolt)
     trap 'rm -rf "$TMP_DIR"' EXIT
 
-    ASSET=$(asset_name "$OS" "$ARCH")
-    download_binary "$ASSET"
+    download_binary "$OS" "$ARCH"
     verify_checksum "$ASSET"
     install_binary "${TMP_DIR}/${ASSET}" "$OS"
 
@@ -193,4 +231,7 @@ main() {
     fi
 }
 
-main
+# PQVOLT_INSTALL_SOURCED=1 lets scripts/test-install.sh source the functions.
+if [ "${PQVOLT_INSTALL_SOURCED:-}" != "1" ]; then
+    main
+fi
