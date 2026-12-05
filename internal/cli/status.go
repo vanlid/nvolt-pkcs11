@@ -95,6 +95,11 @@ func runStatus() error {
 	}
 	fmt.Printf("%s %s (%s)\n", labelStyle.Render("Store:"), valueStyle.Render(modeStr), valueStyle.Render(vaultPath))
 	fmt.Printf("%s %s\n", labelStyle.Render("Machine:"), valueStyle.Render(machineID))
+	if currentMachine != nil {
+		if p := machineKeyProtection(currentMachine.KeySource); p != "" {
+			fmt.Printf("%s %s\n", labelStyle.Render("Protection:"), valueStyle.Render(p))
+		}
+	}
 	printPolicyStatus(vaultPath, isGlobal)
 	printRotationPending(vaultPath, isGlobal)
 	fmt.Println()

@@ -3,6 +3,8 @@
 # swtpm-ci-tests.sh regress [runs]      (item-16 thread regression, repeated)
 # swtpm-ci-tests.sh migrate             (item-19 B: 2.1-written store opened by 2.2;
 #                                        needs WOLF_PINS_OLD on scripts/swtpm-test.sh)
+# swtpm-ci-tests.sh legacy              (item-24 C: rc1-written store migrated to the
+#                                        TPM-sealed scheme; needs NVOLT_RC1_MODULE)
 #
 # Runs the swtpm-gated TPM tests. Expects the environment scripts/swtpm-test.sh
 # (locally, in Docker) or the tpm-swtpm CI job sets up: swtpm on :2321/:2322,
@@ -25,7 +27,10 @@
 #                        TestSwtpmECDH (items 19-20: P-256/P-384 keygen with the TPM template,
 #                        20 ECDH rounds each == crypto/ecdh, no derived-object leak),
 #                        TestSwtpmThreadAffinity + TestSwtpmConcurrentCallers (item 16
-#                        regression), TestCgo* (tpm_static, NVOLT_TEST_TPM)
+#                        regression), TestCgo* (tpm_static, NVOLT_TEST_TPM),
+#                        TestSwtpmSealed* (item 24 B: TPM-sealed token key: wrong PIN
+#                        counted by the TPM, set-PIN re-seal, lockout, empty PIN,
+#                        copied store on another swtpm, no legacy downgrade)
 #   internal/keyprovider TestPKCS11SealerSwtpm (tpm seed sealer, AES-256-GCM),
 #                        TestPKCS11SealerSwtpmBound (item 20G: bound NVPQ2 blobs, binding
 #                        and tamper refusal on the real token)
@@ -42,6 +47,16 @@ set -euo pipefail
 : "${NVOLT_TEST_SWTPM:?run inside scripts/swtpm-test.sh or the tpm-swtpm CI job}"
 
 mode=${1:-all}
+
+# TPM dictionary-attack parameters (rc2 item 24 B): the module's sealed token
+# key is DA-protected, and a fresh swtpm locks out after 3 wrong PINs for 1000
+# s. Allow many tries with a 1 s recovery so tests that use a wrong PIN on
+# purpose do not lock the TPM for the tests after them (the lockout test sets
+# its own limit and restores this). The lockout hierarchy auth is empty here.
+if command -v tpm2_dictionarylockout >/dev/null 2>&1; then
+	tpm2_dictionarylockout -T swtpm:host=127.0.0.1,port=2321 -s -n 1000 -t 1 -l 1 >/dev/null 2>&1 || echo "swtpm: could not set DA parameters" >&2
+	tpm2_dictionarylockout -T swtpm:host=127.0.0.1,port=2321 -c >/dev/null 2>&1 || true
+fi
 pkgs=(./internal/pkcs11/ ./internal/keyprovider/ ./internal/cli/)
 run='Swtpm|Cgo'
 status=0
@@ -103,6 +118,22 @@ if [ "$mode" = migrate ]; then
 	: "${NVOLT_SWTPM_MODULE_OLD:?migrate needs the 2.1 module: WOLF_PINS_OLD=<versions.env> scripts/swtpm-test.sh ...}"
 	CGO_ENABLED=0 go test -count=1 -vet=off -tags pkcs11 -run '^TestSwtpmTokenStoreMigration$' -v ./internal/cli/ || status=1
 	flush_tpm "migrate"
+	exit $status
+fi
+
+# legacy: item 24 C, a token store written by the REAL released rc1 module
+# (NVOLT_RC1_MODULE: wolfpkcs11-tpm-linux-<arch>.so of v1.0.25.2-rc1, built
+# for /dev/tpmrm0) is migrated by this build (TestSwtpmLegacyRc1Migration;
+# TestSwtpmCLILegacyHybridMigration: hybrid machine, pq keypair rotation).
+# scripts/testdata/devtpm-shim.c connects the rc1 module to swtpm.
+if [ "$mode" = legacy ]; then
+	: "${NVOLT_RC1_MODULE:?legacy needs NVOLT_RC1_MODULE (scripts/swtpm-test.sh: NVOLT_SWTPM_RC1=<path to the rc1 .so>)}"
+	shim=$(mktemp -d)/devtpm-shim.so
+	gcc -shared -fPIC -o "$shim" scripts/testdata/devtpm-shim.c -ldl
+	NVOLT_TPM_SHIM=$shim CGO_ENABLED=0 go test -count=1 -vet=off -tags pkcs11 -run '^TestSwtpmLegacyRc1Migration$' -v ./internal/pkcs11/ || status=1
+	flush_tpm "legacy (module)"
+	NVOLT_TPM_SHIM=$shim CGO_ENABLED=0 go test -count=1 -vet=off -tags pkcs11 -run '^TestSwtpmCLILegacyHybridMigration$' -v ./internal/cli/ || status=1
+	flush_tpm "legacy (cli)"
 	exit $status
 fi
 

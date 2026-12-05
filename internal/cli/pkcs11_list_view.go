@@ -130,8 +130,16 @@ func renderModuleBody(w io.Writer, m moduleView, v pkcs11ListView) {
 		fmt.Fprintln(w, "  No token found (card not inserted, or the module has no slots)")
 		return
 	}
+	labels := map[string]int{}
+	for _, tok := range m.Tokens {
+		labels[tok.Label]++
+	}
 	for _, tok := range m.Tokens {
 		renderToken(w, m, tok, v)
+		if n := labels[tok.Label]; n > 1 {
+			fmt.Fprintf(w, "    warning: %d connected tokens are labelled %q; pqvolt names a token by its label and refuses to guess:\n", n, tok.Label)
+			fmt.Fprintln(w, "      connect only the one you mean, or give one of them another label with its own tool")
+		}
 	}
 }
 
@@ -143,6 +151,7 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 		marker = "   <- used by this machine"
 	}
 	fmt.Fprintf(w, "  Token: %s%s\n", tok.Label, marker)
+	fmt.Fprintf(w, "    Protection: %s\n", keyprovider.TokenProtection(m.Path, tok, m.Kind == moduleTPM))
 
 	usable := 0
 	for _, k := range tok.Keys {
@@ -159,6 +168,14 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 			fmt.Fprintf(w, "      usable by pqvolt: yes (%s)\n", scheme)
 		} else {
 			fmt.Fprintf(w, "      usable by pqvolt: no (%s)\n", reason)
+		}
+		if origin, warning := keyprovider.KeyOrigin(k.Attrs); origin != "" || warning != "" {
+			if origin != "" {
+				fmt.Fprintf(w, "      key: %s\n", origin)
+			}
+			if warning != "" {
+				fmt.Fprintf(w, "      warning: %s\n", warning)
+			}
 		}
 		if v.Verbose {
 			if k.Label != "" {

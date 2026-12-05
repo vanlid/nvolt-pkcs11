@@ -106,6 +106,7 @@ func EnrollKey(module, uri, pinMode string, pin func() (string, error)) (types.K
 		}
 		return p, nil
 	}
+	setMigrationChooser(pinMode)
 	if err := loginSession(sess, obtainPIN); err != nil {
 		return types.KeySource{}, nil, err
 	}
@@ -338,17 +339,27 @@ func (d *pkcs11Decrypter) Public() crypto.PublicKey { return d.pub }
 // Decrypt unwraps a ciphertext on the token. All failures return the single
 // opaque errUnwrap so no padding-oracle signal leaks.
 func (d *pkcs11Decrypter) Decrypt(_ io.Reader, wrapped []byte, _ crypto.DecrypterOpts) ([]byte, error) {
+	// opaque keeps every ciphertext-dependent failure the single errUnwrap;
+	// token/PIN state errors (token removed, per-use PIN of a
+	// CKA_ALWAYS_AUTHENTICATE key) carry no padding signal and are shown
+	// (rc2 item 24 F).
+	opaque := func(err error) error {
+		if pkcs11.IsTokenStateError(err) {
+			return fmt.Errorf("pkcs11: unwrap failed: %w", err)
+		}
+		return errUnwrap
+	}
 	switch d.src.OAEPMode {
 	case oaepModeNative:
 		out, err := d.sess.DecryptOAEPSHA256(d.priv, wrapped)
 		if err != nil {
-			return nil, errUnwrap
+			return nil, opaque(err)
 		}
 		return out, nil
 	case oaepModeRaw:
 		raw, err := d.sess.DecryptRawRSA(d.priv, wrapped)
 		if err != nil {
-			return nil, errUnwrap
+			return nil, opaque(err)
 		}
 		out, err := nvcrypto.UnpadOAEPSHA256(raw, (d.pub.N.BitLen()+7)/8)
 		if err != nil {
@@ -405,16 +416,16 @@ func loginSession(sess *pkcs11.Session, pin func() (string, error)) error {
 	case sess.ProtectedAuthPath():
 		return sess.LoginProtected()
 	case !sess.LoginRequired():
-		return nil
+		// The built-in sealed module's empty-PIN token (pin_mode none, rc2
+		// item 24 B) needs C_Login("") to show its private objects;
+		// Login("") is a no-op for every other token.
+		return sess.Login("")
 	default:
 		p, err := pin()
 		if err != nil {
 			return err
 		}
-		if p != "" {
-			return sess.Login(p)
-		}
-		return nil
+		return sess.Login(p) // "" (pin_mode none): see above
 	}
 }
 
@@ -499,4 +510,48 @@ func loadPKCS11ClassicalKey(src *types.KeySource, kt, spkiPEM string) (hybrid.Cl
 		return fail(err)
 	}
 	return &pkcs11ECKey{kt: kt, curve: c, sess: sess, priv: priv}, release, nil
+}
+
+// TokenAESGCMProbe returns the SealerCaps.TokenAESGCM probe for src's token
+// (rc2 item 24 E): a no-login listing of the module and the token's
+// AES-KEY-GEN / AES-GCM mechanism info. The built-in TPM module is not
+// probed (nil): the TPM sealer is its usual choice and opening it a second
+// time in the same process is avoided.
+func TokenAESGCMProbe(src *types.KeySource) func() Tri {
+	if src == nil || src.Source != sourcePKCS11 {
+		return nil
+	}
+	token, _, err := ParsePKCS11URI(src.URI)
+	if err != nil || HardwareForModule(src.Module, token) == HardwareTPM {
+		return nil
+	}
+	return func() Tri {
+		toks, err := pkcs11.ListTokensAndKeys(src.Module)
+		if err != nil {
+			return TriUnknown
+		}
+		for _, t := range toks {
+			if t.Label != token {
+				continue
+			}
+			switch ok, known := t.AESGCMSupport(); {
+			case !known:
+				return TriUnknown
+			case ok:
+				return TriYes
+			default:
+				return TriNo
+			}
+		}
+		return TriUnknown
+	}
+}
+
+// sealerTokenLabel is the token label in a PKCS#11 URI ("" if unparsable).
+func sealerTokenLabel(uri string) string {
+	tok, _, err := ParsePKCS11URI(uri)
+	if err != nil {
+		return ""
+	}
+	return tok
 }

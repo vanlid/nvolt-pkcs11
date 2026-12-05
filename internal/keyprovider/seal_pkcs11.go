@@ -104,3 +104,45 @@ func (t sessionAESToken) DecryptAESGCM(key uintptr, iv, aad, ct []byte) ([]byte,
 	pt, err := t.sess.DecryptAESGCM(key, iv, aad, ct)
 	return pt, tokenErr(err)
 }
+
+// RelabelKey sets the label of a token key (in a sibling RW session).
+func (t sessionAESToken) RelabelKey(key uintptr, label string) error {
+	rw, err := t.sess.OpenSiblingRW()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rw.Close() }()
+	return rw.SetObjectLabel(key, label)
+}
+
+// DestroyKey destroys a token key (in a sibling RW session).
+func (t sessionAESToken) DestroyKey(key uintptr) error {
+	rw, err := t.sess.OpenSiblingRW()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rw.Close() }()
+	return rw.DestroyObject(key)
+}
+
+// BeginTPMSealKeyRotation moves the machine's tpm sealing key aside on its
+// token so the next seal makes a new one (rc2 item 24 C; see
+// beginSealKeyRotation). FinishTPMSealKeyRotation destroys the old key.
+func BeginTPMSealKeyRotation(src *types.KeySource, machineID string) error {
+	s, err := NewPKCS11Sealer(src, machineID)
+	if err != nil {
+		return err
+	}
+	defer CloseSealer(s)
+	return s.(*pkcs11Sealer).beginSealKeyRotation()
+}
+
+// FinishTPMSealKeyRotation destroys the previous tpm sealing key, if any.
+func FinishTPMSealKeyRotation(src *types.KeySource, machineID string) (bool, error) {
+	s, err := NewPKCS11Sealer(src, machineID)
+	if err != nil {
+		return false, err
+	}
+	defer CloseSealer(s)
+	return s.(*pkcs11Sealer).finishSealKeyRotation()
+}

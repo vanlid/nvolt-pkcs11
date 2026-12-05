@@ -105,6 +105,10 @@ if [ -n "$PINS_OLD" ]; then
 	PINS_OLD=$(cd "$(dirname "$PINS_OLD")" && pwd -P)/$(basename "$PINS_OLD")
 fi
 BUILD_SCRIPT=$(cd "$(dirname "$BUILD_SCRIPT")" && pwd -P)/$(basename "$BUILD_SCRIPT")
+# build-module.sh reads its C patch fragments from patches/ beside itself (item 24 B).
+PATCHES=$(dirname "$BUILD_SCRIPT")/patches
+mkdir -p "$PATCHES" 2>/dev/null || true
+patches_sum() { if [ -d "$PATCHES" ]; then find "$PATCHES" -type f -print0 | LC_ALL=C sort -z | xargs -0 cat; fi; }
 
 platform_args=()
 arch=$(uname -m)
@@ -128,7 +132,7 @@ if ! "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 
 # --- module cache key ----------------------------------------------------------
-key=$({ cat "$PINS" "$BUILD_SCRIPT"; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch"; } | sha)
+key=$({ cat "$PINS" "$BUILD_SCRIPT"; patches_sum; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch"; } | sha)
 mkdir -p "$CACHE"
 CACHE=$(cd "$CACHE" && pwd -P)
 slot="$arch-$key"
@@ -136,10 +140,10 @@ if [ "${NVOLT_SWTPM_REBUILD:-0}" = "1" ]; then rm -rf "${CACHE:?}/$slot"; fi
 echo "swtpm-test: pins $PINS ($(grep -E '^WOLF[A-Z0-9]*_TAG=' "$PINS" | tr '\n' ' '))" >&2
 echo "swtpm-test: module cache $CACHE/$slot$([ -f "$CACHE/$slot/.ok" ] && echo ' (hit)' || echo ' (miss, building)')" >&2
 
-mounts=(-v "$REPO:/src:ro" -v "$CACHE:/cache" -v "$PINS:/pins/versions.env:ro" -v "$BUILD_SCRIPT:/pins/build-module.sh:ro")
+mounts=(-v "$REPO:/src:ro" -v "$CACHE:/cache" -v "$PINS:/pins/versions.env:ro" -v "$BUILD_SCRIPT:/pins/build-module.sh:ro" -v "$PATCHES:/pins/patches:ro")
 slot_old=
 if [ -n "$PINS_OLD" ]; then
-	key_old=$({ cat "$PINS_OLD" "$BUILD_SCRIPT"; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch"; } | sha)
+	key_old=$({ cat "$PINS_OLD" "$BUILD_SCRIPT"; patches_sum; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch"; } | sha)
 	slot_old="$arch-$key_old"
 	mounts+=(-v "$PINS_OLD:/pins-old/versions.env:ro")
 	echo "swtpm-test: old module pins $PINS_OLD ($(grep -E '^WOLF[A-Z0-9]*_TAG=' "$PINS_OLD" | tr '\n' ' ')) cache $CACHE/$slot_old$([ -f "$CACHE/$slot_old/.ok" ] && echo ' (hit)' || echo ' (miss, building)')" >&2
@@ -154,6 +158,13 @@ if command -v go >/dev/null 2>&1; then
 fi
 tty_args=()
 [ "${NVOLT_SWTPM_TTY:-0}" = "1" ] && tty_args=(-it)
+# NVOLT_SWTPM_RC1=<released rc1 wolfpkcs11-tpm-linux-<arch>.so> (item 24 C,
+# swtpm-ci-tests.sh legacy): mounted read-only, exported as NVOLT_RC1_MODULE.
+rc1_env=()
+if [ -n "${NVOLT_SWTPM_RC1:-}" ]; then
+	mounts+=(-v "$(cd "$(dirname "$NVOLT_SWTPM_RC1")" && pwd -P)/$(basename "$NVOLT_SWTPM_RC1"):/rc1/module.so:ro")
+	rc1_env=(-e NVOLT_RC1_MODULE=/rc1/module.so)
+fi
 
 tmp=$(mktemp -d)
 cidfile="$tmp/cid"
@@ -178,6 +189,7 @@ build_slot() {
 	b=$(mktemp -d /cache/.build-XXXXXX)
 	mkdir -p "$b/repo/build/pkcs11"
 	cp /pins/build-module.sh "$b/repo/build/pkcs11/"
+	cp -r /pins/patches "$b/repo/build/pkcs11/patches"
 	cp "$pins" "$b/repo/build/pkcs11/versions.env"
 	chmod +x "$b/repo/build/pkcs11/build-module.sh"
 	if ! TPM_INTERFACE=swtpm STATIC_ARCHIVES="$b/out/static" \
@@ -231,5 +243,5 @@ cd /work/src
 	-e SWTPM_SLOT_OLD="$slot_old" \
 	-e SWTPM_PIN="$PIN" \
 	-e WOLF_DEBUG="${WOLF_DEBUG:-0}" \
-	-e NVOLT_SWTPM_ITER -e NVOLT_SWTPM_GOROUTINES \
+	-e NVOLT_SWTPM_ITER -e NVOLT_SWTPM_GOROUTINES ${rc1_env[@]+"${rc1_env[@]}"} \
 	"$IMAGE" bash -c "$inner" swtpm-test "$@"

@@ -44,6 +44,20 @@ var (
 // src.Module, token label from src.URI), opening the module, a session and
 // logging in (loginSession with src.PinMode) only if no holder has it open.
 func acquireToken(src *types.KeySource) (*pkcs11.Session, func() error, error) {
+	sess, release, err := acquireTokenLocked(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A legacy TPM token store migrated at this login (rc2 item 24 C): let
+	// the CLI rotate the pq key, outside tokensMu (the rotation acquires the
+	// token again, which only adds a reference now).
+	if mig := pkcs11.TakeMigration(); mig != nil && AfterTokenMigration != nil {
+		AfterTokenMigration(src, mig)
+	}
+	return sess, release, nil
+}
+
+func acquireTokenLocked(src *types.KeySource) (*pkcs11.Session, func() error, error) {
 	if src == nil {
 		return nil, nil, errors.New("pkcs11: no key source")
 	}
@@ -66,6 +80,7 @@ func acquireToken(src *types.KeySource) (*pkcs11.Session, func() error, error) {
 			_ = m.Close()
 			return nil, nil, err
 		}
+		setMigrationChooser(src.PinMode)
 		if err := loginSession(sess, func() (string, error) { return resolvePIN(src.PinMode) }); err != nil {
 			_ = sess.Close()
 			_ = m.Close()

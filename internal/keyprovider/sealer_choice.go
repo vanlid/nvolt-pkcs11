@@ -1,0 +1,112 @@
+package keyprovider
+
+// Sealer choice by capability (rc2 item 24 E). `machine upgrade --sealer
+// auto` used to pick from the module name only and then fail on a token that
+// cannot hold AES-GCM secret keys (PIV and OpenPGP cards: they hold key pairs,
+// no secret-key objects). ChooseAutoSealer looks at what the token and the OS
+// can do and falls back to fido2 (when available) or the software sealer
+// (when the machine has a key file), with one line saying why.
+
+import (
+	"fmt"
+	"runtime"
+
+	"github.com/iluxav/nvolt/pkg/types"
+)
+
+// Tri is a yes/no/unknown answer.
+type Tri int
+
+const (
+	TriUnknown Tri = iota
+	TriYes
+	TriNo
+)
+
+// SealerCaps is what the auto choice may use besides the key source.
+type SealerCaps struct {
+	// FIDO2: the fido2 sealer can work here (Windows WebAuthn).
+	FIDO2 bool
+	// Software: the software sealer can work here (a PKCS#11 machine that
+	// references a key file, key_source.path).
+	Software bool
+	// TokenAESGCM probes whether the machine's token can hold an AES key
+	// and do AES-GCM (nil: unknown). Called only when the answer matters.
+	TokenAESGCM func() Tri
+	// Token is the token label, for the message.
+	Token string
+}
+
+// ChooseAutoSealer is the --sealer auto choice. note is a one-line message
+// for the user when the choice differs from the module's usual sealer ("" if
+// not); err when no sealer can work.
+func ChooseAutoSealer(src *types.KeySource, caps SealerCaps) (name, note string, err error) {
+	if src == nil || src.Source != sourcePKCS11 {
+		name, err = AutoSealer(src)
+		return name, "", err
+	}
+	preferred, perr := AutoSealer(src)
+	if perr != nil {
+		// Any other PKCS#11 module (SoftHSM, an HSM, ykcs11): the token
+		// sealer (AES-GCM on the token) when the token can do it.
+		preferred = SealerTPM
+	}
+	probe := func() Tri {
+		if caps.TokenAESGCM == nil {
+			return TriUnknown
+		}
+		return caps.TokenAESGCM()
+	}
+	tok := caps.Token
+	if tok == "" {
+		tok = "this machine's token"
+	} else {
+		tok = fmt.Sprintf("token %q", tok)
+	}
+	switch preferred {
+	case SealerTPM:
+		aes := probe()
+		if aes != TriNo {
+			if perr != nil && aes == TriUnknown {
+				return "", "", fmt.Errorf("%w (the module does not say whether the token can do AES-GCM)", perr)
+			}
+			return SealerTPM, "", nil
+		}
+		return sealerFallback(fmt.Sprintf("%s cannot hold AES-GCM secret keys (PIV/OpenPGP cards cannot)", tok), caps)
+	case SealerFIDO2:
+		if caps.FIDO2 {
+			return SealerFIDO2, "", nil
+		}
+		if probe() == TriYes {
+			return SealerTPM, "the fido2 sealer needs Windows; sealing the ML-KEM seed with AES-GCM on " + tok + " instead (--sealer tpm)", nil
+		}
+		return sealerFallback(tok+" cannot hold AES-GCM secret keys", caps)
+	}
+	return preferred, "", nil
+}
+
+// sealerFallback picks fido2, then software, for a token without AES-GCM.
+func sealerFallback(reason string, caps SealerCaps) (name, note string, err error) {
+	switch {
+	case caps.FIDO2:
+		return SealerFIDO2, reason + ": sealing the ML-KEM seed with fido2 (YubiKey FIDO2) instead", nil
+	case caps.Software:
+		return SealerSoftware, reason + ": sealing the ML-KEM seed with the software sealer (your key file) instead", nil
+	}
+	return "", "", fmt.Errorf("%s, the fido2 sealer needs Windows (WebAuthn), and the software sealer needs a key file, "+
+		"which this PKCS#11 machine does not have: this machine stays v1 (keep the vault policy at v1) or use another machine", reason)
+}
+
+// DefaultSealerCaps fills the OS/key-file part of SealerCaps for src (the
+// token probe is the caller's: it needs the PKCS#11 build). For a PKCS#11
+// machine the software sealer counts only with a referenced key file
+// (key_source.path, an SSH key kept after rebind --pkcs11): a leftover
+// ~/.nvolt/private_key.pem is not this machine's key and is never used.
+func DefaultSealerCaps(src *types.KeySource) SealerCaps {
+	caps := SealerCaps{FIDO2: runtime.GOOS == "windows"}
+	if src != nil {
+		caps.Token = sealerTokenLabel(src.URI)
+		caps.Software = src.Path != ""
+	}
+	return caps
+}

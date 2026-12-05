@@ -260,7 +260,7 @@ func (v Vault) Grant(env, machineID string, masterKey []byte, grantedBy string) 
 	if err != nil {
 		return false, err
 	}
-	if exists(v.wrapPath(env, machineID)) {
+	if exists(v.wrapPath(env, machineID)) && !v.staleWrap(env, m) {
 		return false, nil
 	}
 	if err := v.WrapFor(m, env, masterKey, grantedBy); err != nil {
@@ -478,4 +478,22 @@ func wrapVersion(b []byte) int {
 		return 0
 	}
 	return head.Version
+}
+
+// staleWrap reports a hybrid wrap made for a pq key the machine no longer
+// lists (its key was rotated): granting again must replace it, or the
+// machine stays locked out (rc2 item 24 C).
+func (v Vault) staleWrap(env string, m *types.MachineInfo) bool {
+	if m.PQ == nil || m.PQ.Fingerprint == "" {
+		return false
+	}
+	data, err := os.ReadFile(v.wrapPath(env, m.ID))
+	if err != nil {
+		return false
+	}
+	_, w2, err := model.ParseWrapped(data)
+	if err != nil || w2 == nil || w2.IsClassical() {
+		return false
+	}
+	return w2.PQ.PublicKeyFingerprint != m.PQ.Fingerprint
 }

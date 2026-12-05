@@ -123,7 +123,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/swtpm-module
-          key: swtpm-module-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pkcs11/versions.env', 'build/pkcs11/build-module.sh') }}
+          key: swtpm-module-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pkcs11/versions.env', 'build/pkcs11/build-module.sh', 'build/pkcs11/patches/**') }}
 
       - name: Build wolfPKCS11 module (TPM_INTERFACE=swtpm)
         if: steps.module-cache.outputs.cache-hit != 'true'
@@ -166,9 +166,60 @@ jobs:
           export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
           scripts/swtpm-ci-tests.sh all
 
+      # rc2 item 24 C: a token store made by the REAL released rc1 module
+      # (read-only download of a release asset, pinned by its SHA-256) is
+      # migrated by this build; scripts/testdata/devtpm-shim.c connects that
+      # /dev/tpmrm0 module to swtpm. Includes the hybrid machine's pq key
+      # rotation end to end (TestSwtpmCLILegacyHybridMigration).
+      - name: Fetch the released rc1 TPM module
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.0.25.2-rc1 -R "$GITHUB_REPOSITORY" -p wolfpkcs11-tpm-linux-amd64.so -D "$RUNNER_TEMP/rc1"
+          echo "c709509c116f48297a61daf7245ab12239423e019debb5386dfa583ce25b98f9  $RUNNER_TEMP/rc1/wolfpkcs11-tpm-linux-amd64.so" | sha256sum -c
+
+      - name: swtpm legacy token store migration
+        env:
+          NVOLT_TEST_SWTPM: "1"
+          NVOLT_TEST_TPM: "1"
+          NVOLT_SWTPM_PIN: "1234"
+          NVOLT_PKCS11_PIN: "1234"
+        run: |
+          mkdir -p "$RUNNER_TEMP/nvolt-token2" "$RUNNER_TEMP/nvolt-config2"
+          export WOLFPKCS11_TOKEN_PATH="$RUNNER_TEMP/nvolt-token2" NVOLT_CONFIG="$RUNNER_TEMP/nvolt-config2"
+          export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
+          export NVOLT_RC1_MODULE="$RUNNER_TEMP/rc1/wolfpkcs11-tpm-linux-amd64.so"
+          scripts/swtpm-ci-tests.sh legacy
+
       - name: swtpm log
         if: failure()
         run: cat "$RUNNER_TEMP/swtpm.log" || true
+
+  # rc2 item 24 G: tpm2-pkcs11 (tpm2-software) as a tested alternative TPM
+  # module, on its own swtpm behind tpm2-abrmd (private D-Bus session bus):
+  # protection level, an RSA machine key end to end, the no-AES-GCM sealer
+  # path (item 24 E) and a wrong PIN. Same as scripts/tpm2pkcs11-test.sh.
+  # Not a required check.
+  tpm2-pkcs11:
+    name: tpm2-pkcs11 module on swtpm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.4"
+
+      - name: Install swtpm, tpm2-abrmd, tpm2-pkcs11
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y swtpm swtpm-tools tpm2-tools tpm2-abrmd libtpm2-pkcs11-1 libtpm2-pkcs11-tools \
+            libtss2-tcti-swtpm0t64 libtss2-tcti-tabrmd0 dbus
+
+      - name: tpm2-pkcs11 tests
+        env:
+          TPM2_PKCS11_LOG_LEVEL: "0"
+        run: scripts/tpm2pkcs11-ci-tests.sh
 
   # rc2 item 23 A: the Android app, built + unit-tested on every push/PR.
   # gomobile bind (androidapi 33, the app's minSdk) -> assembleDebug +

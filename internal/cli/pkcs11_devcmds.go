@@ -168,7 +168,7 @@ func openLoginRWSession(module, token, pinMode string) (*pkcs11.Session, func(),
 		_ = m.Close()
 		return nil, nil, fmt.Errorf("failed to open session on token %q: %w", token, err)
 	}
-	if pin != "" {
+	{ // empty PIN: logs in only on the sealed module's empty-PIN token
 		if err := sess.Login(pin); err != nil {
 			_ = sess.Close()
 			_ = m.Close()

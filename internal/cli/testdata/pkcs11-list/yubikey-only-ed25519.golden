@@ -1,6 +1,7 @@
 Module: OpenSC (YubiKey, smart cards)
   Path:  /opt/homebrew/lib/opensc-pkcs11.so
   Token: PIV_II
+    Protection: PIN in hardware
     Ed25519  id 02 (PIV slot 9c)
       usable by pqvolt: no (Ed25519 is signature-only, and Ed25519/X25519 on a YubiKey need firmware 5.7+ and OpenSC support that pqvolt cannot rely on; use an EC P-256/P-384 or RSA key (ykman piv keys generate --algorithm ECCP256))
     no key pqvolt can use yet

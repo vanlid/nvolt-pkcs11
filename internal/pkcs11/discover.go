@@ -52,9 +52,12 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		keys := s.listKeysOnToken(label, false)
 		ids, listed := s.listObjectIDsOnToken()
 		mechs, probed := s.ProbeMechanisms()
+		sealMechs, sealProbed := s.ProbeSealMechanisms()
 		_ = s.Close()
+		ident, _ := m.tokenIdentity(slot)
 		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed,
-			Mechs: mechs, MechsProbed: probed})
+			Mechs: mechs, MechsProbed: probed, SealMechs: sealMechs, SealMechsProbed: sealProbed, HWSlot: m.hwSlot(slot),
+			Manufacturer: ident.Manufacturer, Model: ident.Model, TokenFlags: ident.Flags})
 	}
 	return out, nil
 }
@@ -116,6 +119,31 @@ func (m *Module) tokenLabel(slot uintptr) (string, error) {
 		return "", fmt.Errorf("C_GetTokenInfo: %s", rvOf(rv))
 	}
 	return string(bytes.TrimRight(info[:32], " ")), nil
+}
+
+// hwSlot reports CKF_HW_SLOT of the slot's CK_SLOT_INFO (nil when
+// C_GetSlotInfo fails). CK_SLOT_INFO is slotDescription[64] +
+// manufacturerID[32], then flags (CK_ULONG) at byte offset 96 on every ABI.
+func (m *Module) hwSlot(slot uintptr) *bool {
+	var info [256]byte
+	rv := m.call(idxGetSlotInfo, slot, uintptr(unsafe.Pointer(&info[0])))
+	if rvOf(rv) != CKR_OK {
+		return nil
+	}
+	hw := getCKULong(info[96:96+ckULongSize])&CKF_HW_SLOT != 0
+	return &hw
+}
+
+// tokenIdentity reads label, manufacturerID and model of the slot's token.
+func (m *Module) tokenIdentity(slot uintptr) (TokenIdentity, error) {
+	var info [256]byte
+	rv := m.call(idxGetTokenInfo, slot, uintptr(unsafe.Pointer(&info[0])))
+	if rvOf(rv) != CKR_OK {
+		return TokenIdentity{}, fmt.Errorf("C_GetTokenInfo: %s", rvOf(rv))
+	}
+	trim := func(b []byte) string { return string(bytes.TrimRight(b, " \x00")) }
+	return TokenIdentity{Label: trim(info[:32]), Manufacturer: trim(info[32:64]), Model: trim(info[64:80]),
+		Flags: getCKULong(info[96 : 96+ckULongSize])}, nil
 }
 
 // listRSAKeysOnToken enumerates RSA private- then public-key objects on the

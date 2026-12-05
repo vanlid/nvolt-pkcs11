@@ -339,7 +339,7 @@ func TestAutoSealer(t *testing.T) {
 		{types.KeySource{Source: "pkcs11", Module: "/usr/lib/softhsm/libsofthsm2.so"}, "", true},
 	}
 	for _, c := range cases {
-		got, err := autoSealer(&c.src)
+		got, err := keyprovider.AutoSealer(&c.src)
 		if (err != nil) != c.err || got != c.want {
 			t.Fatalf("%+v: got %q, %v; want %q (err %v)", c.src, got, err, c.want, c.err)
 		}

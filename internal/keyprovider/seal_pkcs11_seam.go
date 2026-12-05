@@ -138,7 +138,7 @@ func (s *pkcs11Sealer) sealingKey() (uintptr, error) {
 	key, err128 := s.tok.GenerateAESKey(s.label, 128)
 	if err128 != nil {
 		if errors.Is(err128, errTokenUnsupported) {
-			return 0, pkcs11Fallback(fmt.Sprintf("tpm sealer: token cannot generate an AES sealing key "+
+			return 0, tokenUnsupported(fmt.Sprintf("tpm sealer: token cannot generate an AES sealing key "+
 				"(AES-256: %v; AES-128: %v)", err, err128))
 		}
 		return 0, fmt.Errorf("tpm sealer: generate AES-128 sealing key: %w", err128)
@@ -181,7 +181,7 @@ func (s *pkcs11Sealer) seal(seed, aad []byte) ([]byte, error) {
 	ct, err := s.tok.EncryptAESGCM(key, iv, aad, seed)
 	if err != nil {
 		if errors.Is(err, errTokenUnsupported) {
-			return nil, pkcs11Fallback(fmt.Sprintf("tpm sealer: token cannot encrypt with AES-GCM (%v)", err))
+			return nil, tokenUnsupported(fmt.Sprintf("tpm sealer: token cannot encrypt with AES-GCM (%v)", err))
 		}
 		return nil, fmt.Errorf("tpm sealer: encrypt: %w", err)
 	}
@@ -204,14 +204,69 @@ func (s *pkcs11Sealer) unseal(payload, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tpm sealer: find sealing key %q: %w", s.label, err)
 	}
-	if !found {
+	// During a sealing-key rotation (rc2 item 24 C) the previous key is kept
+	// as <label>.old until every vault has the new pq key; blobs sealed
+	// under it still open.
+	old, oldFound, _ := s.tok.FindSecretKey(s.label + tpmSealKeyOldSuffix)
+	if !found && !oldFound {
 		return nil, fmt.Errorf("tpm sealer: sealing key %q is not on this token, so the sealed seed is "+
 			"unrecoverable here; re-run `pqvolt machine upgrade --force` after another machine re-grants access",
 			s.label)
 	}
-	seed, err := s.tok.DecryptAESGCM(key, payload[:tpmIVSize], aad, payload[tpmIVSize:])
+	var seed []byte
+	if found {
+		seed, err = s.tok.DecryptAESGCM(key, payload[:tpmIVSize], aad, payload[tpmIVSize:])
+	}
+	if (!found || err != nil) && oldFound {
+		seed, err = s.tok.DecryptAESGCM(old, payload[:tpmIVSize], aad, payload[tpmIVSize:])
+	}
 	if err != nil {
 		return nil, fmt.Errorf("tpm sealer: unseal failed (wrong token or machine, or corrupted blob): %w", err)
 	}
 	return seed, nil
+}
+
+// tpmSealKeyOldSuffix marks the previous sealing key during a rotation.
+const tpmSealKeyOldSuffix = ".old"
+
+// aesKeyAdmin is the optional part of aesToken a sealing-key rotation needs.
+type aesKeyAdmin interface {
+	RelabelKey(key uintptr, label string) error
+	DestroyKey(key uintptr) error
+}
+
+// beginSealKeyRotation moves the current sealing key aside (to <label>.old)
+// so the next Seal makes a new key, while Unseal still opens blobs sealed
+// under the old one (rc2 item 24 C: an old copy of the token store must not
+// open a seed sealed after the migration). Idempotent: if a <label>.old is
+// already there (an interrupted rotation), it stays the old key and the
+// current key (made by that rotation) is kept.
+func (s *pkcs11Sealer) beginSealKeyRotation() error {
+	adm, ok := s.tok.(aesKeyAdmin)
+	if !ok {
+		return errors.New("tpm sealer: this token binding cannot rotate the sealing key")
+	}
+	if _, found, err := s.tok.FindSecretKey(s.label + tpmSealKeyOldSuffix); err != nil || found {
+		return err
+	}
+	key, found, err := s.tok.FindSecretKey(s.label)
+	if err != nil || !found {
+		return err
+	}
+	return adm.RelabelKey(key, s.label+tpmSealKeyOldSuffix)
+}
+
+// finishSealKeyRotation destroys the previous sealing key (<label>.old), if
+// any, once nothing sealed under it is needed. It reports whether one was
+// destroyed.
+func (s *pkcs11Sealer) finishSealKeyRotation() (bool, error) {
+	adm, ok := s.tok.(aesKeyAdmin)
+	if !ok {
+		return false, nil
+	}
+	old, found, err := s.tok.FindSecretKey(s.label + tpmSealKeyOldSuffix)
+	if err != nil || !found {
+		return false, err
+	}
+	return true, adm.DestroyKey(old)
 }

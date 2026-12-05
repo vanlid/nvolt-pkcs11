@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"errors"
 	"bytes"
 	"crypto/rsa"
 	"encoding/hex"
@@ -204,6 +205,62 @@ func currentMachinePKCS11Key() *currentPKCS11Key {
 	return &currentPKCS11Key{Module: mi.KeySource.Module, Token: token, ID: id}
 }
 
+// machineKeyProtection is the protection level of this machine's PKCS#11 key
+// (rc2 item 24 D) for `pqvolt status`: the token's level plus the key's
+// origin when it was imported, read without login. "" for a non-PKCS#11
+// machine; a short reason when the token cannot be read.
+func machineKeyProtection(ks *types.KeySource) string {
+	if ks == nil || ks.Source != "pkcs11" {
+		return ""
+	}
+	level, attrs, err := keySourceProtection(ks)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return keyprovider.ProtectionSummary(level, attrs)
+}
+
+// keySourceProtection reads the protection level of ks's token and the key's
+// attributes with a no-login listing.
+func keySourceProtection(ks *types.KeySource) (keyprovider.ProtectionLevel, pkcs11.KeyAttrs, error) {
+	token, id, err := keyprovider.ParsePKCS11URI(ks.URI)
+	if err != nil {
+		return "", pkcs11.KeyAttrs{}, errors.New("unreadable PKCS#11 URI")
+	}
+	toks, err := pkcs11.ListTokensAndKeys(ks.Module)
+	if err != nil {
+		return "", pkcs11.KeyAttrs{}, fmt.Errorf("token not readable: %w", err)
+	}
+	for _, tok := range toks {
+		if tok.Label != token {
+			continue
+		}
+		level := keyprovider.TokenProtection(ks.Module, tok, moduleKindOf(ks.Module, "") == moduleTPM)
+		for _, k := range tok.Keys {
+			if string(k.ID) == string(id) {
+				return level, k.Attrs, nil
+			}
+		}
+		return level, pkcs11.KeyAttrs{}, nil
+	}
+	return "", pkcs11.KeyAttrs{}, fmt.Errorf("token %q not present", token)
+}
+
+// pinNoneNotice is the rc2 item 24 H line for a PKCS#11 key source with
+// pin_mode none ("" otherwise). The token's level comes from a no-login
+// listing; if that fails, from the module kind alone.
+func pinNoneNotice(ks *types.KeySource) string {
+	if ks == nil || ks.Source != "pkcs11" || ks.PinMode != "none" {
+		return ""
+	}
+	level, _, err := keySourceProtection(ks)
+	if err != nil {
+		token, _, _ := keyprovider.ParsePKCS11URI(ks.URI)
+		level = keyprovider.TokenProtection(ks.Module, pkcs11.TokenListing{Label: token}, moduleKindOf(ks.Module, "") == moduleTPM)
+	}
+	return keyprovider.PinNoneNotice(ks.PinMode, level)
+}
+
 // tpmCapsFile is where the built-in TPM module writes its caps line during
 // `pkcs11 list` ("" outside it).
 var tpmCapsFile string
@@ -352,6 +409,9 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 	})
 	if err != nil {
 		return fmt.Errorf("failed to enroll PKCS#11 key: %w", err)
+	}
+	if n := pinNoneNotice(&src); n != "" {
+		ui.Info("%s", n)
 	}
 
 	if err := vault.InitializeHomeDirectory(); err != nil {
@@ -954,10 +1014,10 @@ func runPKCS11Generate(module, token, label, idHex, keyType, pinMode string) err
 	}
 	defer func() { _ = sess.Close() }()
 
-	if pin != "" {
-		if err := sess.Login(pin); err != nil {
-			return fmt.Errorf("failed to log in: %w", err)
-		}
+	// An empty PIN logs in only on the built-in sealed module's empty-PIN
+	// token (pin_mode none, rc2 item 24 B); elsewhere it is a no-op.
+	if err := sess.Login(pin); err != nil {
+		return fmt.Errorf("failed to log in: %w", err)
 	}
 
 	// Empty tokens only (item 19 C): never add a second key next to, or over,
@@ -1149,10 +1209,10 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 	}
 	defer func() { _ = sess.Close() }()
 
-	if pin != "" {
-		if err := sess.Login(pin); err != nil {
-			return fmt.Errorf("failed to log in: %w", err)
-		}
+	// An empty PIN logs in only on the built-in sealed module's empty-PIN
+	// token (pin_mode none, rc2 item 24 B); elsewhere it is a no-op.
+	if err := sess.Login(pin); err != nil {
+		return fmt.Errorf("failed to log in: %w", err)
 	}
 
 	// Resolve the key id: honor an explicit --id (rejecting a collision with an

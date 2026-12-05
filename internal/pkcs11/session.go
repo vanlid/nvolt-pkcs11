@@ -32,6 +32,41 @@ type Session struct {
 	// slot is the slot the session was opened on, so OpenSiblingRW can open
 	// a second session on the same token (sharing its login state).
 	slot uintptr
+	// ctxPIN / ctxProtected: how the session logged in, kept for the
+	// context-specific login of CKA_ALWAYS_AUTHENTICATE keys (rc2 item 24 F).
+	ctxPIN       []byte
+	ctxProtected bool
+	// rw: opened read-write (legacy.go reopens the session the same way).
+	rw bool
+}
+
+// moduleName names the module in error messages.
+func (s *Session) moduleName() string {
+	if s.m == nil || s.m.name == "" {
+		return "(unknown module)"
+	}
+	return s.m.name
+}
+
+// contextLogin is C_Login(CKU_CONTEXT_SPECIFIC) with the session's PIN, or
+// a NULL PIN on a protected authentication path; ErrAlwaysAuthNoPIN without
+// either.
+func (s *Session) contextLogin() error {
+	var rv uintptr
+	switch {
+	case s.ctxProtected:
+		rv = s.m.call(idxLogin, s.handle, CKU_CONTEXT_SPECIFIC, 0, 0)
+	case len(s.ctxPIN) > 0:
+		rv = s.m.call(idxLogin, s.handle, CKU_CONTEXT_SPECIFIC,
+			uintptr(unsafe.Pointer(&s.ctxPIN[0])), uintptr(len(s.ctxPIN)))
+		runtime.KeepAlive(s.ctxPIN)
+	default:
+		return ErrAlwaysAuthNoPIN
+	}
+	if code := rvOf(rv); code != CKR_OK {
+		return fmt.Errorf("%w: %w", ErrContextLogin, ckErr("C_Login (context-specific)", code))
+	}
+	return nil
 }
 
 // Object is a PKCS#11 object handle.
@@ -84,9 +119,9 @@ func (m *Module) openSession(tokenLabel string, rw bool) (*Session, error) {
 		0, 0, uintptr(handle.ptr()))
 	runtime.KeepAlive(handle)
 	if rvOf(rv) != CKR_OK {
-		return nil, fmt.Errorf("C_OpenSession: %s", rvOf(rv))
+		return nil, ckErr("C_OpenSession", rvOf(rv))
 	}
-	return &Session{m: m, handle: handle.get(), flags: tokenFlags, slot: slot}, nil
+	return &Session{m: m, handle: handle.get(), flags: tokenFlags, slot: slot, rw: rw}, nil
 }
 
 // EnsureTokenInitialized brings a blank/uninitialized token up so it can be
@@ -118,12 +153,13 @@ func (m *Module) EnsureTokenInitialized(tokenLabel, pin string, onInit func()) (
 	if !tokenNeedsInit(flags) {
 		return false, nil
 	}
-	// A blank token can only be brought up when we have a PIN to set as its SO
-	// and user PIN: PKCS#11 (and wolfPKCS11 in particular, which returns
-	// CKR_ARGUMENTS_BAD) reject C_InitToken with an empty SO PIN. A no-PIN flow
-	// (pin_mode=none) never performs a user login anyway, so an uninitialized
-	// token is used as-is — exactly the pre-existing behavior.
-	if pin == "" {
+	// An empty pin (pin_mode=none) initializes only the built-in sealed
+	// module's token (rc2 item 24 B): an EMPTY user and SO PIN, i.e. an empty
+	// TPM authValue, so the token key is still sealed to this TPM and the
+	// objects persist (an uninitialized wolfPKCS11 token does not keep them
+	// across a reload). Other modules keep the pre-existing behavior: most
+	// reject an empty SO PIN, and pin_mode none never logs in.
+	if pin == "" && !m.sealedWolfSlot(slot) {
 		return false, nil
 	}
 	if onInit != nil {
@@ -147,12 +183,8 @@ func (m *Module) initToken(slot uintptr, label, soPin string) error {
 		lbl[i] = ' '
 	}
 	copy(lbl[:], label)
-	pinB := []byte(soPin)
-	var pinPtr uintptr
-	if len(pinB) > 0 {
-		pinPtr = uintptr(unsafe.Pointer(&pinB[0]))
-	}
-	rv := m.call(idxInitToken, slot, pinPtr, uintptr(len(pinB)),
+	pinB, pinPtr := pinBuf(soPin)
+	rv := m.call(idxInitToken, slot, pinPtr, uintptr(len(soPin)),
 		uintptr(unsafe.Pointer(&lbl[0])))
 	runtime.KeepAlive(pinB)
 	runtime.KeepAlive(&lbl)
@@ -177,18 +209,14 @@ func (m *Module) initUserPIN(slot uintptr, pin string) error {
 	sh := handle.get()
 	defer func() { _ = m.call(idxCloseSession, sh) }()
 
-	pinB := []byte(pin)
-	var pinPtr uintptr
-	if len(pinB) > 0 {
-		pinPtr = uintptr(unsafe.Pointer(&pinB[0]))
-	}
-	rv = m.call(idxLogin, sh, CKU_SO, pinPtr, uintptr(len(pinB)))
+	pinB, pinPtr := pinBuf(pin)
+	rv = m.call(idxLogin, sh, CKU_SO, pinPtr, uintptr(len(pin)))
 	runtime.KeepAlive(pinB)
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_Login (SO): %s", rvOf(rv))
 	}
 
-	rv = m.call(idxInitPIN, sh, pinPtr, uintptr(len(pinB)))
+	rv = m.call(idxInitPIN, sh, pinPtr, uintptr(len(pin)))
 	runtime.KeepAlive(pinB)
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_InitPIN: %s", rvOf(rv))
@@ -281,13 +309,7 @@ func (m *Module) TokenIdentity(tokenLabel string) (TokenIdentity, error) {
 	if err != nil {
 		return TokenIdentity{}, err
 	}
-	var info [256]byte
-	rv := m.call(idxGetTokenInfo, slot, uintptr(unsafe.Pointer(&info[0])))
-	if rvOf(rv) != CKR_OK {
-		return TokenIdentity{}, fmt.Errorf("C_GetTokenInfo: %s", rvOf(rv))
-	}
-	trim := func(b []byte) string { return string(bytes.TrimRight(b, " \x00")) }
-	return TokenIdentity{Label: trim(info[:32]), Manufacturer: trim(info[32:64]), Model: trim(info[64:80])}, nil
+	return m.tokenIdentity(slot)
 }
 
 // findSlot returns the slot id and CK_TOKEN_INFO.flags of the token whose
@@ -317,6 +339,7 @@ func (m *Module) findSlot(tokenLabel string) (slotID, tokenFlags uintptr, err er
 	}
 
 	want := []byte(tokenLabel)
+	found, dup := false, 0
 	for i := 0; i < int(count.get()); i++ {
 		slot := slots.get(i)
 		// CK_TOKEN_INFO begins with label[32] (space-padded, not
@@ -332,11 +355,20 @@ func (m *Module) findSlot(tokenLabel string) (slotID, tokenFlags uintptr, err er
 		}
 		label := bytes.TrimRight(info[:32], " ")
 		if bytes.Equal(label, want) {
-			flags := getCKULong(info[96 : 96+ckULongSize])
-			return slot, flags, nil
+			if found {
+				dup++
+				continue
+			}
+			found, slotID, tokenFlags = true, slot, getCKULong(info[96:96+ckULongSize])
 		}
 	}
-	return 0, 0, fmt.Errorf("no token with label %q", tokenLabel)
+	if dup > 0 {
+		return 0, 0, duplicateLabelErr(tokenLabel, dup+1)
+	}
+	if found {
+		return slotID, tokenFlags, nil
+	}
+	return 0, 0, noTokenErr(tokenLabel)
 }
 
 // Login authenticates as the normal (user) role with the given PIN. An empty
@@ -347,7 +379,10 @@ func (m *Module) findSlot(tokenLabel string) (slotID, tokenFlags uintptr, err er
 // Login, but this keeps Login itself safe for any future caller.
 func (s *Session) Login(pin string) error {
 	if pin == "" {
-		return nil
+		return s.loginEmptySealed()
+	}
+	if done, err := s.migrateLegacyLogin(pin); done {
+		return err
 	}
 	pinB := []byte(pin)
 	rv := s.m.call(idxLogin, s.handle, CKU_USER,
@@ -357,8 +392,9 @@ func (s *Session) Login(pin string) error {
 	// so another session (e.g. the RSA decrypt path) already authenticated
 	// this token; that is success, not a reason to prompt again.
 	if code := rvOf(rv); code != CKR_OK && code != CKR_USER_ALREADY_LOGGED_IN {
-		return fmt.Errorf("C_Login: %s", code)
+		return ckErr("C_Login", code)
 	}
+	s.ctxPIN = append(s.ctxPIN[:0], pinB...)
 	return nil
 }
 
@@ -384,8 +420,9 @@ func (s *Session) LoginRequired() bool {
 func (s *Session) LoginProtected() error {
 	rv := s.m.call(idxLogin, s.handle, CKU_USER, 0, 0)
 	if code := rvOf(rv); code != CKR_OK && code != CKR_USER_ALREADY_LOGGED_IN {
-		return fmt.Errorf("C_Login (protected authentication path): %s", rvOf(rv))
+		return ckErr("C_Login (protected authentication path)", code)
 	}
+	s.ctxProtected = true
 	return nil
 }
 
@@ -396,6 +433,8 @@ func (s *Session) Close() error {
 	}
 	rv := s.m.call(idxCloseSession, s.handle)
 	s.handle = 0
+	clear(s.ctxPIN)
+	s.ctxPIN = nil
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_CloseSession: %s", rvOf(rv))
 	}
@@ -695,12 +734,14 @@ const oaepDecryptAttempts = 5
 // token, with a bounded last-resort retry of failed attempts (see
 // oaepDecryptAttempts). A permanent failure still fails on every attempt, and
 // the capability error (ErrMechanismUnsupported) is never retried, so a genuine
-// "can't do OAEP-SHA256" still falls through fast.
+// "can't do OAEP-SHA256" still falls through fast. Token/PIN state errors
+// (IsTokenStateError) are never retried either: a wrong per-use PIN must not
+// be tried again (a PIV card locks after 3).
 func (s *Session) DecryptOAEPSHA256(priv Object, ct []byte) ([]byte, error) {
 	var out []byte
 	var err error
 	for attempt := 0; attempt < oaepDecryptAttempts; attempt++ {
-		if out, err = s.decryptOAEPSHA256Once(priv, ct); err == nil || errors.Is(err, ErrMechanismUnsupported) {
+		if out, err = s.decryptOAEPSHA256Once(priv, ct); err == nil || errors.Is(err, ErrMechanismUnsupported) || IsTokenStateError(err) {
 			break
 		}
 	}
@@ -716,7 +757,10 @@ func (s *Session) decryptOAEPSHA256Once(priv Object, ct []byte) ([]byte, error) 
 		if code == CKR_MECHANISM_INVALID || code == CKR_ARGUMENTS_BAD {
 			return nil, fmt.Errorf("C_DecryptInit(OAEP): %s: %w", code, ErrMechanismUnsupported)
 		}
-		return nil, fmt.Errorf("C_DecryptInit(OAEP): %s", code)
+		return nil, ckErr("C_DecryptInit(OAEP)", code)
+	}
+	if err := s.contextLoginIfNeeded(priv); err != nil {
+		return nil, s.abortDecrypt(err)
 	}
 	return s.doDecrypt(ct)
 }
@@ -735,7 +779,10 @@ func (s *Session) DecryptRawRSA(priv Object, ct []byte) ([]byte, error) {
 		if code == CKR_MECHANISM_INVALID || code == CKR_ARGUMENTS_BAD {
 			return nil, fmt.Errorf("C_DecryptInit(RSA_X_509): %s: %w", code, ErrMechanismUnsupported)
 		}
-		return nil, fmt.Errorf("C_DecryptInit(RSA_X_509): %s", code)
+		return nil, ckErr("C_DecryptInit(RSA_X_509)", code)
+	}
+	if err := s.contextLoginIfNeeded(priv); err != nil {
+		return nil, s.abortDecrypt(err)
 	}
 	raw, err := s.doDecrypt(ct)
 	if err != nil {
@@ -763,7 +810,7 @@ func (s *Session) doDecrypt(ct []byte) ([]byte, error) {
 	runtime.KeepAlive(ct)
 	runtime.KeepAlive(outLen)
 	if rvOf(rv) != CKR_OK {
-		return nil, fmt.Errorf("C_Decrypt(size): %s", rvOf(rv))
+		return nil, ckErr("C_Decrypt(size)", rvOf(rv))
 	}
 	out := make([]byte, outLen.get())
 	rv = s.m.call(idxDecrypt, s.handle,
@@ -773,7 +820,24 @@ func (s *Session) doDecrypt(ct []byte) ([]byte, error) {
 	runtime.KeepAlive(out)
 	runtime.KeepAlive(outLen)
 	if rvOf(rv) != CKR_OK {
-		return nil, fmt.Errorf("C_Decrypt: %s", rvOf(rv))
+		return nil, ckErr("C_Decrypt", rvOf(rv))
 	}
 	return out[:outLen.get()], nil
+}
+
+// abortDecrypt ends the decrypt operation that C_DecryptInit started when
+// the context-specific login failed, and returns err. A C_Decrypt of empty
+// input into a real output buffer fails (data length) and, per Cryptoki,
+// any failure other than CKR_BUFFER_TOO_SMALL ends the operation; its result
+// is ignored.
+func (s *Session) abortDecrypt(err error) error {
+	var in, out [1]byte
+	outLen := newCKULongOut()
+	putCKULong(outLen.b, uintptr(len(out)))
+	_ = s.m.call(idxDecrypt, s.handle, uintptr(unsafe.Pointer(&in[0])), 0,
+		uintptr(unsafe.Pointer(&out[0])), uintptr(outLen.ptr()))
+	runtime.KeepAlive(&in)
+	runtime.KeepAlive(&out)
+	runtime.KeepAlive(outLen)
+	return err
 }

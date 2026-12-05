@@ -61,3 +61,51 @@ func ReadPassphrase(prompt string) ([]byte, error) {
 	}
 	return pw, nil
 }
+
+// readSecret reads one line without echo (a test seam).
+var readSecret = func(prompt string) ([]byte, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return nil, errors.New("a new PIN is needed but stdin is not a terminal")
+	}
+	fmt.Fprint(os.Stderr, prompt)
+	b, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	return b, err
+}
+
+// Bounds of a new token PIN (the built-in module accepts 0..32; an empty
+// PIN is pin_mode none and not chosen here).
+const (
+	MinNewPIN = 4
+	MaxNewPIN = 32
+)
+
+// ReadNewPIN asks for a new PIN twice without echo (rc2 item 24 C). With
+// allowEmpty, Enter at the first prompt returns "" (keep the current PIN).
+// A mismatch or a PIN outside MinNewPIN..MaxNewPIN asks again, three times
+// at most.
+func ReadNewPIN(prompt string, allowEmpty bool) (string, error) {
+	for try := 0; try < 3; try++ {
+		a, err := readSecret(prompt)
+		if err != nil {
+			return "", fmt.Errorf("read PIN: %w", err)
+		}
+		if len(a) == 0 && allowEmpty {
+			return "", nil
+		}
+		if len(a) < MinNewPIN || len(a) > MaxNewPIN {
+			fmt.Fprintf(os.Stderr, "The PIN must have %d to %d characters.\n", MinNewPIN, MaxNewPIN)
+			continue
+		}
+		b, err := readSecret("Repeat the new PIN: ")
+		if err != nil {
+			return "", fmt.Errorf("read PIN: %w", err)
+		}
+		if string(a) == string(b) {
+			return string(a), nil
+		}
+		fmt.Fprintln(os.Stderr, "The two PINs differ; try again.")
+	}
+	return "", errors.New("no new PIN chosen (3 attempts)")
+}

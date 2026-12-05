@@ -236,6 +236,11 @@ func storeHasObjects(store string) (bool, error) {
 // first free <store>.backup-wolfpkcs11-2.1-<date>[-N]. An existing folder is
 // never written into.
 func backupStore(store string, now time.Time) (string, error) {
+	return backupStoreAs(store, ".backup-wolfpkcs11-2.1-", now)
+}
+
+// backupStoreAs is backupStore with the name infix (".backup-...-") given.
+func backupStoreAs(store, infix string, now time.Time) (string, error) {
 	parent, base := filepath.Split(store)
 	tmp, err := os.MkdirTemp(parent, "."+base+".backup-tmp-")
 	if err != nil {
@@ -275,7 +280,7 @@ func backupStore(store string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	name := store + ".backup-wolfpkcs11-2.1-" + now.Format("20060102")
+	name := store + infix + now.Format("20060102")
 	dest := name
 	for n := 2; ; n++ {
 		if _, err := os.Lstat(dest); errors.Is(err, fs.ErrNotExist) {

@@ -1,6 +1,7 @@
 Module: OpenSC (YubiKey, smart cards)
   Path:  /opt/homebrew/lib/opensc-pkcs11.so
   Token: PIV_II
+    Protection: PIN in hardware
     no key yet
     Could not read which PIV slots are in use.
     A key in a retired slot (82-95) is only listed when the card has a PIV Key History object;

@@ -55,3 +55,9 @@ type TokenKey struct {
 func loadPKCS11ClassicalKey(_ *types.KeySource, _, _ string) (hybrid.ClassicalKey, func() error, error) {
 	return nil, nil, errNoPKCS11
 }
+
+// TokenAESGCMProbe is the stub for builds without PKCS#11: nothing to probe.
+func TokenAESGCMProbe(*types.KeySource) func() Tri { return nil }
+
+// sealerTokenLabel is the stub: no PKCS#11 URIs in this build.
+func sealerTokenLabel(string) string { return "" }
