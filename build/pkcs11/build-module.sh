@@ -83,6 +83,23 @@ fi
 # #ifdefs in wolfPKCS11, so dropping the latter does not downgrade keys to
 # software.)
 
+# PIN / token-key KDF (rc2 item 24 A): PBKDF2-HMAC-SHA256, 600000 iterations,
+# salted with the per-token seed. wolfPKCS11's HashPIN (src/internal.c) derives
+# BOTH the stored PIN hash and the token storage key (which encrypts software
+# objects such as nvolt's AES seal key) from the PIN. Its KDF is chosen at
+# compile time: WOLFPKCS11_PBKDF2 > HAVE_SCRYPT > an unsalted single SHA-256
+# fallback (upstream warning F-6232). Before item 24 the Windows CMake build had
+# no scrypt and so used that SHA-256 fallback; Linux used scrypt N=2^10 (light).
+# Both build paths now pass wolfPKCS11's own PBKDF2 option (autotools:
+# --enable-pbkdf2 --with-pbkdf2-iterations=N; CMake: -DWOLFPKCS11_PBKDF2=yes
+# -DPBKDF2_ITERATIONS=N), so Windows and Linux derive identically.
+# patch_require_pbkdf2 turns "the option did not reach internal.c" into a build
+# failure, so the SHA-256 / scrypt derivations can never be compiled in silently.
+# NOTE: stores written by older modules (rc1/p11: Windows SHA-256, Linux scrypt)
+# carry no KDF marker and do not log in with this derivation; reading them for a
+# one-time migration is item 24 C (patched module, marker-gated).
+PBKDF2_ITERATIONS=600000
+
 # Resolve a relative STATIC_ARCHIVES against the repo root NOW, before we cd into
 # the temp build dir: the install step below runs from $WORK, so a relative path
 # would otherwise land in $WORK/<path> instead of the repo checkout.
@@ -157,6 +174,19 @@ patch_tpm_caps_banner() {
   perl -0pi -e '
     s{(\bprintf\(("Mfg %s.*?cc_eal4)\);)}{{ const char* nvCapsPath = getenv("NVOLT_TPM_CAPS_FILE"); FILE* nvCapsFp = (nvCapsPath != NULL) ? fopen(nvCapsPath, "w") : NULL; if (nvCapsFp != NULL) { fprintf(nvCapsFp, $2); fclose(nvCapsFp); } else if (getenv("NVOLT_TPM_CAPS") != NULL) { $1 } }}s
       or die "patch_tpm_caps_banner: Mfg printf not found\n";
+  ' "$WORK/wolfPKCS11/src/internal.c"
+}
+
+# Fail the wolfPKCS11 compile unless PBKDF2 with the expected iteration count is
+# in effect where HashPIN is compiled (item 24 A). Inserted right before
+# HashPIN's forward declaration in src/internal.c (after all includes, so
+# internal.h's PBKDF2_ITERATIONS default is visible). Fails the build if the
+# anchor is not found (upstream changed it).
+patch_require_pbkdf2() {
+  NVOLT_PBKDF2_ITER="$PBKDF2_ITERATIONS" perl -0pi -e '
+    my $n = $ENV{NVOLT_PBKDF2_ITER};
+    s{(/\* Forward declaration for HashPIN)}{#if !defined(WOLFPKCS11_PBKDF2) || (PBKDF2_ITERATIONS != $n)\n#error "nvolt: wolfPKCS11 must be built with WOLFPKCS11_PBKDF2 and PBKDF2_ITERATIONS=$n (item 24 A)"\n#endif\n$1}
+      or die "patch_require_pbkdf2: HashPIN forward declaration not found\n";
   ' "$WORK/wolfPKCS11/src/internal.c"
 }
 
@@ -245,6 +275,7 @@ EOF
   log "wolfPKCS11 $WOLFPKCS11_TAG (shared DLL; wolfSSL+wolfTPM baked in, TBS-backed)"
   git clone --depth 1 --branch "$WOLFPKCS11_TAG" https://github.com/wolfSSL/wolfPKCS11.git "$WORK/wolfPKCS11"
   patch_tpm_caps_banner   # gate the TPM caps-banner printf behind NVOLT_TPM_CAPS
+  patch_require_pbkdf2    # build fails unless PBKDF2 (item 24 A) reaches HashPIN
   # Notes on the link flags:
   #  -ltbs (via CMAKE_C_STANDARD_LIBRARIES, so it lands LAST on the link line,
   #    after -lwolftpm): wolfPKCS11 links wolfTPM as a raw -lwolftpm rather than
@@ -263,6 +294,7 @@ EOF
     -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
     -DWOLFPKCS11_TPM=yes -DWOLFPKCS11_SINGLE_THREADED=yes \
+    -DWOLFPKCS11_PBKDF2=yes -DPBKDF2_ITERATIONS="$PBKDF2_ITERATIONS" \
     -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT -DWP11_DLL $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS" \
     -DCMAKE_SHARED_LINKER_FLAGS="-L$PREFIX/lib -static-libgcc" \
     -DCMAKE_C_STANDARD_LIBRARIES="-ltbs" >&2
@@ -353,9 +385,11 @@ make install
 log "wolfPKCS11 $WOLFPKCS11_TAG (shared module; wolfSSL+wolfTPM baked in as static archives)"
 git clone --depth 1 --branch "$WOLFPKCS11_TAG" https://github.com/wolfSSL/wolfPKCS11.git "$WORK/wolfPKCS11"
 patch_tpm_caps_banner   # gate the TPM caps-banner printf behind NVOLT_TPM_CAPS
+patch_require_pbkdf2    # build fails unless PBKDF2 (item 24 A) reaches HashPIN
 cd "$WORK/wolfPKCS11"
 ./autogen.sh
 ./configure $HOST_FLAG --prefix="$PREFIX" --enable-static --enable-singlethreaded --enable-wolftpm --disable-dh \
+  --enable-pbkdf2 --with-pbkdf2-iterations="$PBKDF2_ITERATIONS" \
   --disable-examples --with-wolfcrypt="$PREFIX" \
   CPPFLAGS="-I$PREFIX/include $TPM_THREAD_DEFS" CFLAGS="-I$PREFIX/include $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS" \
   LDFLAGS="-L$PREFIX/lib"
