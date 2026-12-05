@@ -1048,7 +1048,7 @@ var pkcs11ImportCmd = &cobra.Command{
 an RSA key (PEM), or an OpenSSH private key (ssh-rsa 2048-4096,
 ecdsa-sha2-nistp256/384; nistp521 if the token accepts it). A
 passphrase-protected SSH key asks for its passphrase (hidden, 3 attempts;
-NVOLT_SSH_KEY_PASSPHRASE for CI). The key file is never changed or removed:
+NVOLT_SSH_KEY_PASSPHRASE in CI only: ignored when stdin is a terminal). The key file is never changed or removed:
 the token holds a COPY of the private key, and the same key is then used for
 SSH and the vault. ssh-ed25519 keys cannot go onto a token (use them as a
 software identity: pqvolt machine init --privkey), and FIDO2 keys (sk-*)
