@@ -12,6 +12,8 @@ import XCTest
 private struct Fixture: Decodable {
     let test_only: Bool
     let repo_url: String
+    let repo_id: String
+    let app_data: String
     let laptop_machine_id: String
     let laptop_p256_scalar_b64: String
     let laptop_sealed_blob_b64: String
@@ -41,7 +43,7 @@ final class HWFakesTests: XCTestCase {
         return d
     }
 
-    private func loadFixture() throws -> Fixture {
+    private func loadFixture() throws -> (dir: URL, fx: Fixture) {
         // scripts/ios-build.sh test sets TEST_RUNNER_NVOLT_FIXTURE
         // (xcodebuild strips the TEST_RUNNER_ prefix).
         guard let dir = ProcessInfo.processInfo.environment["NVOLT_FIXTURE"], !dir.isEmpty else {
@@ -53,7 +55,16 @@ final class HWFakesTests: XCTestCase {
         let data = try Data(contentsOf: URL(fileURLWithPath: dir).appendingPathComponent("fixture.json"))
         let fx = try JSONDecoder().decode(Fixture.self, from: data)
         XCTAssertTrue(fx.test_only)
-        return fx
+        return (URL(fileURLWithPath: dir), fx)
+    }
+
+    /// A Go client on a fresh copy of the fixture's app data, where the host
+    /// tool already added the repo (fx.repo_id): the core's AddRepo accepts
+    /// only github.com repos, so the file:// vault cannot be added here.
+    private func seededClient(_ name: String, _ fixture: (dir: URL, fx: Fixture)) throws -> MobileClient {
+        let d = tempDir(name)
+        try FileManager.default.copyItem(at: fixture.dir.appendingPathComponent(fixture.fx.app_data), to: d)
+        return try XCTUnwrap(MobileNewClient(d.path, ""))
     }
 
     /// Calls a String-returning gomobile method (NSErrorPointer convention).
@@ -68,11 +79,12 @@ final class HWFakesTests: XCTestCase {
     }
 
     func testSoftwareFakeJoinUnlockReveal() throws {
-        let fx = try loadFixture()
+        let fixture = try loadFixture()
+        let fx = fixture.fx
 
         // Phone: software stand-ins for the SE key and the Keychain sealer.
-        let phone = try XCTUnwrap(MobileNewClient(tempDir("phone").path, ""))
-        let phoneRepo = try call("phone addRepo") { phone.addRepo(fx.repo_url, error: $0) }
+        let phone = try seededClient("phone", fixture)
+        let phoneRepo = fx.repo_id
         let phoneKey = SoftwareClassicalKey()
         let phoneSealer = FakeSealer()
         let phoneID = HWIdentity.machineID(name: MachineNaming.suggest(existing: [], device: "iPhone"), spki: try phoneKey.publicDER())
@@ -87,8 +99,9 @@ final class HWFakesTests: XCTestCase {
                                               sealedBlob: phoneBlob))
 
         // Laptop: unlock with the fixture's key + blob, grant the phone, push.
-        let laptop = try XCTUnwrap(MobileNewClient(tempDir("laptop").path, ""))
-        let lapRepo = try call("laptop addRepo") { laptop.addRepo(fx.repo_url, error: $0) }
+        let laptop = try seededClient("laptop", fixture)
+        let lapRepo = fx.repo_id
+        try laptop.sync(lapRepo) // its app data predates the phone's join
         let lapKey = try SoftwareClassicalKey(rawScalar: XCTUnwrap(Data(base64Encoded: fx.laptop_p256_scalar_b64)))
         let lapBlob = try XCTUnwrap(Data(base64Encoded: fx.laptop_sealed_blob_b64))
         try laptop.unlock(lapRepo, project: fx.project, environment: fx.environment,

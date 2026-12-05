@@ -158,23 +158,28 @@ val hostJni by tasks.registering(Exec::class) {
 // rc2 item 27 G: the iosfixture vault (a local git vault with a software-key
 // machine "laptop", internal/tools/iosfixture -target android) for the
 // instrumented RealCoreTest, zipped into the androidTest assets. The test
-// unpacks it on the emulator and opens it through the real gomobile Client.
+// unpacks it on the emulator and opens its seeded app data (the repo already
+// added: the app's AddRepo accepts only github.com) through the real gomobile
+// Client. The Go tool writes the zip itself: a Gradle Zip task would drop the
+// seeded clone's .git (one of Gradle's default excludes).
 val fixtureRaw = layout.buildDirectory.dir("androidfixture/raw")
-val androidFixture by tasks.registering(Exec::class) {
-    description = "Generates the fixture vault for the instrumented real-core test"
+val fixtureAssets = layout.buildDirectory.dir("generated/fixture-assets")
+val androidFixtureZip by tasks.registering(Exec::class) {
+    description = "Generates the fixture vault zip for the instrumented real-core test"
     inputs.files(
         fileTree(repoRoot.resolve("internal/tools/iosfixture")) { include("*.go") },
+        fileTree(repoRoot.resolve("pkg/mobile")) { include("*.go") },
         repoRoot.resolve("go.mod"),
         repoRoot.resolve("go.sum"),
     )
     outputs.dir(fixtureRaw)
+    outputs.file(fixtureAssets.map { it.file("fixture.zip") })
     workingDir(repoRoot)
-    commandLine("go", "run", "./internal/tools/iosfixture", "-target", "android", "-out", fixtureRaw.get().asFile.path)
-}
-val androidFixtureZip by tasks.registering(Zip::class) {
-    from(androidFixture)
-    archiveFileName.set("fixture.zip")
-    destinationDirectory.set(layout.buildDirectory.dir("generated/fixture-assets"))
+    commandLine(
+        "go", "run", "./internal/tools/iosfixture", "-target", "android",
+        "-out", fixtureRaw.get().asFile.path,
+        "-zip", fixtureAssets.get().file("fixture.zip").asFile.path,
+    )
 }
 tasks.matching { it.name.endsWith("AndroidTestAssets") }.configureEach { dependsOn(androidFixtureZip) }
 

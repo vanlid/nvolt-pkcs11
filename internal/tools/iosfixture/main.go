@@ -5,7 +5,16 @@
 //	<out>/owner/vault.git   bare repo: org vault with machine "laptop" (software
 //	                        P-256 + ML-KEM, sealer "fake") owning demo/default
 //	                        and one secret
+//	<out>/appdata/          a pkg/mobile data directory with that repo
+//	                        already added (repos.json + the clone, repo ID
+//	                        owner_vault): the apps' on-device tests copy it
+//	                        and open it with the real Go client
 //	<out>/fixture.json      what the Swift test needs to play the laptop
+//
+// The apps' AddRepo accepts only https://github.com repos (rc2 decision), so
+// the device tests cannot add the local file:// vault themselves: this host
+// tool adds it here, with the host-only mobiletest.AllowLocalRepos (gomobile
+// does not bind it, so the apps have no such switch).
 //
 // The "fake" sealer is the identity: its payload is the seed itself. The
 // laptop's private key and seed are in fixture.json: TEST ONLY, the fixture
@@ -15,10 +24,13 @@
 // <out> must be on the internal disk: simulator processes hang opening files
 // on the SSD volume. `-target android` (rc2 item 27 G) drops that check: the
 // Android build zips <out> into the instrumented tests' assets, and the test
-// unpacks it on the emulator (it ignores repo_url, a host path).
+// unpacks it on the emulator (repo_url is a host path: the test rewrites it
+// in the copied app data to the unpacked bare repo). -zip writes that zip
+// here (Gradle's own Zip task would drop the clone's .git: a default exclude).
 package main
 
 import (
+	"archive/zip"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/x509"
@@ -28,6 +40,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,11 +51,13 @@ import (
 	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
+	"github.com/iluxav/nvolt/internal/mobiletest"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
+	"github.com/iluxav/nvolt/pkg/mobile"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -49,6 +65,8 @@ import (
 type Fixture struct {
 	TestOnly         bool   `json:"test_only"`
 	RepoURL          string `json:"repo_url"`
+	RepoID           string `json:"repo_id"`  // the repo's ID in app_data
+	AppData          string `json:"app_data"` // pkg/mobile data dir with the repo added, relative to <out>
 	LaptopMachineID  string `json:"laptop_machine_id"`
 	LaptopP256Scalar string `json:"laptop_p256_scalar_b64"`     // raw 32-byte private scalar
 	LaptopPublicDER  string `json:"laptop_p256_public_der_b64"` // SPKI DER (the Android test's Device.publicDer)
@@ -65,6 +83,7 @@ const (
 	project     = "demo"
 	environment = "default"
 	secretKey   = "API_KEY"
+	appDataDir  = "appdata"
 )
 
 // fakeSealer is the identity sealer the Swift FakeSealer mirrors.
@@ -79,6 +98,7 @@ func (fakeSealer) Unseal(p []byte) ([]byte, error) { return append([]byte(nil), 
 func main() {
 	out := flag.String("out", "", "output directory (recreated; must be on the internal disk for ios)")
 	target := flag.String("target", "ios", "ios (simulator reads <out> directly) or android (<out> is zipped into the test APK)")
+	zipOut := flag.String("zip", "", "also write <out> as this zip file (android: the test APK asset)")
 	flag.Parse()
 	if *out == "" {
 		fmt.Fprintln(os.Stderr, "usage: iosfixture [-target ios|android] -out DIR")
@@ -92,6 +112,63 @@ func main() {
 		fmt.Fprintln(os.Stderr, "iosfixture:", err)
 		os.Exit(1)
 	}
+	if *zipOut != "" {
+		if err := zipDir(*out, *zipOut); err != nil {
+			fmt.Fprintln(os.Stderr, "iosfixture:", err)
+			os.Exit(1)
+		}
+	}
+}
+
+// zipDir writes every file under dir (dot-dirs such as .git included) to a
+// new zip at dst, with slash-separated paths relative to dir.
+func zipDir(dir, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	zw := zip.NewWriter(f)
+	walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		name := filepath.ToSlash(rel)
+		if d.IsDir() {
+			_, err := zw.Create(name + "/")
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("zip: %s is not a regular file", p)
+		}
+		w, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		src, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		_, err = io.Copy(w, src)
+		return err
+	})
+	if err := zw.Close(); err != nil && walkErr == nil {
+		walkErr = err
+	}
+	if err := f.Close(); err != nil && walkErr == nil {
+		walkErr = err
+	}
+	if walkErr != nil {
+		os.Remove(dst)
+	}
+	return walkErr
 }
 
 // clearOut removes a previous fixture at out. It only deletes a directory
@@ -171,10 +248,19 @@ func runFor(out string, forSimulator bool) error {
 	if err := os.RemoveAll(filepath.Join(out, ".seed")); err != nil {
 		return err
 	}
+	// The apps' device tests open this data dir instead of calling AddRepo
+	// (which refuses file:// in the apps).
+	mobiletest.AllowLocalRepos(true)
+	repoID, err := mobile.NewClient(filepath.Join(out, appDataDir), "").AddRepo(url)
+	if err != nil {
+		return fmt.Errorf("seed app data: %w", err)
+	}
 
 	fx := Fixture{
 		TestOnly:         true,
 		RepoURL:          url,
+		RepoID:           repoID,
+		AppData:          appDataDir,
 		LaptopMachineID:  laptopID,
 		LaptopP256Scalar: base64.StdEncoding.EncodeToString(priv.Bytes()),
 		LaptopPublicDER:  base64.StdEncoding.EncodeToString(der),
