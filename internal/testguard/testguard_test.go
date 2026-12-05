@@ -17,25 +17,55 @@ func TestPKCS11ModuleError(t *testing.T) {
 	}
 	t.Setenv(MarkerEnv, "1")
 	tmp := t.TempDir()
-	soft := filepath.Join(tmp, "libsofthsm2.so")
-	os.WriteFile(soft, nil, 0o644)
-	copyMod := filepath.Join(tmp, "module.bin")
-	os.WriteFile(copyMod, nil, 0o644)
+	write := func(name, content string) string {
+		p := filepath.Join(tmp, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	link := func(name, target string) string {
+		p := filepath.Join(tmp, name)
+		if err := os.Symlink(target, p); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		return p
+	}
+	opensc := write("opensc-pkcs11.so", "stands in for the real OpenSC")
+	testMod := write("module.bin", "stands in for the swtpm module")
 	for _, refused := range []string{
 		"/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so", "/opt/homebrew/lib/opensc-pkcs11.so",
 		"/usr/local/lib/libykcs11.dylib", "/usr/lib/x86_64-linux-gnu/p11-kit-proxy.so",
 		`C:\Windows\System32\opensc-pkcs11.dll`, "opensc-pkcs11.so", "/usr/lib/pkcs11/some-hsm.so",
-		filepath.Join(tmp, "opensc-pkcs11.so"),
+		opensc,
+		link("mod.so", opensc),         // symlink to OpenSC, harmless name
+		link("libsofthsm2.so", opensc), // symlink to OpenSC named like SoftHSM
+		write("libsofthsm2-copy.so", "renamed copy of OpenSC"),        // a SoftHSM-named file in temp
+		write("copy-of-module.bin", "stands in for the swtpm module"), // copy, not the env module
+		testMod, // in temp, but no env names it yet
 	} {
 		err := PKCS11ModuleError(refused)
 		if err == nil || !strings.Contains(err.Error(), "NVOLT_TEST_PKCS11_MODULE") || !strings.Contains(err.Error(), RealPKCS11Env) {
 			t.Errorf("%s: %v, want the test-guard refusal", refused, err)
 		}
 	}
-	for _, ok := range []string{soft, copyMod, "/usr/lib/softhsm/libsofthsm2.so"} {
+	if err := PKCS11ModuleError("/usr/lib/softhsm/libsofthsm2.so"); err != nil {
+		t.Errorf("installed SoftHSM refused: %v", err)
+	}
+	// A module named by a test variable: itself, a symlink and a hard link
+	// to it are allowed; a copy is not.
+	t.Setenv("NVOLT_SWTPM_MODULE", testMod)
+	hard := filepath.Join(tmp, "hard.bin")
+	if err := os.Link(testMod, hard); err != nil {
+		t.Fatal(err)
+	}
+	for _, ok := range []string{testMod, link("mod-link.bin", testMod), hard} {
 		if err := PKCS11ModuleError(ok); err != nil {
-			t.Errorf("%s refused: %v", ok, err)
+			t.Errorf("%s (the NVOLT_SWTPM_MODULE file) refused: %v", ok, err)
 		}
+	}
+	if err := PKCS11ModuleError(filepath.Join(tmp, "copy-of-module.bin")); err == nil {
+		t.Error("a copy of the test module was allowed")
 	}
 	t.Setenv("NVOLT_TEST_PKCS11_MODULE", "/usr/lib/pkcs11/some-hsm.so")
 	if err := PKCS11ModuleError("/usr/lib/pkcs11/some-hsm.so"); err != nil {

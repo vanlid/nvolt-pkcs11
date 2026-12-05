@@ -50,13 +50,19 @@ var testModuleEnvs = []string{
 var hardwareModuleWords = []string{"opensc", "ykcs11", "yubi", "p11-kit", "p11kit"}
 
 // PKCS11ModuleError returns nil when a process may dlopen the PKCS#11
-// module at path. Outside tests everything is allowed. In a test binary
-// only test modules are: a module named by one of the test env variables
-// (NVOLT_TEST_PKCS11_MODULE, NVOLT_SWTPM_MODULE, ...), SoftHSM, or a file
-// in the temp directory that is not a hardware module (a copy a test made);
-// never the installed OpenSC/ykcs11/p11-kit or another auto-detected system
-// module, unless NVOLT_TEST_REAL_PKCS11=1. The built-in (embedded) module
-// is checked by the caller.
+// module at path. Outside tests everything is allowed. In a test binary only
+// test modules are:
+//
+//   - the module named by one of the test env variables
+//     (NVOLT_TEST_PKCS11_MODULE, NVOLT_SWTPM_MODULE, ...), compared as the
+//     same file, so a symlink or hard link to it counts and a copy does not;
+//   - an installed SoftHSM: the symlink-resolved file is named *softhsm* and
+//     is not in the temp directory (a file there may be a renamed copy).
+//
+// A module whose given or symlink-resolved file name says OpenSC, ykcs11,
+// YubiKey or p11-kit is refused, and so is everything else (auto-detected
+// system modules, temp copies), unless NVOLT_TEST_REAL_PKCS11=1. The
+// built-in (embedded) module has its own check (BuiltinModuleError).
 func PKCS11ModuleError(path string) error {
 	if !InTest() || os.Getenv(RealPKCS11Env) == "1" || path == "" {
 		return nil
@@ -66,23 +72,28 @@ func PKCS11ModuleError(path string) error {
 			return nil
 		}
 	}
-	base := strings.ToLower(filepath.Base(path))
-	hardware := false
-	for _, w := range hardwareModuleWords {
-		if strings.Contains(base, w) {
-			hardware = true
-		}
-	}
-	if !hardware && strings.Contains(base, "softhsm") {
-		return nil
-	}
-	if !hardware && filepath.IsAbs(path) && underTemp(path) {
+	resolved := evalOr(path)
+	if !hardwareName(path) && !hardwareName(resolved) &&
+		strings.Contains(strings.ToLower(filepath.Base(resolved)), "softhsm") &&
+		filepath.IsAbs(resolved) && !underTemp(resolved) {
 		return nil
 	}
 	return fmt.Errorf("test guard: refusing to load PKCS#11 module %q from a test binary: it may be a real token "+
-		"(OpenSC/ykcs11 on a YubiKey, where a test PIN burns PIV PIN tries); tests may load only SoftHSM, the "+
-		"swtpm-built module or a module named by NVOLT_TEST_PKCS11_MODULE (and the other test module variables). "+
+		"(OpenSC/ykcs11 on a YubiKey, where a test PIN burns PIV PIN tries); tests may load only an installed SoftHSM, "+
+		"the swtpm-built module or a module named by NVOLT_TEST_PKCS11_MODULE (and the other test module variables). "+
 		"Set %s=1 to opt in to a real token deliberately", path, RealPKCS11Env)
+}
+
+// hardwareName reports whether p's file name names a module for hardware
+// tokens.
+func hardwareName(p string) bool {
+	base := strings.ToLower(filepath.Base(p))
+	for _, w := range hardwareModuleWords {
+		if strings.Contains(base, w) {
+			return true
+		}
+	}
+	return false
 }
 
 func sameFile(a, b string) bool {
@@ -94,12 +105,12 @@ func sameFile(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
 }
 
+// underTemp reports whether the (already resolved) path p is in the temp
+// directory (compared with the temp directory both as given and resolved:
+// on macOS /var is a symlink to /private/var).
 func underTemp(p string) bool {
 	tmp := os.TempDir()
 	for _, root := range []string{tmp, evalOr(tmp)} {
-		if rel, err := filepath.Rel(root, evalOr(p)); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
-		}
 		if rel, err := filepath.Rel(root, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return true
 		}
