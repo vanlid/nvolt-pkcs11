@@ -618,6 +618,13 @@ Run `scripts/setup-hooks.sh` once per clone (it sets `core.hooksPath=.githooks`)
 combinations, on linux/darwin/windows; `tpm_static` only where the wolf static archives exist). CI runs the same
 script (`--all`) in the `build-tags` job.
 
+### Running only some CI jobs
+
+A manual run of `ci.yml` takes an input `only` (comma separated job groups, default `all` = the full matrix): `fast`,
+`build-tags`, `native` (or `native-windows`, `native-macos`, `native-linux-arm`), `swtpm`, `tpm2`, `tpm-probe`, `android`,
+`android-emulator`, `ios`, `ios-ui`, and the families `go` and `mobile`. For example
+`gh workflow run ci.yml --ref <branch> -f only=native-windows` or `-f only=fast,build-tags`. An unknown name fails the run.
+
 ## Links
 
 nvolt (upstream, by iluxav):

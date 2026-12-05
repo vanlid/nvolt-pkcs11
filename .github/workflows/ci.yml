@@ -5,8 +5,9 @@ name: CI
 #   push            main, dist and v* tags only (feature branches run through
 #                   their pull request, never twice)
 #   pull_request    every PR; ready_for_review re-runs a PR that left draft
-#   workflow_dispatch  manual run of everything (how the heavy jobs are
-#                   validated while PR #5 is a draft)
+#   workflow_dispatch  manual run of everything by default (how the heavy jobs
+#                   are validated while PR #5 is a draft), or of selected job
+#                   groups: input `only`, see "Manual runs" below
 # Docs-only changes (docs/**, **/*.md) start no run. No job here is a
 # required check (dist's ruleset only blocks deletion and force pushes), so a
 # skipped job never blocks a merge.
@@ -29,6 +30,23 @@ name: CI
 #     needs: gate
 #     if: needs.gate.outputs.go == 'true'      # or mobile; plus heavy for
 #                                              # heavy jobs (&& heavy == 'true')
+#
+# Manual runs: workflow_dispatch input `only` (default all) is a comma separated
+# list of job groups; all keeps the full matrix. Validated against an allowlist
+# by .github/scripts/ci-only.sh (an unknown name fails the gate); other events
+# ignore it.
+#   fast              test (Build, vet, and test with SoftHSM2)
+#   build-tags        build-tags
+#   native            Go tests on windows-latest, windows-11-arm, macos-latest,
+#                     ubuntu-24.04-arm; or one family: native-windows,
+#                     native-macos, native-linux-arm
+#   swtpm  tpm2  tpm-probe   tpm-swtpm, tpm2-pkcs11, windows-tpm-probe
+#   android  android-emulator  ios  ios-ui   the job of that name
+#   go                fast, build-tags, native, swtpm, tpm2, tpm-probe
+#   mobile            android, android-emulator, ios, ios-ui
+# Examples:
+#     gh workflow run ci.yml --ref <branch> -f only=native-windows
+#     gh workflow run ci.yml --ref <branch> -f only=fast,build-tags
 # A skipped job is neutral for `needs`: only `gate` (always runs) is ever
 # needed, and no job needs another job.
 on:
@@ -40,6 +58,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Job groups to run, comma separated (default all); see the header comment of ci.yml"
+        type: string
+        default: all
 
 # One run per PR (or ref): a newer push cancels the older run. Tag runs are
 # never cancelled.
@@ -64,10 +87,22 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       heavy: ${{ steps.decide.outputs.heavy }}
-      swtpm_runners: ${{ steps.decide.outputs.swtpm_runners }}
       go: ${{ steps.changed.outputs.go }}
       mobile: ${{ steps.changed.outputs.mobile }}
       ci: ${{ steps.changed.outputs.ci }}
+      run_test: ${{ steps.pick.outputs.run_test }}
+      run_build_tags: ${{ steps.pick.outputs.run_build_tags }}
+      run_native: ${{ steps.pick.outputs.run_native }}
+      run_swtpm: ${{ steps.pick.outputs.run_swtpm }}
+      run_tpm2: ${{ steps.pick.outputs.run_tpm2 }}
+      run_probe: ${{ steps.pick.outputs.run_probe }}
+      run_android: ${{ steps.pick.outputs.run_android }}
+      run_ios: ${{ steps.pick.outputs.run_ios }}
+      run_emulator: ${{ steps.pick.outputs.run_emulator }}
+      run_ios_ui: ${{ steps.pick.outputs.run_ios_ui }}
+      native_os: ${{ steps.pick.outputs.native_os }}
+      probe_os: ${{ steps.pick.outputs.probe_os }}
+      swtpm_runners: ${{ steps.pick.outputs.swtpm_runners }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -86,13 +121,7 @@ jobs:
             pull_request) [ "$DRAFT" = "false" ] && heavy=true ;;
             push) case "$REF" in refs/tags/*) heavy=true ;; esac ;;
           esac
-          if [ "$heavy" = true ]; then
-            runners='["ubuntu-latest","ubuntu-24.04-arm"]'
-          else
-            runners='["ubuntu-latest"]'
-          fi
           echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
-          echo "swtpm_runners=$runners" >> "$GITHUB_OUTPUT"
           echo "event=$EVENT ref=$REF draft=${DRAFT:-n/a} -> heavy=$heavy" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Changed paths (go, mobile, ci)
@@ -107,10 +136,24 @@ jobs:
           .github/scripts/ci-changed.sh | tee -a "$GITHUB_STEP_SUMMARY"
           # tee hides the script's exit status; it only fails open, never fails.
 
+      # Per-job selection (go/mobile/heavy as above; on workflow_dispatch also
+      # the `only` input). ONLY goes through the environment, never into the
+      # script text; ci-only.sh validates it against an allowlist and fails the
+      # gate on an unknown group. It writes $GITHUB_OUTPUT itself.
+      - name: Pick jobs
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          ONLY: ${{ github.event.inputs.only }}
+          GO: ${{ steps.changed.outputs.go }}
+          MOBILE: ${{ steps.changed.outputs.mobile }}
+          HEAVY: ${{ steps.decide.outputs.heavy }}
+        run: .github/scripts/ci-only.sh
+
   test:
     name: Build, vet, and test (incl. SoftHSM2 PKCS#11 integration)
     needs: gate
-    if: needs.gate.outputs.go == 'true'
+    if: needs.gate.outputs.run_test == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -217,7 +260,7 @@ jobs:
   build-tags:
     name: Build tags (gofmt + vet per tag set)
     needs: gate
-    if: needs.gate.outputs.go == 'true'
+    if: needs.gate.outputs.run_build_tags == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -243,13 +286,13 @@ jobs:
   test-native:
     name: Go tests (${{ matrix.os }})
     needs: gate
-    if: needs.gate.outputs.go == 'true' && needs.gate.outputs.heavy == 'true'
+    if: needs.gate.outputs.run_native == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm, ubuntu-24.04-arm, macos-latest]
+        os: ${{ fromJSON(needs.gate.outputs.native_os) }}
     defaults:
       run:
         shell: bash
@@ -316,7 +359,7 @@ jobs:
   tpm-swtpm:
     name: TPM tests on swtpm (${{ matrix.runner }})
     needs: gate
-    if: needs.gate.outputs.go == 'true'
+    if: needs.gate.outputs.run_swtpm == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -456,13 +499,13 @@ jobs:
   windows-tpm-probe:
     name: Windows TPM probe (${{ matrix.os }})
     needs: gate
-    if: needs.gate.outputs.go == 'true' && needs.gate.outputs.heavy == 'true'
+    if: needs.gate.outputs.run_probe == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
+        os: ${{ fromJSON(needs.gate.outputs.probe_os) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -514,7 +557,7 @@ jobs:
   tpm2-pkcs11:
     name: tpm2-pkcs11 module on swtpm
     needs: gate
-    if: needs.gate.outputs.go == 'true'
+    if: needs.gate.outputs.run_tpm2 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -542,7 +585,7 @@ jobs:
   android:
     name: Android app (gomobile bind, assembleDebug, unit tests)
     needs: gate
-    if: needs.gate.outputs.mobile == 'true'
+    if: needs.gate.outputs.run_android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -642,7 +685,7 @@ jobs:
   ios:
     name: iOS app (gomobile bind, simulator unit tests)
     needs: gate
-    if: needs.gate.outputs.mobile == 'true'
+    if: needs.gate.outputs.run_ios == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -690,7 +733,7 @@ jobs:
   android-emulator:
     name: Android emulator tests (connectedAndroidTest)
     needs: gate
-    if: needs.gate.outputs.mobile == 'true' && needs.gate.outputs.heavy == 'true'
+    if: needs.gate.outputs.run_emulator == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -778,7 +821,7 @@ jobs:
   ios-ui:
     name: iOS UI tests (${{ matrix.sim }})
     needs: gate
-    if: needs.gate.outputs.mobile == 'true' && needs.gate.outputs.heavy == 'true'
+    if: needs.gate.outputs.run_ios_ui == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     strategy:

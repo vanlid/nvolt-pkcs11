@@ -66,4 +66,45 @@ echo x >>cmd/main.go && git add -A && git commit -qm out
 EVENT=pull_request BASE=$base HEAVY=false GITHUB_OUTPUT="$tmp/out" sh "$script" >/dev/null
 if [ "$(tr '\n' ' ' <"$tmp/out")" = "go=true mobile=false ci=false " ]; then echo "ok   github-output"; else echo "FAIL github-output"; fail=1; fi
 
+# .github/scripts/ci-only.sh (the `only` dispatch input): checkonly NAME "ENV..." EXPECTED-SUBSTRING
+only="$here/../.github/scripts/ci-only.sh"
+checkonly() {
+	name=$1 envs=$2 want=$3
+	# shellcheck disable=SC2086
+	got=$(env -i PATH="$PATH" $envs sh "$only" 2>&1 | tr '\n' ' ')
+	case "$got" in
+	*"$want"*) echo "ok   only-$name" ;;
+	*) echo "FAIL only-$name: got '$got' want '*$want*'"; fail=1 ;;
+	esac
+}
+NOGO="run_test=false run_build_tags=false run_native=false run_swtpm=false run_tpm2=false run_probe=false"
+NOMOB="run_android=false run_ios=false run_emulator=false run_ios_ui=false"
+ALLON='run_test=true run_build_tags=true run_native=true run_swtpm=true run_tpm2=true run_probe=true run_android=true run_ios=true run_emulator=true run_ios_ui=true native_os=["windows-latest","windows-11-arm","ubuntu-24.04-arm","macos-latest"] probe_os=["windows-latest","windows-11-arm"] swtpm_runners=["ubuntu-latest","ubuntu-24.04-arm"]'
+D="EVENT=workflow_dispatch GO=true MOBILE=true HEAVY=true"
+checkonly dispatch-default "$D" "$ALLON"
+checkonly dispatch-all "$D ONLY=all" "$ALLON"
+checkonly all-in-list "$D ONLY=fast,all" "$ALLON"
+checkonly pr-ready "EVENT=pull_request GO=true MOBILE=true HEAVY=true ONLY=fast" "$ALLON"
+checkonly pr-light-ignores-only "EVENT=pull_request GO=true MOBILE=false HEAVY=false ONLY=android" "run_test=true run_build_tags=true run_native=false run_swtpm=true run_tpm2=true run_probe=false run_android=false run_ios=false run_emulator=false run_ios_ui=false"
+checkonly pr-light-swtpm "EVENT=pull_request GO=true MOBILE=false HEAVY=false" 'swtpm_runners=["ubuntu-latest"]'
+checkonly fast "$D ONLY=fast" "run_test=true run_build_tags=false run_native=false run_swtpm=false run_tpm2=false run_probe=false $NOMOB"
+checkonly fast-build-tags "$D ONLY=fast,build-tags" "run_test=true run_build_tags=true run_native=false"
+checkonly native-windows "$D ONLY=native-windows" 'run_native=true run_swtpm=false run_tpm2=false run_probe=false run_android=false run_ios=false run_emulator=false run_ios_ui=false native_os=["windows-latest","windows-11-arm"]'
+checkonly native-macos "$D ONLY=native-macos" 'native_os=["macos-latest"]'
+checkonly native-linux-arm "$D ONLY=native-linux-arm" 'native_os=["ubuntu-24.04-arm"]'
+checkonly native "$D ONLY=native" 'run_native=true run_swtpm=false run_tpm2=false run_probe=false run_android=false run_ios=false run_emulator=false run_ios_ui=false native_os=["windows-latest","windows-11-arm","ubuntu-24.04-arm","macos-latest"]'
+checkonly native-mix "$D ONLY=native-macos,native-windows" 'native_os=["windows-latest","windows-11-arm","macos-latest"]'
+checkonly tpm-probe-only "$D ONLY=tpm-probe" "run_test=false run_build_tags=false run_native=false run_swtpm=false run_tpm2=false run_probe=true run_android=false"
+checkonly swtpm "$D ONLY=swtpm" "run_swtpm=true run_tpm2=false"
+checkonly tpm2 "$D ONLY=tpm2" "run_swtpm=false run_tpm2=true"
+checkonly android "$D ONLY=android" "run_android=true run_ios=false run_emulator=false run_ios_ui=false"
+checkonly android-emulator "$D ONLY=android-emulator" "run_android=false run_ios=false run_emulator=true run_ios_ui=false"
+checkonly ios "$D ONLY=ios" "run_android=false run_ios=true run_emulator=false run_ios_ui=false"
+checkonly ios-ui "$D ONLY=ios-ui" "run_android=false run_ios=false run_emulator=false run_ios_ui=true"
+checkonly go "$D ONLY=go" "run_test=true run_build_tags=true run_native=true run_swtpm=true run_tpm2=true run_probe=true $NOMOB"
+checkonly mobile "$D ONLY=mobile" "$NOGO run_android=true run_ios=true run_emulator=true run_ios_ui=true"
+checkonly unknown "$D ONLY=fast,bogus" "unknown group 'bogus'"
+checkonly injection "$D ONLY=fast;id" "invalid group name"
+checkonly empty-item "$D ONLY=fast,,ios" "invalid group name"
+
 exit $fail
