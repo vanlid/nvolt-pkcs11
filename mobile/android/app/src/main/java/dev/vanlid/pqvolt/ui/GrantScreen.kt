@@ -82,7 +82,7 @@ fun GrantScreen(state: AppState, s: Screen.Grant) {
                     } else {
                         "Removes the access of $ids to ${s.env} and pushes, WITHOUT rotating the key. The removed " +
                             "machines still know the old key and can decrypt every secret of ${s.env} they could read " +
-                            "before, until you rotate (Revoke selected, or `nvolt rotate`). A \"rotation pending\" " +
+                            "before, until you rotate (Revoke selected, or `pqvolt rotate`). A \"rotation pending\" " +
                             "note is recorded. One fingerprint."
                     },
                 )
