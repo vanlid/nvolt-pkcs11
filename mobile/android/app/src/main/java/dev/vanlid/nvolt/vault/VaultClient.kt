@@ -28,6 +28,13 @@ interface VaultClient {
     fun listAccess(repoId: String, project: String, environment: String): String
     /** Replaces machineId's v1 wrap with a hybrid v2 wrap locally (needs Unlock); Push publishes it. */
     fun rewrap(repoId: String, project: String, environment: String, machineId: String)
+    /**
+     * Removes the machines' access to one environment locally (needs Unlock). rotate=true rotates its key once
+     * (and clears rotation-pending); rotate=false records rotation-pending. Push publishes it.
+     */
+    fun revoke(repoId: String, project: String, environment: String, machineIdsJson: String, rotate: Boolean)
+    /** {"pending":bool,"removed":[{"machine_id","removed_at","removed_by"}]}; needs no Unlock. */
+    fun rotationPending(repoId: String, project: String, environment: String): String
     fun push(repoId: String, message: String)
     fun discardLocal(repoId: String)
     fun lock()
@@ -66,6 +73,10 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     override fun listAccess(repoId: String, project: String, environment: String): String = c.listAccess(repoId, project, environment)
     override fun rewrap(repoId: String, project: String, environment: String, machineId: String) =
         c.rewrap(repoId, project, environment, machineId)
+    override fun revoke(repoId: String, project: String, environment: String, machineIdsJson: String, rotate: Boolean) =
+        c.revoke(repoId, project, environment, machineIdsJson, rotate)
+    override fun rotationPending(repoId: String, project: String, environment: String): String =
+        c.rotationPending(repoId, project, environment)
     override fun push(repoId: String, message: String) = c.push(repoId, message)
     override fun discardLocal(repoId: String) = c.discardLocal(repoId)
     override fun lock() = c.lock()

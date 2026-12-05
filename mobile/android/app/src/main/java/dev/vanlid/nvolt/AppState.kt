@@ -34,6 +34,7 @@ sealed interface Screen {
     data class Secret(val repoId: String, val project: String, val env: String, val key: String?) : Screen
     data class Join(val repoId: String) : Screen
     data class Grant(val repoId: String, val project: String, val env: String) : Screen
+    data object License : Screen
 }
 
 data class RepoInfo(val id: String, val url: String, val kind: String)
@@ -115,6 +116,8 @@ class AppState(
     var machines by mutableStateOf<List<MachineInfo>>(emptyList()); private set
     /** Grant screen: every machine with its access to the env, in Go's order (grantable first). */
     var access by mutableStateOf<List<AccessInfo>>(emptyList()); private set
+    /** Keys/Grant screen: machines removed from this env without a rotation (Go RotationPending); empty = none. */
+    var rotationPending by mutableStateOf<List<String>>(emptyList()); private set
     var joinStatus by mutableStateOf(JoinStatus.UNKNOWN); private set
     /** Shown on the Join screen once the blob is stored. */
     var grantHint by mutableStateOf<String?>(null); private set
@@ -189,6 +192,7 @@ class AppState(
         joinStatus = JoinStatus.UNKNOWN
         projects = emptyList()
         access = emptyList()
+        rotationPending = emptyList()
         machineId = null
         suggestedName = null
     }
@@ -208,8 +212,17 @@ class AppState(
                 }
             }
             is Screen.Envs -> envs = strings(withContext(io) { c.listEnvs(s.repoId, s.project) })
-            is Screen.Keys -> keys = strings(withContext(io) { c.listKeys(s.repoId, s.project, s.env) })
-            is Screen.Grant -> loadAccess(s)
+            is Screen.Keys -> {
+                keys = strings(withContext(io) { c.listKeys(s.repoId, s.project, s.env) })
+                loadPending(s, s.repoId, s.project, s.env)
+            }
+            is Screen.Grant -> {
+                // This phone's own ID in the repo, so it is never offered for grant/revoke.
+                val id = withContext(io) { ids.load(s.repoId) }
+                if (screen == s) machineId = id
+                loadAccess(s)
+                loadPending(s, s.repoId, s.project, s.env)
+            }
             is Screen.Join -> {
                 val json = withContext(io) { c.listMachines(s.repoId) }
                 val ms = parseMachines(json)
@@ -219,7 +232,7 @@ class AppState(
                 machineId = id
                 suggestedName = naming.suggestName(json, deviceName)
             }
-            is Screen.Secret, Screen.Settings -> Unit
+            is Screen.Secret, Screen.Settings, Screen.License -> Unit
         }
     }
 
@@ -379,6 +392,40 @@ class AppState(
         if (screen == s) loadAccess(s)
     }
 
+    /**
+     * Revokes [machines]' access to the env (Go Revoke; one fingerprint via the
+     * automatic unlock), then pushes. A refusal shows Go's message and nothing
+     * is pushed; a failed push keeps the change local and offers Push now
+     * (a conflict keeps its Discard way out instead).
+     */
+    fun revoke(s: Screen.Grant, machines: List<String>, rotate: Boolean) = launchOp(s.repoId) {
+        if (machines.isEmpty()) return@launchOp
+        val ids = JSONArray(machines).toString()
+        withUnlock(s.repoId, s.project, s.env) { it.revoke(s.repoId, s.project, s.env, ids, rotate) }
+        val what = "Revoked ${machines.joinToString(", ")} from ${s.env}" +
+            if (rotate) " and rotated its key" else " without rotating (rotation pending)"
+        try {
+            withContext(io) { requireClient().push(s.repoId, "nvolt mobile: revoke ${machines.joinToString(" ")} from ${s.project}/${s.env}") }
+            message = UiMessage("$what; pushed", UiMessage.Kind.INFO)
+        } catch (e: Exception) {
+            val m = classify(e, s.repoId, machineId ?: "<machine-id>")
+            message = if (m.kind == UiMessage.Kind.CONFLICT) m else m.copy(text = "$what locally, push failed: ${m.text}", pushRepo = s.repoId)
+        }
+        if (screen == s) {
+            loadAccess(s)
+            loadPending(s, s.repoId, s.project, s.env)
+        }
+    }
+
+    private suspend fun loadPending(s: Screen, repoId: String, project: String, env: String) {
+        val json = withContext(io) { requireClient().rotationPending(repoId, project, env) }
+        val o = org.json.JSONObject(json)
+        val ids = if (!o.optBoolean("pending")) emptyList() else o.optJSONArray("removed")?.let { a ->
+            List(a.length()) { a.getJSONObject(it).optString("machine_id") }.filter { it.isNotEmpty() }
+        }.orEmpty()
+        if (screen == s) rotationPending = ids
+    }
+
     private suspend fun loadAccess(s: Screen.Grant) {
         val list = parseAccess(withContext(io) { requireClient().listAccess(s.repoId, s.project, s.env) })
         if (screen == s) access = list
@@ -520,7 +567,7 @@ class AppState(
         is Screen.Secret -> s.repoId
         is Screen.Join -> s.repoId
         is Screen.Grant -> s.repoId
-        Screen.Repos, Screen.Settings -> null
+        Screen.Repos, Screen.Settings, Screen.License -> null
     }
 
     private fun launchOp(repoId: String? = null, op: suspend () -> Unit) {

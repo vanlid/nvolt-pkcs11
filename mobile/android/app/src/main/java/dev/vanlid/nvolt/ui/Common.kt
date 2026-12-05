@@ -53,6 +53,22 @@ fun <T> ItemList(items: List<T>, label: (T) -> String, detail: (T) -> String? = 
     }
 }
 
+/** Machines removed from the env without a key rotation: they still know the old key. */
+@Composable
+fun RotationPendingBanner(ids: List<String>) {
+    if (ids.isEmpty()) return
+    Card(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Text(
+            "Rotation pending: ${ids.joinToString(", ")}. They were removed without a key rotation and can still " +
+                "decrypt this environment with the old key until it is rotated (Revoke selected, or `nvolt rotate`).",
+            Modifier.padding(12.dp),
+        )
+    }
+}
+
 /** Errors, info and the sync-conflict way out (discard confirmed in place). */
 @Composable
 fun MessageBanner(msg: UiMessage, state: AppState) {
