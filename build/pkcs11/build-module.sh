@@ -195,7 +195,16 @@ EOF
 
   log "wolfSSL $WOLFSSL_TAG (static, cmake cross -> $TRIPLE)"
   git clone --depth 1 --branch "$WOLFSSL_TAG" https://github.com/wolfSSL/wolfssl.git "$WORK/wolfssl"
-  cmake_build "$WORK/wolfssl" -DBUILD_SHARED_LIBS=OFF \
+  # -DHAVE_GETPID=OFF pre-seeds the cache entry that wolfSSL >= 5.9.4's
+  # check_symbol_exists(getpid "unistd.h") would set (mingw's unistd.h declares
+  # it). With it ON, options.h gets HAVE_GETPID and random.c calls getpid() for
+  # its fork check, but a SINGLE_THREADED Windows build never includes
+  # <process.h>/<unistd.h> there: llvm-mingw (windows-arm64) fails with
+  # "call to undeclared function 'getpid'" (random.c:2961/3570); gcc < 14
+  # (windows-amd64) only warns. OFF goes into options.h, so wolfTPM/wolfPKCS11
+  # see the same WC_RNG layout (no pid field), exactly as with 5.9.2, which
+  # never exported HAVE_GETPID. Windows has no fork(), so nothing is lost.
+  cmake_build "$WORK/wolfssl" -DBUILD_SHARED_LIBS=OFF -DHAVE_GETPID=OFF \
     -DWOLFSSL_EXAMPLES=no -DWOLFSSL_CRYPT_TESTS=no -DWOLFSSL_SINGLE_THREADED=yes \
     -DWOLFSSL_AESCFB=yes -DWOLFSSL_KEYGEN=yes -DWOLFSSL_PWDBASED=yes \
     -DWOLFSSL_CRYPTOCB=yes -DWOLFSSL_PUBLIC_MP=yes -DWOLFSSL_WC_RSA_DIRECT=yes \
