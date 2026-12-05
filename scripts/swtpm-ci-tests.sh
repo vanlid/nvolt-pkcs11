@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# swtpm-ci-tests.sh [purego|static|all]
+# swtpm-ci-tests.sh regress [runs]      (item-16 thread regression, repeated)
+#
+# Runs the swtpm-gated TPM tests. Expects the environment scripts/swtpm-test.sh
+# (locally, in Docker) or the tpm-swtpm CI job sets up: swtpm on :2321/:2322,
+# the TPM_INTERFACE=swtpm module at internal/pkcs11/dist/module.bin
+# (NVOLT_SWTPM_MODULE) with its static archives in internal/pkcs11/dist/static,
+# NVOLT_TEST_SWTPM=1 NVOLT_TEST_TPM=1, WOLFPKCS11_TOKEN_PATH, NVOLT_CONFIG and
+# NVOLT_PKCS11_PIN / NVOLT_SWTPM_PIN.
+#
+#   scripts/swtpm-test.sh scripts/swtpm-ci-tests.sh          # both loaders, local
+#   scripts/swtpm-test.sh scripts/swtpm-ci-tests.sh purego   # purego only
+#   scripts/swtpm-test.sh scripts/swtpm-ci-tests.sh regress 10  # thread regression x10 per loader
+#
+# Both loader passes share one swtpm + token store, so packages run with -p 1
+# (one process talks to the TPM at a time) and the tests are idempotent on an
+# already-initialized token.
+#
+# The tests (all skip without NVOLT_TEST_SWTPM, so plain `go test ./...` is
+# unaffected):
+#   internal/pkcs11      TestSwtpmListTokens, TestSwtpmRSAKeygenOAEP, TestSwtpmAESGCM,
+#                        TestSwtpmThreadAffinity + TestSwtpmConcurrentCallers (item 16
+#                        regression), TestCgo* (tpm_static, NVOLT_TEST_TPM)
+#   internal/keyprovider TestPKCS11SealerSwtpm (tpm seed sealer, AES-256-GCM)
+#   internal/cli         TestSwtpmCLIEndToEnd (built binary: generate/init/join/push/
+#                        machine upgrade --sealer tpm/run/pull on a local vault)
+set -euo pipefail
+: "${NVOLT_TEST_SWTPM:?run inside scripts/swtpm-test.sh or the tpm-swtpm CI job}"
+
+mode=${1:-all}
+pkgs=(./internal/pkcs11/ ./internal/keyprovider/ ./internal/cli/)
+run='Swtpm|Cgo'
+status=0
+
+# TestSwtpmConcurrentCallers runs last, in its own step per loader: on a loader
+# that does not serialise module calls (pre item-16) the racing calls leave the
+# swtpm/token in a broken state (later C_Initialize: CKR_DEVICE_ERROR), which
+# would otherwise fail every test after it for an unrelated reason.
+want() { [ "$mode" = "$1" ] || [ "$mode" = all ]; }
+
+# swtpm's socket interface has no resource manager (unlike /dev/tpmrm0 or
+# Windows TBS, which flush a client's handles when it disconnects), so a process
+# that exits without flushing (e.g. a C_Finalize that failed on the wrong
+# thread) leaves its SRK/session loaded; after 3 such leaks the simulator is out
+# of object slots and every later C_Initialize fails with CKR_FUNCTION_FAILED.
+# Report and flush leftovers between steps (tpm2-tools' swtpm TCTI) so each step
+# starts clean; a healthy run leaks nothing.
+flush_tpm() {
+	command -v tpm2_getcap >/dev/null 2>&1 || return 0
+	local tcti=swtpm:host=127.0.0.1,port=2321 leaked
+	leaked=$(tpm2_getcap -T "$tcti" handles-transient 2>/dev/null | grep -c 0x || true)
+	if [ "${leaked:-0}" != 0 ]; then
+		echo "swtpm: WARNING: $1 left $leaked transient object(s) loaded on the TPM (flushing)" >&2
+	fi
+	tpm2_flushcontext -T "$tcti" -t >/dev/null 2>&1 || true
+	tpm2_flushcontext -T "$tcti" -l >/dev/null 2>&1 || true
+	tpm2_flushcontext -T "$tcti" -s >/dev/null 2>&1 || true
+}
+# regress [runs]: the item-16 thread regression only, <runs> fresh processes
+# per loader and test (default 10), flushing the TPM between runs; prints one
+# SWTPM-THREAD line per run and a summary. Exit 1 if any run failed.
+if [ "$mode" = regress ]; then
+	runs=${2:-10}
+	declare -A ok fail
+	for test in TestSwtpmThreadAffinity TestSwtpmConcurrentCallers; do
+		for tags in pkcs11 tpm_static; do
+			cgo=0; [ "$tags" = tpm_static ] && cgo=1
+			k="$test/$tags"; ok[$k]=0; fail[$k]=0
+			for i in $(seq 1 "$runs"); do
+				if out=$(CGO_ENABLED=$cgo go test -count=1 -vet=off -tags "$tags" -run "^$test\$" -v ./internal/pkcs11/ 2>&1); then
+					ok[$k]=$((ok[$k] + 1))
+				else
+					fail[$k]=$((fail[$k] + 1)); status=1
+				fi
+				line=$(printf '%s\n' "$out" | grep -oE 'SWTPM-THREAD.*' || printf '%s\n' "$out" | grep -E 'swtpm_test.go|signal|panic' | head -1)
+				echo "[$k #$i] ${line:-no output}"
+				flush_tpm "$k #$i"
+			done
+		done
+	done
+	echo "== summary (runs passed/failed per test and loader)"
+	for k in "${!ok[@]}"; do echo "  $k: ${ok[$k]} passed, ${fail[$k]} failed"; done | sort
+	exit $status
+fi
+
+export NVOLT_SWTPM_SKIP_CONCURRENT=1
+if want purego; then
+	echo "== swtpm: purego loader (-tags pkcs11, module dlopened from $NVOLT_SWTPM_MODULE)" >&2
+	CGO_ENABLED=0 go test -p 1 -count=1 -vet=off -tags pkcs11 -run "$run" -v "${pkgs[@]}" || status=1
+	flush_tpm "purego pass"
+fi
+if want static; then
+	echo "== swtpm: cgo static loader (-tags tpm_static, module linked in)" >&2
+	CGO_ENABLED=1 go test -p 1 -count=1 -vet=off -tags tpm_static -run "$run" -v "${pkgs[@]}" || status=1
+	flush_tpm "static pass"
+fi
+unset NVOLT_SWTPM_SKIP_CONCURRENT
+if want purego; then
+	echo "== swtpm: concurrent callers, purego loader" >&2
+	CGO_ENABLED=0 go test -count=1 -vet=off -tags pkcs11 -run 'TestSwtpmConcurrentCallers' -v ./internal/pkcs11/ || status=1
+	flush_tpm "purego concurrent"
+fi
+if want static; then
+	echo "== swtpm: concurrent callers, cgo static loader" >&2
+	CGO_ENABLED=1 go test -count=1 -vet=off -tags tpm_static -run 'TestSwtpmConcurrentCallers' -v ./internal/pkcs11/ || status=1
+	flush_tpm "static concurrent"
+fi
+exit $status

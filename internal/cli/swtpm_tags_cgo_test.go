@@ -1,0 +1,7 @@
+//go:build linux && tpm_static && !pkcs11
+
+package cli
+
+// swtpmCLITags builds the e2e binary with the cgo static loader (module linked
+// in; needs CGO_ENABLED=1 and internal/pkcs11/dist/static).
+const swtpmCLITags = "tpm_static"

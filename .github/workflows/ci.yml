@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dist, feat/hybrid-mobile]
   pull_request: {}
 
 jobs:
@@ -71,3 +71,79 @@ jobs:
           MODULE=$(ls /usr/lib/softhsm/libsofthsm2.so /usr/lib/*/softhsm/libsofthsm2.so 2>/dev/null | head -1)
           export NVOLT_TEST_PKCS11_MODULE="$MODULE" NVOLT_PKCS11_PIN=1234
           CGO_ENABLED=0 go test -tags pkcs11 -vet=off ./...
+
+  # Linux TPM tests against a software TPM (swtpm/libtpms) and the wolfPKCS11
+  # module built for it (TPM_INTERFACE=swtpm: wolfTPM's TCG simulator socket
+  # interface). The same steps run locally in Docker via
+  #   scripts/swtpm-test.sh scripts/swtpm-ci-tests.sh
+  # Not a required check; nothing depends on it. Never touches a real TPM.
+  tpm-swtpm:
+    name: TPM tests on swtpm (purego + tpm_static)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+
+      # swtpm-tools pulls in swtpm_setup (unused here, but it is the supported
+      # package set); tpm2-tools lets scripts/swtpm-ci-tests.sh report and flush
+      # handles a test process leaked (the socket interface has no resource
+      # manager). autoconf/automake/libtool build the wolf stack.
+      - name: Install swtpm + build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y swtpm swtpm-tools tpm2-tools autoconf automake libtool file perl
+
+      # Keyed on exactly what determines the module: the pins and the build
+      # script. The shared module and the static archives (for -tags
+      # tpm_static) come out of one build-module.sh run.
+      - name: Cache wolfPKCS11 swtpm module
+        id: module-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/swtpm-module
+          key: swtpm-module-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pkcs11/versions.env', 'build/pkcs11/build-module.sh') }}
+
+      - name: Build wolfPKCS11 module (TPM_INTERFACE=swtpm)
+        if: steps.module-cache.outputs.cache-hit != 'true'
+        run: |
+          TPM_INTERFACE=swtpm STATIC_ARCHIVES="$RUNNER_TEMP/swtpm-module/static" \
+            build/pkcs11/build-module.sh "$RUNNER_TEMP/swtpm-module/libwolfpkcs11.so"
+
+      - name: Install module into the tree
+        run: |
+          mkdir -p internal/pkcs11/dist
+          cp "$RUNNER_TEMP/swtpm-module/libwolfpkcs11.so" internal/pkcs11/dist/module.bin
+          rm -rf internal/pkcs11/dist/static
+          cp -r "$RUNNER_TEMP/swtpm-module/static" internal/pkcs11/dist/static
+
+      - name: Start swtpm
+        run: |
+          mkdir -p "$RUNNER_TEMP/tpm"
+          swtpm socket --tpm2 --tpmstate dir="$RUNNER_TEMP/tpm" \
+            --server type=tcp,port=2321 --ctrl type=tcp,port=2322 \
+            --flags not-need-init,startup-clear \
+            --log file="$RUNNER_TEMP/swtpm.log" --daemon
+          for _ in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/2321) 2>/dev/null && exit 0; sleep 0.1; done
+          echo "swtpm did not start"; cat "$RUNNER_TEMP/swtpm.log"; exit 1
+
+      # Purego pass (module dlopened, -tags pkcs11) and cgo static pass
+      # (-tags tpm_static, archives linked in), then the item-16 concurrency
+      # test per loader. See the script header for the test list.
+      - name: swtpm TPM tests
+        env:
+          NVOLT_TEST_SWTPM: "1"
+          NVOLT_TEST_TPM: "1"
+          NVOLT_SWTPM_PIN: "1234"
+          NVOLT_PKCS11_PIN: "1234"
+        run: |
+          mkdir -p "$RUNNER_TEMP/nvolt-token" "$RUNNER_TEMP/nvolt-config"
+          export WOLFPKCS11_TOKEN_PATH="$RUNNER_TEMP/nvolt-token" NVOLT_CONFIG="$RUNNER_TEMP/nvolt-config"
+          export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
+          scripts/swtpm-ci-tests.sh all
+
+      - name: swtpm log
+        if: failure()
+        run: cat "$RUNNER_TEMP/swtpm.log" || true
