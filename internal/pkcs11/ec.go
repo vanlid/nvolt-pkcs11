@@ -16,6 +16,7 @@ package pkcs11
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 )
@@ -127,14 +128,24 @@ func (s *Session) HasKeys() (bool, error) {
 // Montgomery and unknown key types, classified (KeyInfo.KeyType) but not
 // judged: whether pqvolt can use a key on this hardware is the key
 // provider's capability table.
-func (s *Session) listKeysOnToken(label string) []KeyInfo {
+//
+// loggedIn says whether the session is authenticated. wolfPKCS11 2.2 (the TPM
+// token, label "wolfPKCS11") crashes with a NULL dereference on
+// C_GetAttributeValue(CKA_EC_PARAMS / CKA_EC_POINT) of a TPM EC key, public
+// or private, before login (seen on swtpm); there an EC key is reported as
+// KeyType "ec-hidden" (curve shown after login) without reading those.
+func (s *Session) listKeysOnToken(label string, loggedIn bool) []KeyInfo {
 	keys := s.listRSAKeysOnToken(label)
 	seen := map[string]bool{}
 	for i := range keys {
 		keys[i].KeyType = "rsa"
 		seen[string(keys[i].ID)] = true
 	}
-	for _, class := range []uintptr{CKO_PRIVATE_KEY, CKO_PUBLIC_KEY} {
+	// Public-key objects first: their attributes are always readable, and
+	// wolfPKCS11 2.2 crashes (NULL dereference) on C_GetAttributeValue
+	// (CKA_EC_PARAMS) of a TPM EC private key before login. A private key is
+	// only inspected when it has no public object with the same CKA_ID.
+	for _, class := range []uintptr{CKO_PUBLIC_KEY, CKO_PRIVATE_KEY} {
 		objs, err := s.findTyped(class, 0, true, nil)
 		if err != nil {
 			continue
@@ -153,10 +164,21 @@ func (s *Session) listKeysOnToken(label string) []KeyInfo {
 				continue
 			}
 			seen[string(id)] = true
+			if kt == CKK_EC && !loggedIn && ecAttrsCrashPreLogin(label) {
+				lbl, _ := s.attributeValue(obj, CKA_LABEL)
+				keys = append(keys, KeyInfo{TokenLabel: label, Label: string(lbl), ID: id, CKKeyType: kt, KeyType: KeyTypeECHidden})
+				continue
+			}
 			keys = append(keys, s.nonRSAKeyInfo(label, obj, kt, id))
 		}
 	}
 	return keys
+}
+
+// ecAttrsCrashPreLogin reports whether reading EC attributes before login
+// is unsafe on this token: wolfPKCS11's TPM slot.
+func ecAttrsCrashPreLogin(tokenLabel string) bool {
+	return strings.EqualFold(strings.TrimSpace(tokenLabel), "wolfPKCS11")
 }
 
 // nonRSAKeyInfo classifies a non-RSA key object.
@@ -197,21 +219,17 @@ func (s *Session) nonRSAKeyInfo(label string, obj Object, kt uintptr, id []byte)
 	return ki
 }
 
-// ecParams reads CKA_EC_PARAMS from obj, or from a key object with the same
-// CKA_ID when obj does not expose it.
+// ecParams reads CKA_EC_PARAMS from the public-key object with obj's CKA_ID
+// when there is one (see listKeysOnToken for why private objects come last),
+// else from obj itself.
 func (s *Session) ecParams(obj Object, id []byte) []byte {
-	if v, err := s.attributeValue(obj, CKA_EC_PARAMS); err == nil && len(v) > 0 {
-		return v
+	var cands []Object
+	if len(id) > 0 {
+		cands, _ = s.findTyped(CKO_PUBLIC_KEY, 0, true, id)
 	}
-	for _, class := range []uintptr{CKO_PUBLIC_KEY, CKO_PRIVATE_KEY} {
-		objs, err := s.findTyped(class, 0, true, id)
-		if err != nil {
-			continue
-		}
-		for _, o := range objs {
-			if v, err := s.attributeValue(o, CKA_EC_PARAMS); err == nil && len(v) > 0 {
-				return v
-			}
+	for _, o := range append(cands, obj) {
+		if v, err := s.attributeValue(o, CKA_EC_PARAMS); err == nil && len(v) > 0 {
+			return v
 		}
 	}
 	return nil
@@ -255,10 +273,10 @@ func (s *Session) FindECPrivateKey(id []byte) (Object, error) {
 }
 
 // KeyByID returns the classified key (any type) with CKA_ID id on the
-// session's token, without logging in where the token allows it (public-key
-// objects are visible pre-login).
+// session's token. Call it on a logged-in session (EC curves on the TPM
+// token are only read after login).
 func (s *Session) KeyByID(tokenLabel string, id []byte) (KeyInfo, error) {
-	for _, k := range s.listKeysOnToken(tokenLabel) {
+	for _, k := range s.listKeysOnToken(tokenLabel, true) {
 		if string(k.ID) == string(id) {
 			return k, nil
 		}

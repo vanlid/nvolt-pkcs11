@@ -192,6 +192,10 @@ func decodeULong(b []byte) (uintptr, bool) {
 // errNoECPoint is returned when neither half of an EC key exposes CKA_EC_POINT.
 var errNoECPoint = errors.New("the token does not expose the EC public point (CKA_EC_POINT)")
 
+// KeyTypeECHidden is the KeyInfo.KeyType of an EC key whose curve cannot be
+// read before login (wolfPKCS11 TPM token, see listKeysOnToken).
+const KeyTypeECHidden = "ec-hidden"
+
 // Describe renders the key's type and size for listings: "RSA-2048",
 // "EC P-256", "Ed25519", "EC secp256k1", "key type 0x..".
 func (k KeyInfo) Describe() string {
@@ -209,6 +213,8 @@ func (k KeyInfo) Describe() string {
 		return "EC P-521"
 	case "secp256k1":
 		return "EC secp256k1"
+	case KeyTypeECHidden:
+		return "EC (curve hidden until login)"
 	case "ec":
 		if k.Curve != "" {
 			return "EC curve " + k.Curve

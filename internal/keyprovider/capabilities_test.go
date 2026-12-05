@@ -21,6 +21,7 @@ func TestHardwareForModule(t *testing.T) {
 		{"/usr/lib/libykcs11.so", "YubiKey PIV #1", HardwarePIV},
 		{"/opt/homebrew/lib/opensc-pkcs11.so", "OpenPGP card (User PIN)", HardwareToken},
 		{"/usr/lib/softhsm/libsofthsm2.so", "nvolt-test", HardwareToken},
+		{"/work/src/internal/pkcs11/dist/module.bin", "wolfPKCS11", HardwareTPM},
 	}
 	for _, c := range cases {
 		if got := HardwareForModule(c.module, c.token); got != c.want {

@@ -76,6 +76,9 @@ var pkcs11ListCases = []struct {
 		Current: &currentPKCS11Key{Module: "embedded", Token: "wolfPKCS11", ID: []byte{1}},
 		Modules: []moduleView{tpmModule(pkcs11.TokenListing{Label: "wolfPKCS11", Keys: []pkcs11.KeyInfo{ecKey("wolfPKCS11", 1, "p256", 256)}})},
 	}},
+	{"tpm-ec-hidden-prelogin", pkcs11ListView{
+		Modules: []moduleView{tpmModule(pkcs11.TokenListing{Label: "wolfPKCS11", Keys: []pkcs11.KeyInfo{{TokenLabel: "wolfPKCS11", ID: []byte{1}, KeyType: pkcs11.KeyTypeECHidden}}})},
+	}},
 	{"tpm-p521-refused", pkcs11ListView{
 		Modules: []moduleView{tpmModule(pkcs11.TokenListing{Label: "wolfPKCS11", Keys: []pkcs11.KeyInfo{ecKey("wolfPKCS11", 2, "p521", 521)}})},
 	}},

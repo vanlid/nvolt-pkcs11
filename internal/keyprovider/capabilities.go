@@ -115,13 +115,18 @@ func CapabilitySummary() string {
 }
 
 // HardwareForModule classifies a PKCS#11 module/token: the built-in or a
-// wolfPKCS11/TPM-named module is the TPM; OpenSC or ykcs11 with a PIV token
+// wolfPKCS11/TPM-named module, or a token labelled "wolfPKCS11", is the TPM; OpenSC or ykcs11 with a PIV token
 // is PIV; everything else (SoftHSM, HSMs, OpenPGP cards) is a generic token.
 func HardwareForModule(module, tokenLabel string) Hardware {
 	mod := strings.ToLower(module)
 	base := strings.ToLower(filepath.Base(strings.ReplaceAll(module, `\`, "/")))
 	switch {
 	case mod == "embedded" || mod == "builtin" || strings.Contains(base, "wolf") || strings.Contains(base, "tpm"):
+		return HardwareTPM
+	case strings.EqualFold(strings.TrimSpace(tokenLabel), "wolfPKCS11"):
+		// wolfPKCS11's TPM slot label: a module loaded under another file
+		// name (e.g. a copied module.bin) is still the TPM. pqvolt only ships
+		// wolfPKCS11 built for the TPM.
 		return HardwareTPM
 	case strings.Contains(base, "ykcs11"):
 		return HardwarePIV
@@ -193,8 +198,8 @@ func refusal(hw Hardware, kt string) string {
 	switch kt {
 	case "ed25519", "ed448":
 		if hw == HardwarePIV {
-			return "Ed25519 keys are signature-only (pqvolt needs a key that can decrypt or do ECDH), and Ed25519/X25519 on a YubiKey " +
-				"need firmware 5.7+ and OpenSC support, which pqvolt cannot rely on; " + tokenUseInstead + " (ykman piv keys generate --algorithm ECCP256)"
+			return "Ed25519 is signature-only, and Ed25519/X25519 on a YubiKey need firmware 5.7+ and OpenSC support that pqvolt " +
+				"cannot rely on; " + tokenUseInstead + " (ykman piv keys generate --algorithm ECCP256)"
 		}
 		return "Ed25519 keys are signature-only (pqvolt needs a key that can decrypt or do ECDH); " + useInsteadFor(hw)
 	case keytype.X25519, "x448":
@@ -245,6 +250,10 @@ func CheckKey(hw Hardware, kt string, bits int, m *TokenMechs) (string, error) {
 		if bits > keytype.MaxRSABits {
 			return "", fmt.Errorf("RSA-%d is too large (pqvolt supports at most %d bits)", bits, keytype.MaxRSABits)
 		}
+	case pkcs11.KeyTypeECHidden:
+		// The TPM token hides EC curves until login; EnrollKey re-checks
+		// the real curve after login.
+		return "p256-ecdh/p384-ecdh (curve shown after login)", nil
 	case keytype.P256, keytype.P384, keytype.P521, keytype.X25519, "ed25519", "ed448", "x448":
 	case "secp256k1":
 		return "", fmt.Errorf("EC curve secp256k1 is not supported: %s", useInsteadFor(hw))
@@ -363,6 +372,19 @@ func CheckGenerate(hw Hardware, g GenKeyType, m *TokenMechs) error {
 		return fmt.Errorf("--key-type %s: %s (this token allows: %s)", g.Name, r, strings.Join(names, ", "))
 	}
 	return nil
+}
+
+// GenKeyTypeDesc renders a --key-type value for messages: "EC P-256",
+// "RSA-2048".
+func GenKeyTypeDesc(name string) string {
+	g, ok := genKeyTypes[name]
+	if !ok {
+		return name
+	}
+	if g.KeyType == keytype.RSA {
+		return fmt.Sprintf("RSA-%d", g.Bits)
+	}
+	return "EC " + keyTypeName(g.KeyType)
 }
 
 // DefaultNewKeyType is the --key-type default for a new key on hw: the

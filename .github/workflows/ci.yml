@@ -131,7 +131,9 @@ jobs:
 
       # Purego pass (module dlopened, -tags pkcs11) and cgo static pass
       # (-tags tpm_static, archives linked in), then the item-16 concurrency
-      # test per loader. See the script header for the test list.
+      # test per loader. Includes the items 19-20 EC tests (TestSwtpmECDH,
+      # TestSwtpmCLIECEndToEnd: TPM P-256/P-384 end to end, token stores
+      # under /tmp). See the script header for the test list.
       - name: swtpm TPM tests
         env:
           NVOLT_TEST_SWTPM: "1"

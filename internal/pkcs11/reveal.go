@@ -37,6 +37,12 @@ func FillHiddenKeyInfo(module, tokenLabel, pin string, keys []KeyInfo) ([]KeyInf
 	}
 
 	for i := range out {
+		if out[i].KeyType == KeyTypeECHidden {
+			if ki, err := sess.KeyByID(tokenLabel, out[i].ID); err == nil {
+				out[i] = ki
+			}
+			continue
+		}
 		if out[i].Bits != 0 {
 			continue
 		}

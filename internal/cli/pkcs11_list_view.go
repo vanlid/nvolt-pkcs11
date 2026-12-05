@@ -193,6 +193,22 @@ func keyVerdict(m moduleView, tok pkcs11.TokenListing, k pkcs11.KeyInfo) (scheme
 	return scheme, ""
 }
 
+// generateHintTypes describes `pkcs11 generate`'s default and --key-type
+// choices for tok: "EC P-256 by default; --key-type rsa2048|...".
+func generateHintTypes(m moduleView, tok pkcs11.TokenListing) string {
+	hw := keyprovider.HardwareForModule(m.Path, tok.Label)
+	if m.Kind == moduleTPM {
+		hw = keyprovider.HardwareTPM
+	}
+	mechs := keyprovider.MechsOf(tok)
+	var names []string
+	for _, g := range keyprovider.GenerateChoices(hw, mechs) {
+		names = append(names, g.Name)
+	}
+	return fmt.Sprintf("%s by default; --key-type %s",
+		keyprovider.GenKeyTypeDesc(keyprovider.DefaultNewKeyType(hw, mechs)), strings.Join(names, "|"))
+}
+
 // usableTokenKeys returns the keys of tok that pqvolt can use on module.
 func usableTokenKeys(module string, tok pkcs11.TokenListing) []pkcs11.KeyInfo {
 	m := moduleView{Kind: moduleKindOf(module, ""), Path: module}
@@ -209,7 +225,7 @@ func usableTokenKeys(module string, tok pkcs11.TokenListing) []pkcs11.KeyInfo {
 func renderNoKeyHint(w io.Writer, m moduleView, tok pkcs11.TokenListing) {
 	switch m.Kind {
 	case moduleTPM:
-		fmt.Fprintln(w, "    Create one on the TPM with (EC P-256 by default; --key-type rsa2048|rsa3072|p256|p384):")
+		fmt.Fprintf(w, "    Create one on the TPM with (%s):\n", generateHintTypes(m, tok))
 		fmt.Fprintf(w, "      pqvolt pkcs11 generate --pkcs11-module embedded --token %s\n", tok.Label)
 	case moduleOpenSC:
 		if !pivToken(m, tok) {
@@ -235,7 +251,7 @@ func renderNoKeyHint(w io.Writer, m moduleView, tok pkcs11.TokenListing) {
 		fmt.Fprintln(w, "    `ykman piv keys generate --algorithm ECCP256 <slot> pub.pem` (this replaces whatever is in the slot),")
 		fmt.Fprintln(w, "    then `ykman piv certificates generate --subject \"CN=pqvolt\" <slot> pub.pem`.")
 	default:
-		fmt.Fprintln(w, "    Create one on the token with (RSA-2048 by default; --key-type rsa2048|rsa3072|rsa4096|p256|p384|p521):")
+		fmt.Fprintf(w, "    Create one on the token with (%s):\n", generateHintTypes(m, tok))
 		fmt.Fprintf(w, "      pqvolt pkcs11 generate --pkcs11-module %s --token %s\n", m.Path, tok.Label)
 	}
 }

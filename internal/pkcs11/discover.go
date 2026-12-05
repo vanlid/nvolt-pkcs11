@@ -49,7 +49,7 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 			continue
 		}
 		s := &Session{m: m, handle: handle.get(), slot: slot}
-		keys := s.listKeysOnToken(label)
+		keys := s.listKeysOnToken(label, false)
 		ids, listed := s.listObjectIDsOnToken()
 		mechs, probed := s.ProbeMechanisms()
 		_ = s.Close()

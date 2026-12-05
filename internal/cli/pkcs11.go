@@ -270,7 +270,7 @@ func collectModuleView(module, name, source string) (moduleView, error) {
 // during no-login discovery (Bits == 0), i.e. whether a login would reveal more.
 func hasHiddenKey(keys []pkcs11.KeyInfo) bool {
 	for _, k := range keys {
-		if k.Bits == 0 && (k.KeyType == "" || k.KeyType == "rsa") {
+		if (k.Bits == 0 && (k.KeyType == "" || k.KeyType == "rsa")) || k.KeyType == pkcs11.KeyTypeECHidden {
 			return true
 		}
 	}

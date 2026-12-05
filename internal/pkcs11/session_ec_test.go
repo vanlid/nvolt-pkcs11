@@ -216,7 +216,7 @@ func TestListKeysClassifiesTypes(t *testing.T) {
 		{typ: CKA_ID, val: []byte{0x4c}},
 	})
 	types := map[string]string{}
-	for _, k := range sess.listKeysOnToken("nvolt-test") {
+	for _, k := range sess.listKeysOnToken("nvolt-test", true) {
 		types[string(k.ID)] = k.KeyType
 	}
 	if types["\x01"] != "rsa" || types["\x4b"] != "p256" || types["\x4c"] != "ed25519" {
