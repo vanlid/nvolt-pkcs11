@@ -133,6 +133,12 @@ func Open(path string) (*Module, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Before the library is loaded or initialized: back up a 2.1-era
+		// token store once if this module is wolfPKCS11 >= 2.2 (tokenstore.go).
+		// Fails closed. Only the built-in module: its store is nvolt's.
+		if err := prepareWolfTokenStore(wolfModuleVersion(embeddedModuleBytes)); err != nil {
+			return nil, err
+		}
 		path = extracted
 	}
 	w := newThreadWorker()

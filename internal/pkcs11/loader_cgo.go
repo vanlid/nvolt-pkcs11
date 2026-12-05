@@ -3,6 +3,7 @@
 package pkcs11
 
 // #include <wolfpkcs11/pkcs11.h>
+// #include <wolfpkcs11/version.h>
 import "C"
 
 import (
@@ -61,6 +62,12 @@ type Module struct {
 	w *threadWorker
 }
 
+// staticWolfVersion is the linked wolfPKCS11's version, from its headers.
+var staticWolfVersion = wolfVersion{
+	major: int((C.LIBWOLFPKCS11_VERSION_HEX >> 24) & 0xff),
+	minor: int((C.LIBWOLFPKCS11_VERSION_HEX >> 16) & 0xff),
+}
+
 // Open ignores the path (the module is linked in) and resolves the function
 // list from the statically-linked C_GetFunctionList. No dlopen, so this works
 // in a fully-static binary. C_Initialize is intentionally NOT called here: that
@@ -69,6 +76,12 @@ type Module struct {
 func Open(_ string) (*Module, error) {
 	initMu.Lock()
 	defer initMu.Unlock()
+	// The linked-in library is nvolt's own wolfPKCS11 build: back up a
+	// 2.1-era token store once before a >= 2.2 library first touches it
+	// (tokenstore.go). Fails closed.
+	if err := prepareWolfTokenStore(staticWolfVersion); err != nil {
+		return nil, err
+	}
 	if cgoWorker == nil {
 		cgoWorker = newThreadWorker()
 	}

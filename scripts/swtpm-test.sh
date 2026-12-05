@@ -36,8 +36,16 @@
 # WOLF_BUILD_SCRIPT=/path/to/build-module.sh additionally swaps the build script
 # (e.g. the wolf-bump branch's, if it carries build fixes this one lacks).
 #
+# A second, older module beside the main one (item 19 B: a token store written
+# by wolfPKCS11 2.1, then opened by 2.2):
+#   WOLF_PINS_OLD=/path/to/old-versions.env scripts/swtpm-test.sh <cmd>
+# builds (and caches, same key scheme) that pin set with the same build script
+# and exports its .so as NVOLT_SWTPM_MODULE_OLD (the slot also keeps its versions.env
+# and build.log).
+#
 # Environment overrides:
 #   WOLF_PINS             alternative versions.env (see above)
+#   WOLF_PINS_OLD         versions.env of a second module -> NVOLT_SWTPM_MODULE_OLD
 #   WOLF_BUILD_SCRIPT     alternative build-module.sh (see above)
 #   NVOLT_SWTPM_REPO      checkout to mount and test (default: this script's repo),
 #                         e.g. another worktree whose tests should run on this harness;
@@ -91,6 +99,11 @@ for f in "$PINS" "$BUILD_SCRIPT"; do
 	[ -f "$f" ] || { echo "swtpm-test: $f not found" >&2; exit 2; }
 done
 PINS=$(cd "$(dirname "$PINS")" && pwd -P)/$(basename "$PINS")
+PINS_OLD=${WOLF_PINS_OLD:-}
+if [ -n "$PINS_OLD" ]; then
+	[ -f "$PINS_OLD" ] || { echo "swtpm-test: $PINS_OLD not found" >&2; exit 2; }
+	PINS_OLD=$(cd "$(dirname "$PINS_OLD")" && pwd -P)/$(basename "$PINS_OLD")
+fi
 BUILD_SCRIPT=$(cd "$(dirname "$BUILD_SCRIPT")" && pwd -P)/$(basename "$BUILD_SCRIPT")
 
 platform_args=()
@@ -124,6 +137,13 @@ echo "swtpm-test: pins $PINS ($(grep -E '^WOLF[A-Z0-9]*_TAG=' "$PINS" | tr '\n' 
 echo "swtpm-test: module cache $CACHE/$slot$([ -f "$CACHE/$slot/.ok" ] && echo ' (hit)' || echo ' (miss, building)')" >&2
 
 mounts=(-v "$REPO:/src:ro" -v "$CACHE:/cache" -v "$PINS:/pins/versions.env:ro" -v "$BUILD_SCRIPT:/pins/build-module.sh:ro")
+slot_old=
+if [ -n "$PINS_OLD" ]; then
+	key_old=$({ cat "$PINS_OLD" "$BUILD_SCRIPT"; echo "WOLF_DEBUG=${WOLF_DEBUG:-0} $arch"; } | sha)
+	slot_old="$arch-$key_old"
+	mounts+=(-v "$PINS_OLD:/pins-old/versions.env:ro")
+	echo "swtpm-test: old module pins $PINS_OLD ($(grep -E '^WOLF[A-Z0-9]*_TAG=' "$PINS_OLD" | tr '\n' ' ')) cache $CACHE/$slot_old$([ -f "$CACHE/$slot_old/.ok" ] && echo ' (hit)' || echo ' (miss, building)')" >&2
+fi
 goproxy="https://proxy.golang.org,direct"
 if command -v go >/dev/null 2>&1; then
 	hostmod=$(go env GOMODCACHE 2>/dev/null || true)
@@ -147,24 +167,35 @@ trap cleanup EXIT INT TERM
 
 # shellcheck disable=SC2016 # expanded inside the container
 inner='set -euo pipefail
-slot=/cache/$SWTPM_SLOT
-if [ ! -f "$slot/.ok" ]; then
+# build_slot <cache slot dir> <versions.env>
+build_slot() {
+	local slot=$1 pins=$2
+	[ -f "$slot/.ok" ] && return 0
 	# Stage build-module.sh next to the chosen versions.env (it sources the
 	# versions.env beside itself), build into a private dir, then publish it to
 	# the cache atomically.
+	local b
 	b=$(mktemp -d /cache/.build-XXXXXX)
 	mkdir -p "$b/repo/build/pkcs11"
-	cp /pins/build-module.sh /pins/versions.env "$b/repo/build/pkcs11/"
+	cp /pins/build-module.sh "$b/repo/build/pkcs11/"
+	cp "$pins" "$b/repo/build/pkcs11/versions.env"
 	chmod +x "$b/repo/build/pkcs11/build-module.sh"
 	if ! TPM_INTERFACE=swtpm STATIC_ARCHIVES="$b/out/static" \
 		"$b/repo/build/pkcs11/build-module.sh" "$b/out/libwolfpkcs11.so" >"$b/build.log" 2>&1; then
 		tail -60 "$b/build.log" >&2; echo "swtpm-test: module build failed (log: $b/build.log)" >&2; exit 1
 	fi
-	cp /pins/versions.env "$b/out/versions.env"
+	cp "$pins" "$b/out/versions.env"
 	cp "$b/build.log" "$b/out/build.log"
 	touch "$b/out/.ok"
 	rm -rf "$slot"; mv "$b/out" "$slot" 2>/dev/null || true; rm -rf "$b"
 	[ -f "$slot/.ok" ] || { echo "swtpm-test: cache publish failed" >&2; exit 1; }
+}
+slot=/cache/$SWTPM_SLOT
+build_slot "$slot" /pins/versions.env
+if [ -n "$SWTPM_SLOT_OLD" ]; then
+	build_slot "/cache/$SWTPM_SLOT_OLD" /pins-old/versions.env
+	export NVOLT_SWTPM_MODULE_OLD="/cache/$SWTPM_SLOT_OLD/libwolfpkcs11.so"
+	echo "swtpm-test: old module $(grep -E "^WOLF[A-Z0-9]*_TAG=" "/cache/$SWTPM_SLOT_OLD/versions.env" | tr "\n" " ")" >&2
 fi
 
 # Writable copy of the checkout (the repo mount is read-only, and the cgo/embed
@@ -197,6 +228,7 @@ cd /work/src
 	-e GOPROXY="$goproxy" \
 	-e GOTOOLCHAIN=local \
 	-e SWTPM_SLOT="$slot" \
+	-e SWTPM_SLOT_OLD="$slot_old" \
 	-e SWTPM_PIN="$PIN" \
 	-e WOLF_DEBUG="${WOLF_DEBUG:-0}" \
 	-e NVOLT_SWTPM_ITER -e NVOLT_SWTPM_GOROUTINES \

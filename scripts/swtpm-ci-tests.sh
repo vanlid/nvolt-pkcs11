@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # swtpm-ci-tests.sh [purego|static|all]
 # swtpm-ci-tests.sh regress [runs]      (item-16 thread regression, repeated)
+# swtpm-ci-tests.sh migrate             (item-19 B: 2.1-written store opened by 2.2;
+#                                        needs WOLF_PINS_OLD on scripts/swtpm-test.sh)
 #
 # Runs the swtpm-gated TPM tests. Expects the environment scripts/swtpm-test.sh
 # (locally, in Docker) or the tpm-swtpm CI job sets up: swtpm on :2321/:2322,
@@ -81,6 +83,15 @@ if [ "$mode" = regress ]; then
 	done
 	echo "== summary (runs passed/failed per test and loader)"
 	for k in "${!ok[@]}"; do echo "  $k: ${ok[$k]} passed, ${fail[$k]} failed"; done | sort
+	exit $status
+fi
+
+# migrate: the wolfPKCS11 2.1 -> 2.2 token store backup end to end
+# (TestSwtpmTokenStoreMigration, purego binaries embedding each module).
+if [ "$mode" = migrate ]; then
+	: "${NVOLT_SWTPM_MODULE_OLD:?migrate needs the 2.1 module: WOLF_PINS_OLD=<versions.env> scripts/swtpm-test.sh ...}"
+	CGO_ENABLED=0 go test -count=1 -vet=off -tags pkcs11 -run '^TestSwtpmTokenStoreMigration$' -v ./internal/cli/ || status=1
+	flush_tpm "migrate"
 	exit $status
 fi
 
