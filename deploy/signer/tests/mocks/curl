@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Mock curl (ntfy only): appends "url<TAB>title<TAB>priority<TAB>body" to $MOCK_CURL_LOG.
+set -euo pipefail
+url="" title="" prio="" body=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    -K) url=$(sed -n 's/^url = "\(.*\)"$/\1/p' "$2"); shift 2 ;;
+    -H) case $2 in "Title: "*) title=${2#Title: };; "Priority: "*) prio=${2#Priority: };; esac; shift 2 ;;
+    --data-binary) [ "$2" = @- ] && body=$(cat); shift 2 ;;
+    -m|-o|--retry) shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '%s\t%s\t%s\t%s\n' "$url" "$title" "$prio" "$body" >>"${MOCK_CURL_LOG:?}"
