@@ -105,3 +105,63 @@ func TestPKCS11SealerSwtpm(t *testing.T) {
 		}
 	})
 }
+
+// TestPKCS11SealerSwtpmBound (item 20G): the tpm sealer writes bound "NVPQ2"
+// blobs on the real swtpm token: they unseal with the right binding (also in
+// a new module instance), and a blob for another machine ID or pq key, or
+// with a flipped byte in the header or the payload, never unseals.
+func TestPKCS11SealerSwtpmBound(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	ss := swtpmSealSrc(t)
+	src := ss.keySource()
+	const id = "machine-swtpm-bound"
+	fp, err := seal.PQFingerprint(pkcs11TestSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := seal.Binding{MachineID: id, PQFingerprint: fp}
+
+	var blob []byte
+	withSwtpmSealer(t, src, id, func(s seal.Sealer) {
+		if _, ok := s.(seal.BoundSealer); !ok {
+			t.Fatal("tpm sealer is not a seal.BoundSealer")
+		}
+		if blob, err = seal.SealSeedBound(s, pkcs11TestSeed, b); err != nil {
+			t.Fatalf("SealSeedBound: %v", err)
+		}
+	})
+	if !seal.IsBound(blob) {
+		t.Fatalf("blob is not bound: %q", blob[:5])
+	}
+	if name, err := seal.BlobSealerName(blob); err != nil || name != SealerTPM {
+		t.Fatalf("BlobSealerName = %q, %v", name, err)
+	}
+	withSwtpmSealer(t, src, id, func(s seal.Sealer) {
+		got, err := seal.UnsealSeedBound(s, blob, b)
+		if err != nil || !bytes.Equal(got, pkcs11TestSeed) {
+			t.Fatalf("UnsealSeedBound (new module instance): %v", err)
+		}
+		if _, err := seal.UnsealSeedBound(s, blob, seal.Binding{MachineID: "other", PQFingerprint: fp}); err == nil {
+			t.Fatal("unsealed with another machine ID")
+		}
+		otherFP, _ := seal.PQFingerprint(bytes.Repeat([]byte{0x11}, 64))
+		if _, err := seal.UnsealSeedBound(s, blob, seal.Binding{MachineID: id, PQFingerprint: otherFP}); err == nil {
+			t.Fatal("unsealed with another pq fingerprint")
+		}
+		for _, i := range []int{len(seal.MagicBound) + 2, len(blob) - 1, len(blob) - 20} {
+			bad := append([]byte{}, blob...)
+			bad[i] ^= 1
+			if _, err := seal.UnsealSeedBound(s, bad, b); err == nil {
+				t.Fatalf("tampered blob (byte %d of %d) unsealed", i, len(blob))
+			}
+		}
+	})
+	// The bound blob's sealing key is per machine ID: another machine's
+	// sealer (another token key) cannot open it even with this binding.
+	withSwtpmSealer(t, src, id+"-other", func(s seal.Sealer) {
+		if _, err := seal.UnsealSeedBound(s, blob, b); err == nil {
+			t.Fatal("another machine's sealer unsealed the blob")
+		}
+	})
+}

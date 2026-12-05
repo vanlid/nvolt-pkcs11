@@ -141,7 +141,8 @@ jobs:
       # (-tags tpm_static, archives linked in), then the item-16 concurrency
       # test per loader. Includes the items 19-20 EC tests (TestSwtpmECDH,
       # TestSwtpmCLIECEndToEnd: TPM P-256/P-384 end to end, token stores
-      # under /tmp). See the script header for the test list.
+      # under /tmp) and the item 20G sealed-seed tests (TestPKCS11SealerSwtpmBound,
+      # TestSwtpmCLISealedSeedVaultCopy). See the script header for the test list.
       - name: swtpm TPM tests
         env:
           NVOLT_TEST_SWTPM: "1"

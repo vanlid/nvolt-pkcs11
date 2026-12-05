@@ -295,6 +295,40 @@ func TestFreshHomeSameAuthenticator(t *testing.T) {
 		}
 	})
 
+	// Lost ~/.nvolt on the same computer: the fresh home derives the SAME
+	// machine ID (same name + key), so the vault already lists it; the pq
+	// block and sealer must still be taken from the vault.
+	t.Run("same machine id", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("NVOLT_CONFIG", "")
+		priv, err := decodeTestKey(keyPEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mi, err := vault.InitializeMachineWithRSAKey(f.self.ID[:len(f.self.ID)-8], priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mi.ID != f.self.ID || mi.PQ != nil {
+			t.Fatalf("fixture: fresh home id %q (want %q), pq %v", mi.ID, f.self.ID, mi.PQ)
+		}
+		out, err := captureStdout(initLocalMode)
+		if err != nil {
+			t.Fatalf("join: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "Recovered the pq seed from the vault") {
+			t.Fatalf("no recovery:\n%s", out)
+		}
+		mi, _ = vault.LoadMachineInfo()
+		if mi.ID != f.self.ID || mi.PQ == nil || mi.KeySource == nil || mi.KeySource.PQSealer != "fido2" {
+			t.Fatalf("pq identity not taken from the vault: %+v", mi)
+		}
+		if err := pullProd(t); err != nil {
+			t.Fatalf("pull on the fresh home: %v", err)
+		}
+	})
+
 	t.Run("other authenticator", func(t *testing.T) {
 		useAuthenticator(t, newFakeAuthenticator())
 		freshHome(t)

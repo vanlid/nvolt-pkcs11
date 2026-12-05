@@ -69,8 +69,13 @@ func pqSame(have, want *types.PQInfo) bool {
 // and pq block. With a published sealed seed, the pq sealer is set from it
 // and the seed is unsealed (fido2: PIN + touch) and cached locally. It
 // returns the (possibly updated) machine info and whether it adopted.
+//
+// A fresh home on the SAME computer (lost ~/.nvolt) derives the same machine
+// ID as before, so the vault already lists this ID: then only a pq block the
+// fresh home lacks is taken over (same key required); otherwise nothing.
 func adoptVaultIdentity(paths *vault.Paths, mi *types.MachineInfo) (*types.MachineInfo, bool, error) {
-	if vault.FileExists(paths.GetMachineInfoPath(mi.ID)) {
+	sameID := vault.FileExists(paths.GetMachineInfoPath(mi.ID))
+	if sameID && mi.PQ != nil {
 		return mi, false, nil
 	}
 	own := spkiOf(mi.PublicKey)
@@ -84,12 +89,15 @@ func adoptVaultIdentity(paths *vault.Paths, mi *types.MachineInfo) (*types.Machi
 	sort.Slice(ms, func(i, j int) bool { return ms[i].ID < ms[j].ID })
 	var m *types.MachineInfo
 	for _, x := range ms {
+		if sameID && x.ID != mi.ID {
+			continue
+		}
 		if bytes.Equal(spkiOf(x.PublicKey), own) {
 			m = x
 			break
 		}
 	}
-	if m == nil {
+	if m == nil || (sameID && m.PQ == nil) {
 		return mi, false, nil
 	}
 	hp, err := vault.GetHomePaths()
