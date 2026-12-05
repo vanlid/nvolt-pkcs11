@@ -72,3 +72,6 @@ func init() {
 // machineKeyProtection is the default build's stub: without PKCS#11 support
 // the token cannot be read, so `status` shows no protection line.
 func machineKeyProtection(*types.KeySource) string { return "" }
+
+// pinNoneNotice is the default build's stub: no PKCS#11 key sources here.
+func pinNoneNotice(*types.KeySource) string { return "" }

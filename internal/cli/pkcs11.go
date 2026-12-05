@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"errors"
 	"bytes"
 	"crypto/rsa"
 	"encoding/hex"
@@ -212,13 +213,23 @@ func machineKeyProtection(ks *types.KeySource) string {
 	if ks == nil || ks.Source != "pkcs11" {
 		return ""
 	}
+	level, attrs, err := keySourceProtection(ks)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return keyprovider.ProtectionSummary(level, attrs)
+}
+
+// keySourceProtection reads the protection level of ks's token and the key's
+// attributes with a no-login listing.
+func keySourceProtection(ks *types.KeySource) (keyprovider.ProtectionLevel, pkcs11.KeyAttrs, error) {
 	token, id, err := keyprovider.ParsePKCS11URI(ks.URI)
 	if err != nil {
-		return "unknown (unreadable PKCS#11 URI)"
+		return "", pkcs11.KeyAttrs{}, errors.New("unreadable PKCS#11 URI")
 	}
 	toks, err := pkcs11.ListTokensAndKeys(ks.Module)
 	if err != nil {
-		return "unknown (token not readable: " + err.Error() + ")"
+		return "", pkcs11.KeyAttrs{}, fmt.Errorf("token not readable: %w", err)
 	}
 	for _, tok := range toks {
 		if tok.Label != token {
@@ -227,12 +238,27 @@ func machineKeyProtection(ks *types.KeySource) string {
 		level := keyprovider.TokenProtection(ks.Module, tok, moduleKindOf(ks.Module, "") == moduleTPM)
 		for _, k := range tok.Keys {
 			if string(k.ID) == string(id) {
-				return keyprovider.ProtectionSummary(level, k.Attrs)
+				return level, k.Attrs, nil
 			}
 		}
-		return string(level)
+		return level, pkcs11.KeyAttrs{}, nil
 	}
-	return fmt.Sprintf("unknown (token %q not present)", token)
+	return "", pkcs11.KeyAttrs{}, fmt.Errorf("token %q not present", token)
+}
+
+// pinNoneNotice is the rc2 item 24 H line for a PKCS#11 key source with
+// pin_mode none ("" otherwise). The token's level comes from a no-login
+// listing; if that fails, from the module kind alone.
+func pinNoneNotice(ks *types.KeySource) string {
+	if ks == nil || ks.Source != "pkcs11" || ks.PinMode != "none" {
+		return ""
+	}
+	level, _, err := keySourceProtection(ks)
+	if err != nil {
+		token, _, _ := keyprovider.ParsePKCS11URI(ks.URI)
+		level = keyprovider.TokenProtection(ks.Module, pkcs11.TokenListing{Label: token}, moduleKindOf(ks.Module, "") == moduleTPM)
+	}
+	return keyprovider.PinNoneNotice(ks.PinMode, level)
 }
 
 // tpmCapsFile is where the built-in TPM module writes its caps line during
@@ -383,6 +409,9 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 	})
 	if err != nil {
 		return fmt.Errorf("failed to enroll PKCS#11 key: %w", err)
+	}
+	if n := pinNoneNotice(&src); n != "" {
+		ui.Info("%s", n)
 	}
 
 	if err := vault.InitializeHomeDirectory(); err != nil {

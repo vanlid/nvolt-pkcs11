@@ -106,6 +106,9 @@ func rebindToHardware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 	ui.Verbose("  Module: %s", module)
 	ui.Verbose("  URI: %s", uri)
 	ui.Success("%s now backed by hardware (PKCS#11)", mi.ID)
+	if n := pinNoneNotice(mi.KeySource); n != "" {
+		ui.Info("%s", n)
+	}
 	if vault.FileExists(homePaths.PrivateKey) && !vault.IsKeyRefGuard(homePaths.PrivateKey) {
 		for _, line := range softwareKeyAdvice(mi.KeySource, homePaths.PrivateKey) {
 			ui.Info("%s", line)

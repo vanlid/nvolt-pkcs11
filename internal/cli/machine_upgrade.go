@@ -400,6 +400,9 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 			}
 		}
 	}
+	if n := pinNoneNotice(&src); n != "" {
+		ui.Info("%s", n)
+	}
 	if st.seed != nil && !force && sealerName != st.sealerName {
 		return fmt.Errorf("this machine's pq seed is already sealed with %q; switching to %q is not supported (use --force for a new key)", st.sealerName, sealerName)
 	}

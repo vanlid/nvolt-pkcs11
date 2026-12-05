@@ -160,3 +160,25 @@ func ProtectionSummary(level ProtectionLevel, a pkcs11.KeyAttrs) string {
 	}
 	return s
 }
+
+// PinNoneNotice is the informational line printed by init, upgrade and rebind
+// for a PKCS#11 machine with pin_mode none (rc2 item 24 H). pin_mode none is
+// never refused: unattended machines, login-less tokens and touch-only PIV
+// keys need it, and refusing would push people to file keys, which are worse.
+// It only says what the setting means on this token. "" for other pin modes.
+func PinNoneNotice(pinMode string, level ProtectionLevel) string {
+	if pinMode != "none" {
+		return ""
+	}
+	const usePIN = "use a PIN (--pkcs11-pin-mode prompt) or --pkcs11-pin-mode env (NVOLT_PKCS11_PIN) if that matters here"
+	switch level {
+	case ProtectionTPMPIN:
+		return "pin_mode none: the key is bound to this machine: protects against copying, not against someone using it"
+	case ProtectionTPMSoftPIN:
+		return "pin_mode none: the TPM key cannot be copied, but the ML-KEM seal is not machine-bound without a PIN " +
+			"(the token's AES sealing key is protected by the PIN alone, so a copy of the token files opens it elsewhere); " + usePIN
+	case ProtectionHardwarePIN:
+		return "pin_mode none: no PIN is asked; whoever holds this token (and touches it, if it asks for a touch) can use the key"
+	}
+	return "pin_mode none: on a software token the key and the ML-KEM seal are protected only by file permissions; " + usePIN
+}

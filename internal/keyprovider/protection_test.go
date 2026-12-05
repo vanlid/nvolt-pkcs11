@@ -1,6 +1,7 @@
 package keyprovider
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/iluxav/nvolt/internal/pkcs11"
@@ -95,5 +96,40 @@ func TestKeyOrigin(t *testing.T) {
 	}
 	if got := ProtectionSummary(ProtectionHardwarePIN, pkcs11.KeyAttrs{Local: bp(true)}); got != "PIN in hardware" {
 		t.Errorf("ProtectionSummary local: %q", got)
+	}
+}
+
+// rc2 item 24 H: pin_mode none is informed about, never refused.
+func TestPinNoneNotice(t *testing.T) {
+	for _, mode := range []string{"prompt", "env", ""} {
+		if got := PinNoneNotice(mode, ProtectionTPMSoftPIN); got != "" {
+			t.Errorf("pin mode %q: unexpected notice %q", mode, got)
+		}
+	}
+	cases := []struct {
+		level ProtectionLevel
+		has   []string
+		not   []string
+	}{
+		{ProtectionTPMPIN, []string{"bound to this machine: protects against copying, not against someone using it"}, []string{"not machine-bound", "--pkcs11-pin-mode"}},
+		{ProtectionTPMSoftPIN, []string{"ML-KEM seal is not machine-bound without a PIN", "--pkcs11-pin-mode prompt", "--pkcs11-pin-mode env"}, []string{"bound to this machine:"}},
+		{ProtectionHardwarePIN, []string{"no PIN is asked", "touch"}, []string{"not machine-bound"}},
+		{ProtectionSoftware, []string{"software token", "--pkcs11-pin-mode prompt"}, nil},
+	}
+	for _, c := range cases {
+		got := PinNoneNotice("none", c.level)
+		for _, h := range c.has {
+			if !strings.Contains(got, h) {
+				t.Errorf("%s: %q lacks %q", c.level, got, h)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(got, n) {
+				t.Errorf("%s: %q must not say %q", c.level, got, n)
+			}
+		}
+		if strings.Contains(got, "\n") {
+			t.Errorf("%s: notice must be one line", c.level)
+		}
 	}
 }
