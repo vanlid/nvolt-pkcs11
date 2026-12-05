@@ -8,8 +8,6 @@ import (
 	"math/big"
 	"runtime"
 	"unsafe"
-
-	"github.com/ebitengine/purego"
 )
 
 // ListTokensAndKeys enumerates every token-present slot of the module and
@@ -44,7 +42,7 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		}
 		// phSession is a CK_SESSION_HANDLE out-param (CK_ULONG width).
 		handle := newCKULongOut()
-		rv, _, _ := purego.SyscallN(m.fn(idxOpenSession), slot, CKF_SERIAL_SESSION,
+		rv := m.call(idxOpenSession, slot, CKF_SERIAL_SESSION,
 			0, 0, uintptr(handle.ptr()))
 		runtime.KeepAlive(handle)
 		if rvOf(rv) != CKR_OK {
@@ -84,7 +82,7 @@ func (m *Module) slotList() ([]uintptr, error) {
 	// count is a CK_ULONG in/out param; the slot array holds CK_ULONG-width
 	// CK_SLOT_IDs (4-byte stride on Windows).
 	count := newCKULongOut()
-	rv, _, _ := purego.SyscallN(m.fn(idxGetSlotList), 1, 0, uintptr(count.ptr()))
+	rv := m.call(idxGetSlotList, 1, 0, uintptr(count.ptr()))
 	runtime.KeepAlive(count)
 	if rvOf(rv) != CKR_OK {
 		return nil, fmt.Errorf("C_GetSlotList(count): %s", rvOf(rv))
@@ -94,7 +92,7 @@ func (m *Module) slotList() ([]uintptr, error) {
 		return nil, nil
 	}
 	slots := newCKULongArr(n)
-	rv, _, _ = purego.SyscallN(m.fn(idxGetSlotList), 1,
+	rv = m.call(idxGetSlotList, 1,
 		uintptr(slots.ptr()), uintptr(count.ptr()))
 	runtime.KeepAlive(slots)
 	runtime.KeepAlive(count)
@@ -111,7 +109,7 @@ func (m *Module) slotList() ([]uintptr, error) {
 // tokenLabel reads the space-trimmed CKA label from a slot's CK_TOKEN_INFO.
 func (m *Module) tokenLabel(slot uintptr) (string, error) {
 	var info [256]byte
-	rv, _, _ := purego.SyscallN(m.fn(idxGetTokenInfo), slot, uintptr(unsafe.Pointer(&info[0])))
+	rv := m.call(idxGetTokenInfo, slot, uintptr(unsafe.Pointer(&info[0])))
 	if rvOf(rv) != CKR_OK {
 		return "", fmt.Errorf("C_GetTokenInfo: %s", rvOf(rv))
 	}
@@ -192,7 +190,7 @@ func (s *Session) findObjects(class uintptr, rsaOnly bool, id []byte) ([]Object,
 		attrs = append(attrs, attr{typ: CKA_ID, val: id})
 	}
 	tmpl := packTemplate(attrs, s.packed())
-	rv, _, _ := purego.SyscallN(s.m.fn(idxFindObjectsInit), s.handle,
+	rv := s.m.call(idxFindObjectsInit, s.handle,
 		uintptr(tmpl.ptr()), tmpl.count())
 	runtime.KeepAlive(tmpl)
 	if rvOf(rv) != CKR_OK {
@@ -205,12 +203,12 @@ func (s *Session) findObjects(class uintptr, rsaOnly bool, id []byte) ([]Object,
 		// phObject array (CK_ULONG-width handles) + pulObjectCount out-param.
 		objs := newCKULongArr(batch)
 		found := newCKULongOut()
-		rv, _, _ = purego.SyscallN(s.m.fn(idxFindObjects), s.handle,
+		rv = s.m.call(idxFindObjects, s.handle,
 			uintptr(objs.ptr()), uintptr(batch), uintptr(found.ptr()))
 		runtime.KeepAlive(objs)
 		runtime.KeepAlive(found)
 		if rvOf(rv) != CKR_OK {
-			_, _, _ = purego.SyscallN(s.m.fn(idxFindObjectsFinal), s.handle)
+			_ = s.m.call(idxFindObjectsFinal, s.handle)
 			return nil, fmt.Errorf("C_FindObjects: %s", rvOf(rv))
 		}
 		f := int(found.get())
@@ -224,7 +222,7 @@ func (s *Session) findObjects(class uintptr, rsaOnly bool, id []byte) ([]Object,
 			break
 		}
 	}
-	rvF, _, _ := purego.SyscallN(s.m.fn(idxFindObjectsFinal), s.handle)
+	rvF := s.m.call(idxFindObjectsFinal, s.handle)
 	if rvOf(rvF) != CKR_OK {
 		return nil, fmt.Errorf("C_FindObjectsFinal: %s", rvOf(rvF))
 	}

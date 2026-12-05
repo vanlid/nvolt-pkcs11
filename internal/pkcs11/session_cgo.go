@@ -134,7 +134,7 @@ func (m *Module) openSession(tokenLabel string, rw bool) (*Session, error) {
 		flags |= C.CKF_RW_SESSION
 	}
 	var handle C.CK_SESSION_HANDLE
-	rv := C.C_OpenSession(slot, flags, nil, nil, &handle)
+	rv := m.c(func() C.CK_RV { return C.C_OpenSession(slot, flags, nil, nil, &handle) })
 	if rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_OpenSession: %s", rvStr(rv))
 	}
@@ -144,14 +144,14 @@ func (m *Module) openSession(tokenLabel string, rw bool) (*Session, error) {
 // slotList returns the ids of all token-present slots.
 func (m *Module) slotList() ([]C.CK_SLOT_ID, error) {
 	var count C.CK_ULONG
-	if rv := C.C_GetSlotList(C.CK_TRUE, nil, &count); rv != C.CKR_OK {
+	if rv := m.c(func() C.CK_RV { return C.C_GetSlotList(C.CK_TRUE, nil, &count) }); rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_GetSlotList(count): %s", rvStr(rv))
 	}
 	if count == 0 {
 		return nil, nil
 	}
 	slots := make([]C.CK_SLOT_ID, int(count))
-	if rv := C.C_GetSlotList(C.CK_TRUE, &slots[0], &count); rv != C.CKR_OK {
+	if rv := m.c(func() C.CK_RV { return C.C_GetSlotList(C.CK_TRUE, &slots[0], &count) }); rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_GetSlotList: %s", rvStr(rv))
 	}
 	return slots[:int(count)], nil
@@ -170,7 +170,7 @@ func (m *Module) findSlot(tokenLabel string) (C.CK_SLOT_ID, C.CK_FLAGS, error) {
 	want := []byte(tokenLabel)
 	for _, slot := range slots {
 		var info C.CK_TOKEN_INFO
-		if rv := C.C_GetTokenInfo(slot, &info); rv != C.CKR_OK {
+		if rv := m.c(func() C.CK_RV { return C.C_GetTokenInfo(slot, &info) }); rv != C.CKR_OK {
 			continue
 		}
 		label := bytes.TrimRight(C.GoBytes(unsafe.Pointer(&info.label[0]), 32), " ")
@@ -244,7 +244,9 @@ func (m *Module) initToken(slot C.CK_SLOT_ID, label, soPin string) error {
 	}
 	b := []byte(soPin)
 	pinPtr, pinLen := pinArg(b)
-	rv := C.C_InitToken(slot, pinPtr, pinLen, (C.CK_UTF8CHAR_PTR)(unsafe.Pointer(&lbl[0])))
+	rv := m.c(func() C.CK_RV {
+		return C.C_InitToken(slot, pinPtr, pinLen, (C.CK_UTF8CHAR_PTR)(unsafe.Pointer(&lbl[0])))
+	})
 	runtime.KeepAlive(b)
 	runtime.KeepAlive(&lbl)
 	if rv != C.CKR_OK {
@@ -257,23 +259,23 @@ func (m *Module) initToken(slot C.CK_SLOT_ID, label, soPin string) error {
 // PIN via C_InitPIN, then logs out and closes.
 func (m *Module) initUserPIN(slot C.CK_SLOT_ID, pin string) error {
 	var handle C.CK_SESSION_HANDLE
-	if rv := C.C_OpenSession(slot, C.CKF_SERIAL_SESSION|C.CKF_RW_SESSION, nil, nil, &handle); rv != C.CKR_OK {
+	if rv := m.c(func() C.CK_RV { return C.C_OpenSession(slot, C.CKF_SERIAL_SESSION|C.CKF_RW_SESSION, nil, nil, &handle) }); rv != C.CKR_OK {
 		return fmt.Errorf("C_OpenSession (SO): %s", rvStr(rv))
 	}
-	defer C.C_CloseSession(handle)
+	defer m.c(func() C.CK_RV { return C.C_CloseSession(handle) })
 
 	b := []byte(pin)
 	pinPtr, pinLen := pinArg(b)
-	if rv := C.C_Login(handle, C.CKU_SO, pinPtr, pinLen); rv != C.CKR_OK {
+	if rv := m.c(func() C.CK_RV { return C.C_Login(handle, C.CKU_SO, pinPtr, pinLen) }); rv != C.CKR_OK {
 		runtime.KeepAlive(b)
 		return fmt.Errorf("C_Login (SO): %s", rvStr(rv))
 	}
-	if rv := C.C_InitPIN(handle, pinPtr, pinLen); rv != C.CKR_OK {
+	if rv := m.c(func() C.CK_RV { return C.C_InitPIN(handle, pinPtr, pinLen) }); rv != C.CKR_OK {
 		runtime.KeepAlive(b)
 		return fmt.Errorf("C_InitPIN: %s", rvStr(rv))
 	}
 	runtime.KeepAlive(b)
-	if rv := C.C_Logout(handle); rv != C.CKR_OK {
+	if rv := m.c(func() C.CK_RV { return C.C_Logout(handle) }); rv != C.CKR_OK {
 		return fmt.Errorf("C_Logout: %s", rvStr(rv))
 	}
 	return nil
@@ -307,7 +309,7 @@ func (s *Session) DeleteKeyByID(id []byte) (int, error) {
 			return count, err
 		}
 		for _, obj := range objs {
-			if rv := C.C_DestroyObject(s.handle, C.CK_OBJECT_HANDLE(obj)); rv != C.CKR_OK {
+			if rv := s.m.c(func() C.CK_RV { return C.C_DestroyObject(s.handle, C.CK_OBJECT_HANDLE(obj)) }); rv != C.CKR_OK {
 				return count, fmt.Errorf("C_DestroyObject: %s", rvStr(rv))
 			}
 			count++
@@ -333,7 +335,9 @@ func (s *Session) RelabelKeyByID(id []byte, label string) (int, error) {
 		for _, obj := range objs {
 			tmpl := &cTemplate{}
 			tmpl.addBytes(C.CKA_LABEL, []byte(label))
-			rv := C.C_SetAttributeValue(s.handle, C.CK_OBJECT_HANDLE(obj), tmpl.ptr(), tmpl.count())
+			rv := s.m.c(func() C.CK_RV {
+				return C.C_SetAttributeValue(s.handle, C.CK_OBJECT_HANDLE(obj), tmpl.ptr(), tmpl.count())
+			})
 			tmpl.free()
 			if rv != C.CKR_OK {
 				return count, fmt.Errorf("C_SetAttributeValue: %s", rvStr(rv))
@@ -347,7 +351,7 @@ func (s *Session) RelabelKeyByID(id []byte, label string) (int, error) {
 // tokenLabel reads the space-trimmed CKA label from a slot's CK_TOKEN_INFO.
 func (m *Module) tokenLabel(slot C.CK_SLOT_ID) (string, error) {
 	var info C.CK_TOKEN_INFO
-	if rv := C.C_GetTokenInfo(slot, &info); rv != C.CKR_OK {
+	if rv := m.c(func() C.CK_RV { return C.C_GetTokenInfo(slot, &info) }); rv != C.CKR_OK {
 		return "", fmt.Errorf("C_GetTokenInfo: %s", rvStr(rv))
 	}
 	return string(bytes.TrimRight(C.GoBytes(unsafe.Pointer(&info.label[0]), 32), " ")), nil
@@ -361,7 +365,7 @@ func (s *Session) Login(pin string) error {
 		return nil
 	}
 	pinB := []byte(pin)
-	rv := C.C_Login(s.handle, C.CKU_USER, bptr(pinB), C.CK_ULONG(len(pinB)))
+	rv := s.m.c(func() C.CK_RV { return C.C_Login(s.handle, C.CKU_USER, bptr(pinB), C.CK_ULONG(len(pinB))) })
 	runtime.KeepAlive(pinB)
 	// CKR_USER_ALREADY_LOGGED_IN: another session of this process already
 	// authenticated the token (login state is per token); that is success.
@@ -385,7 +389,7 @@ func (s *Session) LoginRequired() bool {
 // LoginProtected authenticates on a protected-authentication-path token by
 // calling C_Login with a NULL PIN so the reader/pinpad prompts the user.
 func (s *Session) LoginProtected() error {
-	rv := C.C_Login(s.handle, C.CKU_USER, nil, 0)
+	rv := s.m.c(func() C.CK_RV { return C.C_Login(s.handle, C.CKU_USER, nil, 0) })
 	if rv != C.CKR_OK && CKRV(rv) != CKR_USER_ALREADY_LOGGED_IN {
 		return fmt.Errorf("C_Login (protected authentication path): %s", rvStr(rv))
 	}
@@ -397,7 +401,7 @@ func (s *Session) Close() error {
 	if s.handle == 0 {
 		return nil
 	}
-	rv := C.C_CloseSession(s.handle)
+	rv := s.m.c(func() C.CK_RV { return C.C_CloseSession(s.handle) })
 	s.handle = 0
 	if rv != C.CKR_OK {
 		return fmt.Errorf("C_CloseSession: %s", rvStr(rv))
@@ -465,7 +469,7 @@ func (s *Session) findObjects(class C.CK_ULONG, rsaOnly bool, id []byte) ([]Obje
 	}
 	defer tmpl.free()
 
-	if rv := C.C_FindObjectsInit(s.handle, tmpl.ptr(), tmpl.count()); rv != C.CKR_OK {
+	if rv := s.m.c(func() C.CK_RV { return C.C_FindObjectsInit(s.handle, tmpl.ptr(), tmpl.count()) }); rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_FindObjectsInit: %s", rvStr(rv))
 	}
 
@@ -474,9 +478,9 @@ func (s *Session) findObjects(class C.CK_ULONG, rsaOnly bool, id []byte) ([]Obje
 	for {
 		objs := make([]C.CK_OBJECT_HANDLE, batch)
 		var found C.CK_ULONG
-		rv := C.C_FindObjects(s.handle, &objs[0], batch, &found)
+		rv := s.m.c(func() C.CK_RV { return C.C_FindObjects(s.handle, &objs[0], batch, &found) })
 		if rv != C.CKR_OK {
-			C.C_FindObjectsFinal(s.handle)
+			s.m.c(func() C.CK_RV { return C.C_FindObjectsFinal(s.handle) })
 			return nil, fmt.Errorf("C_FindObjects: %s", rvStr(rv))
 		}
 		f := int(found)
@@ -487,7 +491,7 @@ func (s *Session) findObjects(class C.CK_ULONG, rsaOnly bool, id []byte) ([]Obje
 			break
 		}
 	}
-	if rv := C.C_FindObjectsFinal(s.handle); rv != C.CKR_OK {
+	if rv := s.m.c(func() C.CK_RV { return C.C_FindObjectsFinal(s.handle) }); rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_FindObjectsFinal: %s", rvStr(rv))
 	}
 	return out, nil
@@ -496,7 +500,7 @@ func (s *Session) findObjects(class C.CK_ULONG, rsaOnly bool, id []byte) ([]Obje
 // getAttribute fetches one attribute value using the two-call length pattern.
 func (s *Session) getAttribute(obj C.CK_OBJECT_HANDLE, typ C.CK_ATTRIBUTE_TYPE) ([]byte, error) {
 	tmpl := []C.CK_ATTRIBUTE{{_type: typ}}
-	if rv := C.C_GetAttributeValue(s.handle, obj, aptr(tmpl), 1); rv != C.CKR_OK {
+	if rv := s.m.c(func() C.CK_RV { return C.C_GetAttributeValue(s.handle, obj, aptr(tmpl), 1) }); rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_GetAttributeValue(size 0x%x): %s", uint(typ), rvStr(rv))
 	}
 	n := tmpl[0].ulValueLen
@@ -506,7 +510,7 @@ func (s *Session) getAttribute(obj C.CK_OBJECT_HANDLE, typ C.CK_ATTRIBUTE_TYPE) 
 	buf := C.malloc(C.size_t(n))
 	defer C.free(buf)
 	tmpl[0].pValue = C.CK_VOID_PTR(buf)
-	if rv := C.C_GetAttributeValue(s.handle, obj, aptr(tmpl), 1); rv != C.CKR_OK {
+	if rv := s.m.c(func() C.CK_RV { return C.C_GetAttributeValue(s.handle, obj, aptr(tmpl), 1) }); rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_GetAttributeValue(0x%x): %s", uint(typ), rvStr(rv))
 	}
 	return C.GoBytes(buf, C.int(tmpl[0].ulValueLen)), nil
@@ -604,13 +608,16 @@ func (s *Session) RSAPublicKey(obj Object) (*rsa.PublicKey, error) {
 	}, nil
 }
 
-// oaepDecryptAttempts bounds transient-error retries in DecryptOAEPSHA256 (see
-// the purego session.go for the rationale; the AMD fTPM flakes intermittently).
+// oaepDecryptAttempts bounds the last-resort retry in DecryptOAEPSHA256. See
+// the purego session.go: the intermittent failures once blamed on the AMD fTPM
+// were wolfTPM's thread-local active TPM context meeting calls on varying OS
+// threads, fixed by running all calls on one locked worker thread (worker.go,
+// loader_cgo.go). The retry stays only for genuinely transient token errors.
 const oaepDecryptAttempts = 5
 
 // DecryptOAEPSHA256 performs CKM_RSA_PKCS_OAEP (SHA-256, MGF1-SHA256) on the
-// token, retrying transient failures. A permanent failure fails every attempt;
-// the capability error (ErrMechanismUnsupported) is never retried.
+// token, with a bounded last-resort retry. A permanent failure fails every
+// attempt; the capability error (ErrMechanismUnsupported) is never retried.
 func (s *Session) DecryptOAEPSHA256(priv Object, ct []byte) ([]byte, error) {
 	var out []byte
 	var err error
@@ -636,7 +643,7 @@ func (s *Session) decryptOAEPSHA256Once(priv Object, ct []byte) ([]byte, error) 
 		pParameter:     C.CK_VOID_PTR(unsafe.Pointer(params)),
 		ulParameterLen: C.CK_ULONG(unsafe.Sizeof(*params)),
 	}
-	rv := C.C_DecryptInit(s.handle, &mech, C.CK_OBJECT_HANDLE(priv))
+	rv := s.m.c(func() C.CK_RV { return C.C_DecryptInit(s.handle, &mech, C.CK_OBJECT_HANDLE(priv)) })
 	if rv != C.CKR_OK {
 		if rv == C.CKR_MECHANISM_INVALID || rv == C.CKR_ARGUMENTS_BAD {
 			return nil, fmt.Errorf("C_DecryptInit(OAEP): %s: %w", rvStr(rv), ErrMechanismUnsupported)
@@ -652,7 +659,7 @@ func (s *Session) decryptOAEPSHA256Once(priv Object, ct []byte) ([]byte, error) 
 // OAEP-SHA256; see ErrMechanismUnsupported.
 func (s *Session) DecryptRawRSA(priv Object, ct []byte) ([]byte, error) {
 	mech := C.CK_MECHANISM{mechanism: C.CKM_RSA_X_509}
-	rv := C.C_DecryptInit(s.handle, &mech, C.CK_OBJECT_HANDLE(priv))
+	rv := s.m.c(func() C.CK_RV { return C.C_DecryptInit(s.handle, &mech, C.CK_OBJECT_HANDLE(priv)) })
 	if rv != C.CKR_OK {
 		if rv == C.CKR_MECHANISM_INVALID || rv == C.CKR_ARGUMENTS_BAD {
 			return nil, fmt.Errorf("C_DecryptInit(RSA_X_509): %s: %w", rvStr(rv), ErrMechanismUnsupported)
@@ -678,7 +685,7 @@ func (s *Session) DecryptRawRSA(priv Object, ct []byte) ([]byte, error) {
 // doDecrypt runs the two-call C_Decrypt length pattern.
 func (s *Session) doDecrypt(ct []byte) ([]byte, error) {
 	var outLen C.CK_ULONG
-	rv := C.C_Decrypt(s.handle, bptr(ct), C.CK_ULONG(len(ct)), nil, &outLen)
+	rv := s.m.c(func() C.CK_RV { return C.C_Decrypt(s.handle, bptr(ct), C.CK_ULONG(len(ct)), nil, &outLen) })
 	runtime.KeepAlive(ct)
 	if rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_Decrypt(size): %s", rvStr(rv))
@@ -687,7 +694,7 @@ func (s *Session) doDecrypt(ct []byte) ([]byte, error) {
 		return nil, nil
 	}
 	out := make([]byte, int(outLen))
-	rv = C.C_Decrypt(s.handle, bptr(ct), C.CK_ULONG(len(ct)), bptr(out), &outLen)
+	rv = s.m.c(func() C.CK_RV { return C.C_Decrypt(s.handle, bptr(ct), C.CK_ULONG(len(ct)), bptr(out), &outLen) })
 	runtime.KeepAlive(ct)
 	runtime.KeepAlive(out)
 	if rv != C.CKR_OK {
@@ -730,8 +737,10 @@ func (s *Session) GenerateRSAKeyPair(label string, id []byte, bits int) (Object,
 	defer priv.free()
 
 	var pubH, privH C.CK_OBJECT_HANDLE
-	rv := C.C_GenerateKeyPair(s.handle, &mech,
-		pub.ptr(), pub.count(), priv.ptr(), priv.count(), &pubH, &privH)
+	rv := s.m.c(func() C.CK_RV {
+		return C.C_GenerateKeyPair(s.handle, &mech,
+			pub.ptr(), pub.count(), priv.ptr(), priv.count(), &pubH, &privH)
+	})
 	if rv != C.CKR_OK {
 		if rv == C.CKR_FUNCTION_NOT_SUPPORTED {
 			return 0, fmt.Errorf("C_GenerateKeyPair: %s: this token does not support "+
@@ -771,7 +780,7 @@ func (s *Session) ImportRSAPrivateKey(label string, id []byte, priv *rsa.Private
 	defer tmpl.free()
 
 	var objH C.CK_OBJECT_HANDLE
-	rv := C.C_CreateObject(s.handle, tmpl.ptr(), tmpl.count(), &objH)
+	rv := s.m.c(func() C.CK_RV { return C.C_CreateObject(s.handle, tmpl.ptr(), tmpl.count(), &objH) })
 	if rv != C.CKR_OK {
 		if rv == C.CKR_FUNCTION_NOT_SUPPORTED {
 			return 0, fmt.Errorf("C_CreateObject: %s: this token does not support PKCS#11 "+
@@ -801,7 +810,7 @@ func (s *Session) ImportRSAPrivateKey(label string, id []byte, priv *rsa.Private
 		pub.addBytes(C.CKA_ID, id)
 	}
 	var pubH C.CK_OBJECT_HANDLE
-	_ = C.C_CreateObject(s.handle, pub.ptr(), pub.count(), &pubH)
+	_ = s.m.c(func() C.CK_RV { return C.C_CreateObject(s.handle, pub.ptr(), pub.count(), &pubH) })
 	pub.free()
 
 	return Object(objH), nil
@@ -833,7 +842,7 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 			continue // slot without a readable token; skip
 		}
 		var handle C.CK_SESSION_HANDLE
-		rv := C.C_OpenSession(slot, C.CKF_SERIAL_SESSION, nil, nil, &handle)
+		rv := m.c(func() C.CK_RV { return C.C_OpenSession(slot, C.CKF_SERIAL_SESSION, nil, nil, &handle) })
 		if rv != C.CKR_OK {
 			continue
 		}

@@ -94,6 +94,18 @@ Pinned upstream versions (edit the top of `build-module.sh` to bump):
   nvolt needs.
 - **`--with-wolfcrypt=$PREFIX`** — points wolfTPM/wolfPKCS11 at our local wolfSSL
   install instead of a system copy.
+- **`WOLFTPM_NO_ACTIVE_THREAD_LS`** (wolfTPM and wolfPKCS11, both build paths) —
+  single-threaded wolfTPM otherwise keeps its active TPM context in a
+  thread-local (`gActiveTPM` in `src/tpm2.c`), so a PKCS#11 call made on a
+  different OS thread than `C_Initialize` finds no context: `TPM2_Load` fails
+  with -173 (`BAD_FUNC_ARG`) and wolfPKCS11 reports `CKR_ENCRYPTED_DATA_INVALID`
+  (decrypt), `CKR_FUNCTION_FAILED` (keygen) or `CKR_DEVICE_ERROR` (login). This
+  was the intermittent Windows "TPM flakiness" up to v1.0.25.2-rc1, first
+  blamed on the AMD fTPM; it was nvolt calling the module from varying Go
+  threads. The fix is in nvolt (`internal/pkcs11/worker.go`: every call into a
+  module runs on one OS-thread-locked goroutine, so calls stay serialised on one
+  thread); this define makes the context process-wide as a second line of
+  defence. The module is still single-threaded: callers must serialise calls.
 
 ## How nvolt uses it
 

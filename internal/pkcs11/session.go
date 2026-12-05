@@ -10,8 +10,6 @@ import (
 	"math/big"
 	"runtime"
 	"unsafe"
-
-	"github.com/ebitengine/purego"
 )
 
 // ErrMechanismUnsupported reports that the token refused the requested
@@ -82,7 +80,7 @@ func (m *Module) openSession(tokenLabel string, rw bool) (*Session, error) {
 	// phSession is a CK_SESSION_HANDLE out-param (CK_ULONG width): 4 bytes on
 	// Windows, so a plain Go uintptr would leave garbage in its upper half.
 	handle := newCKULongOut()
-	rv, _, _ := purego.SyscallN(m.fn(idxOpenSession), slot, flags,
+	rv := m.call(idxOpenSession, slot, flags,
 		0, 0, uintptr(handle.ptr()))
 	runtime.KeepAlive(handle)
 	if rvOf(rv) != CKR_OK {
@@ -154,7 +152,7 @@ func (m *Module) initToken(slot uintptr, label, soPin string) error {
 	if len(pinB) > 0 {
 		pinPtr = uintptr(unsafe.Pointer(&pinB[0]))
 	}
-	rv, _, _ := purego.SyscallN(m.fn(idxInitToken), slot, pinPtr, uintptr(len(pinB)),
+	rv := m.call(idxInitToken, slot, pinPtr, uintptr(len(pinB)),
 		uintptr(unsafe.Pointer(&lbl[0])))
 	runtime.KeepAlive(pinB)
 	runtime.KeepAlive(&lbl)
@@ -170,33 +168,33 @@ func (m *Module) initToken(slot uintptr, label, soPin string) error {
 // caller's prior step) leaves no session open, so this opens its own.
 func (m *Module) initUserPIN(slot uintptr, pin string) error {
 	handle := newCKULongOut()
-	rv, _, _ := purego.SyscallN(m.fn(idxOpenSession), slot,
+	rv := m.call(idxOpenSession, slot,
 		CKF_SERIAL_SESSION|CKF_RW_SESSION, 0, 0, uintptr(handle.ptr()))
 	runtime.KeepAlive(handle)
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_OpenSession (SO): %s", rvOf(rv))
 	}
 	sh := handle.get()
-	defer func() { _, _, _ = purego.SyscallN(m.fn(idxCloseSession), sh) }()
+	defer func() { _ = m.call(idxCloseSession, sh) }()
 
 	pinB := []byte(pin)
 	var pinPtr uintptr
 	if len(pinB) > 0 {
 		pinPtr = uintptr(unsafe.Pointer(&pinB[0]))
 	}
-	rv, _, _ = purego.SyscallN(m.fn(idxLogin), sh, CKU_SO, pinPtr, uintptr(len(pinB)))
+	rv = m.call(idxLogin, sh, CKU_SO, pinPtr, uintptr(len(pinB)))
 	runtime.KeepAlive(pinB)
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_Login (SO): %s", rvOf(rv))
 	}
 
-	rv, _, _ = purego.SyscallN(m.fn(idxInitPIN), sh, pinPtr, uintptr(len(pinB)))
+	rv = m.call(idxInitPIN, sh, pinPtr, uintptr(len(pinB)))
 	runtime.KeepAlive(pinB)
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_InitPIN: %s", rvOf(rv))
 	}
 
-	if rv, _, _ = purego.SyscallN(m.fn(idxLogout), sh); rvOf(rv) != CKR_OK {
+	if rv = m.call(idxLogout, sh); rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_Logout: %s", rvOf(rv))
 	}
 	return nil
@@ -234,7 +232,7 @@ func (s *Session) DeleteKeyByID(id []byte) (int, error) {
 			return count, err
 		}
 		for _, obj := range objs {
-			rv, _, _ := purego.SyscallN(s.m.fn(idxDestroyObject), s.handle, obj)
+			rv := s.m.call(idxDestroyObject, s.handle, obj)
 			if rvOf(rv) != CKR_OK {
 				return count, fmt.Errorf("C_DestroyObject: %s", rvOf(rv))
 			}
@@ -260,7 +258,7 @@ func (s *Session) RelabelKeyByID(id []byte, label string) (int, error) {
 		}
 		for _, obj := range objs {
 			tmpl := packTemplate([]attr{{typ: CKA_LABEL, val: []byte(label)}}, s.packed())
-			rv, _, _ := purego.SyscallN(s.m.fn(idxSetAttributeValue), s.handle, obj,
+			rv := s.m.call(idxSetAttributeValue, s.handle, obj,
 				uintptr(tmpl.ptr()), tmpl.count())
 			runtime.KeepAlive(tmpl)
 			if rvOf(rv) != CKR_OK {
@@ -278,7 +276,7 @@ func (m *Module) findSlot(tokenLabel string) (slotID, tokenFlags uintptr, err er
 	// count is a CK_ULONG in/out param (slot count): 4 bytes on Windows.
 	count := newCKULongOut()
 	// tokenPresent = CK_TRUE (1)
-	rv, _, _ := purego.SyscallN(m.fn(idxGetSlotList), 1, 0, uintptr(count.ptr()))
+	rv := m.call(idxGetSlotList, 1, 0, uintptr(count.ptr()))
 	runtime.KeepAlive(count)
 	if rvOf(rv) != CKR_OK {
 		return 0, 0, fmt.Errorf("C_GetSlotList(count): %s", rvOf(rv))
@@ -290,7 +288,7 @@ func (m *Module) findSlot(tokenLabel string) (slotID, tokenFlags uintptr, err er
 	// The slot-id array holds n CK_SLOT_IDs (CK_ULONG width): 4-byte stride on
 	// Windows, so a []uintptr would mis-stride.
 	slots := newCKULongArr(n)
-	rv, _, _ = purego.SyscallN(m.fn(idxGetSlotList), 1,
+	rv = m.call(idxGetSlotList, 1,
 		uintptr(slots.ptr()), uintptr(count.ptr()))
 	runtime.KeepAlive(slots)
 	runtime.KeepAlive(count)
@@ -308,7 +306,7 @@ func (m *Module) findSlot(tokenLabel string) (slotID, tokenFlags uintptr, err er
 		// arrays, unaffected by CK_ULONG width or packing), but flags is read
 		// at the CK_ULONG width: 8 bytes on unix, 4 on Windows.
 		var info [256]byte
-		rv, _, _ = purego.SyscallN(m.fn(idxGetTokenInfo), slot, uintptr(unsafe.Pointer(&info[0])))
+		rv = m.call(idxGetTokenInfo, slot, uintptr(unsafe.Pointer(&info[0])))
 		if rvOf(rv) != CKR_OK {
 			continue
 		}
@@ -332,7 +330,7 @@ func (s *Session) Login(pin string) error {
 		return nil
 	}
 	pinB := []byte(pin)
-	rv, _, _ := purego.SyscallN(s.m.fn(idxLogin), s.handle, CKU_USER,
+	rv := s.m.call(idxLogin, s.handle, CKU_USER,
 		uintptr(unsafe.Pointer(&pinB[0])), uintptr(len(pinB)))
 	runtime.KeepAlive(pinB)
 	// CKR_USER_ALREADY_LOGGED_IN: login state is per token per application,
@@ -364,7 +362,7 @@ func (s *Session) LoginRequired() bool {
 // user directly; the application must not (and, lacking the flag's
 // out-of-band channel, cannot) supply a PIN itself.
 func (s *Session) LoginProtected() error {
-	rv, _, _ := purego.SyscallN(s.m.fn(idxLogin), s.handle, CKU_USER, 0, 0)
+	rv := s.m.call(idxLogin, s.handle, CKU_USER, 0, 0)
 	if code := rvOf(rv); code != CKR_OK && code != CKR_USER_ALREADY_LOGGED_IN {
 		return fmt.Errorf("C_Login (protected authentication path): %s", rvOf(rv))
 	}
@@ -376,7 +374,7 @@ func (s *Session) Close() error {
 	if s.handle == 0 {
 		return nil
 	}
-	rv, _, _ := purego.SyscallN(s.m.fn(idxCloseSession), s.handle)
+	rv := s.m.call(idxCloseSession, s.handle)
 	s.handle = 0
 	if rvOf(rv) != CKR_OK {
 		return fmt.Errorf("C_CloseSession: %s", rvOf(rv))
@@ -399,7 +397,7 @@ func (s *Session) FindRSAPrivateKey(id []byte) (Object, error) {
 	}
 	tmpl := packTemplate(attrs, s.packed())
 
-	rv, _, _ := purego.SyscallN(s.m.fn(idxFindObjectsInit), s.handle,
+	rv := s.m.call(idxFindObjectsInit, s.handle,
 		uintptr(tmpl.ptr()), tmpl.count())
 	runtime.KeepAlive(tmpl)
 	if rvOf(rv) != CKR_OK {
@@ -409,13 +407,13 @@ func (s *Session) FindRSAPrivateKey(id []byte) (Object, error) {
 	// phObject array (1 slot) and pulObjectCount are CK_ULONG-width out-params.
 	obj := newCKULongArr(1)
 	found := newCKULongOut()
-	rv, _, _ = purego.SyscallN(s.m.fn(idxFindObjects), s.handle,
+	rv = s.m.call(idxFindObjects, s.handle,
 		uintptr(obj.ptr()), 1, uintptr(found.ptr()))
 	runtime.KeepAlive(obj)
 	runtime.KeepAlive(found)
 	findErr := rvOf(rv)
 
-	rvF, _, _ := purego.SyscallN(s.m.fn(idxFindObjectsFinal), s.handle)
+	rvF := s.m.call(idxFindObjectsFinal, s.handle)
 	if findErr != CKR_OK {
 		return 0, fmt.Errorf("C_FindObjects: %s", findErr)
 	}
@@ -473,7 +471,7 @@ func (s *Session) getAttribute(obj Object, attrType uintptr) ([]byte, error) {
 	// First call: nil val (pValue=NULL, ulValueLen=0) asks the token for the
 	// required size, which it writes back into ulValueLen.
 	tmpl := packTemplate([]attr{{typ: attrType}}, s.packed())
-	rv, _, _ := purego.SyscallN(s.m.fn(idxGetAttributeValue), s.handle, obj,
+	rv := s.m.call(idxGetAttributeValue, s.handle, obj,
 		uintptr(tmpl.ptr()), 1)
 	runtime.KeepAlive(tmpl)
 	if rvOf(rv) != CKR_OK {
@@ -487,7 +485,7 @@ func (s *Session) getAttribute(obj Object, attrType uintptr) ([]byte, error) {
 	// length the token wrote back (at the ABI's CK_ULONG width).
 	buf := make([]byte, n)
 	tmpl.setValue(0, unsafe.Pointer(&buf[0]), n)
-	rv, _, _ = purego.SyscallN(s.m.fn(idxGetAttributeValue), s.handle, obj,
+	rv = s.m.call(idxGetAttributeValue, s.handle, obj,
 		uintptr(tmpl.ptr()), 1)
 	runtime.KeepAlive(tmpl)
 	runtime.KeepAlive(buf)
@@ -550,7 +548,7 @@ func (s *Session) GenerateRSAKeyPair(label string, id []byte, bits int) (Object,
 	// phPublicKey/phPrivateKey are CK_OBJECT_HANDLE out-params (CK_ULONG width).
 	pubHandle := newCKULongOut()
 	privHandle := newCKULongOut()
-	rv, _, _ := purego.SyscallN(s.m.fn(idxGenerateKeyPair), s.handle,
+	rv := s.m.call(idxGenerateKeyPair, s.handle,
 		uintptr(mech.ptr()),
 		uintptr(pubTemplate.ptr()), pubTemplate.count(),
 		uintptr(privTemplate.ptr()), privTemplate.count(),
@@ -605,7 +603,7 @@ func (s *Session) ImportRSAPrivateKey(label string, id []byte, priv *rsa.Private
 	}
 	tmpl := packTemplate(attrs, s.packed())
 	objHandle := newCKULongOut()
-	rv, _, _ := purego.SyscallN(s.m.fn(idxCreateObject), s.handle,
+	rv := s.m.call(idxCreateObject, s.handle,
 		uintptr(tmpl.ptr()), tmpl.count(), uintptr(objHandle.ptr()))
 	runtime.KeepAlive(tmpl)
 	runtime.KeepAlive(objHandle)
@@ -644,7 +642,7 @@ func (s *Session) ImportRSAPrivateKey(label string, id []byte, priv *rsa.Private
 	}
 	pubTmpl := packTemplate(pubAttrs, s.packed())
 	pubHandle := newCKULongOut()
-	_, _, _ = purego.SyscallN(s.m.fn(idxCreateObject), s.handle,
+	_ = s.m.call(idxCreateObject, s.handle,
 		uintptr(pubTmpl.ptr()), pubTmpl.count(), uintptr(pubHandle.ptr()))
 	runtime.KeepAlive(pubTmpl)
 	runtime.KeepAlive(pubHandle)
@@ -652,17 +650,26 @@ func (s *Session) ImportRSAPrivateKey(label string, id []byte, priv *rsa.Private
 	return objHandle.get(), nil
 }
 
-// oaepDecryptAttempts bounds transient-error retries in DecryptOAEPSHA256.
-// Sized for flaky TPMs (the AMD fTPM fails an OAEP decrypt intermittently); a
-// handful of in-process retries absorbs isolated hiccups.
+// oaepDecryptAttempts bounds the last-resort retry in DecryptOAEPSHA256.
+//
+// History: intermittent OAEP decrypt failures on the built-in TPM module
+// (CKR_ENCRYPTED_DATA_INVALID, first seen on an AMD fTPM PC) were once blamed
+// on the fTPM and answered with this retry. The real cause was ours (rc2 item
+// 16): the module is built single-threaded, so wolfTPM keeps its active TPM
+// context thread-local (gActiveTPM), and Go ran PKCS#11 calls on whatever OS
+// thread was free; on a thread other than C_Initialize's, TPM2_Load failed with
+// -173 (BAD_FUNC_ARG). The retry could not fix that (it stays in the same
+// process and just hopes to land on the right thread). The fix is the
+// per-module OS-thread-locked worker (worker.go), with which the failure rate
+// measured 0/240. The retry is kept only as a last resort for a genuinely
+// transient token error; it should never be what makes a decrypt succeed.
 const oaepDecryptAttempts = 5
 
 // DecryptOAEPSHA256 performs CKM_RSA_PKCS_OAEP (SHA-256, MGF1-SHA256) on the
-// token, with a bounded retry. Some TPMs (AMD fTPM via wolfPKCS11) intermittently
-// fail an OAEP decrypt and succeed on retry — this affects BOTH the enroll
-// self-test and the runtime master-key unwrap (pull). A permanent failure still
-// fails on every attempt, and the capability error (ErrMechanismUnsupported) is
-// never retried, so a genuine "can't do OAEP-SHA256" still falls through fast.
+// token, with a bounded last-resort retry of failed attempts (see
+// oaepDecryptAttempts). A permanent failure still fails on every attempt, and
+// the capability error (ErrMechanismUnsupported) is never retried, so a genuine
+// "can't do OAEP-SHA256" still falls through fast.
 func (s *Session) DecryptOAEPSHA256(priv Object, ct []byte) ([]byte, error) {
 	var out []byte
 	var err error
@@ -676,7 +683,7 @@ func (s *Session) DecryptOAEPSHA256(priv Object, ct []byte) ([]byte, error) {
 
 func (s *Session) decryptOAEPSHA256Once(priv Object, ct []byte) ([]byte, error) {
 	mech := packMechanismOAEP(CKM_RSA_PKCS_OAEP, CKM_SHA256, CKG_MGF1_SHA256, CKZ_DATA_SPECIFIED, s.packed())
-	rv, _, _ := purego.SyscallN(s.m.fn(idxDecryptInit), s.handle,
+	rv := s.m.call(idxDecryptInit, s.handle,
 		uintptr(mech.ptr()), priv)
 	runtime.KeepAlive(mech)
 	if code := rvOf(rv); code != CKR_OK {
@@ -695,7 +702,7 @@ func (s *Session) decryptOAEPSHA256Once(priv Object, ct []byte) ([]byte, error) 
 // native RSA-OAEP-SHA256; see ErrMechanismUnsupported.
 func (s *Session) DecryptRawRSA(priv Object, ct []byte) ([]byte, error) {
 	mech := packMechanismSimple(CKM_RSA_X_509, s.packed())
-	rv, _, _ := purego.SyscallN(s.m.fn(idxDecryptInit), s.handle,
+	rv := s.m.call(idxDecryptInit, s.handle,
 		uintptr(mech.ptr()), priv)
 	runtime.KeepAlive(mech)
 	if code := rvOf(rv); code != CKR_OK {
@@ -725,7 +732,7 @@ func (s *Session) DecryptRawRSA(priv Object, ct []byte) ([]byte, error) {
 func (s *Session) doDecrypt(ct []byte) ([]byte, error) {
 	// pulDataLen is a CK_ULONG in/out param (4 bytes on Windows).
 	outLen := newCKULongOut()
-	rv, _, _ := purego.SyscallN(s.m.fn(idxDecrypt), s.handle,
+	rv := s.m.call(idxDecrypt, s.handle,
 		uintptr(unsafe.Pointer(&ct[0])), uintptr(len(ct)), 0, uintptr(outLen.ptr()))
 	runtime.KeepAlive(ct)
 	runtime.KeepAlive(outLen)
@@ -733,7 +740,7 @@ func (s *Session) doDecrypt(ct []byte) ([]byte, error) {
 		return nil, fmt.Errorf("C_Decrypt(size): %s", rvOf(rv))
 	}
 	out := make([]byte, outLen.get())
-	rv, _, _ = purego.SyscallN(s.m.fn(idxDecrypt), s.handle,
+	rv = s.m.call(idxDecrypt, s.handle,
 		uintptr(unsafe.Pointer(&ct[0])), uintptr(len(ct)),
 		uintptr(unsafe.Pointer(&out[0])), uintptr(outLen.ptr()))
 	runtime.KeepAlive(ct)
