@@ -466,6 +466,12 @@ func (s *Session) RSAPublicKey(obj Object) (*rsa.PublicKey, error) {
 	}, nil
 }
 
+// attributeValue reads one attribute of obj (the two-call length pattern).
+// Same signature in the cgo build, so loader-neutral code and tests can use it.
+func (s *Session) attributeValue(obj Object, attrType uintptr) ([]byte, error) {
+	return s.getAttribute(obj, attrType)
+}
+
 // getAttribute fetches one attribute value using the two-call length pattern.
 func (s *Session) getAttribute(obj Object, attrType uintptr) ([]byte, error) {
 	// First call: nil val (pValue=NULL, ulValueLen=0) asks the token for the

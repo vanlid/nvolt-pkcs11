@@ -497,6 +497,12 @@ func (s *Session) findObjects(class C.CK_ULONG, rsaOnly bool, id []byte) ([]Obje
 	return out, nil
 }
 
+// attributeValue reads one attribute of obj (the two-call length pattern).
+// Same signature as the purego build, so loader-neutral code and tests can use it.
+func (s *Session) attributeValue(obj Object, attrType uintptr) ([]byte, error) {
+	return s.getAttribute(C.CK_OBJECT_HANDLE(obj), C.CK_ATTRIBUTE_TYPE(attrType))
+}
+
 // getAttribute fetches one attribute value using the two-call length pattern.
 func (s *Session) getAttribute(obj C.CK_OBJECT_HANDLE, typ C.CK_ATTRIBUTE_TYPE) ([]byte, error) {
 	tmpl := []C.CK_ATTRIBUTE{{_type: typ}}

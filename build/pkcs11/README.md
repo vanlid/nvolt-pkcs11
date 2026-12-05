@@ -71,13 +71,13 @@ build/pkcs11/build-module.sh /tmp/libwolfpkcs11.so
 
 Requires: `gcc`, `make`, `autoconf`, `automake`, `libtool`, `git`.
 
-Pinned upstream versions (edit the top of `build-module.sh` to bump):
+Pinned upstream versions (`versions.env`; the top of `build-module.sh` holds the same set as fallback):
 
 | Component  | Tag              |
 |------------|------------------|
-| wolfSSL    | `v5.9.2-stable`  |
-| wolfTPM    | `v4.1.0`         |
-| wolfPKCS11 | `v2.1.0-stable`  |
+| wolfSSL    | `v5.9.4-stable`  |
+| wolfTPM    | `v4.2.0`         |
+| wolfPKCS11 | `v2.2.0-stable`  |
 
 ### Why these build flags
 
