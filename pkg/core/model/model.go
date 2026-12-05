@@ -81,7 +81,7 @@ func ParseWrapped(data []byte) (v1 *types.WrappedKey, v2 *WrappedKeyV2, err erro
 		}
 		return nil, &w, nil
 	default:
-		return nil, nil, fmt.Errorf("unsupported wrapped key version %d (upgrade nvolt)", head.Version)
+		return nil, nil, fmt.Errorf("unsupported wrapped key version %d (upgrade pqvolt)", head.Version)
 	}
 }
 

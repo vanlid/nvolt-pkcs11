@@ -45,7 +45,7 @@ PIN). Dev-build-only maintenance command.
 
 Example:
   pqvolt pkcs11 delete --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --id 03`,
+    --token my-token --id 03`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := pkcs11.ResolveModulePath(pkcs11DelModule)
 		if err != nil {
@@ -64,7 +64,7 @@ Dev-build-only maintenance command.
 
 Example:
   pqvolt pkcs11 relabel --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --id 03 --label renamed-key`,
+    --token my-token --id 03 --label renamed-key`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := pkcs11.ResolveModulePath(pkcs11RelModule)
 		if err != nil {

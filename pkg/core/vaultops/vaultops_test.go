@@ -225,8 +225,8 @@ func TestWrapForPolicyHybridRefusesV1Machine(t *testing.T) {
 
 	check := func(name string, err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "old-box") || !strings.Contains(err.Error(), "nvolt machine upgrade") {
-			t.Fatalf("%s: want refusal naming machine and `nvolt machine upgrade`, got %v", name, err)
+		if err == nil || !strings.Contains(err.Error(), "old-box") || !strings.Contains(err.Error(), "pqvolt machine upgrade") {
+			t.Fatalf("%s: want refusal naming machine and `pqvolt machine upgrade`, got %v", name, err)
 		}
 		if _, serr := os.Stat(wrapPath(v, "prod", "old-box")); !os.IsNotExist(serr) {
 			t.Fatalf("%s: no wrap file may be written", name)
@@ -252,7 +252,7 @@ func TestWrapForP256WithoutPQRefusedUnderHybrid(t *testing.T) {
 	}
 	f := p256Machine(t, "ec", false)
 	err := v.WrapFor(f.m, "prod", masterKey(t), "ec")
-	if err == nil || !strings.Contains(err.Error(), "ec") || !strings.Contains(err.Error(), "nvolt machine upgrade") {
+	if err == nil || !strings.Contains(err.Error(), "ec") || !strings.Contains(err.Error(), "pqvolt machine upgrade") {
 		t.Fatalf("want refusal, got %v", err)
 	}
 }

@@ -233,7 +233,7 @@ func webauthnHRError(op string, hr uint32) error {
 		return fmt.Errorf("%s: no security key found; insert the YubiKey and retry (HRESULT %#x)", op, hr)
 	case hrNTEInvalidParam:
 		return fmt.Errorf("%s: rejected the request (unsupported by this key/Windows, "+
-			"or an nvolt bug) (HRESULT %#x)", op, hr)
+			"or a pqvolt bug) (HRESULT %#x)", op, hr)
 	case hrNTENotSupported, hrWin32NotSupported:
 		return fmt.Errorf("%s: the security key or Windows does not support this request "+
 			"(hmac-secret with PIN) (HRESULT %#x)", op, hr)

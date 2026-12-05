@@ -117,7 +117,7 @@ func Parse(uri string) (Link, error) {
 		}
 	}
 	if !strings.HasPrefix(uri, Prefix) {
-		return Link{}, errors.New("not an nvolt link (want nvolt://add?repo=...)")
+		return Link{}, errors.New("not a pqvolt link (want nvolt://add?repo=...)")
 	}
 	q := uri[len(Prefix):]
 	if strings.ContainsAny(q, "#;") {

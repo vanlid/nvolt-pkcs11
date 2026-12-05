@@ -76,7 +76,7 @@ func (v Vault) CheckWrappable(m *types.MachineInfo) error {
 			return err
 		}
 		if pol.MinScheme == "hybrid" {
-			return fmt.Errorf("machine %s needs `nvolt machine upgrade` (vault policy: hybrid)", m.ID)
+			return fmt.Errorf("machine %s needs `pqvolt machine upgrade` (vault policy: hybrid)", m.ID)
 		}
 		// Policy v1: a pq-less machine gets a classical wrap (RSA: upstream
 		// v1 format; EC/X25519: classical-v1). ML-KEM is never forced by the
@@ -390,7 +390,7 @@ func (v Vault) checkNoDowngrade(m *types.MachineInfo) error {
 		return err
 	}
 	if had {
-		return fmt.Errorf("machine %s previously had a v2 wrap but its pq block is missing; re-run `nvolt machine upgrade --force` or restore machines/%s.json", m.ID, m.ID)
+		return fmt.Errorf("machine %s previously had a v2 wrap but its pq block is missing; re-run `pqvolt machine upgrade --force` or restore machines/%s.json", m.ID, m.ID)
 	}
 	return nil
 }

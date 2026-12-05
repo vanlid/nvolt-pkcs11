@@ -915,7 +915,7 @@ vaults without an ML-KEM key (classical-only wraps) and become hybrid with
 Example:
   pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
   pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --label my-key --id 03 --key-type p384`,
+    --token my-token --label my-key --id 03 --key-type p384`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := resolveModuleForToken(pkcs11GenModule, pkcs11GenToken)
 		if err != nil {
@@ -1133,8 +1133,8 @@ key import; use the device's own tool instead).
 
 Example:
   pqvolt pkcs11 import --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --label my-key --id 03 --privkey key.pem
-  pqvolt pkcs11 import --token nvolt-test --privkey ~/.ssh/id_ecdsa`,
+    --token my-token --label my-key --id 03 --privkey key.pem
+  pqvolt pkcs11 import --token my-token --privkey ~/.ssh/id_ecdsa`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := resolveModuleForToken(pkcs11ImportModule, pkcs11ImportToken)
 		if err != nil {

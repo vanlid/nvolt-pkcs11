@@ -131,7 +131,7 @@ func TestPushWritesV2ForPQMachines(t *testing.T) {
 }
 
 // Spec §7.4: under policy hybrid, granting a machine without pq is refused
-// with a clear error (machine + `nvolt machine upgrade`), before the prompt
+// with a clear error (machine + `pqvolt machine upgrade`), before the prompt
 // and without writing anything; a pq machine is granted v2.
 func TestGrantRefusedUnderHybridPolicy(t *testing.T) {
 	f := newLocalUpgradeFixture(t)
@@ -148,7 +148,7 @@ func TestGrantRefusedUnderHybridPolicy(t *testing.T) {
 	if err == nil {
 		t.Fatalf("grant of a pq-less machine under policy hybrid must fail\n%s", out)
 	}
-	for _, want := range []string{v1m.info.ID, "nvolt machine upgrade"} {
+	for _, want := range []string{v1m.info.ID, "pqvolt machine upgrade"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
 		}
@@ -191,8 +191,8 @@ func TestSyncRotateRefusedUnderHybridPolicyChangesNothing(t *testing.T) {
 	if err == nil {
 		t.Fatalf("sync --rotate must refuse\n%s", out)
 	}
-	if !strings.Contains(err.Error(), f.other.ID) || !strings.Contains(err.Error(), "nvolt machine upgrade") {
-		t.Errorf("error %q should name %s and `nvolt machine upgrade`", err, f.other.ID)
+	if !strings.Contains(err.Error(), f.other.ID) || !strings.Contains(err.Error(), "pqvolt machine upgrade") {
+		t.Errorf("error %q should name %s and `pqvolt machine upgrade`", err, f.other.ID)
 	}
 	after := snapshot(t, f.vaultPath)
 	for p, b := range before {

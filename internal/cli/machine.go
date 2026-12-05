@@ -43,7 +43,7 @@ Example:
   pqvolt machine add alice-laptop
   pqvolt machine add alice-laptop --pubkey alice-pub.pem
   pqvolt machine add ci-server --pkcs11 --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --pkcs11-uri 'pkcs11:token=nvolt-test;id=%01;type=private'`,
+    --pkcs11-uri 'pkcs11:token=my-token;id=%01;type=private'`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		machineName := args[0]

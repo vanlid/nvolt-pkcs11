@@ -13,8 +13,8 @@ import (
 
 var initCmd = &cobra.Command{
 	Use:   "init",
-	Short: "Initialize nvolt vault and machine keys",
-	Long: `Initialize a new nvolt vault and generate machine keypair if needed.
+	Short: "Initialize pqvolt vault and machine keys",
+	Long: `Initialize a new pqvolt vault and generate machine keypair if needed.
 
 Local mode (current directory):
   pqvolt init
@@ -85,7 +85,7 @@ func pkcs11OptsFromFlags(cmd *cobra.Command) (*pkcs11EnrollOpts, error) {
 }
 
 func runInit(repoSpec string, pkcs11Opts *pkcs11EnrollOpts) error {
-	ui.PrintBanner("Initializing nvolt vault...")
+	ui.PrintBanner("Initializing pqvolt vault...")
 
 	// Step 1: Establish this machine's identity.
 	//

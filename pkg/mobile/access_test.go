@@ -184,7 +184,7 @@ func TestListAccess(t *testing.T) {
 	if got[0].ID != "p256old" || got[1].ID != "rsa1" {
 		t.Fatalf("order under hybrid %+v", got)
 	}
-	if r := got[1]; r.CanGrant || r.Reason != "machine rsa1 needs `nvolt machine upgrade` (vault policy: hybrid)" {
+	if r := got[1]; r.CanGrant || r.Reason != "machine rsa1 needs `pqvolt machine upgrade` (vault policy: hybrid)" {
 		t.Fatalf("rsa1 under hybrid %+v", r)
 	}
 	for _, r := range got {
