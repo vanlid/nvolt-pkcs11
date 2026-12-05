@@ -19,13 +19,7 @@ func softhsmIDCount(t *testing.T, mod, idHex string) int {
 	if err != nil {
 		t.Fatalf("pkcs11-tool: %v\n%s", err, out)
 	}
-	n := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(line); len(f) == 2 && f[0] == "ID:" && f[1] == idHex {
-			n++
-		}
-	}
-	return n
+	return hsmtest.CountObjectsWithID(string(out), idHex)
 }
 
 func rebindTo(t *testing.T, pkcs11On bool, module, uri string) string {

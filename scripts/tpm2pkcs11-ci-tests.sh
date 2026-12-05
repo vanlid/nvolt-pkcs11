@@ -43,8 +43,11 @@ tpm2_dictionarylockout -s -n 10 -t 1 -l 1 >/dev/null 2>&1 || true
 tpm2_ptool init >/dev/null
 tpm2_ptool addtoken --pid=1 --label=nvolt-t2 --userpin="${NVOLT_TPM2_PIN:-1234}" --sopin=so-5678 >/dev/null
 
+# Debian bookworm and Ubuntu 24.04 install the module in the multiarch lib
+# directory; Ubuntu 26.04 (ubuntu-latest since late 2026) only in its pkcs11/
+# subdirectory.
 mod=""
-for m in /usr/lib/*/libtpm2_pkcs11.so* /usr/lib/libtpm2_pkcs11.so*; do
+for m in /usr/lib/*/libtpm2_pkcs11.so* /usr/lib/*/pkcs11/libtpm2_pkcs11.so* /usr/lib/libtpm2_pkcs11.so*; do
 	[ -f "$m" ] && { mod=$m; break; }
 done
 [ -n "$mod" ] || { echo "tpm2-pkcs11 module not found" >&2; exit 1; }
