@@ -144,22 +144,35 @@ func HardwareForModule(module, tokenLabel string) Hardware {
 // module): any of label, manufacturer or model containing "PIV", "Yubico" or
 // "YubiKey" (case-insensitive), or an OpenSC/ykcs11 module.
 func RefusePIVGenerate(module string, tok pkcs11.TokenIdentity) error {
-	base := strings.ToLower(filepath.Base(strings.ReplaceAll(module, `\`, "/")))
-	piv := HardwareForModule(module, tok.Label) == HardwarePIV ||
-		strings.Contains(base, "ykcs11") || strings.Contains(base, "opensc")
-	for _, f := range []string{tok.Label, tok.Manufacturer, tok.Model} {
-		f = strings.ToLower(f)
-		if strings.Contains(f, "piv") || strings.Contains(f, "yubico") || strings.Contains(f, "yubikey") {
-			piv = true
-		}
-	}
-	if !piv {
+	if !IsPIVToken(module, tok) {
 		return nil
 	}
 	return fmt.Errorf("pqvolt does not generate keys on a PIV card or YubiKey (token %q, %s %s): a slot that looks empty may hold a key. "+
 		"Run 'ykman piv info', pick an empty slot and use 'ykman piv keys generate --algorithm ECCP256 <slot> pub.pem' "+
 		"plus 'ykman piv certificates generate --subject \"CN=pqvolt\" <slot> pub.pem' (see 'pqvolt pkcs11 list')",
 		tok.Label, tok.Manufacturer, tok.Model)
+}
+
+// IsPIVToken reports whether tok may be a PIV card or YubiKey (the rule of
+// RefusePIVGenerate): any of label, manufacturer or model containing "PIV",
+// "Yubico" or "YubiKey" (case-insensitive), or an OpenSC/ykcs11 module.
+// pqvolt never generates or destroys anything on such a token (rc2 item 26:
+// `machine forget` only removes its local references to it). Pass only the
+// label when nothing else is known (before a session): the module rule still
+// applies.
+func IsPIVToken(module string, tok pkcs11.TokenIdentity) bool {
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(module, `\`, "/")))
+	if HardwareForModule(module, tok.Label) == HardwarePIV ||
+		strings.Contains(base, "ykcs11") || strings.Contains(base, "opensc") {
+		return true
+	}
+	for _, f := range []string{tok.Label, tok.Manufacturer, tok.Model} {
+		f = strings.ToLower(f)
+		if strings.Contains(f, "piv") || strings.Contains(f, "yubico") || strings.Contains(f, "yubikey") {
+			return true
+		}
+	}
+	return false
 }
 
 // TokenMechs is what a token's module reported (pkcs11.TokenListing.Mechs).
