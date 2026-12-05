@@ -49,15 +49,10 @@ func (c *Client) clone(repoURL, dir string) error {
 // Sync fetches the remote and fast-forwards the clone. Local edits not yet
 // pushed are kept on top. If a file changed both locally and remotely, it
 // returns an error starting with "sync conflict" and leaves the clone as it
-// was.
+// was. It is SyncWithSummary without the summary.
 func (c *Client) Sync(repoID string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	r, err := c.findRepo(repoID)
-	if err != nil {
-		return err
-	}
-	return c.sync(r.ID)
+	_, err := c.SyncWithSummary(repoID)
+	return err
 }
 
 // DiscardLocal drops every local change not yet pushed (Put/Delete/Grant and
@@ -276,64 +271,72 @@ func vaultPath(p string) (project, area, env string, ok bool) {
 // (master key rotation): the edit was made with the old key. Unlocked master
 // keys of such environments are dropped.
 func (c *Client) sync(repoID string) error {
+	_, err := c.syncPull(repoID)
+	return err
+}
+
+// syncPull is sync that also returns the commits it fast-forwarded over
+// (reachable from the remote head but not from HEAD), the remote head first;
+// empty when HEAD already had everything the remote has.
+func (c *Client) syncPull(repoID string) ([]*object.Commit, error) {
 	dir := c.repoDir(repoID)
 	g, err := c.open(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := c.fetch(g); err != nil {
-		return err
+		return nil, err
 	}
 	remRef, err := g.r.Reference(g.remoteRef(), true)
 	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return nil // remote branch does not exist (yet)
+		return nil, nil // remote branch does not exist (yet)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	headRef, err := g.r.Head()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	headC, err := g.r.CommitObject(headRef.Hash())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	remC, err := g.r.CommitObject(remRef.Hash())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	base := remC
 	if headC.Hash != remC.Hash {
 		ahead, err := remC.IsAncestor(headC)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !ahead {
 			bases, err := headC.MergeBase(remC)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if len(bases) == 0 {
-				return fmt.Errorf("%w: local and remote histories are unrelated", errSyncConflict)
+				return nil, fmt.Errorf("%w: local and remote histories are unrelated", errSyncConflict)
 			}
 			base = bases[0]
 		}
 	}
 	local, _, err := changedPaths(base, headC)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dirty, err := dirtyPaths(g)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for p := range dirty {
 		local[p] = true
 	}
 	remote, remoteExisted, err := changedPaths(base, remC)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// master key rotation on the remote: an existing wrap file rewritten in
@@ -360,7 +363,7 @@ func (c *Client) sync(repoID string) error {
 		}
 		same, err := sameAsCommit(dir, p, remC)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !same {
 			conflicts = append(conflicts, p)
@@ -368,11 +371,15 @@ func (c *Client) sync(repoID string) error {
 	}
 	if len(conflicts) > 0 {
 		sort.Strings(conflicts)
-		return fmt.Errorf("%w: changed locally and on the remote: %s (local edits kept, not pushed)",
+		return nil, fmt.Errorf("%w: changed locally and on the remote: %s (local edits kept, not pushed)",
 			errSyncConflict, strings.Join(conflicts, ", "))
 	}
 	if headC.Hash == remC.Hash {
-		return nil
+		return nil, nil
+	}
+	pulled, err := commitsSince(remC, base)
+	if err != nil {
+		return nil, err
 	}
 
 	// bring the remote's other changes into the worktree, then move HEAD
@@ -383,25 +390,25 @@ func (c *Client) sync(repoID string) error {
 		full := filepath.Join(dir, filepath.FromSlash(p))
 		data, mode, ok, err := fileAt(remC, p)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !ok {
 			if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
+				return nil, err
 			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return err
+			return nil, err
 		}
 		if err := writeFileAtomic(full, data, mode); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := g.wt.Reset(&git.ResetOptions{Commit: remC.Hash, Mode: git.MixedReset}); err != nil {
-		return fmt.Errorf("fast-forward: %w", err)
+		return nil, fmt.Errorf("fast-forward: %w", err)
 	}
-	return nil
+	return pulled, nil
 }
 
 // push syncs, commits (only paths when non-nil, else every change) and
