@@ -76,7 +76,7 @@ android {
     sourceSets {
         // Settings > About > License: the repo's LICENSE, copied at build time (copyLicenseAsset).
         getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/license-assets"))
-        // The plan-A golden vectors, bundled as JVM test resources.
+        // The whole testdata/vectors directory, bundled as JVM test resources (VectorsTest runs every *.json in it).
         getByName("test").resources.srcDir(repoRoot.resolve("testdata/vectors"))
     }
 }
