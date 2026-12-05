@@ -14,7 +14,7 @@ import (
 // it byte for byte (field order, test_only flag, description note).
 func TestCommittedVectorsMatchGeneratorFormat(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "vectors", "*.json"))
-	if err != nil || len(files) != 4 {
+	if err != nil || len(files) != 9 {
 		t.Fatalf("vector files: %v %v", files, err)
 	}
 	for _, f := range files {
@@ -40,7 +40,7 @@ func TestCommittedVectorsMatchGeneratorFormat(t *testing.T) {
 }
 
 func TestGenMarksTestOnly(t *testing.T) {
-	v, err := gen("p256", "demo", "default")
+	v, err := gen(spec{"p256", "p256", 0}, "demo", "default")
 	if err != nil {
 		t.Fatal(err)
 	}

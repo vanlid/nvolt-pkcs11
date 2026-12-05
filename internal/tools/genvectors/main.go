@@ -5,6 +5,7 @@
 package main
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -54,12 +55,19 @@ type vector struct {
 	ExpectedMaster string              `json:"expected_master_key"`
 }
 
-func gen(keyType, project, env string) (*vector, error) {
+// spec is one vector: name prefix, machine key type and RSA size.
+type spec struct {
+	name, keyType string
+	bits          int // RSA only
+}
+
+func gen(sp spec, project, env string) (*vector, error) {
+	keyType := sp.keyType
 	v := &vector{Schema: "nvolt-vector/1", TestOnly: true}
 	var der []byte
 	switch keyType {
 	case "rsa":
-		k, err := rsa.GenerateKey(rand.Reader, 2048)
+		k, err := rsa.GenerateKey(rand.Reader, sp.bits)
 		if err != nil {
 			return nil, err
 		}
@@ -82,6 +90,19 @@ func gen(keyType, project, env string) (*vector, error) {
 		if der, err = x509.MarshalPKIXPublicKey(&k.PublicKey); err != nil {
 			return nil, err
 		}
+	case "p384", "p521", "x25519":
+		curve := map[string]ecdh.Curve{"p384": ecdh.P384(), "p521": ecdh.P521(), "x25519": ecdh.X25519()}[keyType]
+		k, err := curve.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		v.Classical.PrivateKeyFormat = keyType + "-scalar-b64"
+		v.Classical.PrivateKey = b64(k.Bytes())
+		if der, err = x509.MarshalPKIXPublicKey(k.PublicKey()); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("unknown key type %q", keyType)
 	}
 	v.Classical.KeyType = keyType
 	v.Classical.PublicKeySPKI = b64(der)
@@ -102,9 +123,13 @@ func gen(keyType, project, env string) (*vector, error) {
 	if project == "" {
 		scope = "project"
 	}
-	v.Name = fmt.Sprintf("%s-%s", keyType, env)
-	v.Description = fmt.Sprintf(testOnlyNote+"hybrid-v1 wrap, %s classical key, %s-vault context (project %q, environment %q)", keyType, scope, project, env)
-	v.Context.MachineID = "vector-" + keyType
+	v.Name = fmt.Sprintf("%s-%s", sp.name, env)
+	desc := keyType
+	if keyType == "rsa" {
+		desc = fmt.Sprintf("rsa (%d-bit)", sp.bits)
+	}
+	v.Description = fmt.Sprintf(testOnlyNote+"hybrid-v1 wrap, %s classical key, %s-vault context (project %q, environment %q)", desc, scope, project, env)
+	v.Context.MachineID = "vector-" + sp.name
 	v.Context.Project = project
 	v.Context.Environment = env
 
@@ -140,15 +165,30 @@ func main() {
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		fatal(err)
 	}
-	for _, kt := range []string{"rsa", "p256"} {
-		for _, c := range []struct{ project, env string }{{"demo", "default"}, {"", "prod"}} {
-			v, err := gen(kt, c.project, c.env)
+	type job struct {
+		sp           spec
+		project, env string
+	}
+	var jobs []job
+	// rc1 set (4 files): rsa/p256 x org/project vault.
+	for _, sp := range []spec{{"rsa", "rsa", 2048}, {"p256", "p256", 0}} {
+		jobs = append(jobs, job{sp, "demo", "default"}, job{sp, "", "prod"})
+	}
+	// rc2 (item 20): one org-vault vector per added scheme / RSA size.
+	for _, sp := range []spec{{"p384", "p384", 0}, {"p521", "p521", 0}, {"x25519", "x25519", 0},
+		{"rsa3072", "rsa", 3072}, {"rsa4096", "rsa", 4096}} {
+		jobs = append(jobs, job{sp, "demo", "default"})
+	}
+	for _, j := range jobs {
+		{
+			path := filepath.Join(*out, j.sp.name+"-"+j.env+".json")
+			if _, err := os.Stat(path); err == nil && !*force {
+				fmt.Println("kept", path, "(vectors are produced once; -force replaces)")
+				continue
+			}
+			v, err := gen(j.sp, j.project, j.env)
 			if err != nil {
 				fatal(err)
-			}
-			path := filepath.Join(*out, v.Name+".json")
-			if _, err := os.Stat(path); err == nil && !*force {
-				fatal(fmt.Errorf("%s exists; vectors are produced once (use -force to replace)", path))
 			}
 			b, err := json.MarshalIndent(v, "", "  ")
 			if err != nil {

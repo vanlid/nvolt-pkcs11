@@ -1,5 +1,6 @@
 // Package hybrid implements the v2 "hybrid-v1" key wrap: a classical KEM
-// (RSA-OAEP-SHA256, P-256 ECDH or P-384 ECDH) combined with ML-KEM-768. Pure crypto, no I/O.
+// (RSA-OAEP-SHA256, P-256/P-384/P-521 ECDH or X25519) combined with
+// ML-KEM-768. Pure crypto, no I/O.
 package hybrid
 
 import (
@@ -21,10 +22,12 @@ import (
 )
 
 const (
-	AlgRSA   = "rsa-oaep-sha256"
-	AlgP256  = "p256-ecdh"
-	AlgP384  = "p384-ecdh"
-	AlgMLKEM = "ml-kem-768"
+	AlgRSA    = "rsa-oaep-sha256"
+	AlgP256   = "p256-ecdh"
+	AlgP384   = "p384-ecdh"
+	AlgP521   = "p521-ecdh"
+	AlgX25519 = "x25519"
+	AlgMLKEM  = "ml-kem-768"
 
 	infoPrefix = "nvolt/wrap/v2"
 )
@@ -34,7 +37,7 @@ type Context struct{ MachineID, Project, Environment string }
 
 // Recipient is the public side of a hybrid key.
 type Recipient struct {
-	KeyType      string // "rsa" | "p256" | "p384"
+	KeyType      string // "rsa" | "p256" | "p384" | "p521" | "x25519"
 	ClassicalPub []byte // PKIX DER
 	PQPub        []byte // ML-KEM-768 encapsulation key
 }
@@ -60,37 +63,40 @@ type PQKey interface {
 	Decapsulate(ct []byte) ([]byte, error)
 }
 
+// scheme describes one classical scheme of hybrid-v1. For every scheme the
+// classical share c feeds the same combiner: KEK = HKDF-SHA256(ikm = c||ss,
+// salt = nil, info = buildInfo(ctx, classical_ct, pq_ct)), see buildInfo.
+type scheme struct {
+	alg       string
+	shareSize int        // len(c)
+	curve     ecdh.Curve // nil for RSA
+	curveName string
+	ctSize    int // classical_ct length for EC schemes (0: RSA, modulus length)
+}
+
+var schemes = map[string]scheme{
+	"rsa":    {alg: AlgRSA, shareSize: 32},
+	"p256":   {alg: AlgP256, shareSize: 32, curve: ecdh.P256(), curveName: "P-256", ctSize: 65},
+	"p384":   {alg: AlgP384, shareSize: 48, curve: ecdh.P384(), curveName: "P-384", ctSize: 97},
+	"p521":   {alg: AlgP521, shareSize: 66, curve: ecdh.P521(), curveName: "P-521", ctSize: 133},
+	"x25519": {alg: AlgX25519, shareSize: 32, curve: ecdh.X25519(), curveName: "X25519", ctSize: 32},
+}
+
 func algForKeyType(kt string) (string, error) {
-	switch kt {
-	case "rsa":
-		return AlgRSA, nil
-	case "p256":
-		return AlgP256, nil
-	case "p384":
-		return AlgP384, nil
+	if sc, ok := schemes[kt]; ok {
+		return sc.alg, nil
 	}
 	return "", fmt.Errorf("hybrid: unknown key type %q", kt)
 }
 
-// shareSizeForAlg is the classical share length per classical alg: RSA's
-// random share and the P-256 ECDH x-coordinate are 32 bytes, the P-384 ECDH
-// x-coordinate is 48 bytes. Unknown algs return 0.
-func shareSizeForAlg(alg string) int {
-	switch alg {
-	case AlgRSA, AlgP256:
-		return 32
-	case AlgP384:
-		return 48
+// schemeForAlg returns the scheme of a classical alg (ok=false if unknown).
+func schemeForAlg(alg string) (scheme, bool) {
+	for _, sc := range schemes {
+		if sc.alg == alg {
+			return sc, true
+		}
 	}
-	return 0
-}
-
-// ecCurve returns the ECDH curve and its display name for an EC key type.
-func ecCurve(kt string) (ecdh.Curve, string) {
-	if kt == "p384" {
-		return ecdh.P384(), "P-384"
-	}
-	return ecdh.P256(), "P-256"
+	return scheme{}, false
 }
 
 func buildInfo(ctx Context, classicalCT, pqCT []byte) ([]byte, error) {
@@ -154,8 +160,9 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 		if err != nil {
 			return nil, fmt.Errorf("hybrid: rsa encrypt: %w", err)
 		}
-	case "p256", "p384":
-		curve, name := ecCurve(r.KeyType)
+	default: // EC / X25519
+		sc := schemes[r.KeyType]
+		curve, name := sc.curve, sc.curveName
 		pub, err := x509.ParsePKIXPublicKey(r.ClassicalPub)
 		if err != nil {
 			return nil, fmt.Errorf("hybrid: parse %s public key: %w", r.KeyType, err)
@@ -179,7 +186,7 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 		if err != nil {
 			return nil, err
 		}
-		c, err = eph.ECDH(epub)
+		c, err = eph.ECDH(epub) // X25519: crypto/ecdh rejects an all-zero (low-order) result
 		if err != nil {
 			return nil, fmt.Errorf("hybrid: ecdh: %w", err)
 		}
@@ -222,8 +229,9 @@ func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	shareSize := shareSizeForAlg(s.ClassicalAlg)
-	if shareSize == 0 {
+	sc, known := schemeForAlg(s.ClassicalAlg)
+	shareSize := sc.shareSize
+	if !known {
 		return nil, fmt.Errorf("hybrid: unknown classical alg %q", s.ClassicalAlg)
 	}
 	if s.ClassicalAlg != want {
@@ -273,36 +281,60 @@ func (k rsaKey) Recover(ct []byte) ([]byte, error) {
 // NewSoftwareRSAKey wraps an in-memory RSA private key.
 func NewSoftwareRSAKey(priv *rsa.PrivateKey) ClassicalKey { return rsaKey{priv} }
 
-type p256Key struct{ priv *ecdh.PrivateKey }
+// ecKey is an in-memory ECDH private key (P-256/P-384/P-521/X25519).
+type ecKey struct {
+	kt   string
+	priv *ecdh.PrivateKey
+}
 
-func (p256Key) KeyType() string { return "p256" }
-func (k p256Key) Recover(ct []byte) ([]byte, error) {
-	peer, err := ecdh.P256().NewPublicKey(ct)
+func (k ecKey) KeyType() string { return k.kt }
+func (k ecKey) Recover(ct []byte) ([]byte, error) {
+	curve := schemes[k.kt].curve
+	if k.priv == nil || k.priv.Curve() != curve {
+		return nil, fmt.Errorf("hybrid: %s key is not on %s", k.kt, schemes[k.kt].curveName)
+	}
+	if want := schemes[k.kt].ctSize; len(ct) != want {
+		return nil, fmt.Errorf("hybrid: %s classical ct must be %d bytes, got %d", k.kt, want, len(ct))
+	}
+	peer, err := curve.NewPublicKey(ct)
 	if err != nil {
 		return nil, err
 	}
 	return k.priv.ECDH(peer)
+}
+
+// NewSoftwareECKey builds a software ECDH key from its raw private key bytes
+// (crypto/ecdh encoding: big-endian scalar for P-256/384/521, 32 bytes for
+// X25519) for key type "p256", "p384", "p521" or "x25519".
+func NewSoftwareECKey(keyType string, priv []byte) (ClassicalKey, error) {
+	sc, ok := schemes[keyType]
+	if !ok || sc.curve == nil {
+		return nil, fmt.Errorf("hybrid: %q is not an ECDH key type", keyType)
+	}
+	k, err := sc.curve.NewPrivateKey(priv)
+	if err != nil {
+		return nil, fmt.Errorf("hybrid: %s private key: %w", keyType, err)
+	}
+	return ecKey{keyType, k}, nil
 }
 
 // NewSoftwareP256Key wraps an in-memory P-256 ECDH private key.
-func NewSoftwareP256Key(priv *ecdh.PrivateKey) ClassicalKey { return p256Key{priv} }
-
-type p384Key struct{ priv *ecdh.PrivateKey }
-
-func (p384Key) KeyType() string { return "p384" }
-func (k p384Key) Recover(ct []byte) ([]byte, error) {
-	peer, err := ecdh.P384().NewPublicKey(ct)
-	if err != nil {
-		return nil, err
-	}
-	return k.priv.ECDH(peer)
-}
+func NewSoftwareP256Key(priv *ecdh.PrivateKey) ClassicalKey { return ecKey{"p256", priv} }
 
 // NewSoftwareP384Key wraps an in-memory P-384 ECDH private key. Its wraps use
 // AlgP384: classical_ct is the ephemeral uncompressed P-384 point (97 bytes)
 // and the classical share c is the 48-byte ECDH x-coordinate, fed into the
 // same HKDF combiner as RSA and P-256.
-func NewSoftwareP384Key(priv *ecdh.PrivateKey) ClassicalKey { return p384Key{priv} }
+func NewSoftwareP384Key(priv *ecdh.PrivateKey) ClassicalKey { return ecKey{"p384", priv} }
+
+// NewSoftwareP521Key wraps an in-memory P-521 ECDH private key (AlgP521:
+// classical_ct = uncompressed point, 133 bytes; c = x-coordinate, 66 bytes).
+func NewSoftwareP521Key(priv *ecdh.PrivateKey) ClassicalKey { return ecKey{"p521", priv} }
+
+// NewSoftwareX25519Key wraps an in-memory X25519 private key (AlgX25519:
+// classical_ct = ephemeral X25519 public key, 32 bytes; c = shared secret,
+// 32 bytes).
+func NewSoftwareX25519Key(priv *ecdh.PrivateKey) ClassicalKey { return ecKey{"x25519", priv} }
 
 type mlkemKey struct{ dk *mlkem.DecapsulationKey768 }
 

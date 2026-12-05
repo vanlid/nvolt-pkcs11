@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/iluxav/nvolt/pkg/core/keytype"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -24,21 +25,28 @@ type accessJSON struct {
 	machineJSON
 	HasAccess  bool   `json:"has_access"`
 	WrapScheme string `json:"wrap_scheme"`
-	CanGrant   bool   `json:"can_grant"`
-	CanRewrap  bool   `json:"can_rewrap"`
-	Reason     string `json:"reason"`
+	// ClassicalAlg is the classical scheme of the machine's key, used by a
+	// v2 grant ("rsa-oaep-sha256", "p256-ecdh", "p384-ecdh", "p521-ecdh",
+	// "x25519"); "" for a key type this build does not know.
+	ClassicalAlg string `json:"classical_alg"`
+	CanGrant     bool   `json:"can_grant"`
+	CanRewrap    bool   `json:"can_rewrap"`
+	Reason       string `json:"reason"`
 }
 
 // ListAccess returns, for the Grant screen, a JSON array with one entry per
 // registered machine of the repo:
 //
 //		{"id","hostname","key_type","has_pq",   (as ListMachines)
-//		 "has_access","wrap_scheme","can_grant","can_rewrap","reason"}
+//		 "has_access","wrap_scheme","classical_alg","can_grant","can_rewrap","reason"}
 //
 //	  - has_access: the machine has a wrap file in project/environment (wrap
 //	    files of machines not registered in machines/ are ignored);
 //	  - wrap_scheme: "v1" (RSA-OAEP) or "v2" (hybrid) from that file; "" without
 //	    access or when the file does not parse;
+//	  - classical_alg: the machine key's classical scheme (keytype.SchemeFor
+//	    of key_type: rsa-oaep-sha256, p256-ecdh, p384-ecdh, p521-ecdh, x25519),
+//	    "" for an unknown key type (then can_grant is false with the reason);
 //	  - can_grant: no access yet and Grant would accept the machine (the
 //	    vault's preflight: policy, key type, pq block, no downgrade);
 //	  - can_rewrap: has a v1 wrap, has a pq block and passes the preflight, so
@@ -68,6 +76,7 @@ func (c *Client) ListAccess(repoID, project, environment string) (string, error)
 			kt = "rsa"
 		}
 		a := accessJSON{machineJSON: machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil}}
+		a.ClassicalAlg, _ = keytype.SchemeFor(kt)
 		scheme, ok, perr := wrapScheme(v, environment, m.ID)
 		if perr != nil && !ok {
 			return "", perr // unreadable (not just unparsable)

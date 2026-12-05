@@ -1,6 +1,6 @@
 // Package keytype classifies a public key (SubjectPublicKeyInfo DER) into the
-// machine key types pqvolt can wrap to: "rsa" (2048 bits or more), "p256" and
-// "p384". Everything else is reported as unsupported with a human-readable
+// machine key types pqvolt can wrap to: "rsa" (2048..8192 bits), "p256",
+// "p384", "p521" and "x25519". Everything else is reported as unsupported with a human-readable
 // reason, for scheme selection and refusal messages (PKCS#11 list/generate,
 // machine add). Pure Go, no I/O.
 package keytype
@@ -18,9 +18,11 @@ import (
 
 // Machine key types (types.MachineInfo.KeyType; "" means RSA).
 const (
-	RSA  = "rsa"
-	P256 = "p256"
-	P384 = "p384"
+	RSA    = "rsa"
+	P256   = "p256"
+	P384   = "p384"
+	P521   = "p521"
+	X25519 = "x25519"
 )
 
 // MinRSABits is the smallest RSA modulus pqvolt wraps to.
@@ -29,9 +31,12 @@ const MinRSABits = 2048
 // MaxRSABits is the largest RSA modulus pqvolt accepts (Go's x509 limit).
 const MaxRSABits = 8192
 
-// Ed25519Reason is the refusal text for Ed25519 and X25519 keys.
-const Ed25519Reason = "Ed25519/X25519 keys are not supported (no ECDH wrap scheme for them in pqvolt; " +
-	"YubiKey 5.7+ only, no TPM support): use an RSA (2048/3072/4096), P-256 or P-384 key"
+// Ed25519Reason is the refusal text for an Ed25519 (signature-only) SPKI.
+const Ed25519Reason = "Ed25519 keys are not supported as machine keys (Ed25519 is signature-only; " +
+	"pqvolt wraps to X25519): use an X25519, RSA (2048/3072/4096) or EC P-256/P-384/P-521 key " +
+	"(an ssh-ed25519 file key can be imported, it is converted to X25519)"
+
+const useInstead = "use an RSA (2048/3072/4096), EC P-256/P-384/P-521 or X25519 key"
 
 var (
 	oidRSA         = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
@@ -59,10 +64,11 @@ type spkiHead struct {
 // Classify reports the machine key type of an SPKI DER public key.
 //
 // Supported: RSA with MinRSABits..MaxRSABits bits -> "rsa" (bits = modulus
-// size); EC P-256 -> "p256" (256); EC P-384 -> "p384" (384). Unsupported keys
-// return supported=false, a descriptive keyType ("rsa" for a too-small RSA
-// key, "ed25519", "x25519", "p521", "secp256k1", "ec" for another curve,
-// "unknown" otherwise), the size when known, and the reason.
+// size); EC P-256 -> "p256" (256); P-384 -> "p384" (384); P-521 -> "p521"
+// (521); X25519 -> "x25519" (256). Unsupported keys return supported=false, a
+// descriptive keyType ("rsa" for a too-small RSA key, "ed25519", "secp256k1",
+// "ec" for another curve, "unknown" otherwise), the size when known, and the
+// reason. Hardware limits (what a token can do) are the key provider's job.
 func Classify(spkiDER []byte) (keyType string, bits int, supported bool, reason string) {
 	var head spkiHead
 	rest, err := asn1.Unmarshal(spkiDER, &head)
@@ -74,7 +80,11 @@ func Classify(spkiDER []byte) (keyType string, bits int, supported bool, reason 
 	case alg.Equal(oidEd25519):
 		return "ed25519", 256, false, Ed25519Reason
 	case alg.Equal(oidX25519):
-		return "x25519", 256, false, Ed25519Reason
+		pub, err := x509.ParsePKIXPublicKey(spkiDER)
+		if p, ok := pub.(*ecdh.PublicKey); err != nil || !ok || p.Curve() != ecdh.X25519() {
+			return X25519, 256, false, "bad X25519 public key"
+		}
+		return X25519, 256, true, ""
 	case alg.Equal(oidRSAPSS):
 		return RSA, 0, false, "RSA-PSS-only keys (id-RSASSA-PSS) cannot decrypt: use a plain rsaEncryption key"
 	case alg.Equal(oidRSA):
@@ -100,25 +110,23 @@ func Classify(spkiDER []byte) (keyType string, bits int, supported bool, reason 
 			return "ec", 0, false, "EC key without a named curve is not supported"
 		}
 		cn := curveNames[curve.String()]
+		nist := map[string]struct {
+			kt string
+			c  elliptic.Curve
+		}{"P-256": {P256, elliptic.P256()}, "P-384": {P384, elliptic.P384()}, "P-521": {P521, elliptic.P521()}}
 		switch cn.name {
-		case "P-256", "P-384":
-			kt := P256
-			want := elliptic.P256()
-			if cn.name == "P-384" {
-				kt, want = P384, elliptic.P384()
+		case "P-256", "P-384", "P-521":
+			n := nist[cn.name]
+			if !ecOnCurve(spkiDER, n.c) {
+				return n.kt, cn.bits, false, fmt.Sprintf("bad %s public key", cn.name)
 			}
-			if !ecOnCurve(spkiDER, want) {
-				return kt, cn.bits, false, fmt.Sprintf("bad %s public key", cn.name)
-			}
-			return kt, cn.bits, true, ""
-		case "P-521":
-			return "p521", cn.bits, false, "EC curve P-521 is not supported: use a P-256 or P-384 key"
+			return n.kt, cn.bits, true, ""
 		case "secp256k1":
-			return "secp256k1", cn.bits, false, "EC curve secp256k1 is not supported: use a P-256 or P-384 key"
+			return "secp256k1", cn.bits, false, "EC curve secp256k1 is not supported: " + useInstead
 		}
-		return "ec", 0, false, fmt.Sprintf("EC curve %s is not supported: use a P-256 or P-384 key", curve)
+		return "ec", 0, false, fmt.Sprintf("EC curve %s is not supported: %s", curve, useInstead)
 	}
-	return "unknown", 0, false, fmt.Sprintf("public key algorithm %s is not supported: use an RSA (2048/3072/4096), P-256 or P-384 key", alg)
+	return "unknown", 0, false, fmt.Sprintf("public key algorithm %s is not supported: "+useInstead, alg)
 }
 
 // ecOnCurve parses the SPKI and checks the point is a valid key on curve c.
@@ -135,13 +143,15 @@ func ecOnCurve(der []byte, c elliptic.Curve) bool {
 		_, err := p.ECDH()
 		return err == nil
 	case *ecdh.PublicKey:
-		return (c == elliptic.P256() && p.Curve() == ecdh.P256()) || (c == elliptic.P384() && p.Curve() == ecdh.P384())
+		return (c == elliptic.P256() && p.Curve() == ecdh.P256()) || (c == elliptic.P384() && p.Curve() == ecdh.P384()) ||
+			(c == elliptic.P521() && p.Curve() == ecdh.P521())
 	}
 	return false
 }
 
 // SchemeFor returns the hybrid-v1 classical algorithm of a supported machine
-// key type: rsa -> "rsa-oaep-sha256", p256 -> "p256-ecdh", p384 -> "p384-ecdh".
+// key type: rsa -> "rsa-oaep-sha256", p256 -> "p256-ecdh", p384 -> "p384-ecdh",
+// p521 -> "p521-ecdh", x25519 -> "x25519".
 func SchemeFor(keyType string) (string, error) {
 	switch keyType {
 	case RSA, "":
@@ -150,6 +160,10 @@ func SchemeFor(keyType string) (string, error) {
 		return "p256-ecdh", nil
 	case P384:
 		return "p384-ecdh", nil
+	case P521:
+		return "p521-ecdh", nil
+	case X25519:
+		return "x25519", nil
 	}
 	return "", fmt.Errorf("no wrap scheme for key type %q", keyType)
 }

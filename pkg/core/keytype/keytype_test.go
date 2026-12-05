@@ -70,6 +70,9 @@ func TestClassifySupported(t *testing.T) {
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	e256, _ := ecdh.P256().GenerateKey(rand.Reader)
 	e384, _ := ecdh.P384().GenerateKey(rand.Reader)
+	p521, _ := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	e521, _ := ecdh.P521().GenerateKey(rand.Reader)
+	x, _ := ecdh.X25519().GenerateKey(rand.Reader)
 	for _, tc := range []struct {
 		name string
 		der  []byte
@@ -83,6 +86,9 @@ func TestClassifySupported(t *testing.T) {
 		{"p256-ecdh", spki(t, e256.PublicKey()), P256, 256},
 		{"p384-ecdsa", spki(t, &p384.PublicKey), P384, 384},
 		{"p384-ecdh", spki(t, e384.PublicKey()), P384, 384},
+		{"p521-ecdsa", spki(t, &p521.PublicKey), P521, 521},
+		{"p521-ecdh", spki(t, e521.PublicKey()), P521, 521},
+		{"x25519", spki(t, x.PublicKey()), X25519, 256},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kt, bits, ok, reason := Classify(tc.der)
@@ -95,8 +101,6 @@ func TestClassifySupported(t *testing.T) {
 
 func TestClassifyUnsupported(t *testing.T) {
 	ed, _, _ := ed25519.GenerateKey(rand.Reader)
-	x, _ := ecdh.X25519().GenerateKey(rand.Reader)
-	p521, _ := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
 	for _, tc := range []struct {
 		name   string
 		der    []byte
@@ -105,9 +109,7 @@ func TestClassifyUnsupported(t *testing.T) {
 		reason string
 	}{
 		{"rsa1024", spki(t, rsaKey(t, 1024)), RSA, 1024, "RSA-1024 is too small (pqvolt needs at least 2048 bits)"},
-		{"ed25519", spki(t, ed), "ed25519", 256, "Ed25519/X25519 keys are not supported"},
-		{"x25519", spki(t, x.PublicKey()), "x25519", 256, "Ed25519/X25519 keys are not supported"},
-		{"p521", spki(t, &p521.PublicKey), "p521", 521, "EC curve P-521 is not supported"},
+		{"ed25519", spki(t, ed), "ed25519", 256, "Ed25519 keys are not supported"},
 		{"secp256k1", rawECSPKI(t, asn1.ObjectIdentifier{1, 3, 132, 0, 10}, 65), "secp256k1", 256, "EC curve secp256k1 is not supported"},
 		{"unknown-curve", rawECSPKI(t, asn1.ObjectIdentifier{1, 2, 3, 4}, 65), "ec", 0, "EC curve 1.2.3.4 is not supported"},
 		{"garbage", []byte("nope"), "unknown", 0, "not a valid SubjectPublicKeyInfo"},
@@ -136,7 +138,7 @@ func TestClassifyUnknownAlgorithm(t *testing.T) {
 }
 
 func TestSchemeFor(t *testing.T) {
-	for kt, want := range map[string]string{RSA: "rsa-oaep-sha256", P256: "p256-ecdh", P384: "p384-ecdh"} {
+	for kt, want := range map[string]string{RSA: "rsa-oaep-sha256", P256: "p256-ecdh", P384: "p384-ecdh", P521: "p521-ecdh", X25519: "x25519"} {
 		if got, err := SchemeFor(kt); err != nil || got != want {
 			t.Errorf("%s: %q %v", kt, got, err)
 		}

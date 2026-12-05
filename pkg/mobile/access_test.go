@@ -23,15 +23,16 @@ import (
 )
 
 type accessRow struct {
-	ID         string `json:"id"`
-	Hostname   string `json:"hostname"`
-	KeyType    string `json:"key_type"`
-	HasPQ      bool   `json:"has_pq"`
-	HasAccess  bool   `json:"has_access"`
-	WrapScheme string `json:"wrap_scheme"`
-	CanGrant   bool   `json:"can_grant"`
-	CanRewrap  bool   `json:"can_rewrap"`
-	Reason     string `json:"reason"`
+	ID           string `json:"id"`
+	Hostname     string `json:"hostname"`
+	KeyType      string `json:"key_type"`
+	HasPQ        bool   `json:"has_pq"`
+	HasAccess    bool   `json:"has_access"`
+	WrapScheme   string `json:"wrap_scheme"`
+	ClassicalAlg string `json:"classical_alg"`
+	CanGrant     bool   `json:"can_grant"`
+	CanRewrap    bool   `json:"can_rewrap"`
+	Reason       string `json:"reason"`
 }
 
 func listAccess(t *testing.T, c *Client, id string) []accessRow {
@@ -152,10 +153,10 @@ func TestListAccess(t *testing.T) {
 		t.Fatalf("order %v", ids)
 	}
 	want := map[string]accessRow{
-		"rsa1":   {ID: "rsa1", Hostname: "rsa1-host", KeyType: "rsa", CanGrant: true},
-		"laptop": {ID: "laptop", Hostname: "laptop", KeyType: "rsa", HasPQ: true, HasAccess: true, WrapScheme: "v2", Reason: "has access"},
-		"v1pq":   {ID: "v1pq", Hostname: "v1pq-host", KeyType: "rsa", HasPQ: true, HasAccess: true, WrapScheme: "v1", CanRewrap: true, Reason: "has access"},
-		"wvanl-pixel-abcdef12": {ID: "wvanl-pixel-abcdef12", Hostname: "Pixel", KeyType: "p256", HasPQ: true, HasAccess: true,
+		"rsa1":   {ID: "rsa1", Hostname: "rsa1-host", KeyType: "rsa", ClassicalAlg: "rsa-oaep-sha256", CanGrant: true},
+		"laptop": {ID: "laptop", Hostname: "laptop", KeyType: "rsa", ClassicalAlg: "rsa-oaep-sha256", HasPQ: true, HasAccess: true, WrapScheme: "v2", Reason: "has access"},
+		"v1pq":   {ID: "v1pq", Hostname: "v1pq-host", KeyType: "rsa", ClassicalAlg: "rsa-oaep-sha256", HasPQ: true, HasAccess: true, WrapScheme: "v1", CanRewrap: true, Reason: "has access"},
+		"wvanl-pixel-abcdef12": {ID: "wvanl-pixel-abcdef12", Hostname: "Pixel", KeyType: "p256", ClassicalAlg: "p256-ecdh", HasPQ: true, HasAccess: true,
 			WrapScheme: "v2", Reason: "has access"},
 	}
 	for id, w := range want {

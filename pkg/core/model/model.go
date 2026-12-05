@@ -22,9 +22,12 @@ type PQInfo = types.PQInfo
 const (
 	AlgRSAOAEP = "rsa-oaep-sha256"
 	AlgP256    = "p256-ecdh"
-	AlgP384    = "p384-ecdh" // rc2 (item 19): additive, only in hybrid-v1 version 2
-	AlgMLKEM   = "ml-kem-768"
-	SchemeV2   = "hybrid-v1"
+	// rc2 (items 19-20): additive classical schemes, only in hybrid-v1 version 2.
+	AlgP384   = "p384-ecdh"
+	AlgP521   = "p521-ecdh"
+	AlgX25519 = "x25519"
+	AlgMLKEM  = "ml-kem-768"
+	SchemeV2  = "hybrid-v1"
 )
 
 // AlgCT is one lock of a v2 wrap.
@@ -82,7 +85,7 @@ func (w *WrappedKeyV2) validate() error {
 		return fmt.Errorf("wrapped key v2: unsupported scheme %q (want %q)", w.Scheme, SchemeV2)
 	}
 	switch w.Classical.Alg {
-	case AlgRSAOAEP, AlgP256, AlgP384:
+	case AlgRSAOAEP, AlgP256, AlgP384, AlgP521, AlgX25519:
 	default:
 		return fmt.Errorf("wrapped key v2: missing or unknown classical.alg %q", w.Classical.Alg)
 	}

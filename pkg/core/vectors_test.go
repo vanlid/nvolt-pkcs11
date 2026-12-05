@@ -65,6 +65,19 @@ func classicalKey(t *testing.T, v *vector) hybrid.ClassicalKey {
 			t.Fatal(err)
 		}
 		return hybrid.NewSoftwareP256Key(k)
+	case "p384-scalar-b64", "p521-scalar-b64", "x25519-scalar-b64":
+		raw, err := base64.StdEncoding.DecodeString(v.Classical.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Classical.PrivateKeyFormat != v.Classical.KeyType+"-scalar-b64" {
+			t.Fatalf("format %q for key type %q", v.Classical.PrivateKeyFormat, v.Classical.KeyType)
+		}
+		ck, err := hybrid.NewSoftwareECKey(v.Classical.KeyType, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ck
 	}
 	t.Fatalf("unknown private_key_format %q", v.Classical.PrivateKeyFormat)
 	return nil
@@ -75,8 +88,8 @@ func TestVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 4 {
-		t.Fatalf("want 4 vector files, found %d", len(files))
+	if len(files) != 9 {
+		t.Fatalf("want 9 vector files, found %d", len(files))
 	}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {

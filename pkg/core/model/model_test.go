@@ -207,7 +207,12 @@ func TestParseWrappedV2P384(t *testing.T) {
 		t.Fatal("p384 at version 3 accepted")
 	}
 	// other curves stay unknown
-	for _, alg := range []string{"p521-ecdh", "x25519", "P384-ECDH"} {
+	for _, ok := range []string{"p521-ecdh", "x25519"} {
+		if _, _, err := ParseWrapped([]byte(strings.Replace(v2JSON, "p256-ecdh", ok, 1))); err != nil {
+			t.Fatalf("%s: %v", ok, err)
+		}
+	}
+	for _, alg := range []string{"p224-ecdh", "ed25519", "X25519", "P384-ECDH"} {
 		bad = strings.Replace(v2JSON, "p256-ecdh", alg, 1)
 		if _, _, err := ParseWrapped([]byte(bad)); err == nil || !strings.Contains(err.Error(), "classical.alg") {
 			t.Fatalf("%s: %v", alg, err)

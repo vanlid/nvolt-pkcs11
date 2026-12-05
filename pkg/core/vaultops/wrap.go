@@ -35,6 +35,10 @@ func keyDesc(kt string) string {
 		return "P-256"
 	case keytype.P384:
 		return "P-384"
+	case keytype.P521:
+		return "P-521"
+	case keytype.X25519:
+		return "X25519"
 	}
 	return kt
 }
@@ -83,7 +87,7 @@ func (v Vault) CheckWrappable(m *types.MachineInfo) error {
 		return fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
 	}
 	switch kt {
-	case keytype.RSA, keytype.P256, keytype.P384:
+	case keytype.RSA, keytype.P256, keytype.P384, keytype.P521, keytype.X25519:
 	default:
 		return fmt.Errorf("machine %s: unknown key_type %q", m.ID, kt)
 	}

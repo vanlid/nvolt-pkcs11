@@ -269,3 +269,63 @@ const (
   "granted_at": "0001-01-01T00:00:00Z"
 }`
 )
+
+func ecMachine(t *testing.T, id, kt string, withPQ bool) *fixture {
+	t.Helper()
+	curves := map[string]ecdh.Curve{"p256": ecdh.P256(), "p384": ecdh.P384(), "p521": ecdh.P521(), "x25519": ecdh.X25519()}
+	news := map[string]func(*ecdh.PrivateKey) hybrid.ClassicalKey{"p256": hybrid.NewSoftwareP256Key, "p384": hybrid.NewSoftwareP384Key,
+		"p521": hybrid.NewSoftwareP521Key, "x25519": hybrid.NewSoftwareX25519Key}
+	priv, err := curves[kt].GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(priv.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{
+		m:  &types.MachineInfo{ID: id, PublicKey: pemOf(t, der), Fingerprint: hybrid.Fingerprint(der), Hostname: "h-" + id, KeyType: kt},
+		ck: news[kt](priv),
+	}
+	if withPQ {
+		addPQ(t, f)
+	}
+	return f
+}
+
+func TestNewECSchemesInVault(t *testing.T) {
+	for kt, alg := range map[string]string{"p521": "p521-ecdh", "x25519": "x25519"} {
+		t.Run(kt, func(t *testing.T) {
+			v := newOrgVault(t, "proj")
+			f := ecMachine(t, "e-"+kt, kt, true)
+			if err := v.AddMachine(f.m); err != nil {
+				t.Fatal(err)
+			}
+			if !exists(markerPath(v)) {
+				t.Fatal("marker not written")
+			}
+			mk := masterKey(t)
+			if err := v.WrapFor(f.m, "prod", mk, f.m.ID); err != nil {
+				t.Fatal(err)
+			}
+			if w := loadV2(t, wrapPath(v, "prod", f.m.ID)); w.Classical.Alg != alg {
+				t.Fatalf("alg %q", w.Classical.Alg)
+			}
+			got, err := v.Unwrap("prod", f.m.ID, f.ck, f.pq)
+			if err != nil || !bytes.Equal(got, mk) {
+				t.Fatalf("unwrap: %v", err)
+			}
+			// pq-less: refused like p256 (needs upgrade), and no downgrade in a marker vault
+			nopq := ecMachine(t, "nopq", kt, false)
+			if err := v.CheckWrappable(nopq.m); err == nil || !strings.Contains(err.Error(), "nopq") {
+				t.Fatalf("pq-less %s: %v", kt, err)
+			}
+			// declared type must match the SPKI
+			mis := ecMachine(t, "mis", kt, true)
+			mis.m.KeyType = "p256"
+			if err := v.CheckWrappable(mis.m); err == nil || !strings.Contains(err.Error(), "key_type p256 but public key is") {
+				t.Fatalf("mismatch: %v", err)
+			}
+		})
+	}
+}

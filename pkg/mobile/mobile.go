@@ -266,6 +266,15 @@ func runVector(dir string, raw []byte) error {
 			return err
 		}
 		ck = hybrid.NewSoftwareP256Key(k)
+	case "p384-scalar-b64", "p521-scalar-b64", "x25519-scalar-b64":
+		b, err := base64.StdEncoding.DecodeString(v.Classical.PrivateKey)
+		if err != nil {
+			return err
+		}
+		ck, err = hybrid.NewSoftwareECKey(v.Classical.KeyType, b)
+		if err != nil {
+			return fmt.Errorf("%s: %w", v.Name, err)
+		}
 	default:
 		return fmt.Errorf("%s: unknown private_key_format %q", v.Name, v.Classical.PrivateKeyFormat)
 	}
