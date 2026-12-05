@@ -238,6 +238,7 @@ func initGlobalMode(repoSpec string) error {
 		machinePath := filepath.Join(machinesDir, fmt.Sprintf("%s.json", machineInfo.ID))
 		machineExists := vault.FileExists(machinePath)
 
+		machineAdded := false
 		if machineExists {
 			ui.Success("Machine already registered in vault")
 		} else {
@@ -246,7 +247,7 @@ func initGlobalMode(repoSpec string) error {
 			if err := vault.AddMachineToVault(paths, machineInfo); err != nil {
 				return fmt.Errorf("failed to add machine to vault: %w", err)
 			}
-			ui.Success("Machine added to vault")
+			machineAdded = true // reported after the commit and push succeeded
 		}
 
 		// Commit and push the machine if it is new, and also push a
@@ -267,6 +268,9 @@ func initGlobalMode(repoSpec string) error {
 				return fmt.Errorf("failed to commit and push machine: %w", err)
 			}
 			ui.Success("Changes committed and pushed")
+		}
+		if machineAdded {
+			ui.Success("Machine added to vault")
 		}
 
 		ui.Section("Next steps:")

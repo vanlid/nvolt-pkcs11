@@ -246,6 +246,21 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 		return fmt.Errorf("failed to add machine to vault: %w", err)
 	}
 
+	// Auto-commit and push in global mode
+	if vault.IsGlobalMode(vaultPath) {
+		repoPath := vault.GetRepoPathFromVault(vaultPath)
+		ui.Step("Committing and pushing changes to repository")
+
+		commitMsg := fmt.Sprintf("Add machine: %s", machineName)
+		if err := git.CommitAndPush(repoPath, commitMsg, vault.MachinesDir); err != nil {
+			return fmt.Errorf("failed to commit and push changes (local changes rolled back, no machine was added): %w", err)
+		}
+
+		ui.Success("Changes committed and pushed")
+	}
+
+	// Report (and show the private key) only once the commit and push
+	// (global mode) succeeded.
 	if privateKeyPEM != nil {
 		ui.Success("Machine added successfully")
 		ui.PrintKeyValue("  Machine ID", machineID)
@@ -272,19 +287,6 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 		}
 		ui.Info("Registered %s", machineID)
 		ui.Info("Grant it access to an environment with: pqvolt machine grant %s -e <environment>", machineID)
-	}
-
-	// Auto-commit and push in global mode
-	if vault.IsGlobalMode(vaultPath) {
-		repoPath := vault.GetRepoPathFromVault(vaultPath)
-		ui.Step("Committing and pushing changes to repository")
-
-		commitMsg := fmt.Sprintf("Add machine: %s", machineName)
-		if err := git.CommitAndPush(repoPath, commitMsg, vault.MachinesDir); err != nil {
-			return fmt.Errorf("failed to commit and push changes: %w", err)
-		}
-
-		ui.Success("Changes committed and pushed")
 	}
 
 	return nil
@@ -525,18 +527,6 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 	if err := vaultops.Apply(ch); err != nil {
 		return err
 	}
-	ui.Success("%s", fmt.Sprintf("Removed %s", strings.Join(ids, ", ")))
-	for _, p := range ch.Rotations {
-		ui.Substep(fmt.Sprintf("%s: re-encrypted %d secret(s), new key wrapped for %d machine(s)", p.Env(), p.Secrets(), len(p.Machines())))
-	}
-	if noRotate && len(affected) > 0 {
-		if managed {
-			ui.Warning("Key rotation pending: the removed machines can still decrypt with the old master key until you run 'pqvolt rotate' (shown by 'pqvolt status')")
-		} else {
-			ui.Warning("Not rotated: the removed machines keep a readable old master key until you run 'pqvolt rotate' (no rotation pending marker in a vault not managed by this fork)")
-		}
-	}
-
 	if global {
 		ui.Step("Committing and pushing changes to repository")
 		msg := fmt.Sprintf("Remove machine(s): %s", strings.Join(ids, ", "))
@@ -549,6 +539,18 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 		}
 		ui.Success("Changes committed and pushed")
 	}
+	ui.Success("%s", fmt.Sprintf("Removed %s", strings.Join(ids, ", ")))
+	for _, p := range ch.Rotations {
+		ui.Substep(fmt.Sprintf("%s: re-encrypted %d secret(s), new key wrapped for %d machine(s)", p.Env(), p.Secrets(), len(p.Machines())))
+	}
+	if noRotate && len(affected) > 0 {
+		if managed {
+			ui.Warning("Key rotation pending: the removed machines can still decrypt with the old master key until you run 'pqvolt rotate' (shown by 'pqvolt status')")
+		} else {
+			ui.Warning("Not rotated: the removed machines keep a readable old master key until you run 'pqvolt rotate' (no rotation pending marker in a vault not managed by this fork)")
+		}
+	}
+
 	// rc2 item 26: key material of a removed machine that this computer
 	// still holds (an old identity of this computer) is offered for
 	// `machine forget`; never deleted automatically.
@@ -763,18 +765,6 @@ func runMachineGrant(machineID, environment, project string) error {
 		return fmt.Errorf("failed to grant access: %w", err)
 	}
 
-	if wasGranted {
-		ui.Success("%s", fmt.Sprintf("Access granted to %s", ui.Cyan(machineID)))
-		fmt.Println()
-		ui.Info(fmt.Sprintf("Machine %s can now decrypt secrets in environment %s",
-			ui.Cyan(machineID), ui.Cyan(environment)))
-	} else {
-		ui.Success("%s", fmt.Sprintf("Machine %s already has access to environment %s",
-			ui.Cyan(machineID), ui.Cyan(environment)))
-		fmt.Println()
-		ui.Info("No changes needed")
-	}
-
 	// Auto-commit and push in global mode
 	if vault.IsGlobalMode(vaultPath) {
 		repoPath := vault.GetRepoPathFromVault(vaultPath)
@@ -787,10 +777,26 @@ func runMachineGrant(machineID, environment, project string) error {
 
 		// Commit and push
 		if err := git.CommitAndPush(repoPath, commitMsg, project, "machines"); err != nil {
+			if wasGranted {
+				return fmt.Errorf("failed to commit and push changes (local changes rolled back, nothing was granted): %w", err)
+			}
 			return fmt.Errorf("failed to commit and push changes: %w", err)
 		}
 
 		ui.Success("Changes committed and pushed")
+	}
+
+	// Report only once the commit and push (global mode) succeeded.
+	if wasGranted {
+		ui.Success("%s", fmt.Sprintf("Access granted to %s", ui.Cyan(machineID)))
+		fmt.Println()
+		ui.Info(fmt.Sprintf("Machine %s can now decrypt secrets in environment %s",
+			ui.Cyan(machineID), ui.Cyan(environment)))
+	} else {
+		ui.Success("%s", fmt.Sprintf("Machine %s already has access to environment %s",
+			ui.Cyan(machineID), ui.Cyan(environment)))
+		fmt.Println()
+		ui.Info("No changes needed")
 	}
 
 	return nil

@@ -161,6 +161,14 @@ func runRotate(project, env string, allEnvs bool) (err error) {
 	if err := vaultops.ApplyRotations(plans...); err != nil {
 		return err
 	}
+	if global {
+		ui.Step("Committing and pushing changes to repository")
+		msg := fmt.Sprintf("Rotate master key for project '%s' environment(s) %s", project, strings.Join(envs, ", "))
+		if err := git.CommitAndPush(repoPath, msg, project, vault.MachinesDir); err != nil {
+			return fmt.Errorf("failed to commit and push rotation (local changes rolled back, nothing rotated): %w", err)
+		}
+		ui.Success("Changes committed and pushed")
+	}
 	for _, p := range plans {
 		ui.Success("%s", fmt.Sprintf("%s: re-encrypted %d secret(s), new key wrapped for %d machine(s)",
 			ui.Cyan(p.Env()), p.Secrets(), len(p.Machines())))
@@ -172,14 +180,6 @@ func runRotate(project, env string, allEnvs bool) (err error) {
 		}
 	}
 
-	if global {
-		ui.Step("Committing and pushing changes to repository")
-		msg := fmt.Sprintf("Rotate master key for project '%s' environment(s) %s", project, strings.Join(envs, ", "))
-		if err := git.CommitAndPush(repoPath, msg, project, vault.MachinesDir); err != nil {
-			return fmt.Errorf("failed to commit and push rotation (local changes rolled back, nothing rotated): %w", err)
-		}
-		ui.Success("Changes committed and pushed")
-	}
 	fmt.Println()
 	ui.Info(ui.Yellow("Note: ") + "Other machines must pull to use the new key.")
 	return nil
