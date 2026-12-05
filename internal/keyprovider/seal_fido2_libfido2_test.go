@@ -59,7 +59,11 @@ func TestLibfido2WrongLibrary(t *testing.T) {
 // it), resolves every function, and checks the error-code constants against
 // the library's own fido_strerr. No device is touched.
 func TestLibfido2LoadsAndResolves(t *testing.T) {
-	l, err := openLibfido2(libfido2Candidates(runtime.GOOS, os.Getenv(libfido2EnvPath)))
+	c, err := libfido2Candidates(runtime.GOOS, os.Getenv(libfido2EnvPath))
+	if err != nil {
+		t.Skipf("LIBFIDO2_PATH: %v", err)
+	}
+	l, err := openLibfido2(c)
 	if err != nil {
 		t.Skipf("libfido2 not installed here: %v", err)
 	}

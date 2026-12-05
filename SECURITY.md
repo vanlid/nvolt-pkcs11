@@ -60,7 +60,8 @@ These are not vulnerabilities, but reports showing they are worse than documente
 - The TPM lockout counter is shared by the whole TPM: many wrong pqvolt PINs can also delay other TPM
   users such as Windows Hello.
 - The **fido2** sealer works on Windows (webauthn.dll) and on macOS/Linux through Yubico's libfido2,
-  loaded at runtime from the usual library directories or `LIBFIDO2_PATH`: whoever can replace that
+  loaded at runtime from absolute library directories (Linux also the loader's soname search, never the
+  current directory) or an absolute `LIBFIDO2_PATH`: whoever can replace that
   library (or set `LIBFIDO2_PATH`/`DYLD_*`/`LD_*` for the process) can read the hmac-secret output,
   as with any library pqvolt loads (PKCS#11 modules). On macOS/Linux the FIDO2 PIN is typed into
   pqvolt's terminal prompt (Windows asks in its own dialog). A key without a FIDO2 PIN is refused:

@@ -83,7 +83,12 @@ var (
 // opens no device (only fido_init runs).
 func loadLibfido2() (*libfido2, error) {
 	libfido2Once.Do(func() {
-		libfido2Lib, libfido2Err = openLibfido2(libfido2Candidates(runtime.GOOS, os.Getenv(libfido2EnvPath)))
+		c, err := libfido2Candidates(runtime.GOOS, os.Getenv(libfido2EnvPath))
+		if err != nil {
+			libfido2Err = libfido2Missing(err.Error())
+			return
+		}
+		libfido2Lib, libfido2Err = openLibfido2(c)
 	})
 	return libfido2Lib, libfido2Err
 }

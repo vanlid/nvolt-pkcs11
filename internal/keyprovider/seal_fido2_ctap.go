@@ -317,9 +317,13 @@ func fido2UdevHint() string {
 const libfido2EnvPath = "LIBFIDO2_PATH"
 
 // libfido2Candidates is the libfido2 search order for goos: LIBFIDO2_PATH
-// alone when set; else absolute paths in the usual library directories,
-// then the bare soname (the dynamic loader's own search).
-func libfido2Candidates(goos, env string) []string {
+// alone when set (it must be absolute: a relative or bare name would make
+// the dynamic loader search the current directory); else absolute paths in
+// the usual library directories. Only on Linux the bare soname comes last
+// (glibc's loader search: ld.so.cache, LD_LIBRARY_PATH; never the current
+// directory). macOS gets no bare name: dyld would also try the current
+// directory, so a repository could plant a libfido2.1.dylib (review item 29).
+func libfido2Candidates(goos, env string) ([]string, error) {
 	var names, dirs []string
 	switch goos {
 	case "darwin":
@@ -334,14 +338,18 @@ func libfido2Candidates(goos, env string) []string {
 		}
 	}
 	if env != "" {
+		if !filepath.IsAbs(env) {
+			return nil, fmt.Errorf("%s must be an absolute path (got %q): a relative or bare name would be searched "+
+				"for in the current directory", libfido2EnvPath, env)
+		}
 		if st, err := os.Stat(env); err == nil && st.IsDir() {
 			out := make([]string, 0, len(names))
 			for _, n := range names {
 				out = append(out, filepath.Join(env, n))
 			}
-			return out
+			return out, nil
 		}
-		return []string{env}
+		return []string{env}, nil
 	}
 	var out []string
 	for _, d := range dirs {
@@ -349,7 +357,10 @@ func libfido2Candidates(goos, env string) []string {
 			out = append(out, filepath.Join(d, n))
 		}
 	}
-	return append(out, names[0])
+	if goos == "linux" {
+		out = append(out, names[0])
+	}
+	return out, nil
 }
 
 // libfido2InstallHint says how to get libfido2 on goos.

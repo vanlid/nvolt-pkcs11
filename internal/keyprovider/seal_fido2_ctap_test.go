@@ -370,13 +370,28 @@ func TestFIDO2CTAPErrorMapping(t *testing.T) {
 }
 
 func TestLibfido2Candidates(t *testing.T) {
-	mac := libfido2Candidates("darwin", "")
-	for _, want := range []string{"/opt/homebrew/lib/libfido2.1.dylib", "/usr/local/lib/libfido2.1.dylib"} {
+	cands := func(goos, env string) []string {
+		t.Helper()
+		c, err := libfido2Candidates(goos, env)
+		if err != nil {
+			t.Fatalf("libfido2Candidates(%s, %q): %v", goos, env, err)
+		}
+		return c
+	}
+	mac := cands("darwin", "")
+	for _, want := range []string{"/opt/homebrew/lib/libfido2.1.dylib", "/usr/local/lib/libfido2.1.dylib", "/opt/local/lib/libfido2.1.dylib"} {
 		if !containsStr(mac, want) {
 			t.Errorf("darwin candidates lack %s: %v", want, mac)
 		}
 	}
-	lin := libfido2Candidates("linux", "")
+	// macOS: absolute paths only (dyld would search the current directory
+	// for a bare name).
+	for _, c := range mac {
+		if !strings.HasPrefix(c, "/") {
+			t.Errorf("darwin candidate %q is not absolute", c)
+		}
+	}
+	lin := cands("linux", "")
 	for _, want := range []string{"/usr/lib/x86_64-linux-gnu/libfido2.so.1", "/usr/lib/aarch64-linux-gnu/libfido2.so.1",
 		"/usr/lib64/libfido2.so.1", "/lib/x86_64-linux-gnu/libfido2.so.1", "libfido2.so.1"} {
 		if !containsStr(lin, want) {
@@ -384,14 +399,21 @@ func TestLibfido2Candidates(t *testing.T) {
 		}
 	}
 	if lin[len(lin)-1] != "libfido2.so.1" {
-		t.Errorf("bare soname must come last: %v", lin)
+		t.Errorf("bare soname must come last on Linux: %v", lin)
 	}
-	if got := libfido2Candidates("linux", "/opt/x/libfido2.so.1"); len(got) != 1 || got[0] != "/opt/x/libfido2.so.1" {
+	if got := cands("linux", "/opt/x/libfido2.so.1"); len(got) != 1 || got[0] != "/opt/x/libfido2.so.1" {
 		t.Errorf("LIBFIDO2_PATH file: %v", got)
 	}
 	dir := t.TempDir()
-	if got := libfido2Candidates("darwin", dir); len(got) != 2 || got[0] != filepath.Join(dir, "libfido2.1.dylib") {
+	if got := cands("darwin", dir); len(got) != 2 || got[0] != filepath.Join(dir, "libfido2.1.dylib") {
 		t.Errorf("LIBFIDO2_PATH dir: %v", got)
+	}
+	for _, rel := range []string{"libfido2.dylib", "./libfido2.1.dylib", "lib/libfido2.so.1"} {
+		for _, goos := range []string{"darwin", "linux"} {
+			if _, err := libfido2Candidates(goos, rel); err == nil || !strings.Contains(err.Error(), "absolute") {
+				t.Errorf("%s LIBFIDO2_PATH=%q: %v, want refused", goos, rel, err)
+			}
+		}
 	}
 	if !strings.Contains(libfido2InstallHint("darwin"), "brew install libfido2") ||
 		!strings.Contains(libfido2InstallHint("linux"), "apt install libfido2-1") ||
