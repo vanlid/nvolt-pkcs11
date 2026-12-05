@@ -180,19 +180,6 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 		return fmt.Errorf("failed to list machines: %w", err)
 	}
 
-	ui.Success("%s", fmt.Sprintf("Master key wrapped for %d machine(s)", len(machines)))
-	for _, m := range machines {
-		ui.Substep(fmt.Sprintf("%s (%s)", ui.Cyan(m.ID), ui.Gray(m.Hostname)))
-	}
-
-	if rotate {
-		fmt.Println()
-		ui.Info(ui.Yellow("Note: ") + "The master key has been rotated. All machines can now decrypt secrets with the new key.")
-	} else {
-		fmt.Println()
-		ui.Info(ui.Yellow("Note: ") + "All machines now have access to decrypt secrets.")
-	}
-
 	// Auto-commit and push in global mode
 	if vault.IsGlobalMode(vaultPath) {
 		repoPath := vault.GetRepoPathFromVault(vaultPath)
@@ -213,6 +200,19 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 		}
 
 		ui.Success("Changes committed and pushed")
+	}
+
+	ui.Success("%s", fmt.Sprintf("Master key wrapped for %d machine(s)", len(machines)))
+	for _, m := range machines {
+		ui.Substep(fmt.Sprintf("%s (%s)", ui.Cyan(m.ID), ui.Gray(m.Hostname)))
+	}
+
+	if rotate {
+		fmt.Println()
+		ui.Info(ui.Yellow("Note: ") + "The master key has been rotated. All machines can now decrypt secrets with the new key.")
+	} else {
+		fmt.Println()
+		ui.Info(ui.Yellow("Note: ") + "All machines now have access to decrypt secrets.")
 	}
 
 	return nil

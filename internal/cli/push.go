@@ -181,14 +181,6 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 		}
 	}
 
-	ui.Success("%s", fmt.Sprintf("Successfully pushed %d secrets", len(secrets)))
-	ui.PrintKeyValue("  Environment", ui.Cyan(environment))
-	ui.PrintKeyValue("  Vault", ui.Gray(vaultPath))
-	ui.Section("Secrets encrypted:")
-	for key := range secrets {
-		ui.Substep(key)
-	}
-
 	// Auto-commit and push in global mode
 	if vault.IsGlobalMode(vaultPath) && !dryRun {
 		repoPath := vault.GetRepoPathFromVault(vaultPath)
@@ -205,6 +197,14 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 		ui.Success("Changes committed and pushed")
 	} else if vault.IsGlobalMode(vaultPath) && dryRun {
 		ui.Info(ui.Gray("\n[DRY RUN] Would commit and push changes to repository"))
+	}
+
+	ui.Success("%s", fmt.Sprintf("Successfully pushed %d secrets", len(secrets)))
+	ui.PrintKeyValue("  Environment", ui.Cyan(environment))
+	ui.PrintKeyValue("  Vault", ui.Gray(vaultPath))
+	ui.Section("Secrets encrypted:")
+	for key := range secrets {
+		ui.Substep(key)
 	}
 
 	if dryRun {

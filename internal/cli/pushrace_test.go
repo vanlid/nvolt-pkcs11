@@ -102,6 +102,22 @@ var orgRaceCmds = []struct {
 	}},
 }
 
+// Success lines that must not appear when the push finally fails, and what
+// the error must say (nothing changed).
+var raceSuccessLines = map[string][]string{
+	"machine grant": {"Access granted", "can now decrypt"},
+	"machine rm":    {"Removed "},
+	"machine add":   {"Machine added successfully", "Registered "},
+	"rotate":        {"re-encrypted"},
+	"join":          {"Machine added to vault"},
+}
+
+var raceErrWords = map[string]string{
+	"machine grant": "nothing was granted",
+	"machine add":   "no machine was added",
+	"machine rm":    "nothing removed",
+}
+
 // One concurrent push: the command retries and succeeds.
 func TestOrgPushRaceRetried(t *testing.T) {
 	for _, c := range orgRaceCmds {
@@ -131,8 +147,19 @@ func TestOrgPushRaceExhaustedRollsBack(t *testing.T) {
 			}
 			raceOrgVault(t, f.vaultPath, bare, 1000)
 			head := gitRun(t, f.vaultPath, "rev-parse", "HEAD")
-			if _, err := c.run(t, f); err == nil {
+			out, err := c.run(t, f)
+			if err == nil {
 				t.Fatalf("%s: want an error when every push races", c.name)
+			}
+			// A success line before the error is misleading: the result is
+			// only reported once the commit and push worked.
+			for _, bad := range raceSuccessLines[c.name] {
+				if strings.Contains(out, bad) {
+					t.Fatalf("%s printed %q although the push failed:\n%s", c.name, bad, out)
+				}
+			}
+			if want := raceErrWords[c.name]; want != "" && !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: error %q does not say %q", c.name, err, want)
 			}
 			assertOrgRolledBack(t, f.vaultPath, head)
 		})
