@@ -21,6 +21,17 @@ jobs:
         with:
           go-version: "1.27.4"
 
+      # release.yml's fail-closed asset gate (rc2 item 25 A), on fixture dirs.
+      - name: Release asset gate (fixture test)
+        run: scripts/test-check-release-assets.sh
+
+      # Fixture tests of the workflow helper scripts (rc2 item 25 F: eol-watch's
+      # only ran inside its weekly workflow; no network needed).
+      - name: Workflow script tests (eol-watch, wolf-vulns)
+        run: |
+          .github/scripts/test-eol-watch.sh
+          build/pkcs11/test-wolf-vulns.sh
+
       # Proves the static, cgo-free build actually works: this is the whole
       # point of the purego-based PKCS#11 client (no C toolchain required).
       - name: Build (CGO_ENABLED=0)

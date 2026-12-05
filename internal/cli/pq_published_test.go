@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -51,5 +53,42 @@ func TestWritersRefuseVaultWithoutOwnPQ(t *testing.T) {
 	}
 	if v := wrapVersionOf(t, b.paths.GetWrappedKeyPath("prod", f.self.ID)); v != 2 {
 		t.Fatalf("own wrap version %d after push, want 2", v)
+	}
+}
+
+// rc2 item 25 F: checkOwnPQPublished no longer passes when the vault's
+// machines cannot be listed or this machine's entry cannot be parsed.
+func TestCheckOwnPQPublishedFailsClosed(t *testing.T) {
+	f := newLocalUpgradeFixture(t)
+	if out, err := upgrade(t, "software", false); err != nil {
+		t.Fatalf("upgrade: %v\n%s", err, out)
+	}
+	if err := checkOwnPQPublished(f.paths); err != nil {
+		t.Fatalf("published pq refused: %v", err)
+	}
+	entry := f.paths.GetMachineInfoPath(f.self.ID)
+	good, err := os.ReadFile(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOwnPQPublished(f.paths); err == nil || !strings.Contains(err.Error(), "cannot be read or parsed") {
+		t.Fatalf("unparsable own entry: %v", err)
+	}
+	if err := os.WriteFile(entry, good, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(f.paths.Machines, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(f.paths.Machines, 0o755)
+		if os.Getuid() != 0 {
+			if err := checkOwnPQPublished(f.paths); err == nil || !strings.Contains(err.Error(), "cannot check") {
+				t.Fatalf("unreadable machines dir: %v", err)
+			}
+		}
 	}
 }

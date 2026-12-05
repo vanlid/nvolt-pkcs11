@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -222,13 +223,5 @@ func SavePolicy(machinesParent string, p Policy) error {
 		return err
 	}
 	path := filepath.Join(machinesParent, PolicyFileName)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.Write(path, append(b, '\n'), 0o644, 0o755)
 }

@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
+	"github.com/iluxav/nvolt/pkg/core/machineid"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -60,6 +62,13 @@ func (v Vault) ListMachines() ([]*types.MachineInfo, error) {
 		var m types.MachineInfo
 		if json.Unmarshal(b, &m) != nil || m.ID == "" {
 			continue
+		}
+		// Machine IDs name files (wrapped_keys/<env>/<id>.json, machines/
+		// <id>.json): an ID with path separators, ".." or control characters
+		// could make a writer touch files outside the vault. Fail closed
+		// (rc2 item 25 F; only a malicious or broken vault writer makes one).
+		if err := machineid.Validate(m.ID); err != nil {
+			return nil, fmt.Errorf("machine file %s: %w; fix or remove that file", e.Name(), err)
 		}
 		out = append(out, &m)
 	}
@@ -156,22 +165,8 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// writeAtomic writes via a temp file + rename, creating the parent directory.
+// writeAtomic writes via a unique temp file (fsynced) + rename + directory
+// fsync, creating the parent directory (pkg/core/atomicfile).
 func writeAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, filePerm); err != nil {
-		return fmt.Errorf("failed to write temporary file: %w", err)
-	}
-	if err := os.Chmod(tmp, filePerm); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("failed to rename temporary file: %w", err)
-	}
-	return nil
+	return atomicfile.Write(path, data, filePerm, dirPerm)
 }

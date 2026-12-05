@@ -188,3 +188,24 @@ func TestWriteSealedPerms(t *testing.T) {
 		t.Fatalf("dir mode %v", fi.Mode().Perm())
 	}
 }
+
+// rc2 item 25 F: an existing, too-open parent directory is tightened.
+func TestWriteSealedTightensExistingDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix mode bits")
+	}
+	home := t.TempDir()
+	p := SealedPath(home, "m1")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteSealed(p, []byte("blob")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(filepath.Dir(p)); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v, want 0700", fi.Mode().Perm())
+	}
+}

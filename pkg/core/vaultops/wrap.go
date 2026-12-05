@@ -290,14 +290,66 @@ func (v Vault) RewrapExisting(env string, masterKey []byte, grantedBy string) er
 
 // WrapAll checks every machine with CheckWrappable before writing anything,
 // then wraps masterKey for each. A refusal writes nothing (no wrap, no marker).
+//
+// The writes are staged (rc2 item 25 C): every wrap is computed in memory,
+// then all new files (hybrid marker first when needed, then the wraps) are
+// written to <path>.rotate.tmp and fsynced, the files they replace copied to
+// <path>.rotate.old, and only then renamed into place. An I/O error at any
+// point (reported by a syscall) restores the previous set of wrap files and
+// removes a new marker. A crash (power loss, kill) during the renames is not
+// restored automatically: the staged files then block writers until
+// recovered (CheckNoRotationLeftovers, RecoveryHint, whose message says
+// "interrupted key rotation"). Following the hint restores the replaced
+// wraps; wraps that were newly created stay (as may the marker). That is
+// harmless: they hold the same master key as the rest of the environment,
+// i.e. a grant that had been requested anyway.
 func (v Vault) WrapAll(ms []*types.MachineInfo, env string, masterKey []byte, grantedBy string) error {
 	if err := v.CheckAll(ms); err != nil {
 		return err
 	}
+	// Staging reuses the rotation suffixes: never overwrite the .rotate.old
+	// recovery copies an interrupted rotation (or WrapAll) left behind.
+	if err := v.CheckNoRotationLeftovers(); err != nil {
+		return err
+	}
+	var wraps []fileWrite
+	needMarker := false
+	seen := map[string]bool{}
 	for _, m := range ms {
-		if err := v.WrapFor(m, env, masterKey, grantedBy); err != nil {
+		if seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		data, marker, err := v.wrapData(m, env, masterKey, grantedBy)
+		if err != nil {
 			return err
 		}
+		needMarker = needMarker || marker
+		w := fileWrite{path: v.wrapPath(env, m.ID), data: data}
+		old, err := os.ReadFile(w.path)
+		switch {
+		case err == nil:
+			w.old, w.existed = old, true
+		case !errors.Is(err, os.ErrNotExist):
+			return fmt.Errorf("failed to read wrapped key for %s: %w", m.ID, err)
+		}
+		wraps = append(wraps, w)
+	}
+	var writes []fileWrite
+	if needMarker {
+		// Marker first: once a version-2 file exists, old binaries must
+		// already fail closed.
+		markerPath := filepath.Join(v.MachinesDir, model.MarkerFileName)
+		if !exists(markerPath) {
+			writes = append(writes, fileWrite{path: markerPath, data: model.MarkerContent(isProjectVault(v.MachinesDir)), isMarker: true})
+		}
+	}
+	writes = append(writes, wraps...)
+	if len(writes) == 0 {
+		return nil
+	}
+	if err := applyWrites("wrap", writes); err != nil {
+		return fmt.Errorf("failed to save wrapped keys: %w", err)
 	}
 	return nil
 }

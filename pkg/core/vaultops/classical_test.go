@@ -3,6 +3,7 @@ package vaultops
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -48,10 +49,14 @@ func TestClassicalWrapEveryECScheme(t *testing.T) {
 			if err != nil || !bytes.Equal(got, mk) {
 				t.Fatalf("unwrap without pq: %v", err)
 			}
-			// a pq key passed anyway is ignored
+			// a caller with a pq key is a pq machine: in this marker vault
+			// its classical wrap is refused (item 25 B); upgrade still reads it
 			other := ecMachine(t, "o", kt, true)
-			if got, err := v.Unwrap("prod", f.m.ID, f.ck, other.pq); err != nil || !bytes.Equal(got, mk) {
-				t.Fatalf("unwrap with a stray pq key: %v", err)
+			if _, err := v.Unwrap("prod", f.m.ID, f.ck, other.pq); !errors.Is(err, ErrNonHybridWrap) {
+				t.Fatalf("unwrap with a pq key: %v", err)
+			}
+			if got, err := v.UnwrapForUpgrade("prod", f.m.ID, f.ck, other.pq); err != nil || !bytes.Equal(got, mk) {
+				t.Fatalf("UnwrapForUpgrade with a pq key: %v", err)
 			}
 			// wrong key, other project, other machine id
 			if _, err := v.Unwrap("prod", f.m.ID, ecMachine(t, "w", kt, false).ck, nil); err == nil {
@@ -108,9 +113,10 @@ func TestClassicalPolicyMatrix(t *testing.T) {
 	}
 }
 
-// Under policy hybrid an existing classical wrap stays readable (reads are
-// not policy-restricted) and Audit reports it.
-func TestClassicalUnderHybridPolicyReadableAndAudited(t *testing.T) {
+// Under policy hybrid an existing classical wrap is refused by Unwrap (item
+// 25 B; it was readable before), stays readable for machine upgrade, and
+// Audit reports it.
+func TestClassicalUnderHybridPolicyRefusedAndAudited(t *testing.T) {
 	v := newOrgVault(t, "proj")
 	f := ecMachine(t, "c1", "p384", false)
 	saveMachine(t, v, f.m)
@@ -119,8 +125,12 @@ func TestClassicalUnderHybridPolicyReadableAndAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	setPolicy(t, v, "hybrid")
-	if got, err := v.Unwrap("prod", "c1", f.ck, nil); err != nil || !bytes.Equal(got, mk) {
+	if _, err := v.Unwrap("prod", "c1", f.ck, nil); !errors.Is(err, ErrNonHybridWrap) ||
+		!strings.Contains(err.Error(), "machine c1") || !strings.Contains(err.Error(), "pqvolt machine upgrade") {
 		t.Fatalf("read under hybrid: %v", err)
+	}
+	if got, err := v.UnwrapForUpgrade("prod", "c1", f.ck, nil); err != nil || !bytes.Equal(got, mk) {
+		t.Fatalf("UnwrapForUpgrade under hybrid: %v", err)
 	}
 	if err := v.WrapFor(f.m, "dev", mk, "x"); err == nil {
 		t.Fatal("classical write under hybrid accepted")

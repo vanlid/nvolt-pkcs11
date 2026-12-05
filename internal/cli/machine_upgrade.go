@@ -537,7 +537,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 				if w2 != nil {
 					pqk = pqByFP[w2.PQ.PublicKeyFingerprint]
 				}
-				mk, err := vault.CoreVault(paths).Unwrap(env, mi.ID, k, pqk)
+				mk, err := vault.CoreVault(paths).UnwrapForUpgrade(env, mi.ID, k, pqk)
 				if err != nil {
 					if force {
 						skipped = append(skipped, wp)

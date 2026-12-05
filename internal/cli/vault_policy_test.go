@@ -177,3 +177,47 @@ func TestPolicySetRefusesClassicalOnlyECMachine(t *testing.T) {
 		t.Fatalf("want refusal naming the classical EC machine, got %v", err)
 	}
 }
+
+// rc2 item 25 F: status shows a classical-v1 wrap as "classical" (it showed
+// "v2") and counts it under policy hybrid.
+func TestStatusShowsClassicalWrap(t *testing.T) {
+	f := newLocalUpgradeFixture(t)
+	paths := vault.GetVaultPaths(f.vaultPath, "")
+	priv, err := ecdh.P384().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKIXPublicKey(priv.PublicKey())
+	m := &types.MachineInfo{ID: "ec-cl-1", Hostname: "pc", KeyType: "p384",
+		PublicKey:   string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+		Fingerprint: hybrid.Fingerprint(der)}
+	cv := vault.CoreVault(paths)
+	if err := cv.AddMachine(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := cv.WrapFor(m, "default", f.mk["default"], f.self.ID); err != nil {
+		t.Fatal(err)
+	}
+	statusProject, statusEnvironment = "", ""
+	out, err := captureStdout(runStatus)
+	if err != nil {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	line := ""
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "ec-cl-1") && strings.Contains(l, " - ") || strings.Contains(l, "ec-cl-1") && strings.Contains(l, "classical") {
+			line = strings.ReplaceAll(l, "ec-cl-1", "")
+			break
+		}
+	}
+	if !strings.Contains(line, "classical") || strings.Contains(line, "v2") {
+		t.Fatalf("classical wrap cell: %q\n%s", line, out)
+	}
+	setPolicy(t, f, "hybrid")
+	if out, err = captureStdout(runStatus); err != nil {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "1 classical-v1 wraps remain (policy hybrid)") {
+		t.Fatalf("missing classical warning:\n%s", out)
+	}
+}

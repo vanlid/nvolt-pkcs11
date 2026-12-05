@@ -3,6 +3,7 @@ package vault
 import (
 	"bufio"
 	stdcrypto "crypto"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -297,8 +298,26 @@ func ClassicalKeyFromDecrypter(dec stdcrypto.Decrypter) hybrid.ClassicalKey { re
 // PKCS#11-backed decrypter) to the core's classical key: RSA-OAEP-SHA256.
 type decrypterKey struct{ dec stdcrypto.Decrypter }
 
-func (decrypterKey) KeyType() string { return "rsa" }
+// KeyType is "rsa" only when the decrypter's public key really is RSA (rc2
+// item 25 F: it was hard-coded). Anything else reports its Go type, which no
+// wrap's classical alg matches, so the core refuses it before any crypto.
+func (k decrypterKey) KeyType() string {
+	if k.dec == nil {
+		return "none"
+	}
+	switch pub := k.dec.Public().(type) {
+	case *rsa.PublicKey:
+		if pub != nil {
+			return "rsa"
+		}
+	}
+	return fmt.Sprintf("unsupported decrypter key %T", k.dec.Public())
+}
+
 func (k decrypterKey) Recover(ct []byte) ([]byte, error) {
+	if kt := k.KeyType(); kt != "rsa" {
+		return nil, fmt.Errorf("classical key: %s cannot recover an RSA-OAEP share", kt)
+	}
 	return crypto.UnwrapKey(k.dec, ct)
 }
 

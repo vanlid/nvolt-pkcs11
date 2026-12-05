@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
@@ -616,6 +617,10 @@ func (c *Client) Unlock(repoID, project, environment, machineID string, ck Class
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("machine %s has no access to %s yet: ask another machine to grant it", machineID, environment)
 		}
+		var nh *vaultops.NonHybridWrapError
+		if errors.As(err, &nh) {
+			return fmt.Errorf("%w: %s", vaultops.ErrNonHybridWrap, nh.PhoneMessage())
+		}
 		return err
 	}
 	return c.storeKey(epoch, repoID, project, environment, machineID, mk)
@@ -679,16 +684,5 @@ func relPath(base, p string) string {
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.Write(path, data, perm, 0o700)
 }
