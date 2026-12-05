@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Generated from mobile/design/pqvolt-icon.svg (foreground layer); keep in sync with it. -->
+<!-- Generated from mobile/design/pqvolt-icon.svg (v2, foreground layer); keep in sync with it. Bolt is drawn twice (no paint-order in VectorDrawable): dark outline stroke, then fill. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M39,42 H69 V62 H39 Z M39,42 L69,62 M69,42 L39,62" android:strokeColor="#7FA8FF" android:strokeWidth="1.5" />
-    <path android:pathData="M36.5,42 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M66.5,42 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M36.5,62 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M66.5,62 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" android:fillColor="#7FA8FF" />
+    <path android:pathData="M39,42 H69 V62 H39 Z M39,42 L69,62 M69,42 L39,62" android:strokeColor="#7FA8FF" android:strokeWidth="2.0" android:strokeLineJoin="round" />
+    <path android:pathData="M36,42 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M66,42 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M36,62 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M66,62 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0" android:fillColor="#7FA8FF" />
     <path android:pathData="M54,25 L77,33 V52 C77,67 67,77.5 54,83.5 C41,77.5 31,67 31,52 V33 Z" android:strokeColor="#EAF2FF" android:strokeWidth="4" android:strokeLineJoin="round" />
-    <path android:pathData="M59,31 L43,57 H53 L48,77 L65,49 H55 L61,31 Z" android:fillColor="#4FE3C1" />
+    <path android:pathData="M59,31 L43,57 H53 L47.75,78 L65,49 H55 L61,31 Z" android:strokeColor="#16233F" android:strokeWidth="3" android:strokeLineJoin="round" />
+    <path android:pathData="M59,31 L43,57 H53 L47.75,78 L65,49 H55 L61,31 Z" android:fillColor="#4FE3C1" />
 </vector>

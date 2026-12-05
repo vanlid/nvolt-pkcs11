@@ -8,6 +8,13 @@
     background  -> ic_launcher_background.xml
     foreground  -> ic_launcher_foreground.xml
     monochrome  -> ic_launcher_monochrome.xml (same paths, one colour, for themed icons)
+  v2 (rc2 item 21, readability at small sizes): lattice stroke 1.5 -> 2.0 with round joins, lattice nodes
+  r 2.5 -> 3.0, bolt gets a dark outline (#16233F, stroke 3, round joins) painted UNDER the fill
+  (paint-order="stroke") so it cuts small gaps where it crosses the lattice and the shield, and the bolt tip
+  moves (48,77) -> (47.75,78) so it bites slightly into the shield line WITHOUT breaking through it
+  (deliberate: the shield stops the strike; do not let it cut through).
+  Android: a VectorDrawable has no paint-order, so the foreground draws the bolt path twice (dark stroke
+  path first, then the fill path). The monochrome layer leaves the outline out (same paths, one colour).
   Colours: background #16233F, shield #EAF2FF, lattice #7FA8FF, bolt #4FE3C1.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 108 108">
@@ -16,11 +23,11 @@
   </g>
   <g id="foreground">
     <!-- lattice -->
-    <path d="M39,42 H69 V62 H39 Z M39,42 L69,62 M69,42 L39,62" fill="none" stroke="#7FA8FF" stroke-width="1.5"/>
-    <path d="M36.5,42 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M66.5,42 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M36.5,62 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 M66.5,62 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" fill="#7FA8FF"/>
+    <path d="M39,42 H69 V62 H39 Z M39,42 L69,62 M69,42 L39,62" fill="none" stroke="#7FA8FF" stroke-width="2.0" stroke-linejoin="round"/>
+    <path d="M36,42 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M66,42 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M36,62 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M66,62 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0" fill="#7FA8FF"/>
     <!-- shield -->
     <path d="M54,25 L77,33 V52 C77,67 67,77.5 54,83.5 C41,77.5 31,67 31,52 V33 Z" fill="none" stroke="#EAF2FF" stroke-width="4" stroke-linejoin="round"/>
     <!-- bolt -->
-    <path d="M59,31 L43,57 H53 L48,77 L65,49 H55 L61,31 Z" fill="#4FE3C1"/>
+    <path d="M59,31 L43,57 H53 L47.75,78 L65,49 H55 L61,31 Z" fill="#4FE3C1" stroke="#16233F" stroke-width="3" stroke-linejoin="round" paint-order="stroke"/>
   </g>
 </svg>
