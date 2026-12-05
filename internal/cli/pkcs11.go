@@ -22,6 +22,7 @@ import (
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/keytype"
 	"github.com/iluxav/nvolt/pkg/types"
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
@@ -350,25 +351,38 @@ func hasHiddenKey(keys []pkcs11.KeyInfo) bool {
 // prompt — this is exercised by build + code review and the embedded harness,
 // not by CI (where SoftHSM reveals the modulus without a login).
 func maybeRevealHiddenKeys(module string, tok pkcs11.TokenListing) pkcs11.TokenListing {
-	if ui.GetLevel() < ui.LevelVerbose || !isInteractive() || !hasHiddenKey(tok.Keys) {
+	if ui.GetLevel() < ui.LevelVerbose || !hasHiddenKey(tok.Keys) {
 		return tok
 	}
-
-	// ui.Info is single-pass Printf (format+args), so a "%" in the token label
-	// is safe as a plain %s argument with no escaping.
-	ui.Info("  Token %q hides key sizes until login; enter its PIN to reveal them (or leave blank to skip).", tok.Label)
-	pin, err := pinentry.Read("prompt")
-	if err != nil || pin == "" {
+	pin, ok := revealPIN(tok.Label)
+	if !ok {
 		return tok
 	}
 
 	filled, err := pkcs11.FillHiddenKeyInfo(module, tok.Label, pin, tok.Keys)
 	if err != nil {
 		ui.Verbose("  Could not reveal key sizes on %q: %s", tok.Label, err.Error())
-		return tok
 	}
-	tok.Keys = filled
+	if len(filled) == len(tok.Keys) {
+		tok.Keys = filled
+	}
 	return tok
+}
+
+// revealIsInteractive is isInteractive (a test seam).
+var revealIsInteractive = isInteractive
+
+// revealPIN gets the PIN for the `list -v` reveal: asked on a terminal, else
+// NVOLT_PKCS11_PIN when set (a scripted -v listing); false = skip the reveal.
+func revealPIN(label string) (string, bool) {
+	if revealIsInteractive() {
+		// ui.Info is single-pass Printf, so a "%" in the label is safe as an argument.
+		ui.Info("  Token %q hides key sizes and curves until login; enter its PIN to reveal them (or leave blank to skip).", label)
+		pin, err := pinentry.Read("prompt")
+		return pin, err == nil && pin != ""
+	}
+	pin := os.Getenv("NVOLT_PKCS11_PIN")
+	return pin, pin != ""
 }
 
 // enrollPKCS11Machine enrolls the on-card key at uri (via module) as this
@@ -977,6 +991,16 @@ func runPKCS11Generate(module, token, label, idHex, keyType, pinMode string) err
 	// init or session.
 	if err := keyprovider.RefusePIVGenerate(module, pkcs11.TokenIdentity{Label: token}); err != nil {
 		return err
+	}
+
+	// A key type the hardware table refuses (EC P-521 on a TPM, ...) is
+	// refused before the module is opened, a PIN asked or a token store
+	// initialized, so a refusal leaves nothing behind (rc2 PC finding c).
+	// Only EC types: RSA sizes also depend on what the module reports.
+	if want != nil && want.KeyType != keytype.RSA {
+		if err := keyprovider.CheckGenerate(keyprovider.HardwareForModule(module, token), *want, nil); err != nil {
+			return err
+		}
 	}
 
 	m, err := pkcs11.Open(module)

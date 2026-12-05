@@ -15,6 +15,9 @@ import (
 	"golang.org/x/term"
 )
 
+// stdinIsTerminal is term.IsTerminal (a test seam).
+var stdinIsTerminal = term.IsTerminal
+
 // Read resolves the PKCS#11 PIN for the given pin_mode:
 //   - "prompt": print a prompt to stderr and read the PIN from the TTY
 //     without echoing it.
@@ -24,8 +27,12 @@ import (
 func Read(mode string) (string, error) {
 	switch mode {
 	case "prompt":
+		fd := int(os.Stdin.Fd())
+		if !stdinIsTerminal(fd) {
+			return "", errors.New("a PIN is needed but stdin is not a terminal (set NVOLT_PKCS11_PIN for non-interactive use)")
+		}
 		fmt.Fprint(os.Stderr, "🔑 Enter PKCS#11 PIN: ")
-		pin, err := term.ReadPassword(int(os.Stdin.Fd()))
+		pin, err := term.ReadPassword(fd)
 		fmt.Fprintln(os.Stderr)
 		if err != nil {
 			return "", fmt.Errorf("read PIN: %w", err)
