@@ -50,6 +50,7 @@ struct RootView: View {
                     case .join(let repo): JoinView(repo: repo)
                     case .grant(let ref): GrantView(ref: ref)
                     case .settings: SettingsView()
+                    case .license: LicenseView()
                     }
                 }
         }

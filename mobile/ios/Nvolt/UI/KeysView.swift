@@ -11,6 +11,7 @@ struct KeysView: View {
         let all = model.keys[ref] ?? []
         let shown = filter.isEmpty ? all : all.filter { $0.localizedCaseInsensitiveContains(filter) }
         List {
+            RotationPendingSection(ref: ref)
             Section {
                 LockRow(ref: ref)
             }
@@ -71,5 +72,29 @@ struct LockRow: View {
             }
         }
         .buttonStyle(.bordered)
+    }
+}
+
+/// "Rotation pending: <ids>" while machines were revoked without rotating
+/// (pkg/mobile RotationPending). Shown on the key list and the access screen.
+struct RotationPendingSection: View {
+    @Environment(AppModel.self) private var model
+    let ref: EnvRef
+
+    var body: some View {
+        if let text = model.rotationPending[ref]?.bannerText {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(text).accessibilityIdentifier("rotationPending")
+                        Text("The removed machines still know the current key. Rotate it with "
+                            + "`nvolt rotate` on a computer, or revoke with rotation here.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            }
+        }
     }
 }

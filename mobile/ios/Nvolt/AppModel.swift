@@ -21,6 +21,7 @@ enum Route: Hashable {
     case join(String)
     case grant(EnvRef)
     case settings
+    case license
 }
 
 /// This iPhone vs one repo.
@@ -86,6 +87,8 @@ final class AppModel {
     private(set) var machines: [String: [MachineInfo]] = [:]
     /// Grant screen: every machine's access to the environment (Go's order).
     private(set) var access: [EnvRef: [AccessInfo]] = [:]
+    /// Rotation-pending state per environment (shown as a banner).
+    private(set) var rotationPending: [EnvRef: RotationStatus] = [:]
     private(set) var identities: [String: RepoIdentity]
     /// Machine ID shown on the Join screen right after a join.
     private(set) var justJoined: [String: String] = [:]
@@ -242,6 +245,7 @@ final class AppModel {
                 throw error
             }
             try await self.loadRepo(repo)
+            await self.refreshPending(repo: repo)
             self.message = UIMessage(text: SyncText.message(summary), kind: .info)
         }
     }
@@ -258,6 +262,17 @@ final class AppModel {
     func loadKeys(_ ref: EnvRef) async {
         await perform(ref.repo) {
             self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            self.rotationPending[ref] = try? await self.client.rotationPending(ref.repo, project: ref.project,
+                                                                               environment: ref.env)
+        }
+    }
+
+    /// Re-reads the rotation-pending state of every environment of `repo`
+    /// the app has shown (after a sync it may have changed remotely).
+    private func refreshPending(repo: String) async {
+        let refs = Set(keys.keys).union(rotationPending.keys).union(access.keys).filter { $0.repo == repo }
+        for ref in refs {
+            rotationPending[ref] = try? await client.rotationPending(ref.repo, project: ref.project, environment: ref.env)
         }
     }
 
@@ -270,6 +285,7 @@ final class AppModel {
         let own = identities[ref.repo]?.machineID
         access[ref] = try await client.listAccess(ref.repo, project: ref.project, environment: ref.env)
             .filter { $0.id != own }
+        rotationPending[ref] = try? await client.rotationPending(ref.repo, project: ref.project, environment: ref.env)
     }
 
     func loadMachines(_ repo: String) async {
@@ -303,6 +319,7 @@ final class AppModel {
                 throw error
             }
             try await self.loadRepo(repo)
+            await self.refreshPending(repo: repo)
             // Go's wording, verbatim: "Updated: N new change(s) …" / "Already up to date" [+ unpushed].
             self.message = UIMessage(text: SyncText.message(summary), kind: .info)
         }
@@ -466,6 +483,30 @@ final class AppModel {
         }
     }
 
+    /// Revokes `machineIDs` on one environment (one unlock if locked), then
+    /// pushes. Go's refusals (own machine, last holder, no access) come back
+    /// verbatim and nothing is pushed. A failed push leaves the change local
+    /// with "Push now".
+    func revoke(_ ref: EnvRef, machineIDs: [String], rotate: Bool) async {
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.revoke(ref.repo, project: ref.project, environment: ref.env, machineIDs: machineIDs,
+                                    rotate: rotate)
+            }
+            let ids = machineIDs.joined(separator: ", ")
+            let what = "Revoked \(ids) on \(ref.title)" + (rotate ? ", rotated its key" : " without rotating (rotation pending)")
+            try? await self.refreshAccess(ref)
+            do {
+                try await self.client.push(ref.repo, message: self.commitMessage(
+                    ref.repo, "revoke \(ids) on \(ref.title)" + (rotate ? " and rotate" : " (rotation pending)")))
+                self.message = UIMessage(text: what + " and pushed", kind: .info)
+            } catch {
+                self.message = UIMessage(text: what + " locally, but the push failed: " + error.localizedDescription,
+                                         kind: .pushHint(repo: ref.repo))
+            }
+        }
+    }
+
     /// Replaces `machineID`'s v1 wrap with a hybrid v2 one (needs the
     /// environment unlocked, as grant) and pushes.
     func rewrap(_ ref: EnvRef, machineID: String) async {
@@ -574,6 +615,8 @@ private struct UnavailableClient: VaultClient {
     func grant(_ repoID: String, project: String, environment: String, machineID: String) async throws { try fail() }
     func listAccess(_ repoID: String, project: String, environment: String) async throws -> [AccessInfo] { try fail() }
     func rewrap(_ repoID: String, project: String, environment: String, machineID: String) async throws { try fail() }
+    func revoke(_ repoID: String, project: String, environment: String, machineIDs: [String], rotate: Bool) async throws { try fail() }
+    func rotationPending(_ repoID: String, project: String, environment: String) async throws -> RotationStatus { try fail() }
     func sync(_ repoID: String) async throws -> String { try fail() }
     func discardLocal(_ repoID: String) async throws { try fail() }
     func push(_ repoID: String, message: String) async throws { try fail() }

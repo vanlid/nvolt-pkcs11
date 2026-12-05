@@ -110,6 +110,21 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
         }
     }
 
+    func revoke(_ repoID: String, project: String, environment: String, machineIDs: [String], rotate: Bool) async throws {
+        let json = String(decoding: try JSONEncoder().encode(machineIDs), as: UTF8.self)
+        try await run { c in
+            try c.revoke(repoID, project: project, environment: environment, machineIDsJSON: json, rotate: rotate)
+        }
+    }
+
+    func rotationPending(_ repoID: String, project: String, environment: String) async throws -> RotationStatus {
+        try await run { c in
+            try Self.decode(RotationStatus.self, Self.string {
+                c.rotationPending(repoID, project: project, environment: environment, error: $0)
+            })
+        }
+    }
+
     func rewrap(_ repoID: String, project: String, environment: String, machineID: String) async throws {
         try await run { c in try c.rewrap(repoID, project: project, environment: environment, machineID: machineID) }
     }

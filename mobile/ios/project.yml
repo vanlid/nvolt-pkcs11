@@ -22,6 +22,11 @@ targets:
     platform: iOS
     sources:
       - path: Nvolt
+      # The repo's LICENSE itself (MIT with Commons Clause), shown in
+      # Settings > About > License: copied at build time, so it cannot drift.
+      - path: ../../LICENSE
+        type: file
+        buildPhase: resources
     dependencies:
       # gomobile frameworks are static: link, do not embed.
       - framework: build/NvoltCore.xcframework
