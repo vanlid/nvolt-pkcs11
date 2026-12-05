@@ -833,8 +833,18 @@ func (b fileBackup) add(path string) {
 	b[path] = data
 }
 
-func (b fileBackup) restore() {
+// restoreIn writes the saved bytes back (or removes a file that did not
+// exist). repoPath is the vault's git work tree ("" for a non-git vault);
+// call it after the checkpoint's rollback. Files git tracks there are skipped, because the git
+// rollback (reset --hard) already put them back from the repository with
+// git's own line-ending conversion. Rewriting the saved bytes on top could
+// swap CRLF for LF (core.autocrlf=true clones on Windows) and leave the
+// file listed as modified, blocking every later pull (rc2 PC finding 5).
+func (b fileBackup) restoreIn(repoPath string) {
 	for p, data := range b {
+		if repoPath != "" && git.IsTracked(repoPath, p) {
+			continue
+		}
 		if data == nil {
 			_ = os.Remove(p)
 			continue
@@ -864,12 +874,14 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 		if err == nil {
 			return
 		}
+		repo := ""
 		if v.global {
 			if rerr := cp.Rollback(); rerr != nil {
 				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
 			}
+			repo = v.repoPath
 		}
-		backup.restore()
+		backup.restoreIn(repo)
 	}()
 
 	// Test hook, swtpm e2e builds only (testhook_inject_on.go).

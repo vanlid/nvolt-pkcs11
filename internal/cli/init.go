@@ -249,11 +249,19 @@ func initGlobalMode(repoSpec string) error {
 			ui.Success("Machine added to vault")
 		}
 
-		// Check if there are uncommitted changes
+		// Commit and push the machine if it is new, and also push a
+		// registration an earlier run committed but could not push (an
+		// older pqvolt kept the commit when the push was rejected; rc2
+		// full test 10.M2): "already registered" alone would leave the
+		// vault without this machine until some later push.
 		hasChanges, err := git.HasUncommittedChanges(repoPath)
-		if err == nil && hasChanges {
-			// Commit and push the machine
-			ui.Step("Committing changes to repository")
+		unpushed, uerr := git.HasUnpushedCommits(repoPath)
+		if (err == nil && hasChanges) || (uerr == nil && unpushed) {
+			if hasChanges {
+				ui.Step("Committing changes to repository")
+			} else {
+				ui.Step("Pushing local commits the vault does not have yet")
+			}
 			commitMsg := fmt.Sprintf("Add machine %s to vault", machineInfo.ID)
 			if err := git.CommitAndPush(repoPath, commitMsg, "machines"); err != nil {
 				return fmt.Errorf("failed to commit and push machine: %w", err)
