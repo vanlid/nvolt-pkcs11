@@ -39,9 +39,9 @@ internal/keyprovider/seal_pkcs11_seam.go :: "nvolt/seal/tpm[|]" :: GCM AAD of th
 internal/keyprovider/seal_fido2.go :: "nvolt\.local" :: FIDO2 relying party ID of existing credentials
 internal/keyprovider/seal_fido2.go :: "nvolt/seal/fido2[|]" :: HKDF info of the FIDO2 sealer
 internal/keyprovider/seal_fido2_windows.go :: "nvolt/fido2/user[|]" :: FIDO2 user handle derivation
-internal/keyprovider/seal_fido2_windows.go :: StringToUTF16Ptr\("nvolt"\) :: FIDO2 user entity name of the credential (undecided: shown by Windows Hello; left as created)
+internal/keyprovider/seal_fido2_windows.go :: StringToUTF16Ptr\("nvolt"\) :: FIDO2 user entity name of the credential (KEEP: stored with existing credentials/keychain items (changing would orphan or confuse existing ones))
 internal/keyprovider/keychain_darwin.go :: "nvolt-pq" :: macOS login-keychain service of the ML-KEM seed
-internal/keyprovider/keychain_darwin.go :: "nvolt ML-KEM-768 seed needed for v2 wraps" :: label stored on the keychain item (undecided: shown in Keychain Access; left as stored)
+internal/keyprovider/keychain_darwin.go :: "nvolt ML-KEM-768 seed needed for v2 wraps" :: label stored on the keychain item (KEEP: stored with existing credentials/keychain items (changing would orphan or confuse existing ones))
 internal/keyprovider/se_darwin.go :: "nvolt-se" :: rc1 name of the SE helper, still looked up
 internal/cli/machine_setup.go :: an installed nvolt-se also works :: rc1 SE helper name, still looked up
 internal/cli/forget_plan.go :: keychain item nvolt-pq :: real keychain service name shown in the forget plan
@@ -107,7 +107,6 @@ docs/docs.html :: !requires-nvolt-hybrid :: marker file name in vaults (pinned)
 README.md :: (nvolt/pqvolt|pqvolt/nvolt) :: older binaries were called nvolt
 docs/docs.html :: (nvolt/pqvolt|pqvolt/nvolt) :: older binaries were called nvolt
 README.md :: nvolt \(upstream, by iluxav\) :: upstream links section (attribution)
-docs/*.html :: alt="nvolt logo" :: assets/logo.png is upstream's logo, unchanged by 28a (alt text is accurate)
 docs/*.html :: pqvolt and nvolt :: comparison with the upstream project
 docs/*.html :: nvolt \(upstream\) :: comparison column / footer heading for upstream
 docs/docs.html :: Added on top of nvolt :: comparison with the upstream project

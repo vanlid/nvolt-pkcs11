@@ -66,12 +66,10 @@ fmt:
 	gofmt -s -w .
 	goimports -w .
 
-# Clean build artifacts
+# Clean build artifacts. To reset a dev identity use `pqvolt machine forget <id>` (never rm ~/.nvolt).
 clean:
 	rm -rf bin/
 	rm -f coverage.out
-	rm -rf ~/.nvolt
-	rm -rf ~/.nvolt-ilya
 
 # Install dependencies
 deps:
