@@ -607,7 +607,8 @@ jobs:
   # required check. Self-hosted runners are out (public repo, fork PRs).
   android-emulator:
     name: Android emulator tests (connectedAndroidTest)
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: gate
+    if: needs.gate.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -704,7 +705,8 @@ jobs:
   # path filter as android-emulator. Not a required check.
   ios-ui:
     name: iOS UI tests (${{ matrix.sim }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: gate
+    if: needs.gate.outputs.heavy == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     strategy:
