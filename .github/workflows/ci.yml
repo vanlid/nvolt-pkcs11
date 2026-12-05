@@ -11,12 +11,26 @@ name: CI
 # required check (dist's ruleset only blocks deletion and force pushes), so a
 # skipped job never blocks a merge.
 #
-# Fast jobs (test, tpm-swtpm on linux/amd64, tpm2-pkcs11) run on every
-# trigger. HEAVY jobs (other OS/arch runners, Windows TPM probe, swtpm on
-# arm64) run only when the `gate` job says so: non-draft PRs, tags and
-# workflow_dispatch. To gate a job the same way:
+# Job picking (rc2 items 27 H + 27 I), all decided by the `gate` job:
+#   heavy   other OS/arch runners, Windows TPM probe, swtpm on arm64: only
+#           non-draft PRs, tags and workflow_dispatch.
+#   go      Go jobs (test incl. SoftHSM2, test-native, tpm-swtpm, tpm2-pkcs11,
+#           windows-tpm-probe): *.go, go.mod, go.sum, build/pkcs11/**,
+#           testdata/**, .gitattributes (and any file no rule knows).
+#   mobile  android, ios, android-emulator, ios-ui: mobile/**, pkg/mobile/**,
+#           iosfixture, the iOS/emulator scripts, go.mod/go.sum and the Go
+#           packages pkg/mobile imports.
+#   ci      .github/** or scripts/** changed: fail open, go and mobile are
+#           true too (every job runs).
+# Everything is true for non-draft PRs, tags, workflow_dispatch, a first push
+# or an unknown diff range (.github/scripts/ci-changed.sh, tested by
+# scripts/test-ci-changed.sh). Docs-only changes start no run (paths-ignore).
+# To gate a job the same way:
 #     needs: gate
-#     if: needs.gate.outputs.heavy == 'true'
+#     if: needs.gate.outputs.go == 'true'      # or mobile; plus heavy for
+#                                              # heavy jobs (&& heavy == 'true')
+# A skipped job is neutral for `needs`: only `gate` (always runs) is ever
+# needed, and no job needs another job.
 on:
   push:
     branches: [main, dist]
@@ -46,7 +60,14 @@ jobs:
     outputs:
       heavy: ${{ steps.decide.outputs.heavy }}
       swtpm_runners: ${{ steps.decide.outputs.swtpm_runners }}
+      go: ${{ steps.changed.outputs.go }}
+      mobile: ${{ steps.changed.outputs.mobile }}
+      ci: ${{ steps.changed.outputs.ci }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
       - name: Decide
         id: decide
         env:
@@ -69,8 +90,22 @@ jobs:
           echo "swtpm_runners=$runners" >> "$GITHUB_OUTPUT"
           echo "event=$EVENT ref=$REF draft=${DRAFT:-n/a} -> heavy=$heavy" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Changed paths (go, mobile, ci)
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          HEAVY: ${{ steps.decide.outputs.heavy }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          .github/scripts/ci-changed.sh | tee -a "$GITHUB_STEP_SUMMARY"
+          # tee hides the script's exit status; it only fails open, never fails.
+
   test:
     name: Build, vet, and test (incl. SoftHSM2 PKCS#11 integration)
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -102,6 +137,10 @@ jobs:
         run: |
           scripts/test-check-user-facing-names.sh
           scripts/check-user-facing-names.sh
+
+      # Job picker of this workflow's gate job (rc2 item 27 I): temp git repo.
+      - name: CI job picker (fixture test)
+        run: scripts/test-ci-changed.sh
 
       # Proves the static, cgo-free build actually works: this is the whole
       # point of the purego-based PKCS#11 client (no C toolchain required).
@@ -176,7 +215,7 @@ jobs:
   test-native:
     name: Go tests (${{ matrix.os }})
     needs: gate
-    if: needs.gate.outputs.heavy == 'true'
+    if: needs.gate.outputs.go == 'true' && needs.gate.outputs.heavy == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -249,6 +288,7 @@ jobs:
   tpm-swtpm:
     name: TPM tests on swtpm (${{ matrix.runner }})
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -388,7 +428,7 @@ jobs:
   windows-tpm-probe:
     name: Windows TPM probe (${{ matrix.os }})
     needs: gate
-    if: needs.gate.outputs.heavy == 'true'
+    if: needs.gate.outputs.go == 'true' && needs.gate.outputs.heavy == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -445,6 +485,8 @@ jobs:
   # Not a required check.
   tpm2-pkcs11:
     name: tpm2-pkcs11 module on swtpm
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -471,6 +513,8 @@ jobs:
   # No signing, no secrets. Not a required check; nothing depends on it.
   android:
     name: Android app (gomobile bind, assembleDebug, unit tests)
+    needs: gate
+    if: needs.gate.outputs.mobile == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -569,6 +613,8 @@ jobs:
   # so scripts/ios-build.sh skips its xcrun shim. Not a required check.
   ios:
     name: iOS app (gomobile bind, simulator unit tests)
+    needs: gate
+    if: needs.gate.outputs.mobile == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -611,44 +657,30 @@ jobs:
   # zipped into the test APK by the androidFixtureZip gradle task). HwTest is
   # @RequiresDevice (StrongBox, fingerprint): filtered out on the emulator.
   # Heavy job (item 27 H): non-draft PRs, pushes, tags and workflow_dispatch;
-  # path filter in the first steps (.github/scripts/mobile-changed.sh). Not a
+  # mobile paths picked by the gate (.github/scripts/ci-changed.sh). Not a
   # required check. Self-hosted runners are out (public repo, fork PRs).
   android-emulator:
     name: Android emulator tests (connectedAndroidTest)
     needs: gate
-    if: needs.gate.outputs.heavy == 'true'
+    if: needs.gate.outputs.mobile == 'true' && needs.gate.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       NDK_VERSION: "28.2.13676358"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          fetch-depth: 0
-
-      - name: Changed paths (mobile/**, pkg/mobile/**, workflow)
-        id: changes
-        env:
-          EVENT: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
-        run: .github/scripts/mobile-changed.sh
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        if: steps.changes.outputs.run == 'true'
         with:
           go-version: "1.27.4"
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: steps.changes.outputs.run == 'true'
         with:
           distribution: temurin
           java-version: "21"
           cache: gradle
 
       - name: Android SDK packages
-        if: steps.changes.outputs.run == 'true'
         run: |
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           scripts/android-env.sh
@@ -656,7 +688,6 @@ jobs:
       # As android-emulator-runner documents for ubuntu runners: let the
       # runner user open /dev/kvm (hardware acceleration).
       - name: Enable KVM
-        if: steps.changes.outputs.run == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -664,7 +695,6 @@ jobs:
 
       # All ABIs (gomobile's default): the emulator is x86_64.
       - name: gomobile bind (android, API 33)
-        if: steps.changes.outputs.run == 'true'
         run: |
           go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
           gomobile init
@@ -672,7 +702,6 @@ jobs:
 
       # Build the APKs before the emulator boots (shorter emulator time).
       - name: Build app + test APKs
-        if: steps.changes.outputs.run == 'true'
         working-directory: mobile/android
         run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" assembleDebug assembleDebugAndroidTest
 
@@ -681,7 +710,6 @@ jobs:
       # retried once with a ::warning:: and its reports kept (uploaded below).
       - name: connectedDebugAndroidTest (emulator API 34, x86_64)
         id: emulator
-        if: steps.changes.outputs.run == 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
@@ -695,7 +723,7 @@ jobs:
           script: ../../scripts/android-emulator-tests.sh --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar"
 
       - name: Upload instrumented test reports
-        if: (failure() || steps.emulator.outputs.retried == 'true') && steps.changes.outputs.run == 'true'
+        if: (failure() || steps.emulator.outputs.retried == 'true')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-emulator-test-reports
@@ -715,11 +743,11 @@ jobs:
   # "Application failed preflight checks" busy race is retried once by
   # scripts/ios-build.sh. Secure Enclave / Face ID stay in the device test.
   # Heavy job (item 27 H): non-draft PRs, pushes, tags and workflow_dispatch;
-  # path filter as android-emulator. Not a required check.
+  # mobile paths as android-emulator. Not a required check.
   ios-ui:
     name: iOS UI tests (${{ matrix.sim }})
     needs: gate
-    if: needs.gate.outputs.heavy == 'true'
+    if: needs.gate.outputs.mobile == 'true' && needs.gate.outputs.heavy == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     strategy:
@@ -730,32 +758,18 @@ jobs:
         sim: ["iPhone 17", "iPad Air 11-inch (M3)"]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          fetch-depth: 0
-
-      - name: Changed paths (mobile/**, pkg/mobile/**, workflow)
-        id: changes
-        env:
-          EVENT: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
-        run: .github/scripts/mobile-changed.sh
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        if: steps.changes.outputs.run == 'true'
         with:
           go-version: "1.27.4"
 
       - name: Install xcodegen, gomobile, gobind
-        if: steps.changes.outputs.run == 'true'
         run: |
           brew install xcodegen
           go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
           gomobile init
 
       - name: Build + UI tests (simulator)
-        if: steps.changes.outputs.run == 'true'
         env:
           SIM_NAME: ${{ matrix.sim }}
           ONLY_TESTING: NvoltUITests
