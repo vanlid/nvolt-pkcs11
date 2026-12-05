@@ -13,7 +13,9 @@
 #   2. Module load (--load MODE): load the TPM PKCS#11 module the binary uses
 #      and accept only a clean outcome:
 #        - "no TPM": the module loaded and C_Initialize failed cleanly
-#          (output names "C_Initialize: CKR_<code>"), or
+#          (output names "C_Initialize: CKR_<code>", as an error with exit 1
+#          or, for the built-in module, a "Could not list this module:" line
+#          with exit 0), or
 #        - "TPM": the module listed its wolfPKCS11 token (exit 0).
 #      A crash (Go panic, signal, Windows exception), a load error (dlopen /
 #      LoadLibrary, missing C_GetFunctionList) or a hang fails. Modes:
@@ -92,7 +94,16 @@ abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$
 pin=${NVOLT_PKCS11_PIN:-${PQVOLT_PKCS11_PIN:-1234}}
 while IFS= read -r v; do unset "${v%=}"; done < <(env | grep -Eo '^(NVOLT|PQVOLT|WOLFPKCS11)_[A-Za-z0-9_]*=' || true)
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/pqsmoke.XXXXXX")
+# The wolfPKCS11 2.2 module caps its token store path at 64 bytes, and the
+# built-in module refuses a longer one, so the whole work tree must stay short:
+# on Windows (Git Bash) the default temp dir (C:\Users\RUNNER~1\AppData\Local\
+# Temp\...) is already ~50 bytes, so use a short root (C:\pqs.XXXXXX, ~14 bytes)
+# there, falling back to the temp dir if it is not writable.
+work=
+if command -v cygpath >/dev/null 2>&1; then
+	work=$(mktemp -d "$(cygpath -u "${SystemDrive:-C:}/")pqs.XXXXXX" 2>/dev/null) || work=
+fi
+[ -n "$work" ] || work=$(mktemp -d "${TMPDIR:-/tmp}/pqsmoke.XXXXXX")
 cleanup() { rm -rf "$work"; }
 trap cleanup EXIT
 

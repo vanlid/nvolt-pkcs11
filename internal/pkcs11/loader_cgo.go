@@ -104,7 +104,7 @@ func Open(_ string) (*Module, error) {
 		}
 		unlock()
 		if rv != C.CKR_OK {
-			return nil, fmt.Errorf("C_GetFunctionList: 0x%X", uint(rv))
+			return nil, cryptokiCallError("C_GetFunctionList", CKRV(rv))
 		}
 		return nil, fmt.Errorf("C_GetFunctionList returned a nil function list")
 	}
@@ -127,7 +127,7 @@ func (m *Module) initialize() error {
 	if initCount == 0 {
 		rv := m.c(func() C.CK_RV { return C.C_Initialize(nil) })
 		if rv != C.CKR_OK && rv != C.CKR_CRYPTOKI_ALREADY_INITIALIZED {
-			return fmt.Errorf("C_Initialize: 0x%X", uint(rv))
+			return cryptokiCallError("C_Initialize", CKRV(rv))
 		}
 	}
 	initCount++
