@@ -138,6 +138,10 @@ jobs:
           scripts/test-check-user-facing-names.sh
           scripts/check-user-facing-names.sh
 
+      # scripts/check-build-tags.sh (rc2 item 27 I follow-up): fixture test.
+      - name: Build-tags check (fixture test)
+        run: scripts/test-check-build-tags.sh
+
       # Job picker of this workflow's gate job (rc2 item 27 I): temp git repo.
       - name: CI job picker (fixture test)
         run: scripts/test-ci-changed.sh
@@ -200,6 +204,25 @@ jobs:
           done
           export NVOLT_TEST_PKCS11_MODULE="$MODULE" NVOLT_PKCS11_PIN=1234
           CGO_ENABLED=0 go test -tags pkcs11 -vet=off ./...
+
+  # gofmt + go vet for every tag set the releases build (none, pkcs11,
+  # pkcs11 tpm_embed, nvolt_dev combos; linux/darwin/windows, cgo-free). Light:
+  # no wolf build, so the tpm_static sets are skipped here (they compile in the
+  # tpm-swtpm job). Same script as the pre-commit hook (.githooks/pre-commit).
+  build-tags:
+    name: Build tags (gofmt + vet per tag set)
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.4"
+
+      - name: Check build tags
+        run: scripts/check-build-tags.sh --all
 
   # rc2 item 27 A: native `go test` on the other shipped OS/arch pairs (the
   # `test` job above is linux/amd64). Both passes of the `test` job: the

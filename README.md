@@ -610,6 +610,14 @@ Contributions to this fork are welcome here; changes that belong in nvolt itself
 [upstream](https://github.com/iluxav/nvolt). Fork the repository, create a branch, run `make check`, and open a pull
 request. Please follow the existing style and add tests for new functionality.
 
+### Hooks
+
+Run `scripts/setup-hooks.sh` once per clone (it sets `core.hooksPath=.githooks`). The pre-commit hook runs
+`scripts/check-build-tags.sh --staged`: it does nothing unless Go files are staged, otherwise it checks gofmt and runs
+`go vet` for every build-tag set the releases use (none, `pkcs11`, `pkcs11 tpm_embed`, the dev channel's extra dev tag
+combinations, on linux/darwin/windows; `tpm_static` only where the wolf static archives exist). CI runs the same
+script (`--all`) in the `build-tags` job.
+
 ## Links
 
 nvolt (upstream, by iluxav):
