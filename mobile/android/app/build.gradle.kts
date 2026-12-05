@@ -15,14 +15,14 @@ val nvoltAar: File = file(
         ?: "${System.getProperty("user.home")}/dev/work/out/nvoltcore.aar",
 )
 
-// Release signing (sideload only). The keystore lives outside git and is
-// generated on first use by :app:nvoltReleaseKeystore; override with
-// -Pnvolt.keystore=... -Pnvolt.keystorePassword=... -Pnvolt.keyAlias=... -Pnvolt.keyPassword=...
-val home: String = System.getProperty("user.home")
-val releaseKeystore: File = file((findProperty("nvolt.keystore") as String?) ?: "$home/dev/work/out/nvolt-android-release.keystore")
-val releaseStorePassword = (findProperty("nvolt.keystorePassword") as String?) ?: "android"
-val releaseKeyAlias = (findProperty("nvolt.keyAlias") as String?) ?: "nvolt"
-val releaseKeyPassword = (findProperty("nvolt.keyPassword") as String?) ?: releaseStorePassword
+// Release signing: ONLY the key from nvolt project `nvolt-android-signing`
+// (cert SHA-256 C5:B2:C9:63:…:2B:9F:F6:5A). Build releases with scripts/android-release.sh,
+// which decodes the keystore to a temp file and passes it via environment variables
+// (passwords never on a command line). Without them a release build fails; it never
+// creates a key of its own, because a different key forces an uninstall (= re-join) on update.
+val releaseKeystorePath: String? = System.getenv("NVOLT_KEYSTORE_FILE")
+val releaseStorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String = System.getenv("ANDROID_KEY_ALIAS") ?: "nvolt"
 
 android {
     namespace = "dev.vanlid.nvolt"
@@ -41,10 +41,10 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = releaseKeystore
+            if (releaseKeystorePath != null) storeFile = file(releaseKeystorePath)
             storePassword = releaseStorePassword
             keyAlias = releaseKeyAlias
-            keyPassword = releaseKeyPassword
+            keyPassword = releaseStorePassword
         }
     }
 
@@ -146,26 +146,13 @@ tasks.named("preBuild") {
     }
 }
 
-// Generates the sideload release keystore if it is missing (never committed).
-val nvoltReleaseKeystore by tasks.registering(Exec::class) {
-    description = "Creates the release signing keystore if it does not exist"
-    onlyIf { !releaseKeystore.exists() }
-    doFirst { releaseKeystore.parentFile.mkdirs() }
-    commandLine(
-        File(System.getProperty("java.home"), "bin/keytool").path,
-        "-genkeypair", "-noprompt",
-        "-keystore", releaseKeystore.path,
-        "-storetype", "PKCS12",
-        "-storepass", releaseStorePassword,
-        "-keypass", releaseKeyPassword,
-        "-alias", releaseKeyAlias,
-        "-keyalg", "RSA", "-keysize", "3072",
-        "-validity", "10000",
-        "-dname", "CN=nvolt sideload",
-    )
-}
+// Release builds must be signed with the nvolt key (see top of file).
 tasks.matching { it.name == "preReleaseBuild" || it.name == "validateSigningRelease" }.configureEach {
-    dependsOn(nvoltReleaseKeystore)
+    doFirst {
+        if (releaseKeystorePath == null || releaseStorePassword == null) {
+            throw GradleException("Release signing needs the key from nvolt project nvolt-android-signing: run scripts/android-release.sh")
+        }
+    }
 }
 
 tasks.withType<Test>().configureEach {
