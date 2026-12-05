@@ -11,14 +11,27 @@ name: govulncheck
 # Injection-safety: no untrusted value is spliced into `run:` via ${{ }};
 # see the note at the top of track-releases.yml.
 
+# Triggers (rc2 item 27 H): push only for main, dist and v* tags; a feature
+# branch is scanned through its pull request (never twice). Docs-only changes
+# start no run. A newer run for the same PR/ref cancels the older one; the
+# event name is part of the group so a push to dist never cancels the weekly
+# scheduled run (which owns the tracking issue), and tag runs are never
+# cancelled.
 on:
   push:
-    branches: [feat/hybrid-mobile, dist]
+    branches: [main, dist]
+    tags: ["v*"]
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
-    branches: [feat/hybrid-mobile, dist]
+    branches: [feat/hybrid-mobile, dist, main]
+    paths-ignore: ["docs/**", "**/*.md"]
   schedule:
     # Mondays 05:43 UTC, off the hour.
     - cron: "43 5 * * 1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'schedule' }}
 
 permissions:
   contents: read
@@ -42,7 +55,8 @@ jobs:
       - name: Scan (default tags, pkcs11 tag, gomobile tree)
         run: |
           set -uo pipefail
-          export PATH="$(go env GOPATH)/bin:$PATH"
+          gopath=$(go env GOPATH)
+          export PATH="$gopath/bin:$PATH"
           rc=0
           : > govulncheck-report.txt
           run_scan() {

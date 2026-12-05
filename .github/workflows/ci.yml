@@ -1,9 +1,37 @@
 name: CI
 
+# Trigger matrix (rc2 items 27 E + 27 H; the full table is in
+# docs/superpowers/notes/2026-12-rulings-and-ledger.md, "rc2 item 27"):
+#   push            main, dist and v* tags only (feature branches run through
+#                   their pull request, never twice)
+#   pull_request    every PR; ready_for_review re-runs a PR that left draft
+#   workflow_dispatch  manual run of everything (how the heavy jobs are
+#                   validated while PR #5 is a draft)
+# Docs-only changes (docs/**, **/*.md) start no run. No job here is a
+# required check (dist's ruleset only blocks deletion and force pushes), so a
+# skipped job never blocks a merge.
+#
+# Fast jobs (test, tpm-swtpm on linux/amd64, tpm2-pkcs11) run on every
+# trigger. HEAVY jobs (other OS/arch runners, Windows TPM probe, swtpm on
+# arm64) run only when the `gate` job says so: non-draft PRs, tags and
+# workflow_dispatch. To gate a job the same way:
+#     needs: gate
+#     if: needs.gate.outputs.heavy == 'true'
 on:
   push:
-    branches: [main, dist, feat/hybrid-mobile]
-  pull_request: {}
+    branches: [main, dist]
+    tags: ["v*"]
+    paths-ignore: ["docs/**", "**/*.md"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+# One run per PR (or ref): a newer push cancels the older run. Tag runs are
+# never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 # Read-only token for every job (fork PRs get read-only tokens and no secrets
 # anyway; same-repo pushes should not get more). No job here signs anything.
@@ -11,6 +39,36 @@ permissions:
   contents: read
 
 jobs:
+  # The single heavy/light decision (rc2 item 27 H). Seconds on ubuntu.
+  gate:
+    name: Heavy jobs gate
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.decide.outputs.heavy }}
+      swtpm_runners: ${{ steps.decide.outputs.swtpm_runners }}
+    steps:
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          heavy=false
+          case "$EVENT" in
+            workflow_dispatch) heavy=true ;;
+            pull_request) [ "$DRAFT" = "false" ] && heavy=true ;;
+            push) case "$REF" in refs/tags/*) heavy=true ;; esac ;;
+          esac
+          if [ "$heavy" = true ]; then
+            runners='["ubuntu-latest","ubuntu-24.04-arm"]'
+          else
+            runners='["ubuntu-latest"]'
+          fi
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "swtpm_runners=$runners" >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT ref=$REF draft=${DRAFT:-n/a} -> heavy=$heavy" | tee -a "$GITHUB_STEP_SUMMARY"
+
   test:
     name: Build, vet, and test (incl. SoftHSM2 PKCS#11 integration)
     runs-on: ubuntu-latest
@@ -24,6 +82,11 @@ jobs:
       # release.yml's fail-closed asset gate (rc2 item 25 A), on fixture dirs.
       - name: Release asset gate (fixture test)
         run: scripts/test-check-release-assets.sh
+
+      # release.yml's artifact smoke tests and their gate (rc2 item 27 B), on
+      # fake binaries.
+      - name: Release smoke scripts (fixture test)
+        run: scripts/test-smoke.sh
 
       # Fixture tests of the workflow helper scripts (rc2 item 25 F: eol-watch's
       # only ran inside its weekly workflow; no network needed).
@@ -91,14 +154,98 @@ jobs:
           export NVOLT_TEST_PKCS11_MODULE="$MODULE" NVOLT_PKCS11_PIN=1234
           CGO_ENABLED=0 go test -tags pkcs11 -vet=off ./...
 
+  # rc2 item 27 A: native `go test` on the other shipped OS/arch pairs (the
+  # `test` job above is linux/amd64). Both passes of the `test` job: the
+  # software build, then -tags pkcs11 — against SoftHSM2 where it installs
+  # (macOS: brew, Linux arm64: apt), else without a module (Windows: the
+  # PKCS#11 integration tests skip, the rest of the pkcs11 build runs,
+  # including the Windows LLP64 pack(1)/natural struct marshaling tests
+  # abipack*_test.go on the real Windows ABI). Then a release-flag build of
+  # pqvolt is smoke-tested with the same script release.yml runs per artifact
+  # (version, module-load error path, software + hybrid round trip), so
+  # the smoke script itself is proven on every OS before a release needs it.
+  # Heavy (see `gate`).
+  test-native:
+    name: Go tests (${{ matrix.os }})
+    needs: gate
+    if: needs.gate.outputs.heavy == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm, ubuntu-24.04-arm, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.4"
+
+      - name: Install SoftHSM2 + OpenSC (pkcs11-tool)
+        id: softhsm
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get update && sudo apt-get install -y softhsm2 opensc
+              for m in /usr/lib/softhsm/libsofthsm2.so /usr/lib/*/softhsm/libsofthsm2.so; do
+                if [ -e "$m" ]; then echo "module=$m" >> "$GITHUB_OUTPUT"; break; fi
+              done ;;
+            macOS)
+              brew install softhsm opensc
+              echo "module=$(brew --prefix softhsm)/lib/softhsm/libsofthsm2.so" >> "$GITHUB_OUTPUT" ;;
+            *) echo "no SoftHSM2 package for $RUNNER_OS/$RUNNER_ARCH: the PKCS#11 integration tests skip" ;;
+          esac
+
+      - name: Unit tests (software build)
+        run: CGO_ENABLED=0 go test -vet=off ./...
+
+      - name: PKCS#11 build tests (SoftHSM where available)
+        env:
+          MODULE: ${{ steps.softhsm.outputs.module }}
+        run: |
+          if [ -n "$MODULE" ]; then
+            export NVOLT_TEST_PKCS11_MODULE="$MODULE" NVOLT_PKCS11_PIN=1234
+          fi
+          CGO_ENABLED=0 go test -tags pkcs11 -vet=off ./...
+
+      - name: Windows struct packing (pack(1) / natural) on the native ABI
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test -count=1 -tags pkcs11 -run 'Pack|MechPacked|CKULong|DetectHeaderOffset' -v ./internal/pkcs11/
+
+      - name: Smoke test of a release-flag build
+        run: |
+          set -euo pipefail
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          out="$RUNNER_TEMP/pqvolt-ci$exe"
+          CGO_ENABLED=0 go build -trimpath -tags pkcs11 \
+            -ldflags="-s -w -X github.com/iluxav/nvolt/internal/cli.version=v0.0.0-ci" -o "$out" ./cmd/pqvolt
+          # No tpm_embed here (the module is built in release.yml), so the
+          # load step expects the "no embedded module" error on every OS.
+          SMOKE_REAL_BIN="$out" SMOKE_REAL_LOAD=no-embedded scripts/test-smoke.sh
+
   # Linux TPM tests against a software TPM (swtpm/libtpms) and the wolfPKCS11
-  # module built for it (TPM_INTERFACE=swtpm: wolfTPM's TCG simulator socket
-  # interface). The same steps run locally in Docker via
-  #   scripts/swtpm-test.sh scripts/swtpm-ci-tests.sh
+  # module built for it. rc2 item 27 C: the module is built exactly as
+  # release.yml builds wolfpkcs11-tpm-linux-<arch>.so (same build-module.sh,
+  # same TARGET, so the same patches, KDF/sealed-key flags and cross path);
+  # only TPM_INTERFACE=swtpm (wolfTPM's TCG simulator socket instead of
+  # /dev/tpmrm0) differs, plus STATIC_ARCHIVES, which only installs the
+  # static archives for the tpm_static loader pass. linux/amd64 always;
+  # linux/arm64 (ubuntu-24.04-arm) when the `gate` allows heavy jobs. The same
+  # steps run locally in Docker via
+  #   [NVOLT_SWTPM_TARGET=linux-arm64] scripts/swtpm-test.sh scripts/swtpm-ci-tests.sh
   # Not a required check; nothing depends on it. Never touches a real TPM.
   tpm-swtpm:
-    name: TPM tests on swtpm (purego + tpm_static)
-    runs-on: ubuntu-latest
+    name: TPM tests on swtpm (${{ matrix.runner }})
+    needs: gate
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.gate.outputs.swtpm_runners) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -123,12 +270,17 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/swtpm-module
-          key: swtpm-module-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pkcs11/versions.env', 'build/pkcs11/build-module.sh', 'build/pkcs11/patches/**') }}
+          key: swtpm-module-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pkcs11/versions.env', 'build/pkcs11/build-module.sh', 'build/pkcs11/patches/**') }}
 
-      - name: Build wolfPKCS11 module (TPM_INTERFACE=swtpm)
+      # TARGET as in release.yml's build matrix (pkcs11_target): on the arm64
+      # runner the release recipe's linux-arm64 path (--host
+      # aarch64-linux-gnu, the target's own strip) runs with the runner's
+      # native aarch64-linux-gnu-gcc instead of the cross gcc.
+      - name: Build wolfPKCS11 module (release recipe, TPM_INTERFACE=swtpm)
         if: steps.module-cache.outputs.cache-hit != 'true'
         run: |
-          TPM_INTERFACE=swtpm STATIC_ARCHIVES="$RUNNER_TEMP/swtpm-module/static" \
+          case "$RUNNER_ARCH" in ARM64) target=linux-arm64 ;; *) target=linux-amd64 ;; esac
+          TARGET=$target TPM_INTERFACE=swtpm STATIC_ARCHIVES="$RUNNER_TEMP/swtpm-module/static" \
             build/pkcs11/build-module.sh "$RUNNER_TEMP/swtpm-module/libwolfpkcs11.so"
 
       - name: Install module into the tree
@@ -166,17 +318,36 @@ jobs:
           export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
           scripts/swtpm-ci-tests.sh all
 
+      # The release smoke test's TPM round trip (scripts/smoke-artifact.sh
+      # --tpm-if-present, which release.yml runs on any runner that exposes a
+      # TPM) against swtpm, with the module embedded as in a release binary:
+      # TPM P-256 key, machine init --pkcs11, push/pull, machine upgrade
+      # --sealer tpm, push/pull, in a temp token store.
+      - name: Smoke test with the embedded module on swtpm
+        env:
+          NVOLT_PKCS11_PIN: "1234"
+        run: |
+          CGO_ENABLED=0 go build -trimpath -tags "pkcs11 tpm_embed" -o "$RUNNER_TEMP/pqvolt-swtpm" ./cmd/pqvolt
+          scripts/smoke-artifact.sh --load embedded --tpm-if-present embedded "$RUNNER_TEMP/pqvolt-swtpm" | tee "$RUNNER_TEMP/smoke.log"
+          grep -q '^SMOKE-TPM: TPM key + tpm sealer round trip ok' "$RUNNER_TEMP/smoke.log"
+
       # rc2 item 24 C: a token store made by the REAL released rc1 module
       # (read-only download of a release asset, pinned by its SHA-256) is
       # migrated by this build; scripts/testdata/devtpm-shim.c connects that
       # /dev/tpmrm0 module to swtpm. Includes the hybrid machine's pq key
       # rotation end to end (TestSwtpmCLILegacyHybridMigration).
+      # (SHA-256 of each arch's rc1 asset as published.)
       - name: Fetch the released rc1 TPM module
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v1.0.25.2-rc1 -R "$GITHUB_REPOSITORY" -p wolfpkcs11-tpm-linux-amd64.so -D "$RUNNER_TEMP/rc1"
-          echo "c709509c116f48297a61daf7245ab12239423e019debb5386dfa583ce25b98f9  $RUNNER_TEMP/rc1/wolfpkcs11-tpm-linux-amd64.so" | sha256sum -c
+          case "$RUNNER_ARCH" in
+            ARM64) arch=arm64; sum=975d17f8786a018a93b73f3278515d04a0592fd520e9f7a037c98b21bec15962 ;;
+            *) arch=amd64; sum=c709509c116f48297a61daf7245ab12239423e019debb5386dfa583ce25b98f9 ;;
+          esac
+          gh release download v1.0.25.2-rc1 -R "$GITHUB_REPOSITORY" -p "wolfpkcs11-tpm-linux-$arch.so" -D "$RUNNER_TEMP/rc1"
+          mv "$RUNNER_TEMP/rc1/wolfpkcs11-tpm-linux-$arch.so" "$RUNNER_TEMP/rc1/rc1-module.so"
+          echo "$sum  $RUNNER_TEMP/rc1/rc1-module.so" | sha256sum -c
 
       - name: swtpm legacy token store migration
         env:
@@ -188,12 +359,76 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nvolt-token2" "$RUNNER_TEMP/nvolt-config2"
           export WOLFPKCS11_TOKEN_PATH="$RUNNER_TEMP/nvolt-token2" NVOLT_CONFIG="$RUNNER_TEMP/nvolt-config2"
           export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
-          export NVOLT_RC1_MODULE="$RUNNER_TEMP/rc1/wolfpkcs11-tpm-linux-amd64.so"
+          export NVOLT_RC1_MODULE="$RUNNER_TEMP/rc1/rc1-module.so"
           scripts/swtpm-ci-tests.sh legacy
 
       - name: swtpm log
         if: failure()
         run: cat "$RUNNER_TEMP/swtpm.log" || true
+
+  # rc2 item 27 D: do the hosted Windows runners expose a TPM through TBS?
+  # scripts/windows-tpm-probe.ps1 records Get-Tpm / Win32_Tpm / tbs /
+  # tpmtool and a load of our own module (the newest dev release's
+  # wolfpkcs11-tpm-windows-<arch>.dll, read-only download; skipped if there
+  # is none) by a pqvolt built from this commit, into the job summary and the
+  # tpm-probe-<arch> artifact. "No TPM" never fails the job. If the module
+  # does reach a TPM, the TPM round trip (scripts/smoke-artifact.sh --tpm:
+  # TPM key, machine init --pkcs11, push/pull, machine upgrade --sealer tpm)
+  # runs against it in a temp token store (never a real store). release.yml's
+  # smoke job does the same with this release's own embedded module.
+  # Heavy (see `gate`).
+  windows-tpm-probe:
+    name: Windows TPM probe (${{ matrix.os }})
+    needs: gate
+    if: needs.gate.outputs.heavy == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.4"
+
+      - name: Build pqvolt + fetch the dev release's TPM module
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          case "$RUNNER_ARCH" in ARM64) arch=arm64 ;; *) arch=amd64 ;; esac
+          mkdir -p "$RUNNER_TEMP/probe"
+          CGO_ENABLED=0 go build -trimpath -tags pkcs11 -o "$RUNNER_TEMP/probe/pqvolt.exe" ./cmd/pqvolt
+          if gh release download dev -R "$GITHUB_REPOSITORY" -p "wolfpkcs11-tpm-windows-$arch.dll" -D "$RUNNER_TEMP/probe"; then
+            echo "MODULE=$RUNNER_TEMP/probe/wolfpkcs11-tpm-windows-$arch.dll" >> "$GITHUB_ENV"
+          else
+            echo "::notice::no wolfpkcs11-tpm-windows-$arch.dll in the dev release; probing the OS only"
+            echo "MODULE=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Probe
+        id: probe
+        shell: pwsh
+        run: ./scripts/windows-tpm-probe.ps1 -Pqvolt "$env:RUNNER_TEMP\probe\pqvolt.exe" -Module "$env:MODULE" -Report "$env:RUNNER_TEMP\tpm-probe.txt"
+
+      - name: Keep the probe output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tpm-probe-${{ runner.arch }}
+          path: ${{ runner.temp }}/tpm-probe.txt
+          retention-days: 30
+
+      - name: TPM round trip (only when the probe found a TPM)
+        if: steps.probe.outputs.tpm == 'true'
+        shell: bash
+        env:
+          NVOLT_PKCS11_PIN: "1234"
+        run: scripts/smoke-artifact.sh --no-roundtrip --load "module:$MODULE" --tpm "$MODULE" "$RUNNER_TEMP/probe/pqvolt.exe"
 
   # rc2 item 24 G: tpm2-pkcs11 (tpm2-software) as a tested alternative TPM
   # module, on its own swtpm behind tpm2-abrmd (private D-Bus session bus):

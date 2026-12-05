@@ -146,7 +146,7 @@ jobs:
 
           # Idempotency: skip if a PR for this exact branch is already open.
           existing=$(gh pr list --state open --json headRefName --jq '.[].headRefName')
-          if printf '%s\n' "$existing" | grep -qxF "$branch"; then
+          if grep -qxF "$branch" <<<"$existing"; then
             echo "PR already open for $branch — no-op."
             exit 0
           fi
@@ -305,7 +305,7 @@ jobs:
 
           # Idempotency: skip if an open issue with this exact title exists.
           existing=$(gh issue list --state open --json title --jq '.[].title')
-          if printf '%s\n' "$existing" | grep -qxF "$title"; then
+          if grep -qxF "$title" <<<"$existing"; then
             echo "Tracking issue already open for $UPSTREAM_TAG — no-op."
             exit 0
           fi
