@@ -1,5 +1,5 @@
 // Package hybrid implements the v2 "hybrid-v1" key wrap: a classical KEM
-// (RSA-OAEP-SHA256 or P-256 ECDH) combined with ML-KEM-768. Pure crypto, no I/O.
+// (RSA-OAEP-SHA256, P-256 ECDH or P-384 ECDH) combined with ML-KEM-768. Pure crypto, no I/O.
 package hybrid
 
 import (
@@ -16,11 +16,14 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+
+	"github.com/iluxav/nvolt/pkg/core/keytype"
 )
 
 const (
 	AlgRSA   = "rsa-oaep-sha256"
 	AlgP256  = "p256-ecdh"
+	AlgP384  = "p384-ecdh"
 	AlgMLKEM = "ml-kem-768"
 
 	infoPrefix = "nvolt/wrap/v2"
@@ -31,7 +34,7 @@ type Context struct{ MachineID, Project, Environment string }
 
 // Recipient is the public side of a hybrid key.
 type Recipient struct {
-	KeyType      string // "rsa" | "p256"
+	KeyType      string // "rsa" | "p256" | "p384"
 	ClassicalPub []byte // PKIX DER
 	PQPub        []byte // ML-KEM-768 encapsulation key
 }
@@ -63,8 +66,31 @@ func algForKeyType(kt string) (string, error) {
 		return AlgRSA, nil
 	case "p256":
 		return AlgP256, nil
+	case "p384":
+		return AlgP384, nil
 	}
 	return "", fmt.Errorf("hybrid: unknown key type %q", kt)
+}
+
+// shareSizeForAlg is the classical share length per classical alg: RSA's
+// random share and the P-256 ECDH x-coordinate are 32 bytes, the P-384 ECDH
+// x-coordinate is 48 bytes. Unknown algs return 0.
+func shareSizeForAlg(alg string) int {
+	switch alg {
+	case AlgRSA, AlgP256:
+		return 32
+	case AlgP384:
+		return 48
+	}
+	return 0
+}
+
+// ecCurve returns the ECDH curve and its display name for an EC key type.
+func ecCurve(kt string) (ecdh.Curve, string) {
+	if kt == "p384" {
+		return ecdh.P384(), "P-384"
+	}
+	return ecdh.P256(), "P-256"
 }
 
 func buildInfo(ctx Context, classicalCT, pqCT []byte) ([]byte, error) {
@@ -81,10 +107,6 @@ func buildInfo(ctx Context, classicalCT, pqCT []byte) ([]byte, error) {
 
 // MasterKeySize is the only master key length Wrap accepts (AES-256).
 const MasterKeySize = 32
-
-// classicalShareSize is the classical share length: RSA's random share and
-// the P-256 ECDH x-coordinate are both 32 bytes.
-const classicalShareSize = 32
 
 func newGCM(c, ss, info []byte) (cipher.AEAD, error) {
 	ikm := append(append([]byte{}, c...), ss...)
@@ -121,6 +143,9 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 		if !ok {
 			return nil, errors.New("hybrid: classical public key is not RSA")
 		}
+		if n := rpub.N.BitLen(); n < keytype.MinRSABits || n > keytype.MaxRSABits {
+			return nil, fmt.Errorf("hybrid: RSA-%d key not supported (need at least %d and at most %d bits)", n, keytype.MinRSABits, keytype.MaxRSABits)
+		}
 		c = make([]byte, 32)
 		if _, err := rand.Read(c); err != nil {
 			return nil, err
@@ -129,27 +154,28 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 		if err != nil {
 			return nil, fmt.Errorf("hybrid: rsa encrypt: %w", err)
 		}
-	case "p256":
+	case "p256", "p384":
+		curve, name := ecCurve(r.KeyType)
 		pub, err := x509.ParsePKIXPublicKey(r.ClassicalPub)
 		if err != nil {
-			return nil, fmt.Errorf("hybrid: parse p256 public key: %w", err)
+			return nil, fmt.Errorf("hybrid: parse %s public key: %w", r.KeyType, err)
 		}
 		var epub *ecdh.PublicKey
 		switch p := pub.(type) {
 		case *ecdsa.PublicKey:
 			epub, err = p.ECDH()
 			if err != nil {
-				return nil, fmt.Errorf("hybrid: p256 public key: %w", err)
+				return nil, fmt.Errorf("hybrid: %s public key: %w", r.KeyType, err)
 			}
 		case *ecdh.PublicKey:
 			epub = p
 		default:
-			return nil, errors.New("hybrid: classical public key is not P-256 ECDH")
+			return nil, fmt.Errorf("hybrid: classical public key is not %s ECDH", name)
 		}
-		if epub.Curve() != ecdh.P256() {
-			return nil, errors.New("hybrid: classical public key is not on P-256")
+		if epub.Curve() != curve {
+			return nil, fmt.Errorf("hybrid: classical public key is not on %s", name)
 		}
-		eph, err := ecdh.P256().GenerateKey(rand.Reader)
+		eph, err := curve.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, err
 		}
@@ -196,7 +222,8 @@ func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.ClassicalAlg != AlgRSA && s.ClassicalAlg != AlgP256 {
+	shareSize := shareSizeForAlg(s.ClassicalAlg)
+	if shareSize == 0 {
 		return nil, fmt.Errorf("hybrid: unknown classical alg %q", s.ClassicalAlg)
 	}
 	if s.ClassicalAlg != want {
@@ -210,8 +237,8 @@ func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
 		return nil, fmt.Errorf("hybrid: classical recover: %w", err)
 	}
 	defer clear(c) // best effort
-	if len(c) != classicalShareSize {
-		return nil, fmt.Errorf("hybrid: classical share must be %d bytes, got %d", classicalShareSize, len(c))
+	if len(c) != shareSize {
+		return nil, fmt.Errorf("hybrid: classical share must be %d bytes, got %d", shareSize, len(c))
 	}
 	ss, err := pq.Decapsulate(s.PQCT)
 	if err != nil {
@@ -259,6 +286,23 @@ func (k p256Key) Recover(ct []byte) ([]byte, error) {
 
 // NewSoftwareP256Key wraps an in-memory P-256 ECDH private key.
 func NewSoftwareP256Key(priv *ecdh.PrivateKey) ClassicalKey { return p256Key{priv} }
+
+type p384Key struct{ priv *ecdh.PrivateKey }
+
+func (p384Key) KeyType() string { return "p384" }
+func (k p384Key) Recover(ct []byte) ([]byte, error) {
+	peer, err := ecdh.P384().NewPublicKey(ct)
+	if err != nil {
+		return nil, err
+	}
+	return k.priv.ECDH(peer)
+}
+
+// NewSoftwareP384Key wraps an in-memory P-384 ECDH private key. Its wraps use
+// AlgP384: classical_ct is the ephemeral uncompressed P-384 point (97 bytes)
+// and the classical share c is the 48-byte ECDH x-coordinate, fed into the
+// same HKDF combiner as RSA and P-256.
+func NewSoftwareP384Key(priv *ecdh.PrivateKey) ClassicalKey { return p384Key{priv} }
 
 type mlkemKey struct{ dk *mlkem.DecapsulationKey768 }
 

@@ -1,9 +1,6 @@
 package vaultops
 
 import (
-	"crypto/ecdh"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/rsa"
@@ -17,6 +14,7 @@ import (
 	"os"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/keytype"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -26,6 +24,19 @@ func keyType(m *types.MachineInfo) string {
 		return "rsa"
 	}
 	return m.KeyType
+}
+
+// keyDesc names a keytype.Classify result for refusal messages.
+func keyDesc(kt string) string {
+	switch kt {
+	case keytype.RSA:
+		return "RSA"
+	case keytype.P256:
+		return "P-256"
+	case keytype.P384:
+		return "P-384"
+	}
+	return kt
 }
 
 func spkiFromPEM(s string) ([]byte, error) {
@@ -68,28 +79,22 @@ func (v Vault) CheckWrappable(m *types.MachineInfo) error {
 	if err != nil {
 		return fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
 	}
-	pub, err := x509.ParsePKIXPublicKey(der)
-	if err != nil {
+	if _, err := x509.ParsePKIXPublicKey(der); err != nil {
 		return fmt.Errorf("failed to decode public key for %s: %w", m.ID, err)
 	}
 	switch kt {
-	case "rsa":
-		if _, ok := pub.(*rsa.PublicKey); !ok {
-			return fmt.Errorf("machine %s: key_type rsa but public key is not RSA", m.ID)
-		}
-	case "p256":
-		var curveOK bool
-		switch p := pub.(type) {
-		case *ecdsa.PublicKey:
-			curveOK = p.Curve == elliptic.P256()
-		case *ecdh.PublicKey:
-			curveOK = p.Curve() == ecdh.P256()
-		}
-		if !curveOK {
-			return fmt.Errorf("machine %s: key_type p256 but public key is not P-256", m.ID)
-		}
+	case keytype.RSA, keytype.P256, keytype.P384:
 	default:
 		return fmt.Errorf("machine %s: unknown key_type %q", m.ID, kt)
+	}
+	// The public key must be of the declared type (an EC key is never treated
+	// as RSA or the other curve) and of a supported size (RSA >= 2048 bits).
+	got, _, supported, reason := keytype.Classify(der)
+	if got != kt {
+		return fmt.Errorf("machine %s: key_type %s but public key is %s", m.ID, kt, keyDesc(got))
+	}
+	if !supported {
+		return fmt.Errorf("machine %s: %s", m.ID, reason)
 	}
 	if m.PQ != nil {
 		if m.PQ.Alg != model.AlgMLKEM {
@@ -150,6 +155,9 @@ func wrapV1(m *types.MachineInfo, masterKey []byte, grantedBy string) ([]byte, e
 	rpub, ok := pub.(*rsa.PublicKey)
 	if !ok {
 		return nil, fmt.Errorf("failed to decode public key for %s: not an RSA public key", m.ID)
+	}
+	if n := rpub.N.BitLen(); n < keytype.MinRSABits || n > keytype.MaxRSABits {
+		return nil, fmt.Errorf("machine %s: RSA-%d key not supported (need %d..%d bits)", m.ID, n, keytype.MinRSABits, keytype.MaxRSABits)
 	}
 	ct, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, rpub, masterKey, nil)
 	if err != nil {
@@ -262,8 +270,8 @@ func (v Vault) CheckAll(ms []*types.MachineInfo) error {
 }
 
 // checkNoDowngrade refuses a machine without a pq block that evidently was a
-// v2 machine: it holds a v2 wrap in some env of this vault, or it is a p256
-// machine in a vault with the hybrid marker. Its machines/<id>.json lost the
+// v2 machine: it holds a v2 wrap in some env of this vault, or it is an EC
+// (p256/p384) machine in a vault with the hybrid marker. Its machines/<id>.json lost the
 // pq block (bad merge, hand edit, old binary rewrite); wrapping it v1 would
 // silently downgrade it.
 func (v Vault) checkNoDowngrade(m *types.MachineInfo) error {
@@ -271,7 +279,7 @@ func (v Vault) checkNoDowngrade(m *types.MachineInfo) error {
 	if err != nil {
 		return err
 	}
-	if had || (keyType(m) == "p256" && v.hasMarker()) {
+	if had || (keyType(m) != keytype.RSA && v.hasMarker()) {
 		return fmt.Errorf("machine %s previously had a v2 wrap but its pq block is missing; re-run `nvolt machine upgrade --force` or restore machines/%s.json", m.ID, m.ID)
 	}
 	return nil

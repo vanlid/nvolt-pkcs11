@@ -28,7 +28,7 @@ type MachineInfo struct {
 	Description string     `json:"description"`
 	CreatedAt   time.Time  `json:"created_at"`
 	KeySource   *KeySource `json:"key_source,omitempty"`
-	KeyType     string     `json:"key_type,omitempty"` // "" or "rsa" | "p256"
+	KeyType     string     `json:"key_type,omitempty"` // "" or "rsa" | "p256" | "p384"
 	PQ          *PQInfo    `json:"pq,omitempty"`
 }
 

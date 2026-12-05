@@ -190,3 +190,27 @@ func TestSavePolicyAtomic(t *testing.T) {
 		t.Fatalf("%v %v", p, err)
 	}
 }
+
+func TestParseWrappedV2P384(t *testing.T) {
+	d := strings.Replace(v2JSON, "p256-ecdh", "p384-ecdh", 1)
+	_, v2, err := ParseWrapped([]byte(d))
+	if err != nil || v2 == nil || v2.Classical.Alg != AlgP384 {
+		t.Fatalf("p384 v2: %v %+v", err, v2)
+	}
+	// only with scheme hybrid-v1 at version 2
+	bad := strings.Replace(d, `"hybrid-v1"`, `"hybrid-v2"`, 1)
+	if _, _, err := ParseWrapped([]byte(bad)); err == nil || !strings.Contains(err.Error(), "scheme") {
+		t.Fatalf("p384 with another scheme: %v", err)
+	}
+	bad = strings.Replace(d, `"version":2`, `"version":3`, 1)
+	if _, _, err := ParseWrapped([]byte(bad)); err == nil {
+		t.Fatal("p384 at version 3 accepted")
+	}
+	// other curves stay unknown
+	for _, alg := range []string{"p521-ecdh", "x25519", "P384-ECDH"} {
+		bad = strings.Replace(v2JSON, "p256-ecdh", alg, 1)
+		if _, _, err := ParseWrapped([]byte(bad)); err == nil || !strings.Contains(err.Error(), "classical.alg") {
+			t.Fatalf("%s: %v", alg, err)
+		}
+	}
+}
