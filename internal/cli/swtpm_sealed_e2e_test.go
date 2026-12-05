@@ -129,7 +129,7 @@ func TestSwtpmCLISealedSeedVaultCopy(t *testing.T) {
 
 	// Fresh home, same TPM token: adopt the vault identity, unseal the vault copy.
 	run(homeC, append([]string{"machine", "init"}, enroll...)...)
-	run(homeC, "join")
+	run(homeC, "join", "--adopt-identity") // ./.nvolt: adoption needs confirmation
 	if got := readHomeMachineInfo(t, homeC).ID; got != id {
 		t.Fatalf("fresh home has machine ID %q, want the vault's %q", got, id)
 	}

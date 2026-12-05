@@ -172,7 +172,8 @@ every use; it is never copied, moved or changed, and the same key is then
 used for SSH and the vault. The key type follows the key: ssh-ed25519 ->
 x25519, ssh-rsa -> rsa, ecdsa -> p256/p384/p521. A passphrase-protected key
 asks for its passphrase (hidden, 3 attempts) whenever pqvolt needs the key,
-once per command; NVOLT_SSH_KEY_PASSPHRASE supplies it non-interactively.
+once per command; NVOLT_SSH_KEY_PASSPHRASE supplies it in CI only (ignored
+when stdin is a terminal, never passed on to commands started by run).
 FIDO2 keys (sk-ssh-ed25519, sk-ecdsa) are refused: they can only sign; use
 'pqvolt machine upgrade --sealer fido2' for a security key instead.
 In a v1 vault such a machine is granted without ML-KEM (classical only);

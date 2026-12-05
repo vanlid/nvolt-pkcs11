@@ -10,8 +10,10 @@ import "crypto/ecdh"
 
 // ImportECPrivateKey creates a token EC private key object (CKA_DERIVE) and
 // its public key object via C_CreateObject. Mirrors the purego loader
-// (session_ecimport.go).
-func (s *Session) ImportECPrivateKey(label string, id []byte, priv *ecdh.PrivateKey) (Object, error) {
+// (session_ecimport.go), including CKA_SENSITIVE=1 / CKA_EXTRACTABLE=0 when
+// not tpm (this build only links the wolfPKCS11 TPM module, so callers pass
+// tpm=true and the TPM recipe is unchanged).
+func (s *Session) ImportECPrivateKey(label string, id []byte, priv *ecdh.PrivateKey, tpm bool) (Object, error) {
 	params, value, point, name, err := ecImportAttrs(priv)
 	if err != nil {
 		return 0, err
@@ -26,6 +28,10 @@ func (s *Session) ImportECPrivateKey(label string, id []byte, priv *ecdh.Private
 	tmpl.addBytes(C.CK_ATTRIBUTE_TYPE(ckaECParams), params)
 	tmpl.addBytes(C.CK_ATTRIBUTE_TYPE(ckaValue), value)
 	clear(value)
+	if !tpm {
+		tmpl.addBool(C.CKA_SENSITIVE)
+		tmpl.addBytes(C.CKA_EXTRACTABLE, []byte{0x00})
+	}
 	if len(id) > 0 {
 		tmpl.addBytes(C.CKA_ID, id)
 	}

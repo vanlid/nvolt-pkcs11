@@ -2,6 +2,7 @@
 /local/
 *.apk
 !/tests/fixtures/fake-unsigned.apk
+!/tests/fixtures/fake-unsigned-old.apk
 *.p12
 *.jks
 .env

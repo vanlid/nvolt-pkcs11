@@ -158,7 +158,7 @@ func (v Vault) Audit() ([]Finding, error) {
 		}
 		for id, sch := range schemes {
 			if sch == WrapSchemeClassical {
-				if m := byID[id]; m != nil && m.PQ != nil {
+				if m := byID[id]; pqRequired(m) {
 					out = append(out, Finding{Kind: FindingClassicalWrapForPQMachine, Env: env, MachineID: id,
 						Message: fmt.Sprintf("machine %s has a pq key but a classical-only wrap in %s", id, env)})
 				}
@@ -171,7 +171,7 @@ func (v Vault) Audit() ([]Finding, error) {
 			if sch != WrapSchemeV1 {
 				continue
 			}
-			if m := byID[id]; m != nil && m.PQ != nil {
+			if m := byID[id]; pqRequired(m) {
 				out = append(out, Finding{Kind: FindingV1WrapForPQMachine, Env: env, MachineID: id,
 					Message: fmt.Sprintf("machine %s has a pq key but a v1 (RSA-only) wrap in %s", id, env)})
 			}
@@ -183,7 +183,7 @@ func (v Vault) Audit() ([]Finding, error) {
 	}
 	if v.hasMarker() && pol.MinScheme != "hybrid" {
 		for _, m := range ms {
-			if m.PQ == nil {
+			if m.PQ == nil && !isSecureEnclave(m) {
 				out = append(out, Finding{Kind: FindingMarkerWithPQLessMachine, MachineID: m.ID,
 					Message: fmt.Sprintf("vault holds hybrid machines but policy is v1 and %s has no pq key", m.ID)})
 			}

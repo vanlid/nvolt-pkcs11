@@ -875,6 +875,12 @@ Example:
 // runPKCS11Generate opens a session on the named token, logs in, checks the
 // token is empty and generates a key pair of keyType ("" = the hardware's
 // default for new keys, keyprovider.DefaultNewKeyType) via C_GenerateKeyPair.
+// tokenIdentityOf reads a token's label/manufacturer/model (a variable so
+// tests can stand in a YubiKey).
+var tokenIdentityOf = func(m *pkcs11.Module, token string) (pkcs11.TokenIdentity, error) {
+	return m.TokenIdentity(token)
+}
+
 func runPKCS11Generate(module, token, label, idHex, keyType, pinMode string) error {
 	if token == "" {
 		return fmt.Errorf("no PKCS#11 token specified; use --token")
@@ -903,13 +909,13 @@ func runPKCS11Generate(module, token, label, idHex, keyType, pinMode string) err
 		}
 		want = &g
 	}
-	hw := keyprovider.HardwareForModule(module, token)
-	if hw == keyprovider.HardwarePIV {
-		// Safety rule (item 15/19 D): OpenSC does not show a PIV slot's key
-		// without a certificate, so pqvolt can never know a slot is empty.
-		return fmt.Errorf("pqvolt does not generate keys on a PIV card (YubiKey): a slot that looks empty may hold a key. " +
-			"Run 'ykman piv info', pick an empty slot and use 'ykman piv keys generate --algorithm ECCP256 <slot> pub.pem' " +
-			"plus 'ykman piv certificates generate --subject \"CN=pqvolt\" <slot> pub.pem' (see 'pqvolt pkcs11 list')")
+	// Safety rule (item 15/19 D): OpenSC does not show a PIV slot's key
+	// without a certificate, so pqvolt can never know a slot is empty. The
+	// module path and label decide first, then the token's own info (a
+	// YubiKey behind p11-kit-proxy or a renamed module), before any PIN,
+	// init or session.
+	if err := keyprovider.RefusePIVGenerate(module, pkcs11.TokenIdentity{Label: token}); err != nil {
+		return err
 	}
 
 	m, err := pkcs11.Open(module)
@@ -917,6 +923,14 @@ func runPKCS11Generate(module, token, label, idHex, keyType, pinMode string) err
 		return fmt.Errorf("failed to open PKCS#11 module: %w", err)
 	}
 	defer func() { _ = m.Close() }()
+	tokID, err := tokenIdentityOf(m, token)
+	if err != nil {
+		return fmt.Errorf("cannot read token %q info: %w", token, err)
+	}
+	if err := keyprovider.RefusePIVGenerate(module, tokID); err != nil {
+		return err
+	}
+	hw := keyprovider.HardwareForModule(module, token)
 
 	pin, err := pinentry.Read(pinMode)
 	if err != nil {
@@ -1048,7 +1062,7 @@ var pkcs11ImportCmd = &cobra.Command{
 an RSA key (PEM), or an OpenSSH private key (ssh-rsa 2048-4096,
 ecdsa-sha2-nistp256/384; nistp521 if the token accepts it). A
 passphrase-protected SSH key asks for its passphrase (hidden, 3 attempts;
-NVOLT_SSH_KEY_PASSPHRASE for CI). The key file is never changed or removed:
+NVOLT_SSH_KEY_PASSPHRASE in CI only: ignored when stdin is a terminal). The key file is never changed or removed:
 the token holds a COPY of the private key, and the same key is then used for
 SSH and the vault. ssh-ed25519 keys cannot go onto a token (use them as a
 software identity: pqvolt machine init --privkey), and FIDO2 keys (sk-*)
@@ -1153,7 +1167,7 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 		return fmt.Errorf("a key with id %s already exists on token %q; pass a different --id", idHex, token)
 	}
 
-	if err := imp.importTo(sess, label, id); err != nil {
+	if err := imp.importTo(sess, label, id, keyprovider.HardwareForModule(module, token) == keyprovider.HardwareTPM); err != nil {
 		return err
 	}
 

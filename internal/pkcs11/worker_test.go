@@ -268,3 +268,23 @@ func TestManyWorkersDistinctThreads(t *testing.T) {
 	}
 	withTimeout(t, 30*time.Second, wg.Wait)
 }
+
+// A panic while opening a module (inside openOnThread) must not leak the new
+// worker and its locked OS thread: the worker is stopped before the panic
+// reaches the caller.
+func TestOpenOnWorkerPanicStopsWorker(t *testing.T) {
+	w := newThreadWorker()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("panic not propagated")
+			}
+		}()
+		_, _ = openOnWorker(w, func() (int, error) { panic("boom in dlopen") })
+	}()
+	select {
+	case <-w.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker still running after a panic in open")
+	}
+}

@@ -136,6 +136,32 @@ func HardwareForModule(module, tokenLabel string) Hardware {
 	return HardwareToken
 }
 
+// RefusePIVGenerate returns an error when tok may be a PIV card (YubiKey),
+// on which pqvolt never generates keys: OpenSC does not show a PIV slot's
+// key without a certificate, so a slot (or a whole card) that looks empty
+// may hold a key that a generate would overwrite. Decided by the token, not
+// only by the module path (a YubiKey behind p11-kit-proxy or a renamed
+// module): any of label, manufacturer or model containing "PIV", "Yubico" or
+// "YubiKey" (case-insensitive), or an OpenSC/ykcs11 module.
+func RefusePIVGenerate(module string, tok pkcs11.TokenIdentity) error {
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(module, `\`, "/")))
+	piv := HardwareForModule(module, tok.Label) == HardwarePIV ||
+		strings.Contains(base, "ykcs11") || strings.Contains(base, "opensc")
+	for _, f := range []string{tok.Label, tok.Manufacturer, tok.Model} {
+		f = strings.ToLower(f)
+		if strings.Contains(f, "piv") || strings.Contains(f, "yubico") || strings.Contains(f, "yubikey") {
+			piv = true
+		}
+	}
+	if !piv {
+		return nil
+	}
+	return fmt.Errorf("pqvolt does not generate keys on a PIV card or YubiKey (token %q, %s %s): a slot that looks empty may hold a key. "+
+		"Run 'ykman piv info', pick an empty slot and use 'ykman piv keys generate --algorithm ECCP256 <slot> pub.pem' "+
+		"plus 'ykman piv certificates generate --subject \"CN=pqvolt\" <slot> pub.pem' (see 'pqvolt pkcs11 list')",
+		tok.Label, tok.Manufacturer, tok.Model)
+}
+
 // TokenMechs is what a token's module reported (pkcs11.TokenListing.Mechs).
 // nil or Probed=false: unknown, the table alone decides.
 type TokenMechs struct {

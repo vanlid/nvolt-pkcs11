@@ -37,6 +37,13 @@ PRESIGNED=$ROOT/presigned.apk
   ANDROID_KEYSTORE_B64=$(base64 -w0 "$KS")
   /opt/signer/bin/sign-apk.sh "$HERE/fixtures/fake-unsigned.apk" "$PRESIGNED" >/dev/null
 )
+# An older release's APK, signed with the same key: never accepted for a new tag.
+PRESIGNED_OLD=$ROOT/presigned-old.apk
+(
+  export ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD=testpass WORK_DIR=$ROOT
+  ANDROID_KEYSTORE_B64=$(base64 -w0 "$KS")
+  /opt/signer/bin/sign-apk.sh "$HERE/fixtures/fake-unsigned-old.apk" "$PRESIGNED_OLD" >/dev/null
+)
 
 # --- per-test environment ------------------------------------------------------
 reset() {
@@ -113,10 +120,41 @@ a=$(assets v1.0.24); cp "$PRESIGNED" "$a/$SIGNED"
 mk_release v1.0.23
 b=$(assets v1.0.23); cp "$PRESIGNED" "$b/$SIGNED"
 run_once || bad "signer exited non-zero"
-check "no attestation/signing for signed releases" bash -c '! grep -q "attestation verify" "$0" && ! grep -q nvolt-android-signing "$1"' "$MOCK_GH_DIR/calls.log" "$MOCK_VAULT/calls.log"
+check "no signing for signed releases" bash -c '! grep -q nvolt-android-signing "$0"' "$MOCK_VAULT/calls.log"
+check "unsigned APK of signed releases still attested" bash -c 'grep -q "attestation verify .*refs/tags/v1.0.24" "$0" && grep -q "attestation verify .*refs/tags/v1.0.23" "$0"' "$MOCK_GH_DIR/calls.log"
+check "done markers hold the signed sha256" test "$(cat "$STATE_DIR/done/v1.0.23")" = "$(sha256sum "$PRESIGNED" | cut -d' ' -f1)"
 check "complete release: nothing uploaded" bash -c '! grep -q "UPLOAD v1.0.24" "$0"' "$MOCK_GH_DIR/uploads.log"
 check "SHA256SUMS line added where missing" grep -qx "$(sha256sum "$PRESIGNED" | cut -d' ' -f1)  $SIGNED" "$b/SHA256SUMS"
 check "only SHA256SUMS uploaded for the repair" test "$(cat "$MOCK_GH_DIR/uploads.log")" = "UPLOAD v1.0.23 SHA256SUMS"
+
+echo "3b. an APK signed with the right key but not made from the tag's APK is refused"
+reset; mk_release v1.0.40
+a=$(assets v1.0.40); cp "$PRESIGNED_OLD" "$a/$SIGNED"
+sums_before=$(cat "$a/SHA256SUMS")
+run_once || bad "signer exited non-zero"
+check "refusal alert sent" test "$(ntfy_count 'REFUSED v1.0.40')" = 1
+check "alert says it is not the tag's APK" grep -q "not made from the tag's attested" "$MOCK_CURL_LOG"
+check "SHA256SUMS not blessed, nothing uploaded" bash -c 'test "$(cat "$0")" = "$1" && test "$(wc -l <"$2")" = 0' "$a/SHA256SUMS" "$sums_before" "$MOCK_GH_DIR/uploads.log"
+check "not marked done" test ! -e "$STATE_DIR/done/v1.0.40"
+
+echo "3c. done releases are re-checked for SHA256SUMS drift"
+reset; mk_release v1.0.41
+run_once || bad "signer exited non-zero"
+a=$(assets v1.0.41)
+sha=$(sha256sum "$a/$SIGNED" | cut -d' ' -f1)
+check "marked done with the signed sha256" test "$(cat "$STATE_DIR/done/v1.0.41")" = "$sha"
+sed -i "s|^$sha  $SIGNED\$|2222222222222222222222222222222222222222222222222222222222222222  $SIGNED|" "$a/SHA256SUMS"
+run_once || true
+check "drift found and refused" test "$(ntfy_count 'REFUSED v1.0.41')" = 1
+check "drift logged" grep -q "no longer lists the signed sha256" "$T/out.log"
+check "not marked done while drifted" test ! -e "$STATE_DIR/done/v1.0.41"
+# A marker from an older signer (empty) is re-checked once and then holds the sha.
+reset; mk_release v1.0.42
+run_once || bad "signer exited non-zero"
+: >"$STATE_DIR/done/v1.0.42"; u=$(uploads)
+run_once || bad "re-check exited non-zero"
+check "empty marker: re-checked without uploads" test "$(uploads)" = "$u"
+check "empty marker: now holds the sha256" test "$(cat "$STATE_DIR/done/v1.0.42")" = "$(sha256sum "$(assets v1.0.42)/$SIGNED" | cut -d' ' -f1)"
 
 echo "4. attestation verification failure"
 reset; mk_release v1.0.26; echo fail >"$MOCK_GH_DIR/attest.mode"

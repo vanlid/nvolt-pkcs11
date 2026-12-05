@@ -3,6 +3,7 @@
 package pkcs11
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/iluxav/nvolt/internal/hsmtest"
@@ -23,5 +24,21 @@ func TestOpenReturnsModuleWithFunctionList(t *testing.T) {
 	defer func() { _ = m.Close() }()
 	if m.fnList == nil {
 		t.Fatal("expected non-nil CK_FUNCTION_LIST pointer")
+	}
+}
+
+// TokenIdentity reads label, manufacturerID and model (SoftHSM).
+func TestTokenIdentitySoftHSM(t *testing.T) {
+	m, err := Open(testModulePath(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = m.Close() }()
+	id, err := m.TokenIdentity(hsmtest.TokenLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.Label != hsmtest.TokenLabel || id.Manufacturer != "SoftHSM project" || !strings.HasPrefix(id.Model, "SoftHSM") {
+		t.Fatalf("token identity %+v", id)
 	}
 }

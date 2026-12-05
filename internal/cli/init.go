@@ -145,7 +145,7 @@ func initLocalMode() error {
 
 		// Check if current machine is already in the vault
 		paths := vault.GetVaultPaths(vaultPath, "")
-		if machineInfo, _, err = adoptVaultIdentity(paths, machineInfo); err != nil {
+		if machineInfo, _, err = adoptVaultIdentity(paths, machineInfo, true); err != nil {
 			return err
 		}
 		machinePath := paths.GetMachineInfoPath(machineInfo.ID)
@@ -232,7 +232,7 @@ func initGlobalMode(repoSpec string) error {
 
 		// Check if current machine is already registered (or registered
 		// under another ID with this same key: adopt that identity)
-		if machineInfo, _, err = adoptVaultIdentity(vault.GetVaultPaths(repoPath, ""), machineInfo); err != nil {
+		if machineInfo, _, err = adoptVaultIdentity(vault.GetVaultPaths(repoPath, ""), machineInfo, false); err != nil {
 			return err
 		}
 		machinePath := filepath.Join(machinesDir, fmt.Sprintf("%s.json", machineInfo.ID))
@@ -290,7 +290,7 @@ func initGlobalMode(repoSpec string) error {
 	// root level), unless the vault already lists this key under another ID
 	// (same hardware key on a new computer): then adopt that identity.
 	paths := vault.GetVaultPaths(repoPath, "")
-	machineInfo, adopted, err := adoptVaultIdentity(paths, machineInfo)
+	machineInfo, adopted, err := adoptVaultIdentity(paths, machineInfo, false)
 	if err != nil {
 		return err
 	}
@@ -322,6 +322,7 @@ func initGlobalMode(repoSpec string) error {
 
 func init() {
 	initCmd.Flags().StringP("repo", "r", "", "GitHub repository (org/repo) for global mode")
+	addAdoptIdentityFlag(initCmd)
 	addPKCS11EnrollFlags(initCmd)
 	rootCmd.AddCommand(initCmd)
 }

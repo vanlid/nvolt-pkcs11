@@ -142,9 +142,8 @@ func Open(path string) (*Module, error) {
 		path = extracted
 	}
 	w := newThreadWorker()
-	var m *Module
-	if err := w.run(func() (err error) { m, err = openOnThread(path); return err }); err != nil {
-		w.stop()
+	m, err := openOnWorker(w, func() (*Module, error) { return openOnThread(path) })
+	if err != nil {
 		return nil, err
 	}
 	libWorkersMu.Lock()
