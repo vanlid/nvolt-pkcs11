@@ -388,6 +388,13 @@ func TestFIDO2CTAPErrorMapping(t *testing.T) {
 }
 
 func TestLibfido2Candidates(t *testing.T) {
+	// The list is only used on darwin and linux (seal_fido2_libfido2.go is
+	// built there only) and is joined and checked with the host's
+	// path/filepath, so on Windows it has backslashes and "/opt/x" is not
+	// absolute: nothing to check there.
+	if runtime.GOOS == "windows" {
+		t.Skip("libfido2 candidates are for darwin/linux and use the host's path/filepath")
+	}
 	cands := func(goos, env string) []string {
 		t.Helper()
 		c, err := libfido2Candidates(goos, env)
