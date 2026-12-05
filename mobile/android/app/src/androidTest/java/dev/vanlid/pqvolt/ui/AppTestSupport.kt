@@ -60,6 +60,9 @@ object AppUnderTest {
 
 const val WAIT_MS = 20_000L
 
+/** For the clipboard: the read also needs MainActivity's window focus, which a system window can hold a while after an emulator boot. */
+const val CLIP_WAIT_MS = 45_000L
+
 /** Waits for [text] (state loads run on Dispatchers.IO, which the rule does not track). */
 fun ComposeTestRule.waitText(text: String, substring: Boolean = false) {
     waitUntil(WAIT_MS) { onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }

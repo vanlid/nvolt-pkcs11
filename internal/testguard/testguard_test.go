@@ -3,6 +3,7 @@ package testguard
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -49,7 +50,14 @@ func TestPKCS11ModuleError(t *testing.T) {
 			t.Errorf("%s: %v, want the test-guard refusal", refused, err)
 		}
 	}
-	if err := PKCS11ModuleError("/usr/lib/softhsm/libsofthsm2.so"); err != nil {
+	// An installed SoftHSM must be an absolute path on this OS (on Windows
+	// "/usr/lib/..." has no drive and is not absolute): the SoftHSM2 for
+	// Windows installer's default path there.
+	installedSoftHSM := "/usr/lib/softhsm/libsofthsm2.so"
+	if runtime.GOOS == "windows" {
+		installedSoftHSM = `C:\SoftHSM2\lib\softhsm2-x64.dll`
+	}
+	if err := PKCS11ModuleError(installedSoftHSM); err != nil {
 		t.Errorf("installed SoftHSM refused: %v", err)
 	}
 	// A module named by a test variable: itself, a symlink and a hard link

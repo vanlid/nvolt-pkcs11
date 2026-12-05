@@ -676,7 +676,11 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" assembleDebug assembleDebugAndroidTest
 
+      # scripts/android-emulator-tests.sh: waits for the emulator's window
+      # focus to settle, then runs the tests; a failed first attempt is
+      # retried once with a ::warning:: and its reports kept (uploaded below).
       - name: connectedDebugAndroidTest (emulator API 34, x86_64)
+        id: emulator
         if: steps.changes.outputs.run == 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -688,16 +692,17 @@ jobs:
           emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: mobile/android
-          script: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" connectedDebugAndroidTest
+          script: ../../scripts/android-emulator-tests.sh --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar"
 
       - name: Upload instrumented test reports
-        if: failure() && steps.changes.outputs.run == 'true'
+        if: (failure() || steps.emulator.outputs.retried == 'true') && steps.changes.outputs.run == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-emulator-test-reports
           path: |
             mobile/android/app/build/reports/androidTests/
             mobile/android/app/build/outputs/androidTest-results/
+            mobile/android/app/build/first-attempt/
           retention-days: 7
   # ===== rc2 item 27 G: Android emulator tests (end) =====
 

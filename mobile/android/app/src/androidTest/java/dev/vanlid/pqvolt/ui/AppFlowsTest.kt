@@ -2,6 +2,7 @@ package dev.vanlid.pqvolt.ui
 
 import android.content.ClipData
 import android.content.ClipDescription
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -106,8 +107,7 @@ class AppFlowsTest {
         assertTrue("no unlock before Reveal", "unlock" !in client.calls)
         reveal()
         assertArrayEquals("the stored sealed blob goes to Unlock", byteArrayOf(9, 9), client.unlockBlob)
-        rule.clickText("Copy")
-        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        copyAndWaitForOurClip()
         val clip = AppUnderTest.primaryClip()!!
         assertEquals("s3cret-value", clip.getItemAt(0).text.toString())
         assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
@@ -120,9 +120,47 @@ class AppFlowsTest {
         launch()
         openSecret()
         reveal()
-        rule.clickText("Copy")
-        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        copyAndWaitForOurClip()
         rule.waitUntil(WAIT_MS) { clipboardCleared() }
+    }
+
+    /**
+     * Taps Copy and waits until the clipboard holds pqvolt's clip. Android
+     * 10+ lets only the app with window focus read the clipboard (a read
+     * without focus returns null), and right after an emulator boot a system
+     * window can hold focus for a while. So: wait for MainActivity's focus
+     * BEFORE the tap (the 2 s expiry timers of the tests below start at the
+     * tap, and a check that finds no focus clears on refocus, before this
+     * could see the clip), then for the clip. A timeout says what was last
+     * seen (focus, clip) instead of a bare ComposeTimeoutException (CI run
+     * 47530719410: every Copy test timed out here, with no detail).
+     */
+    private fun copyAndWaitForOurClip() {
+        rule.waitText("Copy")
+        try {
+            rule.waitUntil(CLIP_WAIT_MS) { hasWindowFocus() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("MainActivity has no window focus after $CLIP_WAIT_MS ms (a system window holds it?)", e)
+        }
+        rule.clickText("Copy")
+        var seen = "nothing read yet"
+        try {
+            rule.waitUntil(CLIP_WAIT_MS) {
+                val focused = hasWindowFocus()
+                val c = AppUnderTest.primaryClip()
+                seen = "window focus=$focused, clip=" +
+                    (c?.let { "label=${it.description.label}, items=${it.itemCount}" } ?: "null")
+                focused && c?.description?.label == SecretClipboard.LABEL
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("pqvolt's clip not readable after $CLIP_WAIT_MS ms; last seen: $seen", e)
+        }
+    }
+
+    private fun hasWindowFocus(): Boolean {
+        var focused = false
+        scenario!!.onActivity { focused = it.hasWindowFocus() }
+        return focused
     }
 
     private fun clipboardCleared(): Boolean {
@@ -138,8 +176,7 @@ class AppFlowsTest {
         launch()
         openSecret()
         reveal()
-        rule.clickText("Copy")
-        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        copyAndWaitForOurClip()
         AppUnderTest.setPrimaryClip(ClipData.newPlainText("other app", "copied elsewhere"))
         Thread.sleep(5_000) // well past the 2 s timer
         assertEquals("copied elsewhere", AppUnderTest.primaryClip()?.getItemAt(0)?.text?.toString())
@@ -153,8 +190,7 @@ class AppFlowsTest {
         launch()
         openSecret()
         reveal()
-        rule.clickText("Copy")
-        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        copyAndWaitForOurClip()
         AppUnderTest.setPrimaryClip(ClipData.newPlainText(SecretClipboard.LABEL, "not the secret"))
         Thread.sleep(5_000)
         assertEquals("not the secret", AppUnderTest.primaryClip()?.getItemAt(0)?.text?.toString())
@@ -173,8 +209,7 @@ class AppFlowsTest {
         launch()
         openSecret()
         reveal()
-        rule.clickText("Copy")
-        rule.waitUntil(WAIT_MS) { AppUnderTest.primaryClip()?.description?.label == SecretClipboard.LABEL }
+        copyAndWaitForOurClip()
         scenario!!.moveToState(Lifecycle.State.CREATED)
         Thread.sleep(5_000)
         scenario!!.moveToState(Lifecycle.State.RESUMED)
