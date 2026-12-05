@@ -1,5 +1,6 @@
 import LocalAuthentication
 import NvoltCore
+import UIKit
 import XCTest
 
 @testable import Nvolt
@@ -64,6 +65,32 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(DeviceInfo(model: "iPad").label, "ipad")
         XCTAssertEqual(DeviceInfo(model: "iPod touch").label, "ipod-touch")
         XCTAssertEqual(DeviceInfo(model: "").label, "device", "Go's fallback for an empty label")
+    }
+
+    /// rc2 item 23 B: the app is native on the iPad (TARGETED_DEVICE_FAMILY
+    /// "1,2"), so the live device word follows the idiom of the simulator the
+    /// tests run on: "ipad" on an iPad, "iphone" on an iPhone.
+    @MainActor
+    func testLiveDeviceWordMatchesTheIdiom() {
+        let expected = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        XCTAssertEqual(DeviceInfo.current.label, expected, "model \(UIDevice.current.model)")
+        XCTAssertEqual(DeviceInfo.current.noun, expected == "ipad" ? "iPad" : "iPhone")
+    }
+
+    /// Regular width (iPad): content centered at most 720 pt wide, never
+    /// less than the 20 pt list margin.
+    func testReadableWidthMargin() {
+        XCTAssertEqual(ReadableWidth.margin(width: 1376, maxWidth: 720), 328)
+        XCTAssertEqual(ReadableWidth.margin(width: 744, maxWidth: 720), 20)
+        XCTAssertEqual(ReadableWidth.margin(width: 0, maxWidth: 720), 20)
+    }
+
+    /// The device noun in the UI texts ("this iPad").
+    func testDeviceNoun() {
+        XCTAssertEqual(DeviceInfo(model: "iPhone").noun, "iPhone")
+        XCTAssertEqual(DeviceInfo(model: "iPad").noun, "iPad")
+        XCTAssertEqual(DeviceInfo(model: "iPod touch").noun, "iPod touch")
+        XCTAssertEqual(DeviceInfo(model: "").noun, "device")
     }
 
     /// An iPad joined as `…-iphone-…` with hostname "iPhone" in rc1: the

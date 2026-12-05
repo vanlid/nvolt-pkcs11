@@ -71,6 +71,44 @@ final class AccessSyncTests: XCTestCase {
         let v2 = AccessInfo(id: "b", hostname: "", keyType: "p256", hasPQ: true, hasAccess: true, wrapScheme: "v2",
                             canGrant: false, canRewrap: false, reason: "has access")
         XCTAssertEqual(v2.accessLabel, "has access (hybrid v2)")
+        XCTAssertEqual(a.classicalAlg, "", "older cores send no classical_alg")
+    }
+
+    /// rc2: ListAccess sends `classical_alg` (keytype.SchemeFor) and
+    /// wrap_scheme "classical"; the label names both.
+    func testAccessLabelShowsClassicalScheme() throws {
+        let json = #"[{"id":"a","hostname":"h","key_type":"p256","has_pq":true,"has_access":true,"wrap_scheme":"v2","#
+            + #""classical_alg":"p256-ecdh","can_grant":false,"can_rewrap":false,"reason":"has access"},"#
+            + #"{"id":"b","hostname":"h","key_type":"x25519","has_pq":false,"has_access":true,"wrap_scheme":"classical","#
+            + #""classical_alg":"x25519","can_grant":false,"can_rewrap":false,"reason":"has access"},"#
+            + #"{"id":"c","hostname":"h","key_type":"rsa","has_pq":true,"has_access":true,"wrap_scheme":"v1","#
+            + #""classical_alg":"rsa-oaep-sha256","can_grant":false,"can_rewrap":true,"reason":"has access"},"#
+            + #"{"id":"d","hostname":"h","key_type":"p521","has_pq":true,"has_access":false,"wrap_scheme":"","#
+            + #""classical_alg":"p521-ecdh","can_grant":true,"can_rewrap":false,"reason":""}]"#
+        let list = try JSONDecoder().decode([AccessInfo].self, from: Data(json.utf8))
+        XCTAssertEqual(list.map(\.classicalAlg), ["p256-ecdh", "x25519", "rsa-oaep-sha256", "p521-ecdh"])
+        XCTAssertEqual(list[0].accessLabel, "has access (hybrid v2, p256-ecdh)")
+        XCTAssertEqual(list[1].accessLabel, "has access (classical-v1, x25519)")
+        XCTAssertEqual(list[2].accessLabel, "has access (v1, rsa-oaep-sha256)")
+        XCTAssertEqual(list[3].schemeLabel, "p521-ecdh")
+        // Without classical_alg (older core): the scheme alone.
+        let old = AccessInfo(id: "e", hostname: "", keyType: "x25519", hasPQ: false, hasAccess: true,
+                             wrapScheme: "classical", canGrant: false, canRewrap: false, reason: "has access")
+        XCTAssertEqual(old.accessLabel, "has access (classical-v1)")
+    }
+
+    func testFakeAccessCarriesClassicalAlg() async throws {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        let list = try XCTUnwrap(model.access[ref])
+        let mac = try XCTUnwrap(list.first { $0.id == "acme-mac-AbC12_x" })
+        XCTAssertEqual(mac.classicalAlg, "rsa-oaep-sha256")
+        XCTAssertEqual(mac.accessLabel, "has access (v1, rsa-oaep-sha256)")
+        let laptop = try XCTUnwrap(list.first { $0.id == "acme-laptop-Lp0p+x1" })
+        XCTAssertEqual(laptop.classicalAlg, "p256-ecdh")
+        let srv = try XCTUnwrap(list.first { $0.id == "acme-srv-X25k9q1" })
+        XCTAssertEqual(srv.accessLabel, "has access (classical-v1, x25519)")
+        XCTAssertFalse(srv.canRewrap, "no ML-KEM: nothing to re-wrap to")
     }
 
     func testAccessListOrderAndStates() async throws {
@@ -78,7 +116,7 @@ final class AccessSyncTests: XCTestCase {
         await model.loadAccess(ref)
         let list = try XCTUnwrap(model.access[ref])
         // Grantable first, then refused, then granted (Go's order); own machine hidden.
-        XCTAssertEqual(list.map(\.id), ["acme-laptop-Lp0p+x1", "acme-pc-NoPQ123", "acme-mac-AbC12_x"])
+        XCTAssertEqual(list.map(\.id), ["acme-laptop-Lp0p+x1", "acme-pc-NoPQ123", "acme-mac-AbC12_x", "acme-srv-X25k9q1"])
         XCTAssertTrue(list[0].canGrant)
         XCTAssertFalse(list[1].canGrant)
         XCTAssertTrue(list[1].reason.contains("nvolt machine upgrade"), list[1].reason)

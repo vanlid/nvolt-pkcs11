@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Drives the real SwiftUI screens against the in-app fake client
@@ -27,9 +28,19 @@ final class NvoltUITests: XCTestCase {
         try await super.tearDown()
     }
 
+    /// The device word Go derives from UIDevice.model: "ipad" on a native
+    /// iPad simulator (rc2 item 23 B), "iphone" on an iPhone.
+    private var deviceWord: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone" }
+
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: timeout), "missing \(element)", file: file, line: line)
         element.tap()
+    }
+
+    /// Scrolls the list up until `element` is on screen (List rows below the
+    /// fold are not created yet; the Grant list is longer than a phone screen).
+    private func scrollTo(_ element: XCUIElement) {
+        for _ in 0..<4 where !(element.exists && element.isHittable) { app.swipeUp() }
     }
 
     /// Repos -> repo -> project -> environment -> keys of the fake test vault.
@@ -87,7 +98,12 @@ final class NvoltUITests: XCTestCase {
         XCTAssertTrue(laptop.isEnabled)
         XCTAssertTrue(app.staticTexts["reason-acme-pc-NoPQ123"].label.contains("nvolt machine upgrade"))
         XCTAssertFalse(app.buttons["machine-acme-pc-NoPQ123"].exists, "refused machines are not selectable")
-        XCTAssertEqual(app.staticTexts["access-acme-mac-AbC12_x"].label, "has access (v1)")
+        XCTAssertEqual(app.staticTexts["access-acme-mac-AbC12_x"].label, "has access (v1, rsa-oaep-sha256)")
+        // The classical scheme per machine: in the access label, or (no access) in the machine caption.
+        XCTAssertEqual(app.staticTexts["access-acme-srv-X25k9q1"].label, "has access (classical-v1, x25519)")
+        XCTAssertFalse(app.buttons["rewrap-acme-srv-X25k9q1"].exists, "no ML-KEM: no re-wrap")
+        XCTAssertTrue(app.staticTexts["machineInfo-acme-pc-NoPQ123"].label.hasSuffix("· rsa-oaep-sha256"),
+                      app.staticTexts["machineInfo-acme-pc-NoPQ123"].label)
         XCTAssertFalse(app.buttons["machine-acme-mac-AbC12_x"].exists, "granted machines are not selectable")
         XCTAssertFalse(app.buttons["grantButton"].isEnabled)
 
@@ -98,13 +114,13 @@ final class NvoltUITests: XCTestCase {
         XCTAssertTrue(message.label.hasPrefix("Granted acme-laptop-Lp0p+x1"), "message was \(message.label)")
         let laptopAccess = app.staticTexts["access-acme-laptop-Lp0p+x1"]
         XCTAssertTrue(laptopAccess.waitForExistence(timeout: timeout))
-        XCTAssertEqual(laptopAccess.label, "has access (hybrid v2)")
+        XCTAssertEqual(laptopAccess.label, "has access (hybrid v2, p256-ecdh)")
 
         tap(app.buttons["rewrap-acme-mac-AbC12_x"])
         let rewrapped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@",
                                                                         "Re-wrapped acme-mac-AbC12_x as v2"), object: message)
         XCTAssertEqual(XCTWaiter().wait(for: [rewrapped], timeout: timeout), .completed, "message was \(message.label)")
-        let macAccess = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "has access (hybrid v2)"),
+        let macAccess = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "has access (hybrid v2, rsa-oaep-sha256)"),
                                                   object: app.staticTexts["access-acme-mac-AbC12_x"])
         XCTAssertEqual(XCTWaiter().wait(for: [macAccess], timeout: timeout), .completed)
         XCTAssertFalse(app.buttons["rewrap-acme-mac-AbC12_x"].exists)
@@ -120,6 +136,7 @@ final class NvoltUITests: XCTestCase {
         tap(select)
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "selected"), object: select)
         XCTAssertEqual(XCTWaiter().wait(for: [selected], timeout: timeout), .completed)
+        scrollTo(app.buttons["revokeRotateButton"])
         tap(app.buttons["revokeRotateButton"])
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: timeout))
@@ -139,12 +156,18 @@ final class NvoltUITests: XCTestCase {
         openKeys()
         tap(app.buttons["grantLink"])
         tap(app.buttons["select-acme-mac-AbC12_x"])
+        scrollTo(app.buttons["revokeNoRotateButton"])
         tap(app.buttons["revokeNoRotateButton"])
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: timeout))
         XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@",
                                                                "still know the old key until you rotate")).firstMatch.exists)
         tap(alert.buttons["Revoke without rotating"])
+        // The banner is the list's first section: scroll back to the top.
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        app.swipeDown()
+        app.swipeDown()
         let banner = app.staticTexts["rotationPending"]
         XCTAssertTrue(banner.waitForExistence(timeout: timeout))
         XCTAssertEqual(banner.label, "Rotation pending: acme-mac-AbC12_x")
@@ -196,18 +219,19 @@ final class NvoltUITests: XCTestCase {
         launch()
         tap(app.buttons["repo-vanlid_new-vault"])
         tap(app.buttons["joinButton"])
-        // Prefilled from the repo's shared prefix ("acme-") + "iphone".
+        // Prefilled from the repo's shared prefix ("acme-") + the device word
+        // ("iphone"; "ipad" on the iPad, where the app runs natively).
         let field = app.textFields["machineNameField"]
         XCTAssertTrue(field.waitForExistence(timeout: timeout))
-        let prefilled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "acme-iphone"),
+        let prefilled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "acme-\(deviceWord)"),
                                                   object: field)
         XCTAssertEqual(XCTWaiter().wait(for: [prefilled], timeout: timeout), .completed,
                        "name was \(String(describing: field.value))")
         tap(app.buttons["confirmJoinButton"])
         let id = app.staticTexts["joinMachineID"]
         XCTAssertTrue(id.waitForExistence(timeout: timeout))
-        XCTAssertTrue(id.label.hasPrefix("acme-iphone-"), "machine ID was \(id.label)")
-        XCTAssertEqual(id.label.count, "acme-iphone-".count + 7, "machine ID was \(id.label)")
+        XCTAssertTrue(id.label.hasPrefix("acme-\(deviceWord)-"), "machine ID was \(id.label)")
+        XCTAssertEqual(id.label.count, "acme-\(deviceWord)-".count + 7, "machine ID was \(id.label)")
         let hint = app.staticTexts["grantHint"]
         XCTAssertTrue(hint.exists)
         XCTAssertTrue(hint.label.contains("grant \(id.label)"), "hint was \(hint.label)")

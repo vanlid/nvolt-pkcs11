@@ -39,8 +39,17 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # iPhone: portrait only (unchanged). iPad (native since rc2 item 23 B):
+        # all four, which with the launch screen and no UIRequiresFullScreen
+        # keeps the app usable in Split View / Slide Over / iPadOS windows
+        # (UIRequiresFullScreen is deprecated and ignored from iPadOS 26).
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSFaceIDUsageDescription: Face ID unlocks your pqvolt vault keys.
         NSCameraUsageDescription: pqvolt uses the camera to scan the QR code from `pqvolt mobile link` to add a vault repo.
     settings:
@@ -54,9 +63,10 @@ targets:
         # Resources/Assets.xcassets: single 1024x1024 universal icon from
         # mobile/design/pqvolt-icon.svg (mobile/design/render-ios-icon.sh).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        # iPhone only (here, not at project level: XcodeGen's target default
-        # "1,2" would override it).
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and native iPad (rc2 item 23 B; before, the iPad ran the
+        # iPhone app in compatibility mode). Set here, not at project level.
+        # The bundle ID is unchanged: an installed copy is upgraded in place.
+        TARGETED_DEVICE_FAMILY: "1,2"
         # Keep every Go/ObjC symbol of the static NvoltCore in the app binary,
         # so the hosted test bundle (BUNDLE_LOADER) can resolve them.
         OTHER_LDFLAGS: ["$(inherited)", "-ObjC"]

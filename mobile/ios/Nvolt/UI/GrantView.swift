@@ -152,10 +152,19 @@ enum RevokeText {
 private struct MachineLabel: View {
     let m: AccessInfo
 
+    /// "laptop · p256 + ML-KEM · p256-ecdh": the classical scheme a grant
+    /// would use. Machines with access show it in their access label instead.
+    private var caption: String {
+        var s = "\(m.hostname) · \(m.keyType)\(m.hasPQ ? " + ML-KEM" : "")"
+        if !m.hasAccess && !m.schemeLabel.isEmpty { s += " · \(m.schemeLabel)" }
+        return s
+    }
+
     var body: some View {
         VStack(alignment: .leading) {
             Text(m.id).font(.body.monospaced())
-            Text("\(m.hostname) · \(m.keyType)\(m.hasPQ ? " + ML-KEM" : "")").font(.caption)
+            Text(caption).font(.caption)
+                .accessibilityIdentifier("machineInfo-\(m.id)")
         }
     }
 }
