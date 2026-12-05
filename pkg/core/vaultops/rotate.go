@@ -418,15 +418,26 @@ func Apply(c Changes) error {
 		}
 	}
 
+	return applyWrites("rotate", writes)
+}
+
+// applyWrites writes ws as one unit in two phases. Phase 1 stages every new
+// content as <path>.rotate.tmp and every replaced/deleted file's content as
+// <path>.rotate.old (each fsynced); a failure there removes the staged files
+// and changes nothing. Phase 2 renames the .tmp files into place (or deletes)
+// in order; a failure there renames the .rotate.old copies back (restore), so
+// the old set of files is intact again. The parent directories are fsynced
+// after phase 2 (best effort). label prefixes the errors.
+func applyWrites(label string, ws []fileWrite) error {
 	// Phase 1: stage new and old contents.
-	for i, w := range writes {
+	for i, w := range ws {
 		if err := stage(w); err != nil {
-			removeStaged(writes[:i+1])
-			return fmt.Errorf("rotate: nothing changed: %w", err)
+			removeStaged(ws[:i+1])
+			return fmt.Errorf("%s: nothing changed: %w", label, err)
 		}
 	}
 	// Phase 2: rename into place (or delete).
-	for i, w := range writes {
+	for i, w := range ws {
 		var err error
 		if w.remove {
 			err = removeFile(w.path)
@@ -434,18 +445,42 @@ func Apply(c Changes) error {
 			err = rename(w.path+rotateTmpSuffix, w.path)
 		}
 		if err != nil {
-			if rerr := restore(writes[:i]); rerr != nil {
-				return fmt.Errorf("rotate: failed to replace %s: %w; restoring the old files failed too: %v; "+
-					"the vault is half rotated, do not push: %s", w.path, err, rerr, RecoveryHint)
+			if rerr := restore(ws[:i]); rerr != nil {
+				return fmt.Errorf("%s: failed to replace %s: %w; restoring the old files failed too: %v; "+
+					"the vault is half written, do not push: %s", label, w.path, err, rerr, RecoveryHint)
 			}
-			removeStaged(writes[i:])
-			return fmt.Errorf("rotate: failed to replace %s (old files restored): %w", w.path, err)
+			removeStaged(ws[i:])
+			return fmt.Errorf("%s: failed to replace %s (old files restored): %w", label, w.path, err)
 		}
 	}
-	for _, w := range writes {
+	syncParents(ws)
+	for _, w := range ws {
 		_ = os.Remove(w.path + rotateOldSuffix) // best effort; see RotationLeftovers
 	}
 	return nil
+}
+
+// syncParents fsyncs the directories of ws so the renames are durable. Best
+// effort: some platforms (Windows) cannot fsync a directory.
+func syncParents(ws []fileWrite) {
+	seen := map[string]bool{}
+	for _, w := range ws {
+		d := filepath.Dir(w.path)
+		if !seen[d] {
+			seen[d] = true
+			syncDir(d)
+		}
+	}
+}
+
+// syncDir fsyncs directory d, ignoring errors (see syncParents).
+func syncDir(d string) {
+	f, err := os.Open(d)
+	if err != nil {
+		return
+	}
+	_ = f.Sync()
+	_ = f.Close()
 }
 
 // RecoveryHint tells the user how to undo an interrupted rotation.
