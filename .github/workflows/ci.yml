@@ -706,8 +706,10 @@ jobs:
         run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" assembleDebug assembleDebugAndroidTest
 
       # scripts/android-emulator-tests.sh: waits for the emulator's window
-      # focus to settle, then runs the tests; a failed first attempt is
-      # retried once with a ::warning:: and its reports kept (uploaded below).
+      # focus to settle and probes that a started activity gets INPUT focus
+      # (repairs the launcher/SystemUI if not), then runs the tests; a failed
+      # first attempt is retried once with a ::warning:: and its reports and
+      # device focus state kept (uploaded below).
       - name: connectedDebugAndroidTest (emulator API 34, x86_64)
         id: emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -731,6 +733,7 @@ jobs:
             mobile/android/app/build/reports/androidTests/
             mobile/android/app/build/outputs/androidTest-results/
             mobile/android/app/build/first-attempt/
+            mobile/android/app/build/device-after-retry/
           retention-days: 7
   # ===== rc2 item 27 G: Android emulator tests (end) =====
 

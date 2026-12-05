@@ -35,6 +35,7 @@ class AppFlowsTest {
     private val blobs = MemBlobStore()
     private val ids = MemMachineIdStore()
     private var scenario: ActivityScenario<MainActivity>? = null
+    private var focusNote = ""
 
     @After
     fun tearDown() {
@@ -52,6 +53,16 @@ class AppFlowsTest {
         scenario = AppUnderTest.launch(
             AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids),
         )
+    }
+
+    /**
+     * For the clipboard tests: launch, then make sure MainActivity has window
+     * focus BEFORE anything is revealed (Focus.ensure may send it to the
+     * background and back, which drops a revealed value).
+     */
+    private fun launchFocused() {
+        launch()
+        focusNote = Focus.ensure(rule, scenario!!)
     }
 
     private fun openSecret() {
@@ -101,7 +112,7 @@ class AppFlowsTest {
     @Test
     fun revealAndCopyFlagsTheClipSensitive() {
         joined()
-        launch()
+        launchFocused()
         openSecret()
         rule.waitText("Reveal")
         assertTrue("no unlock before Reveal", "unlock" !in client.calls)
@@ -117,7 +128,7 @@ class AppFlowsTest {
     fun copiedValueLeavesTheClipboardAfterTimeout() {
         SecretClipboard.clearAfterMillis = 2_000
         joined()
-        launch()
+        launchFocused()
         openSecret()
         reveal()
         copyAndWaitForOurClip()
@@ -140,7 +151,11 @@ class AppFlowsTest {
         try {
             rule.waitUntil(CLIP_WAIT_MS) { hasWindowFocus() }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("MainActivity has no window focus after $CLIP_WAIT_MS ms (a system window holds it?)", e)
+            throw AssertionError(
+                "MainActivity has no window focus after $CLIP_WAIT_MS ms (a system window holds it?)\n" +
+                    "at launch: ${focusNote.ifEmpty { "focused" }}\nnow:\n${Focus.diagnostics()}",
+                e,
+            )
         }
         rule.clickText("Copy")
         var seen = "nothing read yet"
@@ -153,15 +168,14 @@ class AppFlowsTest {
                 focused && c?.description?.label == SecretClipboard.LABEL
             }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("pqvolt's clip not readable after $CLIP_WAIT_MS ms; last seen: $seen", e)
+            throw AssertionError(
+                "pqvolt's clip not readable after $CLIP_WAIT_MS ms; last seen: $seen\nnow:\n${Focus.diagnostics()}",
+                e,
+            )
         }
     }
 
-    private fun hasWindowFocus(): Boolean {
-        var focused = false
-        scenario!!.onActivity { focused = it.hasWindowFocus() }
-        return focused
-    }
+    private fun hasWindowFocus(): Boolean = Focus.has(scenario!!)
 
     private fun clipboardCleared(): Boolean {
         val c = AppUnderTest.primaryClip()
@@ -173,7 +187,7 @@ class AppFlowsTest {
     fun replacedClipIsLeftAlone() {
         SecretClipboard.clearAfterMillis = 2_000
         joined()
-        launch()
+        launchFocused()
         openSecret()
         reveal()
         copyAndWaitForOurClip()
@@ -187,7 +201,7 @@ class AppFlowsTest {
     fun sameLabelOtherTextIsLeftAlone() {
         SecretClipboard.clearAfterMillis = 2_000
         joined()
-        launch()
+        launchFocused()
         openSecret()
         reveal()
         copyAndWaitForOurClip()
@@ -206,7 +220,7 @@ class AppFlowsTest {
     fun expiryWhileStoppedStillClears() {
         SecretClipboard.clearAfterMillis = 2_000
         joined()
-        launch()
+        launchFocused()
         openSecret()
         reveal()
         copyAndWaitForOurClip()
