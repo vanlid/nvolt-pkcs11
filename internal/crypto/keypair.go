@@ -77,8 +77,8 @@ func EncodePrivateKeyPEM(privateKey *rsa.PrivateKey) ([]byte, error) {
 //   - PKCS#8  ("PRIVATE KEY")     — openssl's modern default (`openssl genpkey`, genrsa 3.x)
 //
 // A PKCS#8 key that isn't RSA is rejected. An OpenSSH-format key
-// ("OPENSSH PRIVATE KEY") is not parsed directly (would add a dependency);
-// the error tells the caller how to convert it in place.
+// ("OPENSSH PRIVATE KEY") is not parsed here (callers that take one use pkg/core/sshkey);
+// the error points to the commands that take OpenSSH keys as they are.
 func DecodePrivateKeyPEM(pemData []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(pemData)
 	if block == nil {
@@ -103,7 +103,8 @@ func DecodePrivateKeyPEM(pemData []byte) (*rsa.PrivateKey, error) {
 		return key, nil
 	default:
 		return nil, fmt.Errorf("unsupported private key PEM type %q; want \"RSA PRIVATE KEY\" (PKCS#1) or \"PRIVATE KEY\" (PKCS#8). "+
-			"For an OpenSSH key convert it in place: ssh-keygen -p -m PEM -f <keyfile>", block.Type)
+			"OpenSSH keys are taken as they are (never converted) by 'pqvolt machine init --privkey', "+
+			"'pqvolt rebind --software --privkey' and 'pqvolt pkcs11 import --privkey'", block.Type)
 	}
 }
 

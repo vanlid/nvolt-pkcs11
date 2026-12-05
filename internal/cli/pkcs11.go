@@ -957,14 +957,24 @@ func nextFreeKeyID(existing [][]byte) []byte {
 
 var pkcs11ImportCmd = &cobra.Command{
 	Use:   "import",
-	Short: "Import an RSA private key onto a token (PKCS#11 C_CreateObject)",
-	Long: `Import an existing RSA private key (PEM) onto a PKCS#11 token via
-C_CreateObject. Not every token supports this (e.g. a YubiKey via OpenSC
-refuses PKCS#11 key import; use the device's own tool instead).
+	Short: "Import a private key onto a token (PKCS#11 C_CreateObject)",
+	Long: `Import an existing private key onto a PKCS#11 token via C_CreateObject:
+an RSA key (PEM), or an OpenSSH private key (ssh-rsa 2048-4096,
+ecdsa-sha2-nistp256/384; nistp521 if the token accepts it). A
+passphrase-protected SSH key asks for its passphrase (hidden, 3 attempts;
+NVOLT_SSH_KEY_PASSPHRASE for CI). The key file is never changed or removed:
+the token holds a COPY of the private key, and the same key is then used for
+SSH and the vault. ssh-ed25519 keys cannot go onto a token (use them as a
+software identity: pqvolt machine init --privkey), and FIDO2 keys (sk-*)
+are sign-only.
+
+Not every token supports import (e.g. a YubiKey via OpenSC refuses PKCS#11
+key import; use the device's own tool instead).
 
 Example:
   pqvolt pkcs11 import --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --label my-key --id 03 --privkey key.pem`,
+    --token nvolt-test --label my-key --id 03 --privkey key.pem
+  pqvolt pkcs11 import --token nvolt-test --privkey ~/.ssh/id_ecdsa`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := resolveModuleForToken(pkcs11ImportModule, pkcs11ImportToken)
 		if err != nil {
@@ -1006,16 +1016,11 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 		explicitID = decoded
 	}
 
-	pemData, err := os.ReadFile(keyFile)
+	// The key file is only read (an OpenSSH key stays the user's SSH key;
+	// the token gets a copy). See prepareKeyImport.
+	imp, err := prepareKeyImport(keyFile)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", keyFile, err)
-	}
-	priv, err := nvcrypto.DecodePrivateKeyPEM(pemData)
-	if err != nil {
-		return fmt.Errorf("parse private key: %w", err)
-	}
-	if priv.N.BitLen() < 2048 {
-		return fmt.Errorf("RSA key is %d bits; minimum 2048 required", priv.N.BitLen())
+		return err
 	}
 
 	m, err := pkcs11.Open(module)
@@ -1062,7 +1067,7 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 		return fmt.Errorf("a key with id %s already exists on token %q; pass a different --id", idHex, token)
 	}
 
-	if _, err := sess.ImportRSAPrivateKey(label, id, priv); err != nil {
+	if err := imp.importTo(sess, label, id); err != nil {
 		return err
 	}
 
@@ -1070,8 +1075,8 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 	// double-formats (Sprintf then Info re-parses), so the user-controlled
 	// token/label are "%"->"%%" escaped; idHex is hex-only and the bit length an
 	// int, so both are safe unescaped.
-	ui.Success("Imported RSA-%d key  label=%s  id=%s  onto token %s",
-		priv.N.BitLen(),
+	ui.Success("Imported %s key  label=%s  id=%s  onto token %s",
+		imp.desc,
 		strings.ReplaceAll(label, "%", "%%"),
 		idHex,
 		strings.ReplaceAll(token, "%", "%%"))
@@ -1084,7 +1089,8 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 	ui.Info("Use this key as this machine's identity:")
 	ui.Info("  pqvolt init --pkcs11 --pkcs11-module %s --pkcs11-uri '%s'", module, uri)
 
-	ui.Verbose("  Bits: %d", priv.N.BitLen())
+	ui.Verbose("  Bits: %d", imp.bits)
+	imp.printNote(token)
 
 	return nil
 }
@@ -1107,7 +1113,7 @@ func init() {
 	pkcs11ImportCmd.Flags().StringVar(&pkcs11ImportToken, "token", "", "Token label to import the key onto (required)")
 	pkcs11ImportCmd.Flags().StringVar(&pkcs11ImportLabel, "label", "nvolt", "CKA_LABEL for the imported key")
 	pkcs11ImportCmd.Flags().StringVar(&pkcs11ImportID, "id", "", "CKA_ID for the imported key, hex (e.g. 03); auto-assigned (next free id) if omitted")
-	pkcs11ImportCmd.Flags().StringVar(&pkcs11ImportFile, "privkey", "", "Path to the RSA private key PEM to import (required)")
+	pkcs11ImportCmd.Flags().StringVar(&pkcs11ImportFile, "privkey", "", "Path to the private key to import: RSA PEM or OpenSSH key (required; never modified)")
 	pkcs11ImportCmd.Flags().StringVar(&pkcs11ImportPinMode, "pkcs11-pin-mode", "prompt", "How to obtain the PIN: prompt, env, or none")
 	_ = pkcs11ImportCmd.MarkFlagRequired("token")
 	_ = pkcs11ImportCmd.MarkFlagRequired("privkey")

@@ -57,6 +57,8 @@ type Key struct {
 	Bits      int                 // RSA modulus size; curve size for EC/X25519
 	SPKI      []byte              // PKIX DER of the (converted) public key, for machines/<id>.json
 	Classical hybrid.ClassicalKey // in-memory private key
+
+	priv any // *rsa.PrivateKey or *ecdh.PrivateKey (P-256/384/521, X25519)
 }
 
 // UnsupportedError reports an SSH key type pqvolt cannot use.
@@ -216,7 +218,8 @@ func convert(raw any) (*Key, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Key{SSHType: TypeRSA, KeyType: keytype.RSA, Bits: n, SPKI: der, Classical: hybrid.NewSoftwareRSAKey(p)}, nil
+		p.Precompute()
+		return &Key{SSHType: TypeRSA, KeyType: keytype.RSA, Bits: n, SPKI: der, Classical: hybrid.NewSoftwareRSAKey(p), priv: p}, nil
 	case *ecdsa.PrivateKey:
 		ek, err := p.ECDH()
 		if err != nil {
@@ -242,7 +245,7 @@ func convert(raw any) (*Key, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Key{SSHType: st, KeyType: kt, Bits: bits, SPKI: der, Classical: ck}, nil
+		return &Key{SSHType: st, KeyType: kt, Bits: bits, SPKI: der, Classical: ck, priv: ek}, nil
 	case *ed25519.PrivateKey:
 		return convertEd25519(*p)
 	case ed25519.PrivateKey:
@@ -278,7 +281,7 @@ func convertEd25519(p ed25519.PrivateKey) (*Key, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Key{SSHType: TypeEd25519, KeyType: keytype.X25519, Bits: 256, SPKI: der, Classical: ck}, nil
+	return &Key{SSHType: TypeEd25519, KeyType: keytype.X25519, Bits: 256, SPKI: der, Classical: ck, priv: xk}, nil
 }
 
 // Ed25519PrivateToX25519 returns the X25519 private key of an Ed25519 key, as

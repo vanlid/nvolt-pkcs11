@@ -43,3 +43,21 @@ func Read(mode string) (string, error) {
 		return "", fmt.Errorf("unknown pin_mode %q", mode)
 	}
 }
+
+// ReadPassphrase prints prompt to stderr and reads a passphrase from the
+// terminal without echoing it (like ssh). It refuses when stdin is not a
+// terminal, so a passphrase never comes from a pipe or argv by accident.
+// The caller clears the returned slice.
+func ReadPassphrase(prompt string) ([]byte, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return nil, errors.New("a passphrase is needed but stdin is not a terminal")
+	}
+	fmt.Fprint(os.Stderr, prompt)
+	pw, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return nil, fmt.Errorf("read passphrase: %w", err)
+	}
+	return pw, nil
+}

@@ -227,6 +227,11 @@ func IsMachineInitialized() (bool, error) {
 	if mi.KeySource != nil && (mi.KeySource.Source == "pkcs11" || mi.KeySource.Source == types.KeySourceSecureEnclave) {
 		return true, nil
 	}
+	// A referenced key file (an SSH key): its absence is reported when the
+	// key is loaded (naming the path), never treated as "no identity".
+	if IsKeyFileRef(mi.KeySource) {
+		return true, nil
+	}
 
 	// Software machine: require the private key on disk.
 	if _, err := os.Stat(homePaths.PrivateKey); err != nil {

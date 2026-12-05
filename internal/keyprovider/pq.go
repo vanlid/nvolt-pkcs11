@@ -51,7 +51,13 @@ func SealerFor(machineID string, src *types.KeySource) (seal.Sealer, error) {
 	}
 	switch src.PQSealer {
 	case SealerSoftware:
-		s, err := newSoftwareSealer()
+		newSealer := newSoftwareSealer
+		if src.Path != "" {
+			// A key-file (SSH key) machine; also after rebind --pkcs11,
+			// which keeps the path while pq_sealer is software.
+			newSealer = func() (seal.Sealer, error) { return newKeyFileSealer(src.Path) }
+		}
+		s, err := newSealer()
 		if err != nil && src.Source == sourcePKCS11 {
 			return nil, pkcs11Fallback(err.Error())
 		}
