@@ -66,6 +66,10 @@ const (
 	CKR_TEMPLATE_INCONSISTENT   CKRV = 0x000000D1
 	CKR_USER_ALREADY_LOGGED_IN  CKRV = 0x00000100
 	CKR_BUFFER_TOO_SMALL        CKRV = 0x00000150
+	// CKR_CRYPTOKI_NOT_INITIALIZED is also what a call on a closed Module
+	// returns (its worker has stopped; see Module.call).
+	CKR_CRYPTOKI_NOT_INITIALIZED     CKRV = 0x00000190
+	CKR_CRYPTOKI_ALREADY_INITIALIZED CKRV = 0x00000191
 )
 
 // aesKeyGenUnsupported reports whether a C_GenerateKey(CKM_AES_KEY_GEN) failure
@@ -262,6 +266,8 @@ var ckrvNames = map[CKRV]string{
 	0x102: "CKR_USER_PIN_NOT_INITIALIZED",
 	0x103: "CKR_USER_TYPE_INVALID",
 	0x150: "CKR_BUFFER_TOO_SMALL",
+	0x190: "CKR_CRYPTOKI_NOT_INITIALIZED",
+	0x191: "CKR_CRYPTOKI_ALREADY_INITIALIZED",
 }
 
 func ckrvName(r CKRV) string {

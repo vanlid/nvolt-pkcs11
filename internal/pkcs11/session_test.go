@@ -12,7 +12,6 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 	"github.com/iluxav/nvolt/internal/crypto"
 )
 
@@ -250,7 +249,7 @@ func TestNativeOAEPDecryptPathSHA1(t *testing.T) {
 	)
 	params := ckOAEPParams{HashAlg: ckmSHA1, Mgf: ckgMGF1SHA1, SourceType: CKZ_DATA_SPECIFIED}
 	mech := CK_MECHANISM{Mechanism: CKM_RSA_PKCS_OAEP, Param: unsafe.Pointer(&params), ParamLen: unsafe.Sizeof(params)}
-	rv, _, _ := purego.SyscallN(sess.m.fn(idxDecryptInit), sess.handle, uintptr(unsafe.Pointer(&mech)), priv)
+	rv := sess.m.call(idxDecryptInit, sess.handle, uintptr(unsafe.Pointer(&mech)), priv)
 	if CKRV(rv) != CKR_OK {
 		t.Fatalf("C_DecryptInit(OAEP-SHA1): %s", CKRV(rv))
 	}

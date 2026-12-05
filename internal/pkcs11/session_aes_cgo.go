@@ -23,7 +23,9 @@ import (
 // shares s's login state (no second C_Login / PIN prompt). See session_aes.go.
 func (s *Session) OpenSiblingRW() (*Session, error) {
 	var handle C.CK_SESSION_HANDLE
-	rv := C.C_OpenSession(s.slot, C.CKF_SERIAL_SESSION|C.CKF_RW_SESSION, nil, nil, &handle)
+	rv := s.m.c(func() C.CK_RV {
+		return C.C_OpenSession(s.slot, C.CKF_SERIAL_SESSION|C.CKF_RW_SESSION, nil, nil, &handle)
+	})
 	if rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_OpenSession (RW): %s", rvStr(rv))
 	}
@@ -55,7 +57,7 @@ func (s *Session) GenerateAESKey(label string, bits int) (Object, error) {
 	mech.mechanism = C.CK_MECHANISM_TYPE(CKM_AES_KEY_GEN)
 
 	var h C.CK_OBJECT_HANDLE
-	rv := C.C_GenerateKey(s.handle, mech, tmpl.ptr(), tmpl.count(), &h)
+	rv := s.m.c(func() C.CK_RV { return C.C_GenerateKey(s.handle, mech, tmpl.ptr(), tmpl.count(), &h) })
 	if rv != C.CKR_OK {
 		if aesKeyGenUnsupported(CKRV(rv)) {
 			return 0, fmt.Errorf("C_GenerateKey(AES-%d): %s: %w", bits, rvStr(rv), ErrMechanismUnsupported)
@@ -73,13 +75,13 @@ func (s *Session) FindSecretKey(label string) (obj Object, found bool, err error
 	tmpl.addULong(C.CK_ATTRIBUTE_TYPE(CKA_KEY_TYPE), C.CK_ULONG(CKK_AES))
 	tmpl.addBytes(C.CK_ATTRIBUTE_TYPE(CKA_LABEL), []byte(label))
 	defer tmpl.free()
-	if rv := C.C_FindObjectsInit(s.handle, tmpl.ptr(), tmpl.count()); rv != C.CKR_OK {
+	if rv := s.m.c(func() C.CK_RV { return C.C_FindObjectsInit(s.handle, tmpl.ptr(), tmpl.count()) }); rv != C.CKR_OK {
 		return 0, false, fmt.Errorf("C_FindObjectsInit: %s", rvStr(rv))
 	}
 	var h C.CK_OBJECT_HANDLE
 	var n C.CK_ULONG
-	findRV := C.C_FindObjects(s.handle, &h, 1, &n)
-	finalRV := C.C_FindObjectsFinal(s.handle)
+	findRV := s.m.c(func() C.CK_RV { return C.C_FindObjects(s.handle, &h, 1, &n) })
+	finalRV := s.m.c(func() C.CK_RV { return C.C_FindObjectsFinal(s.handle) })
 	if findRV != C.CKR_OK {
 		return 0, false, fmt.Errorf("C_FindObjects: %s", rvStr(findRV))
 	}
@@ -140,7 +142,7 @@ func (s *Session) EncryptAESGCM(key Object, iv, aad, pt []byte) ([]byte, error) 
 	}
 	g := newGCMMech(iv, aad)
 	defer g.free()
-	if rv := C.C_EncryptInit(s.handle, g.mech, C.CK_OBJECT_HANDLE(key)); rv != C.CKR_OK {
+	if rv := s.m.c(func() C.CK_RV { return C.C_EncryptInit(s.handle, g.mech, C.CK_OBJECT_HANDLE(key)) }); rv != C.CKR_OK {
 		return nil, gcmCallErr("C_EncryptInit(AES-GCM)", CKRV(rv))
 	}
 	return s.cryptOnce(true, pt, len(pt)+gcmTagSize)
@@ -153,7 +155,7 @@ func (s *Session) DecryptAESGCM(key Object, iv, aad, ct []byte) ([]byte, error) 
 	}
 	g := newGCMMech(iv, aad)
 	defer g.free()
-	if rv := C.C_DecryptInit(s.handle, g.mech, C.CK_OBJECT_HANDLE(key)); rv != C.CKR_OK {
+	if rv := s.m.c(func() C.CK_RV { return C.C_DecryptInit(s.handle, g.mech, C.CK_OBJECT_HANDLE(key)) }); rv != C.CKR_OK {
 		return nil, gcmCallErr("C_DecryptInit(AES-GCM)", CKRV(rv))
 	}
 	return s.cryptOnce(false, ct, len(ct))
@@ -180,9 +182,13 @@ func (s *Session) cryptOnce(encrypt bool, in []byte, outCap int) ([]byte, error)
 		n := C.CK_ULONG(outCap)
 		var rv C.CK_RV
 		if encrypt {
-			rv = C.C_Encrypt(s.handle, C.CK_BYTE_PTR(cin), C.CK_ULONG(len(in)), C.CK_BYTE_PTR(out), &n)
+			rv = s.m.c(func() C.CK_RV {
+				return C.C_Encrypt(s.handle, C.CK_BYTE_PTR(cin), C.CK_ULONG(len(in)), C.CK_BYTE_PTR(out), &n)
+			})
 		} else {
-			rv = C.C_Decrypt(s.handle, C.CK_BYTE_PTR(cin), C.CK_ULONG(len(in)), C.CK_BYTE_PTR(out), &n)
+			rv = s.m.c(func() C.CK_RV {
+				return C.C_Decrypt(s.handle, C.CK_BYTE_PTR(cin), C.CK_ULONG(len(in)), C.CK_BYTE_PTR(out), &n)
+			})
 		}
 		if CKRV(rv) == CKR_BUFFER_TOO_SMALL && attempt == 0 && int(n) > outCap {
 			C.free(out)

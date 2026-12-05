@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"runtime"
 	"unsafe"
-
-	"github.com/ebitengine/purego"
 )
 
 // AES secret-key + AES-GCM operations for the "tpm" seed sealer
@@ -21,7 +19,7 @@ import (
 // (the RSA decrypt path opens read-only). The caller closes the sibling.
 func (s *Session) OpenSiblingRW() (*Session, error) {
 	handle := newCKULongOut()
-	rv, _, _ := purego.SyscallN(s.m.fn(idxOpenSession), s.slot,
+	rv := s.m.call(idxOpenSession, s.slot,
 		CKF_SERIAL_SESSION|CKF_RW_SESSION, 0, 0, uintptr(handle.ptr()))
 	runtime.KeepAlive(handle)
 	if rvOf(rv) != CKR_OK {
@@ -67,7 +65,7 @@ func (s *Session) generateSecretKey(attrs []attr, bits int) (Object, error) {
 	mech := packMechanismSimple(CKM_AES_KEY_GEN, s.packed())
 	tmpl := packTemplate(attrs, s.packed())
 	h := newCKULongOut()
-	rv, _, _ := purego.SyscallN(s.m.fn(idxGenerateKey), s.handle,
+	rv := s.m.call(idxGenerateKey, s.handle,
 		uintptr(mech.ptr()), uintptr(tmpl.ptr()), tmpl.count(), uintptr(h.ptr()))
 	runtime.KeepAlive(mech)
 	runtime.KeepAlive(tmpl)
@@ -90,7 +88,7 @@ func (s *Session) FindSecretKey(label string) (obj Object, found bool, err error
 		{typ: CKA_KEY_TYPE, val: encodeCKULong(CKK_AES)},
 		{typ: CKA_LABEL, val: []byte(label)},
 	}, s.packed())
-	rv, _, _ := purego.SyscallN(s.m.fn(idxFindObjectsInit), s.handle,
+	rv := s.m.call(idxFindObjectsInit, s.handle,
 		uintptr(tmpl.ptr()), tmpl.count())
 	runtime.KeepAlive(tmpl)
 	if rvOf(rv) != CKR_OK {
@@ -98,12 +96,12 @@ func (s *Session) FindSecretKey(label string) (obj Object, found bool, err error
 	}
 	objs := newCKULongArr(1)
 	n := newCKULongOut()
-	rv, _, _ = purego.SyscallN(s.m.fn(idxFindObjects), s.handle,
+	rv = s.m.call(idxFindObjects, s.handle,
 		uintptr(objs.ptr()), 1, uintptr(n.ptr()))
 	runtime.KeepAlive(objs)
 	runtime.KeepAlive(n)
 	findErr := rvOf(rv)
-	rvF, _, _ := purego.SyscallN(s.m.fn(idxFindObjectsFinal), s.handle)
+	rvF := s.m.call(idxFindObjectsFinal, s.handle)
 	if findErr != CKR_OK {
 		return 0, false, fmt.Errorf("C_FindObjects: %s", findErr)
 	}
@@ -126,7 +124,7 @@ func (s *Session) EncryptAESGCM(key Object, iv, aad, pt []byte) ([]byte, error) 
 		return nil, fmt.Errorf("EncryptAESGCM: empty IV or plaintext")
 	}
 	mech := packMechanismGCM(CKM_AES_GCM, iv, aad, gcmTagBits, s.packed())
-	rv, _, _ := purego.SyscallN(s.m.fn(idxEncryptInit), s.handle, uintptr(mech.ptr()), key)
+	rv := s.m.call(idxEncryptInit, s.handle, uintptr(mech.ptr()), key)
 	runtime.KeepAlive(mech)
 	if code := rvOf(rv); code != CKR_OK {
 		return nil, gcmCallErr("C_EncryptInit(AES-GCM)", code)
@@ -141,7 +139,7 @@ func (s *Session) DecryptAESGCM(key Object, iv, aad, ct []byte) ([]byte, error) 
 		return nil, fmt.Errorf("DecryptAESGCM: empty IV or ciphertext shorter than the tag")
 	}
 	mech := packMechanismGCM(CKM_AES_GCM, iv, aad, gcmTagBits, s.packed())
-	rv, _, _ := purego.SyscallN(s.m.fn(idxDecryptInit), s.handle, uintptr(mech.ptr()), key)
+	rv := s.m.call(idxDecryptInit, s.handle, uintptr(mech.ptr()), key)
 	runtime.KeepAlive(mech)
 	if code := rvOf(rv); code != CKR_OK {
 		return nil, gcmCallErr("C_DecryptInit(AES-GCM)", code)
@@ -159,7 +157,7 @@ func (s *Session) cryptOnce(idx int, name string, in []byte, outCap int) ([]byte
 		out := make([]byte, max(outCap, 1))
 		n := newCKULongOut()
 		putCKULong(n.b, uintptr(len(out)))
-		rv, _, _ := purego.SyscallN(s.m.fn(idx), s.handle,
+		rv := s.m.call(idx, s.handle,
 			uintptr(unsafe.Pointer(&in[0])), uintptr(len(in)),
 			uintptr(unsafe.Pointer(&out[0])), uintptr(n.ptr()))
 		runtime.KeepAlive(in)

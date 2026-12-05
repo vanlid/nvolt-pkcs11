@@ -32,6 +32,70 @@ type Module struct {
 	initOnce    sync.Once
 	initErr     error
 	initialized bool
+
+	// lib is the per-library worker every call into this module runs on (see
+	// worker.go): one OS-thread-locked goroutine per loaded library, shared by
+	// all Modules opened on the same library handle.
+	lib *libWorker
+}
+
+// libWorker is the thread worker of one loaded library plus the number of
+// open Modules using it. dlopen returns the same handle for a library that is
+// already loaded, and such Modules share the library's globals (including any
+// thread-local state), so they share one worker too: keyed by handle.
+//
+// Because those Modules also share the library's Cryptoki state, C_Initialize
+// and C_Finalize are per library, not per Module (as in the tpm_static
+// loader): a second Module's C_Initialize answering
+// CKR_CRYPTOKI_ALREADY_INITIALIZED counts as success, and C_Finalize runs only
+// when the last open Module of the library closes, so closing one Module never
+// finalizes the library under another that is still live.
+type libWorker struct {
+	w    *threadWorker
+	refs int // open Modules; guarded by libWorkersMu
+	// inited records that C_Initialize succeeded on this library; only read
+	// and written on the worker goroutine.
+	inited bool
+}
+
+// testCallHook, when set by a test, runs on the worker inside every call (so
+// a test can record the OS thread the module is called on).
+var testCallHook func(idx int)
+
+var (
+	libWorkersMu sync.Mutex
+	libWorkers   = map[uintptr]*libWorker{}
+)
+
+// call invokes the idx-th CK_FUNCTION_LIST entry with args on the module's
+// worker thread and returns its raw CK_RV. All Cryptoki calls in this package
+// go through here (never purego.SyscallN directly), so they all run on the
+// library's one locked OS thread. go:uintptrescapes keeps any Go object whose
+// address the caller converted to uintptr in the argument list alive (and
+// heap-allocated, so it cannot move with a stack resize) until call returns,
+// exactly as for purego.SyscallN itself; call blocks until the C function has
+// returned on the worker. A call on a closed module returns
+// CKR_CRYPTOKI_NOT_INITIALIZED instead of touching a released function list.
+//
+//go:uintptrescapes
+func (m *Module) call(idx int, args ...uintptr) uintptr {
+	var rv uintptr
+	if m.lib == nil { // never opened via Open
+		return uintptr(CKR_CRYPTOKI_NOT_INITIALIZED)
+	}
+	if err := m.lib.w.do(func() {
+		if testCallHook != nil {
+			testCallHook(idx)
+		}
+		if m.fnList == nil {
+			rv = uintptr(CKR_CRYPTOKI_NOT_INITIALIZED)
+			return
+		}
+		rv, _, _ = purego.SyscallN(m.fn(idx), args...)
+	}); err != nil {
+		return uintptr(CKR_CRYPTOKI_NOT_INITIALIZED)
+	}
+	return rv
 }
 
 // initialize calls C_Initialize exactly once per module. Cryptoki forbids a
@@ -39,19 +103,30 @@ type Module struct {
 // funnels through here.
 func (m *Module) initialize() error {
 	m.initOnce.Do(func() {
-		rv, _, _ := purego.SyscallN(m.fn(idxInitialize), 0)
-		if rvOf(rv) != CKR_OK {
-			m.initErr = fmt.Errorf("C_Initialize: %s", rvOf(rv))
+		if m.lib == nil {
+			m.initErr = errWorkerClosed
 			return
 		}
-		m.initialized = true
+		m.initErr = m.lib.w.run(func() error {
+			rv := m.call(idxInitialize, 0) // inline: already on the worker
+			if code := rvOf(rv); code != CKR_OK &&
+				!(code == CKR_CRYPTOKI_ALREADY_INITIALIZED && m.lib.inited) {
+				return fmt.Errorf("C_Initialize: %s", code)
+			}
+			m.lib.inited = true
+			m.initialized = true
+			return nil
+		})
 	})
 	return m.initErr
 }
 
 // Open dlopens the module and resolves its function list via C_GetFunctionList.
 // The "embedded" sentinel is materialized to a real file first, so nvolt's
-// built-in wolfPKCS11 module loads like any other path.
+// built-in wolfPKCS11 module loads like any other path. The dlopen (which runs
+// the library's initialisers) and C_GetFunctionList already run on a thread
+// worker; if the library was loaded before (same handle), the Module joins
+// that library's existing worker instead.
 func Open(path string) (*Module, error) {
 	if path == embeddedModuleSentinel {
 		extracted, err := extractEmbeddedModule()
@@ -60,6 +135,28 @@ func Open(path string) (*Module, error) {
 		}
 		path = extracted
 	}
+	w := newThreadWorker()
+	var m *Module
+	if err := w.run(func() (err error) { m, err = openOnThread(path); return err }); err != nil {
+		w.stop()
+		return nil, err
+	}
+	libWorkersMu.Lock()
+	lw := libWorkers[m.handle]
+	if lw == nil {
+		lw = &libWorker{w: w}
+		libWorkers[m.handle] = lw
+	} else {
+		w.stop() // the library already has its thread; use that one
+	}
+	lw.refs++
+	m.lib = lw
+	libWorkersMu.Unlock()
+	return m, nil
+}
+
+// openOnThread is Open's body, run on the new worker's thread.
+func openOnThread(path string) (*Module, error) {
 	handle, err := dlopen(path)
 	if err != nil {
 		return nil, fmt.Errorf("dlopen %q: %w", path, err)
@@ -131,16 +228,37 @@ func looksLikeFunctionTable(arr *[80]uintptr) bool {
 	return true
 }
 
-// Close finalizes the library (if initialized) and releases the module handle.
+// Close finalizes the library (if initialized) and releases the module handle,
+// both on the library's worker thread. When the last Module of that library
+// closes, the worker stops (its goroutine ends and unlocks the thread).
 func (m *Module) Close() error {
-	if m.handle == 0 {
+	if m.lib == nil {
 		return nil
 	}
-	if m.initialized {
-		// Best-effort C_Finalize; ignore its return so Dlclose always runs.
-		_, _, _ = purego.SyscallN(m.fn(idxFinalize), 0)
+	libWorkersMu.Lock()
+	defer libWorkersMu.Unlock()
+	lw := m.lib
+	var err error
+	var handle uintptr
+	if derr := lw.w.do(func() {
+		if m.handle == 0 {
+			return // already closed
+		}
+		handle = m.handle
+		if lw.refs == 1 && lw.inited {
+			// Last open Module of this library: best-effort C_Finalize; ignore
+			// its return so Dlclose always runs.
+			_, _, _ = purego.SyscallN(m.fn(idxFinalize), 0)
+			lw.inited = false
+		}
+		err = dlclose(m.handle)
+		m.handle, m.fnList = 0, nil
+	}); derr != nil || handle == 0 {
+		return nil // already closed (worker stopped or handle released)
 	}
-	err := dlclose(m.handle)
-	m.handle, m.fnList = 0, nil
+	if lw.refs--; lw.refs == 0 {
+		delete(libWorkers, handle)
+		lw.w.stop()
+	}
 	return err
 }
