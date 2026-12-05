@@ -4,6 +4,7 @@ package keyprovider
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"unsafe"
@@ -153,5 +154,28 @@ func TestWebAuthnHRESULTClassification(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("NTE_INVALID_PARAMETER error %q lacks %q", err, want)
 		}
+	}
+}
+
+// TestWebAuthnDeviceRefusesInTests: Create and Derive on the real device hit
+// realFIDO2Guard before touching webauthn.dll. Checked only once the guard
+// itself is known to panic, so a broken guard never reaches a real prompt.
+func TestWebAuthnDeviceRefusesInTests(t *testing.T) {
+	t.Setenv("NVOLT_TEST_REAL_FIDO2", "")
+	if !realFIDO2GuardPanics() {
+		t.Fatal("realFIDO2Guard does not panic; not calling the real device")
+	}
+	for name, call := range map[string]func(){
+		"Create": func() { webauthnDevice{}.Create(fido2RPID, "m") },
+		"Derive": func() { webauthnDevice{}.Derive([]byte{1}, []byte{2}) },
+	} {
+		func() {
+			defer func() {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "called from a test") {
+					t.Errorf("%s: want the realFIDO2Guard panic, got %v", name, r)
+				}
+			}()
+			call()
+		}()
 	}
 }
