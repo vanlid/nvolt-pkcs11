@@ -73,6 +73,7 @@ deploy/signer/Dockerfile :: /data/nvolt :: the signer's config dir in its data v
 # --- Workflows: build tags, Gradle properties, temp paths (not shown to users) ---------
 .github/workflows/*.yml :: nvolt_dev :: Go build tag of the developer-only commands
 .github/workflows/*.yml :: nvoltcore\.aar :: gomobile output file name read by Gradle
+.github/workflows/ci.yml :: NvoltCore\.xcframework :: gomobile output name the Xcode project links (scripts/ios-build.sh, mobile/ios/project.yml)
 .github/workflows/*.yml :: -Pnvolt\.[a-z]+ :: Gradle properties of mobile/android (nvolt.aar, nvolt.unsigned)
 .github/workflows/ci.yml :: RUNNER_TEMP/nvolt-(token|config)2? :: CI temp dirs
 .github/workflows/ci.yml :: ONLY_TESTING: NvoltU?I?Tests :: Xcode test target names (PRODUCT_MODULE_NAME Nvolt kept, ledger iOS identity)
