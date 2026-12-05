@@ -205,6 +205,9 @@ func rotatePQKey(mi *types.MachineInfo) error {
 	return nil
 }
 
+// retireOldSealKey is dropOldTPMSealKey (a test seam).
+var retireOldSealKey = dropOldTPMSealKey
+
 // dropOldTPMSealKey destroys the previous tpm sealing key after a rotation
 // reached every vault (best effort, one line).
 func dropOldTPMSealKey(src *types.KeySource, id string) {

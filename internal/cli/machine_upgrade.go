@@ -676,7 +676,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	if !reseal && st.exists && homeDone && allPublished && pending == 0 {
 		if prev.exists {
 			_ = os.Remove(prevPath) // every vault is on the new key
-			dropOldTPMSealKey(&newSrc, mi.ID)
+			retireOldSealKey(&newSrc, mi.ID)
 		}
 		ui.Success("%s", fmt.Sprintf("Machine %s is already upgraded (pq %s, sealer %s); nothing to do", mi.ID, pqInfo.Fingerprint, sealerName))
 		return nil
@@ -770,6 +770,10 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}
 	if vault.FileExists(prevPath) {
 		_ = os.Remove(prevPath) // every vault is on the new key
+		// The old seed is retired: its sealing key (<label>.old after a
+		// rotation) goes too (review 4: the plain re-run after a partial
+		// rotation finishes it).
+		retireOldSealKey(&newSrc, mi.ID)
 	}
 	ui.Success("%s", fmt.Sprintf("Machine %s upgraded: pq %s (sealer %s), %d wrap(s) rewritten as v2", mi.ID, pqInfo.Fingerprint, sealerName, pending-len(skipped)))
 	if pqInfo.SealedSeed != nil {

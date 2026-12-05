@@ -507,12 +507,20 @@ func TestUpgradeForcePartialFailureRecovers(t *testing.T) {
 	}
 	oldFP := vaultMachine(t, org, org.self.ID).PQ.Fingerprint
 
+	retired := 0
+	oldRetire := retireOldSealKey
+	t.Cleanup(func() { retireOldSealKey = oldRetire })
+	retireOldSealKey = func(*types.KeySource, string) { retired++ }
+
 	hook := filepath.Join(bare, "hooks", "pre-receive")
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := upgrade(t, "auto", true); err == nil {
 		t.Fatal("want an error: org vault rejected the push")
+	}
+	if retired != 0 {
+		t.Fatal("the old sealing key must stay while a vault still lists the old key")
 	}
 	if vaultMachine(t, local, org.self.ID).PQ.Fingerprint == oldFP {
 		t.Fatal("local vault should hold the new key")
@@ -535,6 +543,11 @@ func TestUpgradeForcePartialFailureRecovers(t *testing.T) {
 	assertUpgraded(t, local)
 	if vault.FileExists(sp + ".prev") {
 		t.Fatal(".prev must be removed once every vault has the new key")
+	}
+	// Review 4: the plain re-run that finishes a partial switch also retires
+	// the old sealing key (<label>.old on a tpm token).
+	if retired != 1 {
+		t.Fatalf("old sealing key retired %d times on the finishing re-run, want 1", retired)
 	}
 }
 
