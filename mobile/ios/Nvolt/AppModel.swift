@@ -586,12 +586,35 @@ final class AppModel {
     /// zero the master keys and drop shown values and drafts (Review Focus 3).
     ///
     /// The Face ID prompt also makes the app inactive: that lock runs before
-    /// the authenticated unlock starts, so it does not undo it.
+    /// the authenticated unlock starts, so it does not undo it, but it does
+    /// re-lock every OTHER unlocked environment (by design: `.inactive` is
+    /// also the app switcher; LifecycleTests pins this, rc2 item 27 G).
     func scenePhaseChanged(_ phase: ScenePhase) {
-        guard phase != .active else { return }
-        if phase == .background { backgroundEpoch += 1 }
+        let action = Self.lifecycleAction(for: phase)
+        guard action.lock else { return }
+        if action.dropInFlight { backgroundEpoch += 1 }
         lock()
         privacyEpoch += 1
+    }
+
+    /// What a scene phase does to the keys (the decision `scenePhaseChanged`
+    /// applies; unit-tested in LifecycleTests).
+    struct LifecycleAction: Equatable {
+        /// Zero every master key, drop the shown value and typed drafts.
+        let lock: Bool
+        /// Also drop an unlock/reveal still running (it must not land after).
+        let dropInFlight: Bool
+    }
+
+    nonisolated static func lifecycleAction(for phase: ScenePhase) -> LifecycleAction {
+        switch phase {
+        case .active: LifecycleAction(lock: false, dropInFlight: false)
+        // The app really left: nothing started before may complete.
+        case .background: LifecycleAction(lock: true, dropInFlight: true)
+        // .inactive: app switcher, Control Center, and our own Face ID
+        // prompt. The unlock that showed the prompt must survive it.
+        default: LifecycleAction(lock: true, dropInFlight: false)
+        }
     }
 
     func openSettings() {

@@ -19,7 +19,25 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
             throw VaultError("could not create the vault client")
         }
         client = c
+        #if DEBUG
+        testKey = nil
+        #endif
     }
+
+    #if DEBUG
+    /// UI tests on the fixture vault only (`AppModel.fixture`): Unlock uses
+    /// this software key and the "fake" sealer instead of Face ID and the
+    /// Secure Enclave. Debug builds only; nil in the app.
+    private let testKey: SoftwareClassicalKey?
+
+    init(dataDir: URL, token: String, testKey: SoftwareClassicalKey) throws {
+        guard let c = MobileNewClient(dataDir.path, token) else {
+            throw VaultError("could not create the vault client")
+        }
+        client = c
+        self.testKey = testKey
+    }
+    #endif
 
     /// Runs `body` on the client queue; Go errors become `VaultError` (their
     /// message), `HWError` stays typed.
@@ -154,6 +172,15 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
 
     func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
                 reason: String) async throws {
+        #if DEBUG
+        if let key = testKey {
+            try await run { c in
+                try c.unlock(repoID, project: project, environment: environment, machineID: identity.machineID,
+                             ck: key, s: FakeSealer(), sealedBlob: identity.sealedBlob)
+            }
+            return
+        }
+        #endif
         // Exactly one Face ID: the evaluated context serves the Secure Enclave
         // key and the Keychain read of the sealed seed.
         let ctx = UncheckedSendable(try await HWIdentity.authenticatedContext(reason: reason))

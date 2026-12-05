@@ -76,8 +76,8 @@ targets:
     platform: iOS
     sources:
       - path: NvoltTests
-      # Software stand-ins for the SE key / Keychain sealer (also in NvoltDeviceTests).
-      - path: TestSupport
+      # The software stand-ins for the SE key / Keychain sealer are in the
+      # app itself, Debug only (Nvolt/Client/SoftwareIdentity.swift, rc2 item 27 G).
       # Plan-A golden vectors, copied as the folder "vectors" into the bundle.
       - path: ../../testdata/vectors
         type: folder
@@ -91,7 +91,9 @@ targets:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/pqvolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/pqvolt
         BUNDLE_LOADER: $(TEST_HOST)
   # XCUITests of the screens against the in-app fake client (launch argument
-  # -uiTestFakeClient, ruling R5): simulator, no hardware, no network.
+  # -uiTestFakeClient, ruling R5) and against the real Go core on the
+  # iosfixture vault (-uiTestFixtureVault, rc2 item 27 G): simulator, no
+  # hardware, no network.
   NvoltUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -112,7 +114,6 @@ targets:
     platform: iOS
     sources:
       - path: NvoltDeviceTests
-      - path: TestSupport
     dependencies:
       - target: Nvolt
     settings:

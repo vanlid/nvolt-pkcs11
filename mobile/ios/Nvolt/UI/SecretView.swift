@@ -15,8 +15,16 @@ struct SecretView: View {
 
     /// The revealed value hides itself after this long (ruling R14).
     static let revealSeconds = 30
-    /// Copied values expire from the pasteboard after this long.
-    static let clipboardSeconds: TimeInterval = 60
+    /// Copied values expire from the pasteboard after this long. Debug
+    /// builds take `-uiTestClipboardSeconds <n>` so the UI test of the
+    /// expiry does not wait a minute (rc2 item 27 G).
+    static var clipboardSeconds: TimeInterval {
+        #if DEBUG
+        let override = UserDefaults.standard.double(forKey: "uiTestClipboardSeconds")
+        if override > 0 { return override }
+        #endif
+        return 60
+    }
 
     private var revealed: String? {
         guard let r = model.revealed, r.ref == ref, r.key == key else { return nil }
