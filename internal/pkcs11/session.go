@@ -650,17 +650,26 @@ func (s *Session) ImportRSAPrivateKey(label string, id []byte, priv *rsa.Private
 	return objHandle.get(), nil
 }
 
-// oaepDecryptAttempts bounds transient-error retries in DecryptOAEPSHA256.
-// Sized for flaky TPMs (the AMD fTPM fails an OAEP decrypt intermittently); a
-// handful of in-process retries absorbs isolated hiccups.
+// oaepDecryptAttempts bounds the last-resort retry in DecryptOAEPSHA256.
+//
+// History: intermittent OAEP decrypt failures on the built-in TPM module
+// (CKR_ENCRYPTED_DATA_INVALID, first seen on an AMD fTPM PC) were once blamed
+// on the fTPM and answered with this retry. The real cause was ours (rc2 item
+// 16): the module is built single-threaded, so wolfTPM keeps its active TPM
+// context thread-local (gActiveTPM), and Go ran PKCS#11 calls on whatever OS
+// thread was free; on a thread other than C_Initialize's, TPM2_Load failed with
+// -173 (BAD_FUNC_ARG). The retry could not fix that (it stays in the same
+// process and just hopes to land on the right thread). The fix is the
+// per-module OS-thread-locked worker (worker.go), with which the failure rate
+// measured 0/240. The retry is kept only as a last resort for a genuinely
+// transient token error; it should never be what makes a decrypt succeed.
 const oaepDecryptAttempts = 5
 
 // DecryptOAEPSHA256 performs CKM_RSA_PKCS_OAEP (SHA-256, MGF1-SHA256) on the
-// token, with a bounded retry. Some TPMs (AMD fTPM via wolfPKCS11) intermittently
-// fail an OAEP decrypt and succeed on retry — this affects BOTH the enroll
-// self-test and the runtime master-key unwrap (pull). A permanent failure still
-// fails on every attempt, and the capability error (ErrMechanismUnsupported) is
-// never retried, so a genuine "can't do OAEP-SHA256" still falls through fast.
+// token, with a bounded last-resort retry of failed attempts (see
+// oaepDecryptAttempts). A permanent failure still fails on every attempt, and
+// the capability error (ErrMechanismUnsupported) is never retried, so a genuine
+// "can't do OAEP-SHA256" still falls through fast.
 func (s *Session) DecryptOAEPSHA256(priv Object, ct []byte) ([]byte, error) {
 	var out []byte
 	var err error

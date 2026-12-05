@@ -424,7 +424,7 @@ pqvolt push -k KEY=value && pqvolt pull
 
 `pqvolt pkcs11 import --pkcs11-module embedded --token wolfPKCS11 --privkey key.pem` imports an existing key the same way (PKCS#1 or PKCS#8).
 
-Some firmware TPMs (notably AMD fTPM) intermittently fail an OAEP decrypt; nvolt retries automatically, and a persistent failure may need a BIOS/fTPM firmware update.
+Older builds (up to and including v1.0.25.2-rc1) failed TPM operations intermittently (`CKR_ENCRYPTED_DATA_INVALID` on decrypt, `CKR_FUNCTION_FAILED` on key generation, `CKR_DEVICE_ERROR` on login). That was an nvolt bug, not the TPM: the built-in module keeps its active TPM context per OS thread, and nvolt called it from varying threads. nvolt now makes every call into a PKCS#11 module from one dedicated thread. A failure that still occurs is a real TPM or token error.
 
 ## Security
 

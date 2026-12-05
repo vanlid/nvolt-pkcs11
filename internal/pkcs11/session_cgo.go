@@ -608,13 +608,16 @@ func (s *Session) RSAPublicKey(obj Object) (*rsa.PublicKey, error) {
 	}, nil
 }
 
-// oaepDecryptAttempts bounds transient-error retries in DecryptOAEPSHA256 (see
-// the purego session.go for the rationale; the AMD fTPM flakes intermittently).
+// oaepDecryptAttempts bounds the last-resort retry in DecryptOAEPSHA256. See
+// the purego session.go: the intermittent failures once blamed on the AMD fTPM
+// were wolfTPM's thread-local active TPM context meeting calls on varying OS
+// threads, fixed by running all calls on one locked worker thread (worker.go,
+// loader_cgo.go). The retry stays only for genuinely transient token errors.
 const oaepDecryptAttempts = 5
 
 // DecryptOAEPSHA256 performs CKM_RSA_PKCS_OAEP (SHA-256, MGF1-SHA256) on the
-// token, retrying transient failures. A permanent failure fails every attempt;
-// the capability error (ErrMechanismUnsupported) is never retried.
+// token, with a bounded last-resort retry. A permanent failure fails every
+// attempt; the capability error (ErrMechanismUnsupported) is never retried.
 func (s *Session) DecryptOAEPSHA256(priv Object, ct []byte) ([]byte, error) {
 	var out []byte
 	var err error
