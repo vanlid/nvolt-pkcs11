@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import LocalAuthentication
 
@@ -6,7 +5,7 @@ import LocalAuthentication
 ///
 /// Join (no prompt):
 ///
-///     let (key, sealer) = try HWIdentity.createForJoin()
+///     let (key, sealer) = try HWIdentity.createForJoin(machineName: name)  // name from the Join screen
 ///     do { blob = try client.join(repoID, machineID: key.machineID, hostname: ..., ck: key, s: sealer) }
 ///     catch { HWIdentity.deleteIdentity(machineID: key.machineID); throw HWIdentity.diagnose(error, key: key, sealer: sealer) }
 ///     // persist {repoID: (key.machineID, blob)} (ruling R6)
@@ -20,17 +19,22 @@ import LocalAuthentication
 ///
 /// Use fresh key/sealer objects per operation (their `lastError` is per call).
 public enum HWIdentity {
-    /// Machine ID of a device key (ruling R4): `wvanl-iphone-` + the first 8
-    /// lowercase hex chars of sha256(SPKI DER). Pure.
-    public static func machineID(forSPKI spki: Data) -> String {
-        let hex = SHA256.hash(data: spki).map { String(format: "%02x", $0) }.joined()
-        return "wvanl-iphone-" + hex.prefix(8)
+    /// Machine ID of a new device key (rc2): Go's rule, shared with the CLI
+    /// (`<name>-<7 chars of the SPKI fingerprint>`, see `MachineNaming`).
+    /// Only used at Join: stored IDs (also rc1's `<prefix>-iphone-<8 hex>`)
+    /// are never recomputed. Pure.
+    public static func machineID(name: String, spki: Data) -> String {
+        MachineNaming.machineID(name: name, spki: spki)
     }
 
     /// A fresh Secure Enclave key (and its Keychain item) plus the sealer bound
     /// to its machine ID, for `Client.join`. No prompt (Join never unseals).
-    public static func createForJoin() throws(HWError) -> (key: SEClassicalKey, sealer: KeychainSealer) {
-        let key = try SEClassicalKey.create()
+    public static func createForJoin(machineName: String) throws(HWError)
+        -> (key: SEClassicalKey, sealer: KeychainSealer)
+    {
+        // Same prompt-free check as AppModel.join, for any flow that creates keys.
+        if let reason = LiveBiometryCheck().unavailableReason() { throw .unavailable(BiometryRefusal.text(reason)) }
+        let key = try SEClassicalKey.create(machineName: machineName)
         return (key, KeychainSealer(machineID: key.machineID, context: nil))
     }
 

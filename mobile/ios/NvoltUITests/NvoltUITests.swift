@@ -12,7 +12,12 @@ final class NvoltUITests: XCTestCase {
         try await super.setUp()
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-uiTestFakeClient"]
+    }
+
+    /// Launches on the fake client; `scan` is what the fake QR scanner
+    /// delivers (launch argument `-uiTestScanResult`).
+    private func launch(scan: String? = nil) {
+        app.launchArguments = ["-uiTestFakeClient"] + (scan.map { ["-uiTestScanResult", $0] } ?? [])
         app.launch()
     }
 
@@ -29,6 +34,7 @@ final class NvoltUITests: XCTestCase {
 
     /// Repos -> repo -> project -> environment -> keys of the fake test vault.
     private func openKeys() {
+        launch()
         tap(app.buttons["repo-vanlid_nvolt-test-vault"])
         tap(app.buttons["project-demo"])
         tap(app.buttons["env-default"])
@@ -40,6 +46,68 @@ final class NvoltUITests: XCTestCase {
         XCTAssertTrue(app.buttons["key-DB_URL"].exists)
         // Names only: no value is on screen in the key list.
         XCTAssertFalse(app.staticTexts["s3cret-value-123"].exists)
+    }
+
+    /// A visible, labelled "Add secret" button in the list (the toolbar "+"
+    /// was missed on the iPad); it opens the same add screen as the "+".
+    func testAddSecretButtonInList() {
+        openKeys()
+        let inList = app.buttons["addSecretListButton"]
+        XCTAssertTrue(inList.waitForExistence(timeout: timeout))
+        XCTAssertEqual(inList.label, "Add secret")
+        inList.tap()
+        XCTAssertTrue(app.textFields["newKeyField"].waitForExistence(timeout: timeout))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // The toolbar "+" opens the same screen.
+        tap(app.buttons["addSecretButton"])
+        XCTAssertTrue(app.textFields["newKeyField"].waitForExistence(timeout: timeout))
+    }
+
+    /// Sync says what happened (Go's SyncMessage), never a bare "Up to date".
+    func testSyncShowsSummary() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.hasPrefix("Updated: 2 new change(s)"), "message was \(message.label)")
+        tap(app.buttons["syncButton"])
+        let upToDate = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Already up to date"),
+                                                 object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [upToDate], timeout: timeout), .completed, "message was \(message.label)")
+    }
+
+    /// Grant lists machines without access first (selectable), refused ones
+    /// with their reason, granted ones greyed with their scheme and, for v1,
+    /// an explicit re-wrap.
+    func testGrantScreenShowsAccess() {
+        openKeys()
+        tap(app.buttons["grantLink"])
+        let laptop = app.buttons["machine-acme-laptop-Lp0p+x1"]
+        XCTAssertTrue(laptop.waitForExistence(timeout: timeout))
+        XCTAssertTrue(laptop.isEnabled)
+        XCTAssertTrue(app.staticTexts["reason-acme-pc-NoPQ123"].label.contains("nvolt machine upgrade"))
+        XCTAssertFalse(app.buttons["machine-acme-pc-NoPQ123"].exists, "refused machines are not selectable")
+        XCTAssertEqual(app.staticTexts["access-acme-mac-AbC12_x"].label, "has access (v1)")
+        XCTAssertFalse(app.buttons["machine-acme-mac-AbC12_x"].exists, "granted machines are not selectable")
+        XCTAssertFalse(app.buttons["grantButton"].isEnabled)
+
+        laptop.tap()
+        tap(app.buttons["grantButton"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.hasPrefix("Granted acme-laptop-Lp0p+x1"), "message was \(message.label)")
+        let laptopAccess = app.staticTexts["access-acme-laptop-Lp0p+x1"]
+        XCTAssertTrue(laptopAccess.waitForExistence(timeout: timeout))
+        XCTAssertEqual(laptopAccess.label, "has access (hybrid v2)")
+
+        tap(app.buttons["rewrap-acme-mac-AbC12_x"])
+        let rewrapped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@",
+                                                                        "Re-wrapped acme-mac-AbC12_x as v2"), object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [rewrapped], timeout: timeout), .completed, "message was \(message.label)")
+        let macAccess = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "has access (hybrid v2)"),
+                                                  object: app.staticTexts["access-acme-mac-AbC12_x"])
+        XCTAssertEqual(XCTWaiter().wait(for: [macAccess], timeout: timeout), .completed)
+        XCTAssertFalse(app.buttons["rewrap-acme-mac-AbC12_x"].exists)
     }
 
     func testRevealRequiresUnlock() {
@@ -67,18 +135,78 @@ final class NvoltUITests: XCTestCase {
     }
 
     func testJoinShowsMachineId() {
+        launch()
         tap(app.buttons["repo-vanlid_new-vault"])
         tap(app.buttons["joinButton"])
+        // Prefilled from the repo's shared prefix ("acme-") + "iphone".
+        let field = app.textFields["machineNameField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        let prefilled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "acme-iphone"),
+                                                  object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [prefilled], timeout: timeout), .completed,
+                       "name was \(String(describing: field.value))")
         tap(app.buttons["confirmJoinButton"])
         let id = app.staticTexts["joinMachineID"]
         XCTAssertTrue(id.waitForExistence(timeout: timeout))
-        XCTAssertTrue(id.label.hasPrefix("wvanl-iphone-"), "machine ID was \(id.label)")
+        XCTAssertTrue(id.label.hasPrefix("acme-iphone-"), "machine ID was \(id.label)")
+        XCTAssertEqual(id.label.count, "acme-iphone-".count + 7, "machine ID was \(id.label)")
         let hint = app.staticTexts["grantHint"]
         XCTAssertTrue(hint.exists)
         XCTAssertTrue(hint.label.contains("grant \(id.label)"), "hint was \(hint.label)")
     }
 
+    func testJoinNameIsEditableAndValidated() {
+        launch()
+        tap(app.buttons["repo-vanlid_new-vault"])
+        tap(app.buttons["joinButton"])
+        let field = app.textFields["machineNameField"]
+        tap(field)
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "my/phone")
+        XCTAssertTrue(app.staticTexts["machineNameError"].waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["confirmJoinButton"].isEnabled)
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "-phone")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: app.staticTexts["machineNameError"])
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed)
+        tap(app.buttons["confirmJoinButton"])
+        let id = app.staticTexts["joinMachineID"]
+        XCTAssertTrue(id.waitForExistence(timeout: timeout))
+        XCTAssertTrue(id.label.hasPrefix("my-phone-"), "machine ID was \(id.label)")
+    }
+
+    func testScanQRConfirmAddsRepo() {
+        launch(scan: "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Fvanlid%2Fqr-vault&token=ghp_uiTestToken123")
+        tap(app.buttons["scanQRButton"])
+        tap(app.buttons["fakeScanDeliver"])
+        let repo = app.staticTexts["linkRepo"]
+        XCTAssertTrue(repo.waitForExistence(timeout: timeout))
+        XCTAssertEqual(repo.label, "https://github.com/vanlid/qr-vault")
+        XCTAssertTrue(app.staticTexts["linkTokenNotice"].exists)
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "ghp_uiTestToken123"))
+            .firstMatch.exists, "the token must never be shown")
+        // Nothing is added before confirming.
+        XCTAssertFalse(app.buttons["repo-vanlid_qr-vault"].exists)
+        tap(app.buttons["confirmLinkButton"])
+        XCTAssertTrue(app.buttons["repo-vanlid_qr-vault"].waitForExistence(timeout: timeout))
+        tap(app.buttons["settingsButton"])
+        XCTAssertTrue(app.staticTexts["tokenStatus"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts["tokenStatus"].label.hasPrefix("A token is stored"))
+    }
+
+    func testScanBadQRFromSettingsChangesNothing() {
+        launch(scan: "https://example.com/not-nvolt")
+        tap(app.buttons["settingsButton"])
+        tap(app.buttons["scanQRSettingsButton"])
+        tap(app.buttons["fakeScanDeliver"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.contains("not an nvolt"), "message was \(message.label)")
+        XCTAssertFalse(app.staticTexts["linkRepo"].exists)
+        XCTAssertTrue(app.staticTexts["tokenStatus"].label.hasPrefix("No token stored"))
+    }
+
     func testTokenErrorPointsToSettings() {
+        launch()
         tap(app.buttons["repo-vanlid_broken-token"])
         let message = app.staticTexts["messageText"]
         XCTAssertTrue(message.waitForExistence(timeout: timeout))

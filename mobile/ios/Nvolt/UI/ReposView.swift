@@ -37,11 +37,19 @@ struct ReposView: View {
                 }
                 .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty || model.isBusy)
                 .accessibilityIdentifier("addRepoButton")
+                Button {
+                    model.startScan()
+                } label: {
+                    Label("Scan QR", systemImage: "qrcode.viewfinder")
+                }
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("scanQRButton")
             } header: {
                 Text("Add repo")
             } footer: {
-                Text(model.hasToken ? "Cloned with your GitHub token." :
+                Text((model.hasToken ? "Cloned with your GitHub token." :
                     "No GitHub token yet: set one in Settings for private repos.")
+                    + " Scan QR reads the code from `nvolt mobile link --repo <owner/repo>` on your computer.")
             }
         }
         .navigationTitle("nvolt")

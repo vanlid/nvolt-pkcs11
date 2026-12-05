@@ -12,8 +12,8 @@ import Security
 ///   Face ID invalidates the key for good (`HWError.keyGone`).
 /// - Its opaque `dataRepresentation` (only usable by this device's Secure
 ///   Enclave) is kept as Keychain item `nvolt-se-<machineID>`.
-/// - One key per joined repo (ruling R6); the machine ID derives from its
-///   public key (`HWIdentity.machineID(forSPKI:)`, ruling R4).
+/// - One key per joined repo (ruling R6); the machine ID is the user's name
+///   plus its public key's fingerprint suffix (`HWIdentity.machineID(name:spki:)`, rc2).
 ///
 /// gomobile calls it from Go threads: the state is immutable apart from
 /// `lastError`, which is lock-protected. Sendable invariant: the LAContext
@@ -38,10 +38,11 @@ public final class SEClassicalKey: NSObject, MobileClassicalKeyProtocol, @unchec
     /// The last hardware error this key threw to Go (see `HWIdentity.diagnose`).
     public var lastError: HWError? { errors.value }
 
-    /// Creates a new Secure Enclave key, derives its machine ID and stores the
-    /// key blob as `nvolt-se-<machineID>` (with the current biometry state, so
-    /// a later re-enrolment is detected before the key is used). No prompt.
-    public static func create() throws(HWError) -> SEClassicalKey {
+    /// Creates a new Secure Enclave key, derives its machine ID from
+    /// `machineName` and stores the key blob as `nvolt-se-<machineID>` (with
+    /// the current biometry state, so a later re-enrolment is detected before
+    /// the key is used). No prompt.
+    public static func create(machineName: String) throws(HWError) -> SEClassicalKey {
         guard SecureEnclave.isAvailable else { throw .unavailable("this device has no Secure Enclave") }
         var cfErr: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(
@@ -58,7 +59,7 @@ public final class SEClassicalKey: NSObject, MobileClassicalKeyProtocol, @unchec
             throw HWError.resolveSEFailure(error, machineID: "", itemPresent: true,
                                            storedHash: nil, currentHash: nil)
         }
-        let id = HWIdentity.machineID(forSPKI: key.publicKey.derRepresentation)
+        let id = HWIdentity.machineID(name: machineName, spki: key.publicKey.derRepresentation)
         try Keychain.replace(account: account(id), data: key.dataRepresentation, access: nil,
                              generic: HWIdentity.biometryStateHash())
         return SEClassicalKey(key: key, machineID: id)
