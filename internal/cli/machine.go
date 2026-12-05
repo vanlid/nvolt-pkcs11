@@ -617,6 +617,16 @@ func runMachineList() error {
 		return err
 	}
 
+	// Org vault: pull first like the other read commands, but best effort:
+	// a list is still useful offline, so a failed pull only says the list
+	// may be out of date (rc2 full test 10.M2).
+	if vault.IsGlobalMode(vaultPath) {
+		repoPath := vault.GetRepoPathFromVault(vaultPath)
+		if err := git.SafePull(repoPath); err != nil {
+			ui.Warning("%s", fmt.Sprintf("Could not pull %s, showing the local copy (may be out of date): %v", repoPath, firstLine(err.Error())))
+		}
+	}
+
 	// List machines (machines are at root level)
 	paths := vault.GetVaultPaths(vaultPath, "")
 	machines, err := vault.ListMachines(paths)
@@ -955,4 +965,13 @@ func init() {
 	machineGrantCmd.Flags().StringP("project", "p", "", "Project name (auto-detected if not specified)")
 
 	rootCmd.AddCommand(machineCmd)
+}
+
+// firstLine is s up to its first newline (git errors append their whole
+// output).
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
 }

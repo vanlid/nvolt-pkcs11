@@ -1,16 +1,28 @@
 package git
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
-// Clone clones a Git repository to the specified path
+// Clone clones a Git repository to the specified path.
+//
+// The clone gets core.autocrlf=false in its own .git/config (never the
+// user's global config): vault files are written by pqvolt with LF and
+// never edited by hand, so the work tree should hold the repository's bytes
+// exactly. With Git for Windows' default (system core.autocrlf=true) a
+// checkout writes CRLF while pqvolt writes LF, and a file git checked out
+// and pqvolt rewrote with the same content then shows as modified (git
+// status compares sizes first) and blocks every later pull (rc2 PC finding
+// 5). core.safecrlf only acts when a conversion happens, so with autocrlf
+// off it needs no setting.
 func Clone(repoURL, targetPath string) error {
-	cmd := exec.Command("git", "clone", repoURL, targetPath)
+	cmd := exec.Command("git", "clone", "-c", "core.autocrlf=false", repoURL, targetPath)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git clone failed: %w\nOutput: %s", err, string(output))
@@ -187,7 +199,13 @@ func SafePull(repoPath string) error {
 		return fmt.Errorf("failed to check for uncommitted changes: %w", err)
 	}
 	if hasChanges {
-		return fmt.Errorf("cannot pull: you have uncommitted changes. Commit or stash them first")
+		healed, herr := healStatOnlyChanges(repoPath)
+		if herr != nil {
+			return fmt.Errorf("failed to check for uncommitted changes: %w", herr)
+		}
+		if !healed {
+			return fmt.Errorf("cannot pull: you have uncommitted changes. Commit or stash them first")
+		}
 	}
 
 	// Perform pull
@@ -207,6 +225,43 @@ func SafePull(repoPath string) error {
 	return nil
 }
 
+// healStatOnlyChanges handles a work tree that `git status` lists as
+// modified although no file differs from the index once git's own
+// line-ending conversion is applied: with core.autocrlf=true (Git for
+// Windows' default, in clones made before pqvolt set core.autocrlf=false)
+// a file checked out as CRLF and rewritten by pqvolt (or an older pqvolt's
+// rollback) as LF has another size, which git status reports as " M",
+// while `git diff` (which compares content) shows nothing. Such files are
+// checked out again from the index (git writes them, with its conversion),
+// which changes no content. Returns true when the work tree is clean
+// afterwards; false (nothing touched) when there is any real change, a
+// staged change or an untracked file.
+func healStatOnlyChanges(repoPath string) (bool, error) {
+	if err := exec.Command("git", "-C", repoPath, "diff", "--quiet").Run(); err != nil {
+		return false, nil // real unstaged change (exit 1) or error
+	}
+	if err := exec.Command("git", "-C", repoPath, "diff", "--cached", "--quiet").Run(); err != nil {
+		return false, nil
+	}
+	untracked, err := untrackedFiles(repoPath)
+	if err != nil {
+		return false, err
+	}
+	if len(untracked) > 0 {
+		return false, nil
+	}
+	cmd := exec.Command("git", "-C", repoPath, "checkout", "--", ".")
+	if o, err := cmd.CombinedOutput(); err != nil {
+		return false, fmt.Errorf("git checkout failed: %w\nOutput: %s", err, string(o))
+	}
+	return isClean(repoPath)
+}
+
+func isClean(repoPath string) (bool, error) {
+	changed, err := HasUncommittedChanges(repoPath)
+	return !changed, err
+}
+
 // HasRemoteBranches checks if the repository has any remote branches
 func HasRemoteBranches(repoPath string) (bool, error) {
 	cmd := exec.Command("git", "-C", repoPath, "ls-remote", "--heads", "origin")
@@ -217,8 +272,73 @@ func HasRemoteBranches(repoPath string) (bool, error) {
 	return strings.TrimSpace(string(output)) != "", nil
 }
 
-// CommitAndPush commits changes and pushes to remote
-func CommitAndPush(repoPath, message string, paths ...string) error {
+// pushAttempts bounds CommitAndPush's pull-rebase-push loop; pushBackoff is
+// the pause before attempt n+1 (n starting at 1). Variables so tests can
+// shorten them.
+var (
+	pushAttempts = 3
+	pushBackoff  = func(attempt int) time.Duration { return time.Duration(attempt) * 300 * time.Millisecond }
+	// testHookBeforePush, when set (tests only), runs right before each push.
+	testHookBeforePush func(attempt int)
+)
+
+// pushRaceMarkers are git push outputs that mean "someone else updated the
+// branch in between" (the remote moved after our pull): a fresh pull
+// --rebase and another push can succeed. Anything else (a hook that
+// declines, no permission, network) is not retried.
+var pushRaceMarkers = []string{
+	"(fetch first)",
+	"non-fast-forward",
+	"cannot lock ref",
+	"failed to update ref",
+	"incorrect old value",
+	"(stale info)",
+}
+
+func isPushRace(output string) bool {
+	for _, m := range pushRaceMarkers {
+		if strings.Contains(output, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// ErrRebaseConflict: the local commit and a commit pushed by another machine
+// change the same file; not retried (a real conflict).
+var ErrRebaseConflict = errors.New("another machine changed the same vault files at the same time")
+
+// CommitAndPush stages paths, commits and pushes, as one transaction:
+//
+//   - a push rejected because another machine pushed in between (non-fast-
+//     forward, or the remote ref moved during the push: "cannot lock ref")
+//     is retried: pull --rebase, push again, up to pushAttempts in all with
+//     a short backoff; a rebase conflict is a real failure;
+//   - on any failure the branch, index and work tree are put back to the
+//     commit HEAD was on when CommitAndPush was called (rebase aborted,
+//     git reset --hard): no local-only commit ("ahead 1") and no
+//     modified tracked file stay behind. Files git restores come from git
+//     (its own line-ending conversion), never rewritten by pqvolt.
+//     Untracked files the caller wrote and that were not committed are the
+//     caller's to remove (git.Checkpoint does that).
+//
+// The one exception is a repo with no commit yet (vault creation): there
+// is nothing to reset to, so a failed first push leaves the commit for the
+// next run (`join` pushes unpushed commits, see HasUnpushedCommits).
+func CommitAndPush(repoPath, message string, paths ...string) (err error) {
+	preHead, herr := HeadCommit(repoPath)
+	if herr != nil {
+		preHead = "" // unborn branch
+	}
+	defer func() {
+		if err == nil || preHead == "" {
+			return
+		}
+		if rerr := ResetHard(repoPath, preHead); rerr != nil {
+			err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
+		}
+	}()
+
 	// Add specified paths first (before pull)
 	if len(paths) > 0 {
 		if err := Add(repoPath, paths...); err != nil {
@@ -231,35 +351,85 @@ func CommitAndPush(repoPath, message string, paths ...string) error {
 		return fmt.Errorf("failed to commit: %w", err)
 	}
 
+	for attempt := 1; ; attempt++ {
+		output, perr := pullAndPush(repoPath, attempt)
+		if perr == nil {
+			return nil
+		}
+		if !isPushRace(output) {
+			return perr
+		}
+		if attempt >= pushAttempts {
+			return fmt.Errorf("failed to push after %d attempts (other machines kept pushing; nothing was changed, run the command again): %w", attempt, perr)
+		}
+		time.Sleep(pushBackoff(attempt))
+	}
+}
+
+// pullAndPush rebases the local commits onto the remote branch (if it has
+// any) and pushes. output is the push's output when the push itself failed
+// ("" for any other failure).
+func pullAndPush(repoPath string, attempt int) (output string, err error) {
 	// Check if there are remote branches (skip pull for empty repos)
 	hasRemote, err := HasRemoteBranches(repoPath)
 	if err != nil {
-		return fmt.Errorf("failed to check remote branches: %w", err)
+		return "", fmt.Errorf("failed to check remote branches: %w", err)
 	}
-
-	// Only pull if there are remote branches
 	if hasRemote {
 		if err := Pull(repoPath); err != nil {
-			return fmt.Errorf("failed to pull before push: %w", err)
+			if c, _ := rebaseInProgress(repoPath); c {
+				_ = exec.Command("git", "-C", repoPath, "rebase", "--abort").Run()
+				return "", fmt.Errorf("failed to pull before push: %w: %v", ErrRebaseConflict, err)
+			}
+			return "", fmt.Errorf("failed to pull before push: %w", err)
 		}
 	}
-
-	// Push to remote
+	if testHookBeforePush != nil {
+		testHookBeforePush(attempt)
+	}
+	args := []string{"-C", repoPath, "push"}
 	if !hasRemote {
 		// For empty repos (no remote branches), use --set-upstream on first push
-		cmd := exec.Command("git", "-C", repoPath, "push", "--set-upstream", "origin", "HEAD")
-		output, err := cmd.CombinedOutput()
+		args = append(args, "--set-upstream", "origin", "HEAD")
+	}
+	out, err := exec.Command("git", args...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("failed to push: git push failed: %w\nOutput: %s", err, string(out))
+	}
+	return "", nil
+}
+
+// rebaseInProgress reports whether a rebase stopped (e.g. on a conflict).
+func rebaseInProgress(repoPath string) (bool, error) {
+	for _, d := range []string{"rebase-merge", "rebase-apply"} {
+		out, err := exec.Command("git", "-C", repoPath, "rev-parse", "--git-path", d).Output()
 		if err != nil {
-			return fmt.Errorf("git push --set-upstream failed: %w\nOutput: %s", err, string(output))
+			return false, err
 		}
-	} else {
-		// Normal push for repos with existing remote branches
-		if err := Push(repoPath); err != nil {
-			return fmt.Errorf("failed to push: %w", err)
+		p := strings.TrimSpace(string(out))
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(repoPath, p)
+		}
+		if _, err := os.Stat(p); err == nil {
+			return true, nil
 		}
 	}
+	return false, nil
+}
 
-	return nil
+// HasUnpushedCommits reports whether HEAD has commits that no origin
+// remote-tracking branch contains (a commit whose push failed with an older
+// pqvolt, or a first push to an empty remote that failed). False for a repo
+// with no commit.
+func HasUnpushedCommits(repoPath string) (bool, error) {
+	if _, err := HeadCommit(repoPath); err != nil {
+		return false, nil
+	}
+	out, err := exec.Command("git", "-C", repoPath, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("git rev-list failed: %w\nOutput: %s", err, string(out))
+	}
+	return strings.TrimSpace(string(out)) != "0", nil
 }
 
 // FileHistory represents the git history of a file
@@ -390,6 +560,20 @@ func (c *Checkpoint) Rollback() error {
 		return fmt.Errorf("removing new files: %s", strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+// IsTracked reports whether path (absolute, or relative to repoPath) is a
+// file in repoPath's index. False on any error.
+func IsTracked(repoPath, path string) bool {
+	if filepath.IsAbs(path) {
+		rel, err := filepath.Rel(repoPath, path)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return false
+		}
+		path = rel
+	}
+	cmd := exec.Command("git", "-C", repoPath, "ls-files", "--error-unmatch", "--", filepath.ToSlash(path))
+	return cmd.Run() == nil
 }
 
 // untrackedFiles lists untracked, non-ignored files, repo-relative with

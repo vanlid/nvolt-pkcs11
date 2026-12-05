@@ -107,12 +107,14 @@ func runVaultPolicy(scheme string, set bool) (err error) {
 		if err == nil {
 			return
 		}
+		repo := ""
 		if global {
 			if rerr := cp.Rollback(); rerr != nil {
 				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
 			}
+			repo = repoPath
 		}
-		backup.restore()
+		backup.restoreIn(repo)
 	}()
 
 	if scheme == "hybrid" {
