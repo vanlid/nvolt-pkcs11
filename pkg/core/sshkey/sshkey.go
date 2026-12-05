@@ -27,6 +27,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"strings"
 
 	"filippo.io/edwards25519"
 	"golang.org/x/crypto/ssh"
@@ -188,9 +189,14 @@ func Parse(data []byte, pass PassphraseFunc) (*Key, error) {
 		if perr != nil {
 			return nil, perr
 		}
+		if len(pw) == 0 {
+			// An empty passphrase (just Enter) never decrypts an encrypted
+			// key; bcrypt_pbkdf would reject it with a raw error.
+			return nil, ErrWrongPassphrase
+		}
 		raw, err = ssh.ParseRawPrivateKeyWithPassphrase(data, pw)
 		clear(pw)
-		if errors.Is(err, x509.IncorrectPasswordError) {
+		if errors.Is(err, x509.IncorrectPasswordError) || isEmptyPasswordErr(err) {
 			return nil, ErrWrongPassphrase
 		}
 	}
@@ -205,6 +211,13 @@ func Parse(data []byte, pass PassphraseFunc) (*Key, error) {
 		return nil, fmt.Errorf("ssh key type mismatch: file says %s, private key is %s", t, k.SSHType)
 	}
 	return k, nil
+}
+
+// isEmptyPasswordErr reports x/crypto's bcrypt_pbkdf "empty password" error,
+// which has no typed form (defensive; Parse already short-circuits an empty
+// passphrase).
+func isEmptyPasswordErr(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "empty password")
 }
 
 func convert(raw any) (*Key, error) {

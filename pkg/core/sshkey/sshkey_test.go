@@ -341,3 +341,25 @@ func TestRFC7748X25519(t *testing.T) {
 		t.Fatal("RFC 7748 vector mismatch")
 	}
 }
+
+func TestParseEncryptedEd25519EmptyAndWrongPassphrase(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := openssh(t, priv, "right")
+	for name, pw := range map[string]string{"empty": "", "wrong": "nope"} {
+		_, err := Parse(data, func() ([]byte, error) { return []byte(pw), nil })
+		if !errors.Is(err, ErrWrongPassphrase) {
+			t.Errorf("%s passphrase: got %v, want ErrWrongPassphrase", name, err)
+		}
+	}
+	_, err = Parse(data, func() ([]byte, error) { return nil, nil })
+	if !errors.Is(err, ErrWrongPassphrase) {
+		t.Errorf("nil passphrase: got %v", err)
+	}
+	k, err := Parse(data, func() ([]byte, error) { return []byte("right"), nil })
+	if err != nil || k.SSHType != TypeEd25519 {
+		t.Fatalf("correct passphrase: %v", err)
+	}
+}

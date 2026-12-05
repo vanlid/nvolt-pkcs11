@@ -295,3 +295,17 @@ func TestSoftwareSealerKeyFileSurvivesReencoding(t *testing.T) {
 		})
 	}
 }
+
+func TestKeyFileEmptyPassphraseCountsAsWrong(t *testing.T) {
+	p, _ := keyFileMachine(t, sshtest.Ed25519, "right")
+	before := sshtest.Snapshot(t, p)
+	fp := withPrompter(t, "", "", "")
+	_, _, err := LoadClassicalKey()
+	if !errors.Is(err, sshkey.ErrWrongPassphrase) || !strings.Contains(err.Error(), "3 attempts") {
+		t.Fatalf("3 empty answers: %v", err)
+	}
+	if len(fp.calls) != 3 {
+		t.Fatalf("%d prompts, want 3", len(fp.calls))
+	}
+	sshtest.AssertUntouched(t, p, before)
+}
