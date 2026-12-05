@@ -255,3 +255,59 @@ func TestWrapVersionsAndAudit(t *testing.T) {
 		t.Fatalf("Audit with junk: %v %v", fs, err)
 	}
 }
+
+// In an org vault, a hybrid wrap in ANOTHER project is proof too: the
+// machine lost its pq block and must not get a classical wrap here.
+func TestNoDowngradeAcrossOrgProjects(t *testing.T) {
+	a := newOrgVault(t, "alpha")
+	root := filepath.Dir(a.MachinesDir)
+	b := Vault{MachinesDir: a.MachinesDir, WrappedKeysDir: filepath.Join(root, "beta", "wrapped_keys"),
+		SecretsDir: filepath.Join(root, "beta", "secrets"), Project: "beta"}
+	f := rsaMachine(t, "m1", true)
+	saveMachine(t, a, f.m)
+	if err := a.WrapFor(f.m, "prod", masterKey(t), "m1"); err != nil {
+		t.Fatal(err)
+	}
+	f.m.PQ = nil
+	saveMachine(t, a, f.m)
+	if err := b.CheckWrappable(f.m); err == nil || !strings.Contains(err.Error(), "previously had a v2 wrap") {
+		t.Fatalf("hybrid wrap in project alpha not seen from beta: %v", err)
+	}
+}
+
+// A Secure Enclave machine always has its ML-KEM key (machine init): without
+// a pq block it is a downgrade, refused even with no hybrid wrap anywhere,
+// and Audit reports its classical wrap like a pq machine's.
+func TestSecureEnclaveRequiresPQ(t *testing.T) {
+	v := newProjectVault(t)
+	e := p256Machine(t, "se1", false)
+	e.m.KeySource = &types.KeySource{Source: types.KeySourceSecureEnclave, PQSealer: "keychain"}
+	saveMachine(t, v, e.m)
+	err := v.CheckWrappable(e.m)
+	if err == nil || !strings.Contains(err.Error(), "Secure Enclave") {
+		t.Fatalf("pq-less Secure Enclave machine accepted: %v", err)
+	}
+	// A classical wrap written for it (old binary) is an audit finding.
+	other := p256Machine(t, "c1", false)
+	saveMachine(t, v, other.m)
+	if err := v.WrapFor(other.m, "prod", masterKey(t), "c1"); err != nil {
+		t.Fatal(err)
+	}
+	src, _ := os.ReadFile(wrapPath(v, "prod", "c1"))
+	if err := os.WriteFile(wrapPath(v, "prod", "se1"), src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := v.Audit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range fs {
+		if f.MachineID == "se1" && f.Kind == FindingClassicalWrapForPQMachine {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no finding for the Secure Enclave machine's classical wrap: %+v", fs)
+	}
+}
