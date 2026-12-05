@@ -69,7 +69,7 @@ struct SecretView: View {
             } header: {
                 Text(key == nil ? "Value" : "Change value")
             } footer: {
-                Text("Saved on this \(model.device.noun) only; Push on the repo screen publishes it.")
+                Text("Saved on this \(model.device.noun) only; Push (top right) publishes it.")
             }
             if let key {
                 Section {

@@ -2,7 +2,9 @@ package dev.vanlid.pqvolt.ui
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -838,4 +840,86 @@ class FlowsTest {
 
     private fun draftLength(): Int = rule.onNode(hasSetTextAction() and hasText("New value"))
         .fetchSemanticsNode().config[SemanticsProperties.EditableText].text.length
+
+    // --- rc2 UX: Sync/Push in the header of the lower screens -----------------------
+
+    private fun headerSync() = rule.onNodeWithTag(HEADER_SYNC_TAG)
+    private fun headerPush() = rule.onNodeWithTag(HEADER_PUSH_TAG)
+
+    @Test
+    fun headerOffersSyncBelowRepoScreenOnly() {
+        val h = show(joined())
+        headerSync().assertDoesNotExist() // repo list
+        click("acme_vault")
+        headerSync().assertDoesNotExist() // the repo screen has its own Sync/Push
+        rule.onAllNodesWithText("Sync").assertCountEquals(1)
+        click("web")
+        headerSync().assertIsDisplayed().assertIsEnabled() // environments
+        headerPush().assertDoesNotExist()
+        click("prod")
+        headerSync().assertIsDisplayed() // keys
+        headerPush().assertDoesNotExist()
+        click("API_KEY")
+        headerSync().assertIsDisplayed() // secret
+        click("Back")
+        click("Grant access")
+        headerSync().assertIsDisplayed() // access
+        headerPush().assertDoesNotExist()
+        assertTrue("push" !in h.client.calls)
+    }
+
+    @Test
+    fun headerSyncShowsSummaryAndUnpushedCount() {
+        val h = show(joined())
+        openKeys()
+        val syncsBefore = h.client.calls.count { it == "sync" }
+        h.client.syncSummary = SYNC_SUMMARIES[1]
+        headerSync().performClick()
+        seen("Updated: 2 new change(s) (latest: add GREETING) · 1 local change(s) not pushed")
+        seen("1 local change(s) not pushed")
+        headerPush().assertIsDisplayed().assertIsEnabled()
+        assertTrue("no fingerprint for Sync", "unlock" !in h.client.calls)
+        assertEquals(syncsBefore + 1, h.client.calls.count { it == "sync" })
+        seen("API_KEY") // still on the keys screen
+    }
+
+    @Test
+    fun headerPushAppearsAfterLocalEditAndPushes() {
+        val h = show(joined())
+        saveDraft()
+        seen("Saved API_KEY locally", substring = true)
+        seen("Local changes not pushed")
+        headerPush().performClick()
+        assertTrue("push" in h.client.calls)
+        seen("Pushed")
+        headerPush().assertDoesNotExist()
+        absent("Local changes not pushed")
+        headerSync().assertIsDisplayed()
+    }
+
+    @Test
+    fun headerActionsDisabledWhileBusy() {
+        val io = ManualDispatcher()
+        val client = FakeVaultClient().apply {
+            machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
+            syncSummary = SYNC_SUMMARIES[1]
+        }
+        val blobs = MemBlobStore().apply { this.blobs["acme_vault"] = byteArrayOf(9, 9) }
+        show(Harness(client = client, blobs = blobs, io = io, ids = MemMachineIdStore().apply { ids["acme_vault"] = MACHINE }))
+        io.runAll()
+        click("acme_vault"); io.runAll()
+        click("web"); io.runAll()
+        click("prod"); io.runAll()
+        headerSync().assertIsEnabled()
+        headerPush().assertIsEnabled() // the repo screen's sync reported 1 local change
+        headerSync().performClick()
+        rule.waitForIdle()
+        assertTrue(io.pending > 0)
+        headerSync().assertIsNotEnabled()
+        headerPush().assertIsNotEnabled()
+        io.runAll()
+        rule.waitForIdle()
+        headerSync().assertIsEnabled()
+        headerPush().assertIsEnabled()
+    }
 }
