@@ -3,6 +3,11 @@ Module: OpenSC (YubiKey, smart cards)
   Token: PIV_II
     no key yet
     Could not read which PIV slots are in use.
-    On a YubiKey: run `ykman piv info`, pick a slot that is empty, and use it with
-    `ykman piv keys generate --algorithm RSA2048 <slot> pub.pem` (this replaces whatever is in the slot),
+    A key in a retired slot (82-95) is only listed when the card has a PIV Key History object;
+    ykman does not write one. If your key is in a retired slot, add the object yourself
+    (it only changes what OpenSC lists, no key is touched; 0x14 = 20 retired slots, 82-95):
+      printf '\xc1\x01\x14\xc2\x01\x00\xfe\x00' > key-history.bin
+      ykman piv objects import KEY_HISTORY key-history.bin
+    For a new key on a YubiKey: run `ykman piv info`, pick a slot that is empty, and use it with
+    `ykman piv keys generate --algorithm ECCP256 <slot> pub.pem` (this replaces whatever is in the slot),
     then `ykman piv certificates generate --subject "CN=pqvolt" <slot> pub.pem`.

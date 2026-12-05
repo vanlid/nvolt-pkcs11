@@ -40,7 +40,16 @@ func TestSwtpmCLIEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// pkcs11 generate only creates a key on an empty token (item 19 C), and
+	// both loader passes share the harness's token store: use a fresh store
+	// under a short path (wolfPKCS11 2.2's 64-byte limit).
+	store, err := os.MkdirTemp("/tmp", "nvt-rsa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(store) })
 	env := append(os.Environ(),
+		"WOLFPKCS11_TOKEN_PATH="+store,
 		"HOME="+home,
 		"NVOLT_CONFIG="+filepath.Join(home, ".nvolt"),
 		"NVOLT_PKCS11_PIN="+pin,

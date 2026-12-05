@@ -59,10 +59,14 @@ func runRebind() error {
 		return err
 	}
 
+	if rebindPKCS11 && isECMachine(mi) {
+		// EC key (token or SSH key file) to the same EC key on a token.
+		return rebindECToHardware(mi, homePaths)
+	}
 	if rebindPKCS11 {
 		identityPub, err := nvcrypto.DecodePublicKeyPEM([]byte(mi.PublicKey))
 		if err != nil {
-			return fmt.Errorf("rebind --pkcs11 needs an RSA identity (this machine is key_type %q): %w", mi.KeyType, err)
+			return fmt.Errorf("rebind --pkcs11 needs an RSA identity or an EC p256/p384/p521 one (this machine is key_type %q): %w", mi.KeyType, err)
 		}
 		return rebindToHardware(mi, identityPub, homePaths)
 	}

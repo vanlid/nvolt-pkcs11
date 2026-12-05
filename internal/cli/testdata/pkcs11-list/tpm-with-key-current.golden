@@ -3,3 +3,4 @@ Module: built-in TPM (wolfPKCS11)
   TPM:   Mfg AMD (0), Vendor AMD, Fw 6.32 (0x20006), FIPS 140-2 0, CC-EAL4 0
   Token: wolfPKCS11   <- used by this machine
     RSA-2048  id 01   <- this machine's key
+      usable by pqvolt: yes (rsa-oaep-sha256)

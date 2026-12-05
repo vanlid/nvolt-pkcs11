@@ -232,3 +232,59 @@ func packMechGCMWindows(mechanism uintptr, iv, aad []byte, tagBits int, packed b
 	binary.LittleEndian.PutUint32(g[winGCMTagBitsOff:], uint32(tagBits))
 	return buf
 }
+
+// Windows CK_ECDH1_DERIVE_PARAMS (LLP64), for CKM_ECDH1_DERIVE (rc2 items
+// 19-20). The leading kdf/ulSharedDataLen CK_ULONGs and the pSharedData
+// pointer are at the same offsets in both ABIs; pPublicData moves from @20
+// (pack(1)) to @24 (natural, 4 bytes of padding after ulPublicDataLen):
+//
+//	pack(1):  kdf@0, ulSharedDataLen@4, pSharedData@8 (ptr8), ulPublicDataLen@16, pPublicData@20 (ptr8)   size 28
+//	natural:  kdf@0, ulSharedDataLen@4, pSharedData@8 (ptr8), ulPublicDataLen@16, pPublicData@24 (ptr8)   size 32
+//
+// wolfPKCS11 checks ulParameterLen == sizeof(CK_ECDH1_DERIVE_PARAMS), so the
+// size must match the module's packing (mechPacked). pqvolt uses CKD_NULL
+// with no shared data, so pSharedData is NULL and ulSharedDataLen 0.
+const (
+	winECDHSize      = 28
+	winECDHPubPtrOff = 20
+	natECDHSize      = 32
+	natECDHPubPtrOff = 24
+
+	winECDHKdfOff       = 0
+	winECDHPubLenOff    = 16
+	winECDHSharedLenOff = 4
+)
+
+// ecdhLayout returns the CK_ECDH1_DERIVE_PARAMS size and pPublicData offset.
+func ecdhLayout(packed bool) (size, pubPtrOff int) {
+	if packed {
+		return winECDHSize, winECDHPubPtrOff
+	}
+	return natECDHSize, natECDHPubPtrOff
+}
+
+// packMechECDHWindows marshals a Windows-ABI CK_MECHANISM whose parameter is
+// a CK_ECDH1_DERIVE_PARAMS, in ONE buffer:
+//
+//	[CK_MECHANISM header][CK_ECDH1_DERIVE_PARAMS][public data copy]
+//
+// pParameter points at the params and pPublicData at the copy, so the buffer
+// is the single keep-alive anchor (as packMechGCMWindows).
+func packMechECDHWindows(mechanism, kdf uintptr, pub []byte, packed bool) []byte {
+	hdr, paramOff, lenOff := mechLayout(packed)
+	size, pubPtrOff := ecdhLayout(packed)
+	pubOff := hdr + size
+	buf := make([]byte, pubOff+len(pub))
+	binary.LittleEndian.PutUint32(buf[winMechTypeOff:], uint32(mechanism))
+	binary.LittleEndian.PutUint64(buf[paramOff:], uint64(uintptr(unsafe.Pointer(&buf[hdr]))))
+	binary.LittleEndian.PutUint32(buf[lenOff:], uint32(size))
+	p := buf[hdr : hdr+size]
+	binary.LittleEndian.PutUint32(p[winECDHKdfOff:], uint32(kdf))
+	binary.LittleEndian.PutUint32(p[winECDHSharedLenOff:], 0)
+	binary.LittleEndian.PutUint32(p[winECDHPubLenOff:], uint32(len(pub)))
+	if len(pub) > 0 {
+		copy(buf[pubOff:], pub)
+		binary.LittleEndian.PutUint64(p[pubPtrOff:], uint64(uintptr(unsafe.Pointer(&buf[pubOff]))))
+	}
+	return buf
+}

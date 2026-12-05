@@ -60,7 +60,8 @@ type ckMech struct {
 	m    CK_MECHANISM
 	oaep *ckOAEPParams
 	gcm  *ckGCMParams
-	keep [][]byte // IV/AAD copies referenced by gcm
+	ecdh *ckECDHParams
+	keep [][]byte // IV/AAD copies referenced by gcm, peer point referenced by ecdh
 }
 
 // packMechanismSimple builds a CK_MECHANISM with no parameter (e.g.
@@ -142,4 +143,30 @@ type ckGCMParams struct {
 	AAD     unsafe.Pointer
 	AADLen  uintptr
 	TagBits uintptr
+}
+
+// ckECDHParams is CK_ECDH1_DERIVE_PARAMS for CKM_ECDH1_DERIVE (LP64,
+// natural alignment: 40 bytes).
+type ckECDHParams struct {
+	Kdf           uintptr
+	SharedDataLen uintptr
+	SharedData    unsafe.Pointer
+	PublicDataLen uintptr
+	PublicData    unsafe.Pointer
+}
+
+// packMechanismECDH builds a CKM_ECDH1_DERIVE mechanism: kdf (CKD_NULL), no
+// shared data, pub as the peer's public point. The point is copied and the
+// copy anchored in the returned value.
+func packMechanismECDH(mechanism, kdf uintptr, pub []byte, _ bool) *ckMech {
+	c := &ckMech{}
+	p := &ckECDHParams{Kdf: kdf, PublicDataLen: uintptr(len(pub))}
+	if len(pub) > 0 {
+		v := append([]byte(nil), pub...)
+		c.keep = append(c.keep, v)
+		p.PublicData = unsafe.Pointer(&v[0])
+	}
+	c.ecdh = p
+	c.m = CK_MECHANISM{Mechanism: mechanism, Param: unsafe.Pointer(p), ParamLen: unsafe.Sizeof(*p)}
+	return c
 }

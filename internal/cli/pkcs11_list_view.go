@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/pkcs11"
 )
 
@@ -138,21 +139,9 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 	}
 	fmt.Fprintf(w, "  Token: %s%s\n", tok.Label, marker)
 
-	if len(tok.Keys) == 0 {
-		if slots, known := pivSlotsInUse(m, tok); known && len(slots) > 0 {
-			fmt.Fprintf(w, "    no RSA key pqvolt can use yet (PIV slot %s holds another key or certificate)\n", strings.Join(slots, ", "))
-		} else {
-			fmt.Fprintln(w, "    no key yet")
-		}
-		renderNoKeyHint(w, m, tok)
-		return
-	}
+	usable := 0
 	for _, k := range tok.Keys {
-		size := "RSA (size hidden until login)"
-		if k.Bits > 0 {
-			size = fmt.Sprintf("RSA-%d", k.Bits)
-		}
-		line := fmt.Sprintf("    %s  id %s", size, hex.EncodeToString(k.ID))
+		line := fmt.Sprintf("    %s  id %s", k.Describe(), hex.EncodeToString(k.ID))
 		if slot := pivSlot(m, tok, k.ID); slot != "" {
 			line += " (PIV slot " + slot + ")"
 		}
@@ -160,6 +149,12 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 			line += "   <- this machine's key"
 		}
 		fmt.Fprintln(w, line)
+		if scheme, reason := keyVerdict(m, tok, k); reason == "" {
+			usable++
+			fmt.Fprintf(w, "      usable by pqvolt: yes (%s)\n", scheme)
+		} else {
+			fmt.Fprintf(w, "      usable by pqvolt: no (%s)\n", reason)
+		}
 		if v.Verbose {
 			if k.Label != "" {
 				fmt.Fprintf(w, "      Label: %s\n", k.Label)
@@ -169,17 +164,72 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 			}
 		}
 	}
+	if usable > 0 {
+		return
+	}
+	switch slots, known := pivSlotsInUse(m, tok); {
+	case len(tok.Keys) > 0:
+		fmt.Fprintln(w, "    no key pqvolt can use yet")
+	case known && len(slots) > 0:
+		fmt.Fprintf(w, "    no key pqvolt can use yet (PIV slot %s holds another key or certificate)\n", strings.Join(slots, ", "))
+	default:
+		fmt.Fprintln(w, "    no key yet")
+	}
+	renderNoKeyHint(w, m, tok)
+}
+
+// keyVerdict decides whether pqvolt can use key k of tok on m's hardware
+// (keyprovider capability table + the module's mechanisms): the scheme, or
+// the reason it cannot ("" scheme).
+func keyVerdict(m moduleView, tok pkcs11.TokenListing, k pkcs11.KeyInfo) (scheme, reason string) {
+	hw := keyprovider.HardwareForModule(m.Path, tok.Label)
+	if m.Kind == moduleTPM {
+		hw = keyprovider.HardwareTPM
+	}
+	scheme, err := keyprovider.CheckKey(hw, k.KeyType, k.Bits, keyprovider.MechsOf(tok))
+	if err != nil {
+		return "", err.Error()
+	}
+	return scheme, ""
+}
+
+// generateHintTypes describes `pkcs11 generate`'s default and --key-type
+// choices for tok: "EC P-256 by default; --key-type rsa2048|...".
+func generateHintTypes(m moduleView, tok pkcs11.TokenListing) string {
+	hw := keyprovider.HardwareForModule(m.Path, tok.Label)
+	if m.Kind == moduleTPM {
+		hw = keyprovider.HardwareTPM
+	}
+	mechs := keyprovider.MechsOf(tok)
+	var names []string
+	for _, g := range keyprovider.GenerateChoices(hw, mechs) {
+		names = append(names, g.Name)
+	}
+	return fmt.Sprintf("%s by default; --key-type %s",
+		keyprovider.GenKeyTypeDesc(keyprovider.DefaultNewKeyType(hw, mechs)), strings.Join(names, "|"))
+}
+
+// usableTokenKeys returns the keys of tok that pqvolt can use on module.
+func usableTokenKeys(module string, tok pkcs11.TokenListing) []pkcs11.KeyInfo {
+	m := moduleView{Kind: moduleKindOf(module, ""), Path: module}
+	var out []pkcs11.KeyInfo
+	for _, k := range tok.Keys {
+		if _, reason := keyVerdict(m, tok, k); reason == "" {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // renderNoKeyHint prints how to create a key, only for the module it applies to.
 func renderNoKeyHint(w io.Writer, m moduleView, tok pkcs11.TokenListing) {
 	switch m.Kind {
 	case moduleTPM:
-		fmt.Fprintln(w, "    Create one on the TPM with:")
+		fmt.Fprintf(w, "    Create one on the TPM with (%s):\n", generateHintTypes(m, tok))
 		fmt.Fprintf(w, "      pqvolt pkcs11 generate --pkcs11-module embedded --token %s\n", tok.Label)
 	case moduleOpenSC:
 		if !pivToken(m, tok) {
-			fmt.Fprintln(w, "    Create an RSA key with the card's own management tool.")
+			fmt.Fprintln(w, "    Create an RSA or EC P-256 key with the card's own management tool.")
 			return
 		}
 		// Never a slot-specific command: OpenSC does not show a PIV key that
@@ -189,20 +239,41 @@ func renderNoKeyHint(w io.Writer, m moduleView, tok pkcs11.TokenListing) {
 		} else if len(slots) > 0 {
 			fmt.Fprintf(w, "    PIV slots seen in use: %s (a key without a certificate is not shown here).\n", strings.Join(slots, ", "))
 		}
-		fmt.Fprintln(w, "    On a YubiKey: run `ykman piv info`, pick a slot that is empty, and use it with")
-		fmt.Fprintln(w, "    `ykman piv keys generate --algorithm RSA2048 <slot> pub.pem` (this replaces whatever is in the slot),")
+		// Retired slots (item 19 D): OpenSC lists 82-95 only when the PIV Key
+		// History object says they are in use, and ykman never writes it.
+		// pqvolt explains and never writes the object itself.
+		fmt.Fprintln(w, "    A key in a retired slot (82-95) is only listed when the card has a PIV Key History object;")
+		fmt.Fprintln(w, "    ykman does not write one. If your key is in a retired slot, add the object yourself")
+		fmt.Fprintln(w, "    (it only changes what OpenSC lists, no key is touched; 0x14 = 20 retired slots, 82-95):")
+		fmt.Fprintln(w, `      printf '\xc1\x01\x14\xc2\x01\x00\xfe\x00' > key-history.bin`)
+		fmt.Fprintln(w, "      ykman piv objects import KEY_HISTORY key-history.bin")
+		fmt.Fprintln(w, "    For a new key on a YubiKey: run `ykman piv info`, pick a slot that is empty, and use it with")
+		fmt.Fprintln(w, "    `ykman piv keys generate --algorithm ECCP256 <slot> pub.pem` (this replaces whatever is in the slot),")
 		fmt.Fprintln(w, "    then `ykman piv certificates generate --subject \"CN=pqvolt\" <slot> pub.pem`.")
 	default:
-		fmt.Fprintln(w, "    Create one on the token with:")
+		fmt.Fprintf(w, "    Create one on the token with (%s):\n", generateHintTypes(m, tok))
 		fmt.Fprintf(w, "      pqvolt pkcs11 generate --pkcs11-module %s --token %s\n", m.Path, tok.Label)
 	}
 }
 
-// OpenSC exposes the PIV key slots under fixed object IDs.
-var pivSlotByID = []struct {
+// OpenSC exposes the PIV key slots under fixed object IDs: 01-04 for
+// 9a/9c/9d/9e and 05-18 (hex) for the retired key slots 82-95.
+var pivSlotByID = func() []struct {
 	id   byte
 	slot string
-}{{0x01, "9a"}, {0x02, "9c"}, {0x03, "9d"}, {0x04, "9e"}}
+} {
+	out := []struct {
+		id   byte
+		slot string
+	}{{0x01, "9a"}, {0x02, "9c"}, {0x03, "9d"}, {0x04, "9e"}}
+	for i := 0; i < 20; i++ {
+		out = append(out, struct {
+			id   byte
+			slot string
+		}{byte(0x05 + i), fmt.Sprintf("%x", 0x82+i)})
+	}
+	return out
+}()
 
 func pivToken(m moduleView, tok pkcs11.TokenListing) bool {
 	return m.Kind == moduleOpenSC && strings.Contains(strings.ToUpper(tok.Label), "PIV")
@@ -220,7 +291,7 @@ func pivSlot(m moduleView, tok pkcs11.TokenListing, id []byte) string {
 	return ""
 }
 
-// pivSlotsInUse returns the PIV key slots (9a/9c/9d/9e, in that order) that
+// pivSlotsInUse returns the PIV key slots (9a/9c/9d/9e, then 82-95) that
 // hold any visible key or certificate object, of any key type, and whether
 // the object listing succeeded (false: occupancy unknown). It only reports
 // what OpenSC shows; an empty result does not prove a slot is empty.

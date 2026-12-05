@@ -468,7 +468,11 @@ func (s *Session) findObjects(class C.CK_ULONG, rsaOnly bool, id []byte) ([]Obje
 		tmpl.addBytes(C.CKA_ID, id)
 	}
 	defer tmpl.free()
+	return s.findWithTemplate(tmpl)
+}
 
+// findWithTemplate runs the C_FindObjects loop for a prepared template.
+func (s *Session) findWithTemplate(tmpl *cTemplate) ([]Object, error) {
 	if rv := s.m.c(func() C.CK_RV { return C.C_FindObjectsInit(s.handle, tmpl.ptr(), tmpl.count()) }); rv != C.CKR_OK {
 		return nil, fmt.Errorf("C_FindObjectsInit: %s", rvStr(rv))
 	}
@@ -852,11 +856,13 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		if rv != C.CKR_OK {
 			continue
 		}
-		s := &Session{m: m, handle: handle}
-		keys := s.listRSAKeysOnToken(label)
+		s := &Session{m: m, handle: handle, slot: slot}
+		keys := s.listKeysOnToken(label, false)
 		ids, listed := s.listObjectIDsOnToken()
+		mechs, probed := s.ProbeMechanisms()
 		_ = s.Close()
-		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed})
+		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed,
+			Mechs: mechs, MechsProbed: probed})
 	}
 	return out, nil
 }

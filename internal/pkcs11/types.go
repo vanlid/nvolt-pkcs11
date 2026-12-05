@@ -64,6 +64,8 @@ const (
 	CKR_KEY_SIZE_RANGE          CKRV = 0x00000062
 	CKR_MECHANISM_PARAM_INVALID CKRV = 0x00000071
 	CKR_TEMPLATE_INCONSISTENT   CKRV = 0x000000D1
+	CKR_TEMPLATE_INCOMPLETE     CKRV = 0x000000D0
+	CKR_ATTRIBUTE_SENSITIVE     CKRV = 0x00000011
 	CKR_USER_ALREADY_LOGGED_IN  CKRV = 0x00000100
 	CKR_BUFFER_TOO_SMALL        CKRV = 0x00000150
 	// CKR_CRYPTOKI_NOT_INITIALIZED is also what a call on a closed Module
@@ -155,6 +157,22 @@ const (
 	CKK_AES         uintptr = 0x0000001F
 	CKM_AES_KEY_GEN uintptr = 0x00001080
 	CKM_AES_GCM     uintptr = 0x00001087
+
+	// EC keys and ECDH (rc2 items 19-20): the PKCS#11 EC key provider.
+	CKK_EC              uintptr = 0x00000003
+	CKK_GENERIC_SECRET  uintptr = 0x00000010
+	CKK_EC_EDWARDS      uintptr = 0x00000040
+	CKK_EC_MONTGOMERY   uintptr = 0x00000041
+	CKM_EC_KEY_PAIR_GEN uintptr = 0x00001040
+	CKM_ECDH1_DERIVE    uintptr = 0x00001050
+	CKD_NULL            uintptr = 0x00000001
+)
+
+// CK_MECHANISM_INFO.flags bits used for capability probing.
+const (
+	CKF_DECRYPT           uintptr = 0x00000200
+	CKF_GENERATE_KEY_PAIR uintptr = 0x00010000
+	CKF_DERIVE            uintptr = 0x00080000
 )
 
 // AES-GCM parameters nvolt always uses: a 96-bit IV supplied by the caller
@@ -223,6 +241,11 @@ const (
 
 	CKA_VALUE_LEN   uintptr = 0x00000161
 	CKA_EXTRACTABLE uintptr = 0x00000162
+
+	CKA_VALUE     uintptr = 0x00000011
+	CKA_DERIVE    uintptr = 0x0000010C
+	CKA_EC_PARAMS uintptr = 0x00000180
+	CKA_EC_POINT  uintptr = 0x00000181
 )
 
 func (r CKRV) String() string { return ckrvName(r) }
@@ -237,6 +260,7 @@ var ckrvNames = map[CKRV]string{
 	0x05:  "CKR_GENERAL_ERROR",
 	0x06:  "CKR_FUNCTION_FAILED",
 	0x07:  "CKR_ARGUMENTS_BAD",
+	0x11:  "CKR_ATTRIBUTE_SENSITIVE",
 	0x12:  "CKR_ATTRIBUTE_TYPE_INVALID",
 	0x13:  "CKR_ATTRIBUTE_VALUE_INVALID",
 	0x30:  "CKR_DEVICE_ERROR",
@@ -292,6 +316,19 @@ type KeyInfo struct {
 	// best-effort: empty when the public key or exponent could not be read
 	// during no-login discovery.
 	Fingerprint string
+	// KeyType is what kind of key this is (rc2 items 19-20): "rsa" (also
+	// the zero value "", for listings built before EC support), p256, p384,
+	// p521, secp256k1, "ec" (another or unparsable curve), ed25519, x25519,
+	// ed448, x448, or "unknown" (CKKeyType says which). Whether pqvolt can
+	// use it on this hardware is the key provider's capability table.
+	KeyType string
+	// Curve is the curve OID (or name) of an "ec" key, for display.
+	Curve string
+	// CKKeyType is the raw CKA_KEY_TYPE (for "unknown" keys).
+	CKKeyType uintptr
+	// PublicKeyDER is the key's SubjectPublicKeyInfo when the public half
+	// was readable (RSA and supported EC curves), else nil.
+	PublicKeyDER []byte
 }
 
 // pubFingerprint computes the "SHA256:<base64>" fingerprint of an RSA public
@@ -332,4 +369,20 @@ type TokenListing struct {
 	// ObjectsListed is true only when that enumeration fully succeeded; when
 	// false, ObjectIDs is incomplete and occupancy is unknown.
 	ObjectsListed bool
+	// Mechs holds C_GetMechanismInfo for the mechanisms the key provider's
+	// capability check needs (ProbeMechs), keyed by CKM_*; a mechanism the
+	// slot answered CKR_MECHANISM_INVALID for is absent. MechsProbed is false
+	// when the module did not answer definitively (then nothing is known).
+	Mechs       map[uintptr]MechInfo
+	MechsProbed bool
 }
+
+// MechInfo is CK_MECHANISM_INFO: key size range (bits for EC and RSA) and
+// CKF_* flags.
+type MechInfo struct {
+	MinKeySize, MaxKeySize, Flags uintptr
+}
+
+// ProbeMechs are the mechanisms whose CK_MECHANISM_INFO discovery reads
+// (TokenListing.Mechs): ECDH, EC and RSA key generation.
+var ProbeMechs = []uintptr{CKM_ECDH1_DERIVE, CKM_EC_KEY_PAIR_GEN, CKM_RSA_PKCS_KEY_PAIR_GEN}

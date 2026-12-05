@@ -49,7 +49,8 @@ reached every vault, the replaced seed is kept in <id>.sealed.prev and a
 plain re-run finishes the switch. If a --force run reaches no vault, the old
 seed is put back and the new one is kept in <id>.sealed.new.
 
-RSA machines and SSH key-file machines (any key type) are upgraded. A Secure Enclave (p256) machine gets its
+RSA machines, EC PKCS#11 token machines and SSH key-file machines (any key
+type) are upgraded. A Secure Enclave (p256) machine gets its
 ML-KEM key from 'pqvolt machine init'; if its login-keychain seed is lost,
 --force cannot replace it: re-initialise the machine and have it granted again.
 
@@ -243,14 +244,15 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to load machine info: %w", err)
 	}
-	// Non-RSA machines: a key-file (SSH key) machine without its ML-KEM key
-	// is upgraded like an RSA one (any sealer that fits; software keyed from
-	// the key file). Secure Enclave machines got theirs from machine init.
-	if mi.KeyType != "" && mi.KeyType != "rsa" && !(vault.IsKeyFileRef(mi.KeySource) && mi.PQ == nil) {
+	// A Secure Enclave machine gets its ML-KEM key from `machine init` (seed
+	// in the keychain). Every other machine is upgraded here with the RSA
+	// sealer rules: EC token keys (item 20F) and SSH key-file machines of any
+	// key type (software sealer keyed from the key file) included.
+	if mi.KeySource != nil && mi.KeySource.Source == types.KeySourceSecureEnclave {
 		if mi.PQ != nil {
 			return fmt.Errorf("machine %s is a %s machine that already has its ML-KEM key (created by `pqvolt machine init`); nothing to upgrade", mi.ID, mi.KeyType)
 		}
-		return fmt.Errorf("machine upgrade for %s machines is not supported by this build", mi.KeyType)
+		return fmt.Errorf("machine upgrade for Secure Enclave machines is not supported by this build")
 	}
 	src := types.KeySource{Source: "software"}
 	if mi.KeySource != nil {

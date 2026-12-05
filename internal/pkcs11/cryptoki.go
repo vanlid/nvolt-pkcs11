@@ -20,6 +20,7 @@ const (
 	idxGetFunctionList   = 3  // C_GetFunctionList
 	idxGetSlotList       = 4  // C_GetSlotList
 	idxGetTokenInfo      = 6  // C_GetTokenInfo
+	idxGetMechanismInfo  = 8  // C_GetMechanismInfo
 	idxInitToken         = 9  // C_InitToken
 	idxInitPIN           = 10 // C_InitPIN
 	idxOpenSession       = 12 // C_OpenSession
@@ -39,6 +40,7 @@ const (
 	idxDecrypt           = 34 // C_Decrypt
 	idxGenerateKey       = 58 // C_GenerateKey
 	idxGenerateKeyPair   = 59 // C_GenerateKeyPair
+	idxDeriveKey         = 62 // C_DeriveKey
 )
 
 // fn returns the idx-th function pointer of the module's CK_FUNCTION_LIST.
