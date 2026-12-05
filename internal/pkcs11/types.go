@@ -516,10 +516,18 @@ type TokenIdentity struct {
 // build/pkcs11/patches/tpm-sealed-key.c): the user PIN is a TPM authValue.
 const SealedWolfModel = "wolfpkcs11-seal"
 
-// LegacyPINScheme reports a token of the sealed built-in module whose user or
-// SO PIN is still on the legacy software scheme (p11/rc1 store).
+// LegacyPINScheme reports a token of the sealed built-in module whose USER
+// PIN is still on the legacy software scheme (p11/rc1 store): the store that
+// gets the full migration (backup, PIN choice, pq rotation).
 func (t TokenIdentity) LegacyPINScheme() bool {
-	return t.Model == SealedWolfModel && t.Flags&(CKF_USER_PIN_TO_BE_CHANGED|CKF_SO_PIN_TO_BE_CHANGED) != 0
+	return t.Model == SealedWolfModel && t.Flags&CKF_USER_PIN_TO_BE_CHANGED != 0
+}
+
+// LegacySOPINOnly reports a sealed-module token whose user PIN is migrated
+// but whose SO PIN is still on the legacy scheme (an interrupted migration,
+// or an SO PIN that differs from the user PIN).
+func (t TokenIdentity) LegacySOPINOnly() bool {
+	return t.Model == SealedWolfModel && t.Flags&CKF_USER_PIN_TO_BE_CHANGED == 0 && t.Flags&CKF_SO_PIN_TO_BE_CHANGED != 0
 }
 
 // MechInfo is CK_MECHANISM_INFO: key size range (bits for EC and RSA) and

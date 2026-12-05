@@ -71,12 +71,39 @@ func legacyHelper(cmd string) error {
 	}
 	defer func() { _ = m.Close() }()
 	if cmd == "create" {
-		if _, err := m.EnsureTokenInitialized(label, pin, nil); err != nil {
+		if so := os.Getenv("NVOLT_HELPER_SO_PIN"); so != "" {
+			// SO PIN different from the user PIN.
+			if err := m.initialize(); err != nil {
+				return err
+			}
+			slot, _, err := m.findSlot(label)
+			if err != nil {
+				return err
+			}
+			if err := m.initToken(slot, label, so); err != nil {
+				return err
+			}
+			s := &Session{m: m, slot: slot}
+			if err := s.reopen(true); err != nil {
+				return err
+			}
+			if rv := s.loginAs(CKU_SO, so); rv != CKR_OK {
+				return ckErr("C_Login(SO)", rv)
+			}
+			buf, ptr := pinBuf(pin)
+			rv := rvOf(m.call(idxInitPIN, s.handle, ptr, uintptr(len(pin))))
+			clear(buf)
+			_ = s.logoutRaw()
+			_ = s.Close()
+			if rv != CKR_OK {
+				return ckErr("C_InitPIN", rv)
+			}
+		} else if _, err := m.EnsureTokenInitialized(label, pin, nil); err != nil {
 			return err
 		}
 	}
 	id, _ := m.TokenIdentity(label)
-	fmt.Printf("LEGACY=%v\nMODEL=%s\n", id.LegacyPINScheme(), id.Model)
+	fmt.Printf("LEGACY=%v\nSOLEGACY=%v\nMODEL=%s\n", id.LegacyPINScheme(), id.LegacySOPINOnly(), id.Model)
 	s, err := m.OpenSessionRW(label)
 	if err != nil {
 		return err
@@ -153,7 +180,7 @@ func helperErr(err error, out string) error {
 }
 
 func parseHelper(s string) helperOut {
-	o := helperOut{}
+	o := helperOut{"_raw": s}
 	for _, l := range strings.Split(s, "\n") {
 		if k, v, ok := strings.Cut(l, "="); ok && regexp.MustCompile(`^[A-Z-]+$`).MatchString(k) {
 			o[k] = strings.TrimSpace(v)
@@ -324,6 +351,39 @@ func TestSwtpmLegacyRc1Migration(t *testing.T) {
 		o, err = runLegacyHelper(t, "check", cur, st, "NVOLT_HELPER_PIN="+newPIN)
 		if err != nil || o["CT"] != ctRC1 {
 			t.Fatalf("new PIN after migration: %v %v", err, o)
+		}
+	}
+
+	// 5b. SO PIN different from the user PIN (rc2 review item 1): the user
+	// is migrated to a new PIN that equals the SO PIN, the SO step (with the
+	// OLD user PIN) is skipped once and never retried; later logins get no
+	// migration, no PIN prompt and no rotation; with the skip marker removed
+	// the SO step finishes with the CURRENT PIN.
+	{
+		const soPIN = "item24-so-pin"
+		st := legacyStoreDir(t, "pkcs11")
+		if _, err := runLegacyHelper(t, "create", rc1, st, "NVOLT_HELPER_SO_PIN="+soPIN); err != nil {
+			t.Fatalf("rc1 create with a separate SO PIN: %v", err)
+		}
+		o, err := runLegacyHelper(t, "check", cur, st, "NVOLT_HELPER_NEW_PIN="+soPIN)
+		if err != nil || o["MIGRATED"] != "true" || !strings.Contains(o["_raw"], "SO PIN differs") {
+			t.Fatalf("migration with a differing SO PIN: %v %v", err, o)
+		}
+		o, err = runLegacyHelper(t, "check", cur, st, "NVOLT_HELPER_PIN="+soPIN, "NVOLT_HELPER_NEW_PIN=never-used")
+		if err != nil || o["MIGRATED"] != "" || o["LEGACY"] != "false" || o["SOLEGACY"] != "true" ||
+			strings.Contains(o["_raw"], "Migrated") || strings.Contains(o["_raw"], "SO PIN") {
+			t.Fatalf("SO-only store: must open with the current PIN, no migration, no SO retry: %v %v", err, o)
+		}
+		if err := os.Remove(st + soSkippedSuffix); err != nil {
+			t.Fatal(err)
+		}
+		o, err = runLegacyHelper(t, "check", cur, st, "NVOLT_HELPER_PIN="+soPIN)
+		if err != nil || !strings.Contains(o["_raw"], "Finished the TPM token migration (SO PIN)") {
+			t.Fatalf("finishing the SO step with the current PIN: %v %v", err, o)
+		}
+		o, err = runLegacyHelper(t, "check", cur, st, "NVOLT_HELPER_PIN="+soPIN)
+		if err != nil || o["SOLEGACY"] != "false" || o["LEGACY"] != "false" {
+			t.Fatalf("after the SO step: %v %v", err, o)
 		}
 	}
 

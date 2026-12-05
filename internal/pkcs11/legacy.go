@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -45,7 +46,14 @@ func (s *Session) migrateLegacyLogin(pin string) (done bool, err error) {
 		return false, nil
 	}
 	id, err := s.identity()
-	if err != nil || !id.LegacyPINScheme() {
+	if err != nil {
+		return false, nil
+	}
+	if id.LegacySOPINOnly() {
+		s.finishLegacySO(pin)
+		return false, nil // the caller logs in with pin as usual
+	}
+	if !id.LegacyPINScheme() {
 		return false, nil
 	}
 	if rv := s.loginAs(CKU_USER, pin); rv != CKR_OK && rv != CKR_USER_ALREADY_LOGGED_IN {
@@ -66,18 +74,16 @@ func (s *Session) migrateLegacyLogin(pin string) (done bool, err error) {
 	}
 	mig := &Migration{Store: store, Backup: backup, PINChanged: newPIN != pin}
 
-	if id.Flags&CKF_USER_PIN_TO_BE_CHANGED != 0 {
-		rw := &Session{m: s.m, slot: s.slot}
-		if err := rw.reopen(true); err != nil {
-			_ = s.logoutRaw()
-			return true, fmt.Errorf("%w: %v", ErrLegacyMigration, err)
-		}
-		rv := rw.setPINRaw(pin, newPIN)
-		_ = rw.Close()
-		if rv != CKR_OK {
-			_ = s.logoutRaw()
-			return true, fmt.Errorf("%w: %w (the store is unchanged; backup in %s)", ErrLegacyMigration, ckErr("C_SetPIN", rv), backup)
-		}
+	rwS := &Session{m: s.m, slot: s.slot}
+	if err := rwS.reopen(true); err != nil {
+		_ = s.logoutRaw()
+		return true, fmt.Errorf("%w: %v", ErrLegacyMigration, err)
+	}
+	rv := rwS.setPINRaw(pin, newPIN)
+	_ = rwS.Close()
+	if rv != CKR_OK {
+		_ = s.logoutRaw()
+		return true, fmt.Errorf("%w: %w (the store is unchanged; backup in %s)", ErrLegacyMigration, ckErr("C_SetPIN", rv), backup)
 	}
 	// The SO login needs no user logged in and no read-only session open.
 	_ = s.logoutRaw()
@@ -94,6 +100,7 @@ func (s *Session) migrateLegacyLogin(pin string) (done bool, err error) {
 			}
 		} else {
 			mig.SOSkipped = true
+			markSOSkipped(store)
 		}
 	}
 	if err := s.reopen(rw); err != nil {
@@ -119,4 +126,51 @@ func (s *Session) migrateLegacyLogin(pin string) (done bool, err error) {
 	lastMigration = mig
 	migrationMu.Unlock()
 	return true, nil
+}
+
+// finishLegacySO finishes the SO step of a migration whose user step is done
+// (the SO flag alone is left): C_Login(SO) with the CURRENT user PIN and
+// C_SetPIN(pin, pin), which seals the SO PIN under it. No backup, no PIN
+// choice, no pq rotation (those belong to the user step). If the SO PIN is
+// not that PIN (it differs, or an interrupted migration changed the user PIN
+// first), the SO PIN stays on the old scheme: that is recorded beside the
+// store and never retried, so a login never pays for it again. Best effort:
+// any failure leaves the store as it is and the caller logs in normally.
+func (s *Session) finishLegacySO(pin string) {
+	store := os.Getenv("WOLFPKCS11_TOKEN_PATH")
+	if soSkipped(store) {
+		return
+	}
+	rw := s.rw
+	if err := s.reopen(true); err != nil {
+		return
+	}
+	defer func() { _ = s.reopen(rw) }()
+	if rv := s.loginAs(CKU_SO, pin); rv != CKR_OK {
+		markSOSkipped(store)
+		fmt.Fprintln(migrationOut, "The token's SO PIN is not the user PIN, so it stays on the old PIN scheme until it is changed (C_SetPIN as SO).")
+		return
+	}
+	rv := s.setPINRaw(pin, pin)
+	_ = s.logoutRaw()
+	if rv == CKR_OK {
+		fmt.Fprintln(migrationOut, "Finished the TPM token migration (SO PIN).")
+	}
+}
+
+// soSkippedSuffix marks a store whose legacy SO PIN is left as it is.
+const soSkippedSuffix = ".tpmseal-so-skipped"
+
+func soSkipped(store string) bool {
+	if store == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Clean(store) + soSkippedSuffix)
+	return err == nil
+}
+
+func markSOSkipped(store string) {
+	if store != "" {
+		_ = os.WriteFile(filepath.Clean(store)+soSkippedSuffix, []byte("SO PIN differs from the user PIN; left on the legacy scheme\n"), 0o600)
+	}
 }

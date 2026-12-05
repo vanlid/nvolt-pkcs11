@@ -15,7 +15,8 @@ func TestLegacyPINScheme(t *testing.T) {
 		want bool
 	}{
 		{TokenIdentity{Model: SealedWolfModel, Flags: CKF_USER_PIN_TO_BE_CHANGED}, true},
-		{TokenIdentity{Model: SealedWolfModel, Flags: CKF_SO_PIN_TO_BE_CHANGED}, true},
+		// SO-only leftovers never get the full migration (LegacySOPINOnly).
+		{TokenIdentity{Model: SealedWolfModel, Flags: CKF_SO_PIN_TO_BE_CHANGED}, false},
 		{TokenIdentity{Model: SealedWolfModel, Flags: CKF_USER_PIN_INITIALIZED}, false},
 		// another token that happens to ask for a PIN change is never migrated
 		{TokenIdentity{Model: "SoftHSM v2", Flags: CKF_USER_PIN_TO_BE_CHANGED}, false},
@@ -24,6 +25,18 @@ func TestLegacyPINScheme(t *testing.T) {
 		if got := c.id.LegacyPINScheme(); got != c.want {
 			t.Errorf("%+v: got %v, want %v", c.id, got, c.want)
 		}
+	}
+}
+
+func TestLegacySOPINOnly(t *testing.T) {
+	if !(TokenIdentity{Model: SealedWolfModel, Flags: CKF_SO_PIN_TO_BE_CHANGED}).LegacySOPINOnly() {
+		t.Fatal("SO flag alone must be SO-only")
+	}
+	if (TokenIdentity{Model: SealedWolfModel, Flags: CKF_SO_PIN_TO_BE_CHANGED | CKF_USER_PIN_TO_BE_CHANGED}).LegacySOPINOnly() {
+		t.Fatal("with the user flag it is the full migration")
+	}
+	if (TokenIdentity{Model: "x", Flags: CKF_SO_PIN_TO_BE_CHANGED}).LegacySOPINOnly() {
+		t.Fatal("other modules never")
 	}
 }
 
