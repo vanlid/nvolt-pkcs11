@@ -294,7 +294,7 @@ func TestUnlockClassicalWrap(t *testing.T) {
 	writeJSON(t, p, w)
 	err = e.phone.Unlock(e.phID, "demo", "staging", e.phoneI.id, e.phoneI.ck, e.phoneI.s, e.phoneI.blob)
 	if !errors.Is(err, vaultops.ErrNonHybridWrap) || !strings.Contains(err.Error(), "machine "+e.phoneI.id) ||
-		!strings.Contains(err.Error(), "pqvolt machine upgrade") {
+		!strings.Contains(err.Error(), "Re-wrap") || strings.Contains(err.Error(), "machine upgrade") {
 		t.Fatalf("unlock classical: %v", err)
 	}
 	if _, _, err := e.phone.masterKey(e.phID, "demo", "staging"); err == nil {

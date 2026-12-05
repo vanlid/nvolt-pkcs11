@@ -617,6 +617,10 @@ func (c *Client) Unlock(repoID, project, environment, machineID string, ck Class
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("machine %s has no access to %s yet: ask another machine to grant it", machineID, environment)
 		}
+		var nh *vaultops.NonHybridWrapError
+		if errors.As(err, &nh) {
+			return fmt.Errorf("%w: %s", vaultops.ErrNonHybridWrap, nh.PhoneMessage())
+		}
 		return err
 	}
 	return c.storeKey(epoch, repoID, project, environment, machineID, mk)

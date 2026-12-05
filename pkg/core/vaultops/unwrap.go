@@ -46,17 +46,44 @@ func (v Vault) UnwrapForUpgrade(env, machineID string, ck hybrid.ClassicalKey, p
 	return v.unwrap(env, machineID, ck, pq, false)
 }
 
-// checkHybridRequired returns ErrNonHybridWrap (wrapped, with the fix) when
-// the vault requires a hybrid wrap for machineID; scheme is "v1" or
-// "classical-v1".
+// NonHybridWrapError is the refusal behind ErrNonHybridWrap (errors.Is
+// matches it). Error() is the CLI wording, with both fixes; PhoneMessage is
+// the wording for a phone, which cannot run `machine upgrade`.
+type NonHybridWrapError struct {
+	MachineID, Env, Scheme string
+	Reason                 string // why a hybrid wrap is required
+	CannotCheck            bool   // the machine record could not be read
+}
+
+func (e *NonHybridWrapError) Is(target error) bool { return target == ErrNonHybridWrap }
+
+func (e *NonHybridWrapError) Error() string {
+	if e.CannotCheck {
+		return fmt.Sprintf("%v: machine %s holds a %s wrap in environment %s of a hybrid vault and %s; refused", ErrNonHybridWrap, e.MachineID, e.Scheme, e.Env, e.Reason)
+	}
+	return fmt.Sprintf("%v: machine %s holds a %s wrap in environment %s, but %s; refused (fix: run `pqvolt machine upgrade` on machine %s (it rewraps its own wraps as hybrid), or have another machine with access rewrap it (`pqvolt rotate -e %s`, or Re-wrap in the app))",
+		ErrNonHybridWrap, e.MachineID, e.Scheme, e.Env, e.Reason, e.MachineID, e.Env)
+}
+
+// PhoneMessage is the refusal text for a phone (pkg/mobile), without the
+// ErrNonHybridWrap prefix: only a re-wrap from another device or computer
+// with access fixes it.
+func (e *NonHybridWrapError) PhoneMessage() string {
+	return fmt.Sprintf("this device (machine %s) holds a %s wrap in environment %s, but %s; refused. Fix: on another phone or computer that has access to %s, Re-wrap %s (app: Access screen) or run `pqvolt rotate -e %s`, then sync here",
+		e.MachineID, e.Scheme, e.Env, e.Reason, e.Env, e.MachineID, e.Env)
+}
+
+// checkHybridRequired returns a *NonHybridWrapError when the vault requires
+// a hybrid wrap for machineID; scheme is "v1" or "classical-v1".
 func (v Vault) checkHybridRequired(env, machineID, scheme string, pq hybrid.PQKey) error {
 	pol, err := model.LoadPolicy(v.machinesParent())
 	if err != nil {
 		return err
 	}
-	fix := fmt.Sprintf("fix: run `pqvolt machine upgrade` on machine %s (it rewraps its own wraps as hybrid), or have another machine with access rewrap it (`pqvolt rotate -e %s`, or Re-wrap in the app)", machineID, env)
+	e := &NonHybridWrapError{MachineID: machineID, Env: env, Scheme: scheme}
 	if pol.MinScheme == "hybrid" {
-		return fmt.Errorf("%w: machine %s holds a %s wrap in environment %s, but the vault policy requires hybrid; refused (%s)", ErrNonHybridWrap, machineID, scheme, env, fix)
+		e.Reason = "the vault policy requires hybrid"
+		return e
 	}
 	if !v.hasMarker() {
 		return nil
@@ -65,12 +92,14 @@ func (v Vault) checkHybridRequired(env, machineID, scheme string, pq hybrid.PQKe
 	if !isPQ {
 		m, err := v.findMachine(machineID)
 		if err != nil {
-			return fmt.Errorf("%w: machine %s holds a %s wrap in environment %s of a hybrid vault and its machine record cannot be read (%v); refused", ErrNonHybridWrap, machineID, scheme, env, err)
+			e.Reason, e.CannotCheck = fmt.Sprintf("its machine record cannot be read (%v)", err), true
+			return e
 		}
 		isPQ = m.PQ != nil
 	}
 	if isPQ {
-		return fmt.Errorf("%w: machine %s has a post-quantum key but holds a %s wrap in environment %s of a hybrid vault; refused (%s)", ErrNonHybridWrap, machineID, scheme, env, fix)
+		e.Reason = "it has a post-quantum key and the vault is hybrid"
+		return e
 	}
 	return nil
 }
