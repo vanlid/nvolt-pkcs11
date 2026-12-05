@@ -74,9 +74,11 @@ func prepareKeyImport(keyFile string) (*keyImport, error) {
 	return imp, nil
 }
 
-func (k *keyImport) importTo(sess *pkcs11.Session, label string, id []byte) error {
+// importTo puts the key on the token; tpm selects the wolfPKCS11 TPM recipe
+// for an EC key (keyprovider.HardwareTPM).
+func (k *keyImport) importTo(sess *pkcs11.Session, label string, id []byte, tpm bool) error {
 	if k.ec != nil {
-		_, err := sess.ImportECPrivateKey(label, id, k.ec)
+		_, err := sess.ImportECPrivateKey(label, id, k.ec, tpm)
 		return err
 	}
 	_, err := sess.ImportRSAPrivateKey(label, id, k.rsa)

@@ -1167,7 +1167,7 @@ func runPKCS11Import(module, token, label, idHex, keyFile, pinMode string) error
 		return fmt.Errorf("a key with id %s already exists on token %q; pass a different --id", idHex, token)
 	}
 
-	if err := imp.importTo(sess, label, id); err != nil {
+	if err := imp.importTo(sess, label, id, keyprovider.HardwareForModule(module, token) == keyprovider.HardwareTPM); err != nil {
 		return err
 	}
 
