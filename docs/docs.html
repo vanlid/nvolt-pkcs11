@@ -487,7 +487,7 @@ pqvolt machine upgrade</code>
 
             <section id="yubikey">
                 <h2>YubiKey</h2>
-                <p>Create the PIV key with <code>ykman</code> (pqvolt never generates on a PIV card: a slot that looks empty may hold a key). <code>pqvolt pkcs11 list</code> shows the commands, e.g. <code>ykman piv keys generate --algorithm ECCP256 &lt;slot&gt; pub.pem</code>. For the ML-KEM seal on Windows, <code>--sealer fido2</code> uses the YubiKey's FIDO2 application. More: <a href="pkcs11-yubikey-runbook.md">YubiKey runbook</a>.</p>
+                <p>Create the PIV key with <code>ykman</code> (pqvolt never generates on a PIV card: a slot that looks empty may hold a key). <code>pqvolt pkcs11 list</code> shows the commands, e.g. <code>ykman piv keys generate --algorithm ECCP256 &lt;slot&gt; pub.pem</code>. For the ML-KEM seal, <code>--sealer fido2</code> uses the YubiKey's FIDO2 application (Windows; macOS/Linux with libfido2). More: <a href="pkcs11-yubikey-runbook.md">YubiKey runbook</a>.</p>
                 <div class="warning-box">
                     <strong>Change the factory PIN, PUK and management key</strong> with <code>ykman piv access change-pin</code>, <code>ykman piv access change-puk</code> and <code>ykman piv access change-management-key --generate --protect</code>. That is the device owner's job: pqvolt never checks or changes them.
                 </div>
@@ -557,11 +557,11 @@ pqvolt vault policy --min-scheme v1</code>
                     <tbody>
                         <tr><td><code>keychain</code></td><td>macOS login keychain (Secure Enclave machines)</td></tr>
                         <tr><td><code>tpm</code></td><td>AES-GCM key on the machine's PKCS#11 TPM token; never leaves the TPM</td></tr>
-                        <tr><td><code>fido2</code></td><td>YubiKey FIDO2 hmac-secret via Windows WebAuthn (Windows only)</td></tr>
+                        <tr><td><code>fido2</code></td><td>YubiKey FIDO2 hmac-secret (WebAuthn PRF): Windows WebAuthn, or libfido2 on macOS (<code>brew install libfido2</code>) and Linux (<code>apt install libfido2-1</code>, which also installs the udev rules; the <code>pqvolt-linux-&lt;arch&gt;</code> binary). A seed sealed on one OS opens on the others.</td></tr>
                         <tr><td><code>software</code></td><td>AES-256-GCM keyed from the machine's key file (software and SSH-key-file machines)</td></tr>
                     </tbody>
                 </table>
-                <p><code>auto</code> (default) picks keychain for a Secure Enclave key, tpm for a TPM module, fido2 for OpenSC (YubiKey), else software. A PKCS#11 machine without a working sealer stays classical: keep the vault policy at <code>v1</code> for it. The apps seal with StrongBox (Android) or the Secure Enclave/keychain (iOS).</p>
+                <p><code>auto</code> (default) picks keychain for a Secure Enclave key, tpm for a TPM module, fido2 for OpenSC (YubiKey) and for a token without AES-GCM (PIV) on Windows, or on macOS/Linux when libfido2 is installed (otherwise it says what to install), else software. A PKCS#11 machine without a working sealer stays classical: keep the vault policy at <code>v1</code> for it. The apps seal with StrongBox (Android) or the Secure Enclave/keychain (iOS).</p>
                 <p><code>--publish-sealed</code> also stores the <em>sealed</em> seed (never the seed) in the vault, bound to the machine ID and ML-KEM key, so the same hardware key works on another computer. Default on for fido2, opt-in for tpm and software, not available for keychain. A vault copy is only as strong as its sealer.</p>
             </section>
 
