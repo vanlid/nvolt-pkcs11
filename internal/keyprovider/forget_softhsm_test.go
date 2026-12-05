@@ -52,15 +52,7 @@ func tokenObjects(t *testing.T, mod, token string) string {
 }
 
 // countID counts the objects with CKA_ID idHex in a pkcs11-tool listing.
-func countID(listing, idHex string) int {
-	n := 0
-	for _, line := range strings.Split(listing, "\n") {
-		if f := strings.Fields(line); len(f) == 2 && f[0] == "ID:" && f[1] == idHex {
-			n++
-		}
-	}
-	return n
-}
+func countID(listing, idHex string) int { return hsmtest.CountObjectsWithID(listing, idHex) }
 
 func TestForgetTokenObjectsSoftHSM(t *testing.T) {
 	mod := hsmtest.Provision(t)
