@@ -28,6 +28,8 @@ func TestWebAuthnStructLayout(t *testing.T) {
 		cps  webauthnCoseCredentialParameters
 		cr   webauthnCredential
 		crs  webauthnCredentials
+		crx  webauthnCredentialEx
+		crl  webauthnCredentialList
 		ext  webauthnExtension
 		exts webauthnExtensions
 		mco  webauthnMakeCredentialOptions
@@ -63,13 +65,19 @@ func TestWebAuthnStructLayout(t *testing.T) {
 		{"Credential.pwszCredentialType", unsafe.Offsetof(cr.pwszCredentialType), 16},
 		{"Credentials size", unsafe.Sizeof(crs), 16},
 		{"Credentials.pCredentials", unsafe.Offsetof(crs.pCredentials), 8},
+		{"CredentialEx.pbId", unsafe.Offsetof(crx.pbId), 8},
+		{"CredentialEx.pwszCredentialType", unsafe.Offsetof(crx.pwszCredentialType), 16},
+		{"CredentialEx.dwTransports", unsafe.Offsetof(crx.dwTransports), 24},
+		{"CredentialEx size", unsafe.Sizeof(crx), 32},
+		{"CredentialList.ppCredentials", unsafe.Offsetof(crl.ppCredentials), 8},
+		{"CredentialList size", unsafe.Sizeof(crl), 16},
 
 		{"Extension size", unsafe.Sizeof(ext), 24},
 		{"Extension.cbExtension", unsafe.Offsetof(ext.cbExtension), 8},
 		{"Extension.pvExtension", unsafe.Offsetof(ext.pvExtension), 16},
 		{"Extensions size", unsafe.Sizeof(exts), 16},
 
-		// MAKE_CREDENTIAL_OPTIONS, fields through VERSION_4.
+		// MAKE_CREDENTIAL_OPTIONS, fields through VERSION_8.
 		{"MCO.CredentialList", unsafe.Offsetof(mco.CredentialList), 8},
 		{"MCO.Extensions", unsafe.Offsetof(mco.Extensions), 24},
 		{"MCO.dwAuthenticatorAttachment", unsafe.Offsetof(mco.dwAuthenticatorAttachment), 40},
@@ -82,9 +90,18 @@ func TestWebAuthnStructLayout(t *testing.T) {
 		{"MCO.dwEnterpriseAttestation", unsafe.Offsetof(mco.dwEnterpriseAttestation), 80},
 		{"MCO.dwLargeBlobSupport", unsafe.Offsetof(mco.dwLargeBlobSupport), 84},
 		{"MCO.bPreferResidentKey", unsafe.Offsetof(mco.bPreferResidentKey), 88},
-		{"MCO size", unsafe.Sizeof(mco), 96},
+		{"MCO.bBrowserInPrivateMode", unsafe.Offsetof(mco.bBrowserInPrivateMode), 92},
+		{"MCO.bEnablePrf", unsafe.Offsetof(mco.bEnablePrf), 96},
+		{"MCO.pLinkedDevice", unsafe.Offsetof(mco.pLinkedDevice), 104},
+		{"MCO.cbJsonExt", unsafe.Offsetof(mco.cbJsonExt), 112},
+		{"MCO.pbJsonExt", unsafe.Offsetof(mco.pbJsonExt), 120},
+		{"MCO.pPRFGlobalEval", unsafe.Offsetof(mco.pPRFGlobalEval), 128},
+		{"MCO.cCredentialHints", unsafe.Offsetof(mco.cCredentialHints), 136},
+		{"MCO.ppwszCredentialHints", unsafe.Offsetof(mco.ppwszCredentialHints), 144},
+		{"MCO.bThirdPartyPayment", unsafe.Offsetof(mco.bThirdPartyPayment), 152},
+		{"MCO size", unsafe.Sizeof(mco), 160},
 
-		// GET_ASSERTION_OPTIONS, fields through VERSION_6.
+		// GET_ASSERTION_OPTIONS, fields through VERSION_8.
 		{"GAO.CredentialList", unsafe.Offsetof(gao.CredentialList), 8},
 		{"GAO.Extensions", unsafe.Offsetof(gao.Extensions), 24},
 		{"GAO.dwAuthenticatorAttachment", unsafe.Offsetof(gao.dwAuthenticatorAttachment), 40},
@@ -99,7 +116,13 @@ func TestWebAuthnStructLayout(t *testing.T) {
 		{"GAO.pbCredLargeBlob", unsafe.Offsetof(gao.pbCredLargeBlob), 96},
 		{"GAO.pHmacSecretSaltValues", unsafe.Offsetof(gao.pHmacSecretSaltValues), 104},
 		{"GAO.bBrowserInPrivateMode", unsafe.Offsetof(gao.bBrowserInPrivateMode), 112},
-		{"GAO size", unsafe.Sizeof(gao), 120},
+		{"GAO.pLinkedDevice", unsafe.Offsetof(gao.pLinkedDevice), 120},
+		{"GAO.bAutoFill", unsafe.Offsetof(gao.bAutoFill), 128},
+		{"GAO.cbJsonExt", unsafe.Offsetof(gao.cbJsonExt), 132},
+		{"GAO.pbJsonExt", unsafe.Offsetof(gao.pbJsonExt), 136},
+		{"GAO.cCredentialHints", unsafe.Offsetof(gao.cCredentialHints), 144},
+		{"GAO.ppwszCredentialHints", unsafe.Offsetof(gao.ppwszCredentialHints), 152},
+		{"GAO size", unsafe.Sizeof(gao), 160},
 
 		{"HmacSalt size", unsafe.Sizeof(hs), 32},
 		{"HmacSalt.pbFirst", unsafe.Offsetof(hs.pbFirst), 8},
@@ -109,7 +132,7 @@ func TestWebAuthnStructLayout(t *testing.T) {
 		{"HmacSaltValues.cCredWithHmacSecretSaltList", unsafe.Offsetof(hsv.cCredWithHmacSecretSaltList), 8},
 		{"HmacSaltValues.pCredWithHmacSecretSaltList", unsafe.Offsetof(hsv.pCredWithHmacSecretSaltList), 16},
 
-		// CREDENTIAL_ATTESTATION prefix through pbCredentialId (VERSION_1).
+		// CREDENTIAL_ATTESTATION prefix through dwUsedTransport (VERSION_3).
 		{"Att.pwszFormatType", unsafe.Offsetof(att.pwszFormatType), 8},
 		{"Att.cbAuthenticatorData", unsafe.Offsetof(att.cbAuthenticatorData), 16},
 		{"Att.pbAttestation", unsafe.Offsetof(att.pbAttestation), 40},
@@ -117,6 +140,8 @@ func TestWebAuthnStructLayout(t *testing.T) {
 		{"Att.cbAttestationObject", unsafe.Offsetof(att.cbAttestationObject), 64},
 		{"Att.cbCredentialId", unsafe.Offsetof(att.cbCredentialId), 80},
 		{"Att.pbCredentialId", unsafe.Offsetof(att.pbCredentialId), 88},
+		{"Att.Extensions", unsafe.Offsetof(att.Extensions), 96},
+		{"Att.dwUsedTransport", unsafe.Offsetof(att.dwUsedTransport), 112},
 
 		// ASSERTION prefix through pHmacSecret (VERSION_3).
 		{"Asr.pbAuthenticatorData", unsafe.Offsetof(asr.pbAuthenticatorData), 8},
@@ -166,8 +191,8 @@ func TestWebAuthnDeviceRefusesInTests(t *testing.T) {
 		t.Fatal("realFIDO2Guard does not panic; not calling the real device")
 	}
 	for name, call := range map[string]func(){
-		"Create": func() { webauthnDevice{}.Create(fido2RPID, "m") },
-		"Derive": func() { webauthnDevice{}.Derive([]byte{1}, []byte{2}) },
+		"Create": func() { (&webauthnDevice{}).Create(fido2RPID, "m") },
+		"Derive": func() { (&webauthnDevice{}).Derive([]byte{1}, []byte{2}) },
 	} {
 		func() {
 			defer func() {
@@ -177,5 +202,159 @@ func TestWebAuthnDeviceRefusesInTests(t *testing.T) {
 			}()
 			call()
 		}()
+	}
+}
+
+// hint16 is a test UTF-16 "security-key" (no windows package needed).
+func hint16() []*uint16 {
+	u := make([]uint16, 0, 13)
+	for _, r := range "security-key" {
+		u = append(u, uint16(r))
+	}
+	u = append(u, 0)
+	return []*uint16{&u[0]}
+}
+
+func utf16At(p *uint16) string {
+	var b []rune
+	for ; *p != 0; p = (*uint16)(unsafe.Add(unsafe.Pointer(p), 2)) {
+		b = append(b, rune(*p))
+	}
+	return string(b)
+}
+
+// TestWebAuthnMakeCredOptionsSecurityKeyOnly (rc2 UX3-c): cross-platform
+// attachment and UV always; the "security-key" hint (options v8) only when
+// webauthn.dll reports API 8+, else the v4 options as before.
+func TestWebAuthnMakeCredOptionsSecurityKeyOnly(t *testing.T) {
+	ext := &webauthnExtension{}
+	for _, tc := range []struct {
+		api         uint32
+		wantVersion uint32
+		wantHints   bool
+	}{{4, 4, false}, {5, 4, false}, {7, 4, false}, {8, 8, true}, {9, 8, true}} {
+		o := webauthnMakeCredOptionsFor(tc.api, ext, hint16())
+		if o.dwVersion != tc.wantVersion {
+			t.Errorf("api %d: dwVersion %d, want %d", tc.api, o.dwVersion, tc.wantVersion)
+		}
+		if o.dwAuthenticatorAttachment != webauthnAttachCrossPlatform || o.dwUserVerificationRequirement != webauthnUVRequired {
+			t.Errorf("api %d: attachment %d uv %d", tc.api, o.dwAuthenticatorAttachment, o.dwUserVerificationRequirement)
+		}
+		if o.Extensions.cExtensions != 1 || o.Extensions.pExtensions != ext || o.bEnablePrf != 0 ||
+			o.bRequireResidentKey != 0 || o.bPreferResidentKey != 0 {
+			t.Errorf("api %d: hmac-secret extension / resident-key fields changed: %+v", tc.api, o)
+		}
+		if got := o.cCredentialHints == 1 && o.ppwszCredentialHints != nil; got != tc.wantHints {
+			t.Fatalf("api %d: hints set = %v, want %v", tc.api, got, tc.wantHints)
+		}
+		if tc.wantHints {
+			if h := utf16At(*o.ppwszCredentialHints); h != "security-key" {
+				t.Errorf("api %d: hint %q", tc.api, h)
+			}
+		} else if o.cCredentialHints != 0 || o.ppwszCredentialHints != nil {
+			t.Errorf("api %d: hint fields set beyond the struct version", tc.api)
+		}
+	}
+}
+
+// TestWebAuthnGetAssertOptionsSecurityKeyOnly (rc2 UX3-c): the credential is
+// in pAllowCredentialList with transports USB|NFC only (no hybrid, no
+// internal), the v1 CredentialList is empty, the PRF path (dwFlags 0, salt
+// in pHmacSecretSaltValues) is unchanged, hints only on API 8+.
+func TestWebAuthnGetAssertOptionsSecurityKeyOnly(t *testing.T) {
+	id := []byte{1, 2, 3, 4}
+	ct := hint16()[0]
+	allow := webauthnAllowListFor(id, ct)
+	hsv := &webauthnHMACSecretSaltValues{}
+	if allow.cCredentials != 1 || allow.ppCredentials == nil {
+		t.Fatalf("allow list %+v", allow)
+	}
+	ex := *allow.ppCredentials
+	if ex.dwVersion != 1 || ex.cbId != 4 || ex.pbId != &id[0] || ex.pwszCredentialType != ct {
+		t.Errorf("credential ex %+v", ex)
+	}
+	if ex.dwTransports != 0x03 || ex.dwTransports&(webauthnTransportHybrid|webauthnTransportInternal|webauthnTransportBLE) != 0 {
+		t.Errorf("dwTransports %#x, want USB|NFC (0x3)", ex.dwTransports)
+	}
+	for _, tc := range []struct {
+		api         uint32
+		wantVersion uint32
+		wantHints   bool
+	}{{4, 6, false}, {7, 6, false}, {8, 8, true}, {9, 8, true}} {
+		o := webauthnGetAssertOptionsFor(tc.api, allow, hsv, hint16())
+		if o.dwVersion != tc.wantVersion {
+			t.Errorf("api %d: dwVersion %d, want %d", tc.api, o.dwVersion, tc.wantVersion)
+		}
+		if o.pAllowCredentialList != allow || o.CredentialList.cCredentials != 0 || o.CredentialList.pCredentials != nil {
+			t.Errorf("api %d: allow list not (only) in pAllowCredentialList", tc.api)
+		}
+		if o.dwFlags != 0 || o.pHmacSecretSaltValues != hsv || o.dwAuthenticatorAttachment != webauthnAttachCrossPlatform ||
+			o.dwUserVerificationRequirement != webauthnUVRequired {
+			t.Errorf("api %d: PRF/attachment/UV fields changed: %+v", tc.api, o)
+		}
+		if got := o.cCredentialHints == 1 && o.ppwszCredentialHints != nil; got != tc.wantHints {
+			t.Errorf("api %d: hints set = %v, want %v", tc.api, got, tc.wantHints)
+		}
+		if !tc.wantHints && (o.cCredentialHints != 0 || o.ppwszCredentialHints != nil) {
+			t.Errorf("api %d: hint fields set beyond the struct version", tc.api)
+		}
+	}
+}
+
+// TestWebAuthnUsedTransportRefusal (rc2 UX3-c): MakeCredential output is
+// accepted only for USB or NFC; hybrid (phone), internal (Windows Hello),
+// BLE, test, smart card, none, or an attestation too old to say, fail closed.
+func TestWebAuthnUsedTransportRefusal(t *testing.T) {
+	for _, tr := range []uint32{webauthnTransportUSB, webauthnTransportNFC} {
+		if err := checkWebauthnUsedTransport(&webauthnCredentialAttestation{dwVersion: 3, dwUsedTransport: tr}); err != nil {
+			t.Errorf("transport %#x refused: %v", tr, err)
+		}
+	}
+	for _, tr := range []uint32{0, webauthnTransportHybrid, webauthnTransportInternal, webauthnTransportBLE,
+		webauthnTransportTest, webauthnTransportSmartCard, webauthnTransportUSB | webauthnTransportHybrid} {
+		err := checkWebauthnUsedTransport(&webauthnCredentialAttestation{dwVersion: 8, dwUsedTransport: tr})
+		if err == nil || !strings.Contains(err.Error(), "seal needs a USB/NFC security key") {
+			t.Errorf("transport %#x: want refusal, got %v", tr, err)
+		}
+	}
+	err := checkWebauthnUsedTransport(&webauthnCredentialAttestation{dwVersion: 8, dwUsedTransport: webauthnTransportHybrid})
+	if err == nil || !strings.Contains(err.Error(), "phone/platform authenticator, not a security key") ||
+		!strings.Contains(err.Error(), "hybrid") {
+		t.Errorf("hybrid: %v", err)
+	}
+	if err := checkWebauthnUsedTransport(&webauthnCredentialAttestation{dwVersion: 2, dwUsedTransport: webauthnTransportUSB}); err == nil {
+		t.Error("attestation v2 (no dwUsedTransport) accepted")
+	}
+}
+
+// TestWebAuthnDeriveVerifyOneDialog (rc2 UX3 item 2): the second hmac-secret
+// output must equal the first (same salt sent twice); only a checked output
+// is reused, and only for the same credential and salt.
+func TestWebAuthnDeriveVerifyOneDialog(t *testing.T) {
+	a := []byte{1, 2, 3}
+	if ok, err := checkWebauthnSecondOutput(a, []byte{1, 2, 3}); !ok || err != nil {
+		t.Errorf("equal outputs: %v %v", ok, err)
+	}
+	if ok, err := checkWebauthnSecondOutput(a, nil); ok || err != nil {
+		t.Errorf("no second output: want unverified, no error; got %v %v", ok, err)
+	}
+	if ok, err := checkWebauthnSecondOutput(a, []byte{1, 2, 4}); ok || err == nil {
+		t.Errorf("different outputs: want error, got %v %v", ok, err)
+	}
+	var c webauthnDerived
+	if c.lookup([]byte{9}, []byte{8}) != nil {
+		t.Error("empty cache hit")
+	}
+	c.store([]byte{9}, []byte{8}, a)
+	got := c.lookup([]byte{9}, []byte{8})
+	if string(got) != string(a) {
+		t.Errorf("lookup %v", got)
+	}
+	got[0] = 0xff // a copy: the caller may wipe it
+	if c.lookup([]byte{9}, []byte{8})[0] != 1 {
+		t.Error("lookup returned the cached slice itself")
+	}
+	if c.lookup([]byte{9}, []byte{7}) != nil || c.lookup([]byte{6}, []byte{8}) != nil {
+		t.Error("hit for another salt or credential")
 	}
 }
