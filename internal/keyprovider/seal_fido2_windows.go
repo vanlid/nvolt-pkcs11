@@ -482,3 +482,8 @@ func NewFIDO2SealerWithCredential(machineID string, credID []byte) (seal.Sealer,
 	}
 	return s, nil
 }
+
+// fido2Available reports whether the fido2 sealer can work here: on Windows
+// always (webauthn.dll; its API version is checked when the sealer is built,
+// as before rc2 item 29).
+func fido2Available() error { return nil }

@@ -62,6 +62,24 @@ func ReadPassphrase(prompt string) ([]byte, error) {
 	return pw, nil
 }
 
+// ReadFIDO2PIN asks for a security key's FIDO2 PIN without echo (the fido2
+// sealer through libfido2 on macOS/Linux; on Windows the Windows Security
+// dialog asks). It refuses when stdin is not a terminal: there is no
+// environment-variable PIN for the FIDO2 key. The caller clears the slice.
+func ReadFIDO2PIN() ([]byte, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return nil, errors.New("the security key's FIDO2 PIN is needed but stdin is not a terminal")
+	}
+	fmt.Fprint(os.Stderr, "🔑 Enter the security key's FIDO2 PIN: ")
+	pin, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return nil, fmt.Errorf("read FIDO2 PIN: %w", err)
+	}
+	return pin, nil
+}
+
 // readSecret reads one line without echo (a test seam).
 var readSecret = func(prompt string) ([]byte, error) {
 	fd := int(os.Stdin.Fd())

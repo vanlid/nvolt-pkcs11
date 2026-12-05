@@ -12,6 +12,10 @@ import (
 )
 
 // fakeCurlArgs parses a curl command line into url, out (-o) and w (-w).
+// The output must be an absolute path: an older fake read "$4" as the
+// output file, which with "-o file -w fmt" was "-w", and wrote a stray
+// internal/compat/-w into the source tree (the cwd). The installer runs in
+// the test's temp dir as well (cmd.Dir).
 const fakeCurlArgs = `url=""; out=""; w=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -20,7 +24,11 @@ while [ $# -gt 0 ]; do
         http*) url="$1" ;;
     esac
     shift
-done`
+done
+case "$out" in
+    /*) ;;
+    *) echo "fake curl: output path must be absolute, got '$out'" >&2; exit 2 ;;
+esac`
 
 // runInstallSh runs install.sh against fake uname/curl: curl serves files
 // from a fake release dir (asset + SHA256SUMS) and logs the URLs it fetched.
@@ -71,6 +79,7 @@ exit 22
 `, fakeCurlArgs, curlLog, rel))
 
 	cmd := exec.Command("sh", filepath.Join(repoRoot(t), "install.sh"))
+	cmd.Dir = root // never the source tree
 	cmd.Env = append([]string{
 		"PATH=" + bin + string(os.PathListSeparator) + "/usr/bin:/bin:/usr/sbin:/sbin",
 		"HOME=" + root,
@@ -185,6 +194,7 @@ case "$url" in */SHA256SUMS) cp %q "$out";; *) echo bad > "$out";; esac
 exit 0
 `, fakeCurlArgs, filepath.Join(root, "SHA256SUMS"))), 0o755)
 	cmd := exec.Command("sh", filepath.Join(repoRoot(t), "install.sh"))
+	cmd.Dir = root // never the source tree
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + root, "PQVOLT_INSTALL_DIR=" + filepath.Join(root, "inst")}
 	_ = os.MkdirAll(filepath.Join(root, "inst"), 0o755)
 	b, err := cmd.CombinedOutput()

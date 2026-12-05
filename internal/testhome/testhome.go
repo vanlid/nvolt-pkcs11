@@ -17,6 +17,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/iluxav/nvolt/internal/testguard"
 )
 
 // guardEnv marks a process (and the test-binary children it re-executes)
@@ -57,6 +59,9 @@ func Main(m *testing.M) {
 }
 
 func run(m *testing.M) int {
+	// The test-binary marker the hardware guards check (internal/testguard:
+	// no real FIDO2 key, no real PKCS#11 token); child processes inherit it.
+	os.Setenv(testguard.MarkerEnv, "1")
 	if os.Getenv(guardEnv) != "" {
 		return m.Run() // a re-executed test binary: the parent set up the guard
 	}
