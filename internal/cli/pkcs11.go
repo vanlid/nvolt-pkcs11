@@ -3,11 +3,11 @@
 package cli
 
 import (
-	"errors"
 	"bytes"
 	"crypto/rsa"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
