@@ -1,4 +1,5 @@
 import Foundation
+import NvoltCore
 
 /// A vault repo registered in the app (pkg/mobile ListRepos).
 struct RepoInfo: Codable, Hashable, Sendable, Identifiable {
@@ -37,6 +38,47 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// One machine's access to an environment (pkg/mobile ListAccess): Go
+/// decides `canGrant`/`canRewrap`/`reason` and the order (grantable, refused,
+/// granted).
+struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
+    let id: String
+    let hostname: String
+    let keyType: String
+    let hasPQ: Bool
+    let hasAccess: Bool
+    /// "v1", "v2" or "" (no access / unparsable wrap).
+    let wrapScheme: String
+    let canGrant: Bool
+    let canRewrap: Bool
+    let reason: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, hostname, reason
+        case keyType = "key_type"
+        case hasPQ = "has_pq"
+        case hasAccess = "has_access"
+        case wrapScheme = "wrap_scheme"
+        case canGrant = "can_grant"
+        case canRewrap = "can_rewrap"
+    }
+
+    /// "has access (v1)" / "has access (hybrid v2)".
+    var accessLabel: String {
+        switch wrapScheme {
+        case "v1": "has access (v1)"
+        case "v2": "has access (hybrid v2)"
+        default: reason.isEmpty ? "has access" : reason
+        }
+    }
+}
+
+/// Sync feedback text: Go's SyncMessage of a SyncWithSummary JSON, shown
+/// verbatim (same wording as Android).
+enum SyncText {
+    static func message(_ summaryJSON: String) -> String { MobileSyncMessage(summaryJSON) }
+}
+
 /// What this iPhone stores per joined repo (ruling R6): its machine ID there
 /// and the framed sealed blob Join returned (only a Keychain reference inside).
 struct RepoIdentity: Codable, Hashable, Sendable {
@@ -61,7 +103,12 @@ protocol VaultClient: Sendable {
     func put(_ repoID: String, project: String, environment: String, key: String, value: String) async throws
     func delete(_ repoID: String, project: String, environment: String, key: String) async throws
     func grant(_ repoID: String, project: String, environment: String, machineID: String) async throws
-    func sync(_ repoID: String) async throws
+    /// Every machine with its access to the environment (no unlock needed).
+    func listAccess(_ repoID: String, project: String, environment: String) async throws -> [AccessInfo]
+    /// Replaces a v1 wrap of `machineID` with a hybrid v2 one (needs unlock); Push publishes it.
+    func rewrap(_ repoID: String, project: String, environment: String, machineID: String) async throws
+    /// Pulls; returns the SyncWithSummary JSON (`SyncText.message` shows it).
+    func sync(_ repoID: String) async throws -> String
     func discardLocal(_ repoID: String) async throws
     func push(_ repoID: String, message: String) async throws
 

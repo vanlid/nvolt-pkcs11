@@ -46,6 +46,8 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     private var machines: [String: [MachineInfo]] = [
         "vanlid_nvolt-test-vault": [
             MachineInfo(id: "acme-mac-AbC12_x", hostname: "mac-mini", keyType: "rsa", hasPQ: true),
+            MachineInfo(id: "acme-laptop-Lp0p+x1", hostname: "laptop", keyType: "p256", hasPQ: true),
+            MachineInfo(id: "acme-pc-NoPQ123", hostname: "pc", keyType: "rsa", hasPQ: false),
             MachineInfo(id: seededMachineID, hostname: "iPhone", keyType: "p256", hasPQ: true),
         ],
         "vanlid_new-vault": [
@@ -53,7 +55,20 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             MachineInfo(id: "acme-pc-9zY+1Qa", hostname: "pc", keyType: "rsa", hasPQ: true),
         ],
     ]
-    private var granted: Set<String> = [seededMachineID]
+    /// Wraps per environment: machine ID -> scheme ("v1"/"v2"). In
+    /// demo/default the Mac still has a v1 wrap (re-wrap offered), the laptop
+    /// none (grantable), the PC has no ML-KEM (refused: hybrid policy).
+    private var wraps: [EnvKey: [String: String]] = [
+        EnvKey(repo: "vanlid_nvolt-test-vault", project: "demo", env: "default"):
+            [seededMachineID: "v2", "acme-mac-AbC12_x": "v1"],
+        EnvKey(repo: "vanlid_nvolt-test-vault", project: "demo", env: "prod"): [seededMachineID: "v2"],
+    ]
+    /// Remote commits the next sync pulls: (count, newest subject).
+    private var remote: [String: (Int, String)] = [
+        "vanlid_nvolt-test-vault": (2, "add machine acme-laptop-Lp0p+x1"),
+    ]
+    /// Local, unpushed file changes per repo.
+    private var local: [String: Int] = [:]
     private let syncErrors = [
         "vanlid_broken-token": "GitHub token missing or invalid: authentication required",
     ]
@@ -110,28 +125,77 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             let k = EnvKey(repo: repoID, project: project, env: environment)
             try requireUnlocked(k)
             secrets[k, default: [:]][key] = value
+            local[repoID, default: 0] += 1
         }
     }
 
     func delete(_ repoID: String, project: String, environment: String, key: String) async throws {
-        try await locked { secrets[EnvKey(repo: repoID, project: project, env: environment)]?[key] = nil }
+        try await locked {
+            secrets[EnvKey(repo: repoID, project: project, env: environment)]?[key] = nil
+            local[repoID, default: 0] += 1
+        }
     }
 
     func grant(_ repoID: String, project: String, environment: String, machineID: String) async throws {
         try await locked {
-            try requireUnlocked(EnvKey(repo: repoID, project: project, env: environment))
-            granted.insert(machineID)
+            let k = EnvKey(repo: repoID, project: project, env: environment)
+            try requireUnlocked(k)
+            guard wraps[k]?[machineID] == nil else { return } // already granted: no-op, as Go
+            guard let m = machines[repoID]?.first(where: { $0.id == machineID }), m.hasPQ else {
+                throw VaultError("machine \(machineID) needs `nvolt machine upgrade` (vault policy: hybrid)")
+            }
+            wraps[k, default: [:]][machineID] = "v2"
+            local[repoID, default: 0] += 1
         }
     }
 
-    func sync(_ repoID: String) async throws {
-        try await locked { if let e = syncErrors[repoID] { throw VaultError(e) } }
+    func listAccess(_ repoID: String, project: String, environment: String) async throws -> [AccessInfo] {
+        try await locked {
+            let w = wraps[EnvKey(repo: repoID, project: project, env: environment)] ?? [:]
+            let list = (machines[repoID] ?? []).map { m -> AccessInfo in
+                if let scheme = w[m.id] {
+                    return AccessInfo(id: m.id, hostname: m.hostname, keyType: m.keyType, hasPQ: m.hasPQ, hasAccess: true,
+                                      wrapScheme: scheme, canGrant: false, canRewrap: scheme == "v1" && m.hasPQ,
+                                      reason: "has access")
+                }
+                return AccessInfo(id: m.id, hostname: m.hostname, keyType: m.keyType, hasPQ: m.hasPQ, hasAccess: false,
+                                  wrapScheme: "", canGrant: m.hasPQ,
+                                  canRewrap: false,
+                                  reason: m.hasPQ ? "" : "machine \(m.id) needs `nvolt machine upgrade` (vault policy: hybrid)")
+            }
+            // Go's order: grantable, refused, granted; by id within.
+            func group(_ a: AccessInfo) -> Int { a.canGrant ? 0 : (a.hasAccess ? 2 : 1) }
+            return list.sorted { (group($0), $0.id) < (group($1), $1.id) }
+        }
     }
 
-    func discardLocal(_ repoID: String) async throws { try await locked {} }
+    func rewrap(_ repoID: String, project: String, environment: String, machineID: String) async throws {
+        try await locked {
+            let k = EnvKey(repo: repoID, project: project, env: environment)
+            try requireUnlocked(k)
+            guard wraps[k]?[machineID] == "v1" else { throw VaultError("machine \(machineID) has no v1 wrap in \(environment)") }
+            wraps[k]?[machineID] = "v2"
+            local[repoID, default: 0] += 1
+        }
+    }
+
+    func sync(_ repoID: String) async throws -> String {
+        try await locked {
+            if let e = syncErrors[repoID] { throw VaultError(e) }
+            let (pulled, head) = remote[repoID] ?? (0, "")
+            remote[repoID] = nil
+            let summary: [String: Any] = ["pulled": pulled, "head": head, "local_unpushed": local[repoID] ?? 0]
+            return String(decoding: try JSONSerialization.data(withJSONObject: summary), as: UTF8.self)
+        }
+    }
+
+    func discardLocal(_ repoID: String) async throws { try await locked { local[repoID] = nil } }
 
     func push(_ repoID: String, message: String) async throws {
-        try await locked { if let e = syncErrors[repoID] { throw VaultError(e) } }
+        try await locked {
+            if let e = syncErrors[repoID] { throw VaultError(e) }
+            local[repoID] = nil
+        }
     }
 
     func join(_ repoID: String, machineName: String, hostname: String) async throws -> RepoIdentity {
@@ -148,7 +212,7 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
                 reason: String) async throws {
         try await locked {
-            guard granted.contains(identity.machineID) else {
+            guard wraps[EnvKey(repo: repoID, project: project, env: environment)]?[identity.machineID] != nil else {
                 throw VaultError("\(identity.machineID) has no access to \(project)/\(environment) yet: "
                     + "ask another machine to grant it")
             }

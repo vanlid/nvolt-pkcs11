@@ -63,6 +63,53 @@ final class NvoltUITests: XCTestCase {
         XCTAssertTrue(app.textFields["newKeyField"].waitForExistence(timeout: timeout))
     }
 
+    /// Sync says what happened (Go's SyncMessage), never a bare "Up to date".
+    func testSyncShowsSummary() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.hasPrefix("Updated: 2 new change(s)"), "message was \(message.label)")
+        tap(app.buttons["syncButton"])
+        let upToDate = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Already up to date"),
+                                                 object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [upToDate], timeout: timeout), .completed, "message was \(message.label)")
+    }
+
+    /// Grant lists machines without access first (selectable), refused ones
+    /// with their reason, granted ones greyed with their scheme and, for v1,
+    /// an explicit re-wrap.
+    func testGrantScreenShowsAccess() {
+        openKeys()
+        tap(app.buttons["grantLink"])
+        let laptop = app.buttons["machine-acme-laptop-Lp0p+x1"]
+        XCTAssertTrue(laptop.waitForExistence(timeout: timeout))
+        XCTAssertTrue(laptop.isEnabled)
+        XCTAssertTrue(app.staticTexts["reason-acme-pc-NoPQ123"].label.contains("nvolt machine upgrade"))
+        XCTAssertFalse(app.buttons["machine-acme-pc-NoPQ123"].exists, "refused machines are not selectable")
+        XCTAssertEqual(app.staticTexts["access-acme-mac-AbC12_x"].label, "has access (v1)")
+        XCTAssertFalse(app.buttons["machine-acme-mac-AbC12_x"].exists, "granted machines are not selectable")
+        XCTAssertFalse(app.buttons["grantButton"].isEnabled)
+
+        laptop.tap()
+        tap(app.buttons["grantButton"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.hasPrefix("Granted acme-laptop-Lp0p+x1"), "message was \(message.label)")
+        let laptopAccess = app.staticTexts["access-acme-laptop-Lp0p+x1"]
+        XCTAssertTrue(laptopAccess.waitForExistence(timeout: timeout))
+        XCTAssertEqual(laptopAccess.label, "has access (hybrid v2)")
+
+        tap(app.buttons["rewrap-acme-mac-AbC12_x"])
+        let rewrapped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@",
+                                                                        "Re-wrapped acme-mac-AbC12_x as v2"), object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [rewrapped], timeout: timeout), .completed, "message was \(message.label)")
+        let macAccess = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "has access (hybrid v2)"),
+                                                  object: app.staticTexts["access-acme-mac-AbC12_x"])
+        XCTAssertEqual(XCTWaiter().wait(for: [macAccess], timeout: timeout), .completed)
+        XCTAssertFalse(app.buttons["rewrap-acme-mac-AbC12_x"].exists)
+    }
+
     func testRevealRequiresUnlock() {
         openKeys()
         tap(app.buttons["key-API_KEY"])

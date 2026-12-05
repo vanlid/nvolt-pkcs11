@@ -84,6 +84,8 @@ final class AppModel {
     private(set) var envs: [String: [String]] = [:]
     private(set) var keys: [EnvRef: [String]] = [:]
     private(set) var machines: [String: [MachineInfo]] = [:]
+    /// Grant screen: every machine's access to the environment (Go's order).
+    private(set) var access: [EnvRef: [AccessInfo]] = [:]
     private(set) var identities: [String: RepoIdentity]
     /// Machine ID shown on the Join screen right after a join.
     private(set) var justJoined: [String: String] = [:]
@@ -231,14 +233,16 @@ final class AppModel {
     /// a failed sync still shows the local clone.
     func openRepo(_ repo: String) async {
         await perform(repo) {
+            let summary: String
             do {
-                try await self.client.sync(repo)
+                summary = try await self.client.sync(repo)
             } catch {
                 self.unlocked = self.unlocked.filter { $0.repo != repo }
                 try? await self.loadRepo(repo)
                 throw error
             }
             try await self.loadRepo(repo)
+            self.message = UIMessage(text: SyncText.message(summary), kind: .info)
         }
     }
 
@@ -255,6 +259,17 @@ final class AppModel {
         await perform(ref.repo) {
             self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
         }
+    }
+
+    /// The Grant screen's list, without this device's own machine.
+    func loadAccess(_ ref: EnvRef) async {
+        await perform(ref.repo) { try await self.refreshAccess(ref) }
+    }
+
+    private func refreshAccess(_ ref: EnvRef) async throws {
+        let own = identities[ref.repo]?.machineID
+        access[ref] = try await client.listAccess(ref.repo, project: ref.project, environment: ref.env)
+            .filter { $0.id != own }
     }
 
     func loadMachines(_ repo: String) async {
@@ -280,14 +295,16 @@ final class AppModel {
 
     func sync(_ repo: String) async {
         await perform(repo) {
+            let summary: String
             do {
-                try await self.client.sync(repo)
+                summary = try await self.client.sync(repo)
             } catch {
                 self.unlocked = self.unlocked.filter { $0.repo != repo }
                 throw error
             }
             try await self.loadRepo(repo)
-            self.message = UIMessage(text: "Up to date", kind: .info)
+            // Go's wording, verbatim: "Updated: N new change(s) …" / "Already up to date" [+ unpushed].
+            self.message = UIMessage(text: SyncText.message(summary), kind: .info)
         }
     }
 
@@ -445,6 +462,20 @@ final class AppModel {
             }
             try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "grant \(machineID) on \(ref.title)"))
             self.message = UIMessage(text: "Granted \(machineID) on \(ref.title) and pushed", kind: .info)
+            try? await self.refreshAccess(ref)
+        }
+    }
+
+    /// Replaces `machineID`'s v1 wrap with a hybrid v2 one (needs the
+    /// environment unlocked, as grant) and pushes.
+    func rewrap(_ ref: EnvRef, machineID: String) async {
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.rewrap(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
+            }
+            try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "re-wrap \(machineID) as v2 on \(ref.title)"))
+            self.message = UIMessage(text: "Re-wrapped \(machineID) as v2 on \(ref.title) and pushed", kind: .info)
+            try? await self.refreshAccess(ref)
         }
     }
 
@@ -541,7 +572,9 @@ private struct UnavailableClient: VaultClient {
     func put(_ repoID: String, project: String, environment: String, key: String, value: String) async throws { try fail() }
     func delete(_ repoID: String, project: String, environment: String, key: String) async throws { try fail() }
     func grant(_ repoID: String, project: String, environment: String, machineID: String) async throws { try fail() }
-    func sync(_ repoID: String) async throws { try fail() }
+    func listAccess(_ repoID: String, project: String, environment: String) async throws -> [AccessInfo] { try fail() }
+    func rewrap(_ repoID: String, project: String, environment: String, machineID: String) async throws { try fail() }
+    func sync(_ repoID: String) async throws -> String { try fail() }
     func discardLocal(_ repoID: String) async throws { try fail() }
     func push(_ repoID: String, message: String) async throws { try fail() }
     func join(_ repoID: String, machineName: String, hostname: String) async throws -> RepoIdentity { try fail() }
