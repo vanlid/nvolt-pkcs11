@@ -50,7 +50,11 @@ enum class JoinStatus {
     MISSING_REMOTE,
 }
 
-data class UiMessage(val text: String, val kind: Kind, val repoId: String? = null) {
+/** One environment of one repo. */
+data class EnvRef(val repoId: String, val project: String, val env: String)
+
+/** [pushRepo]: a local change in that repo waits for Push (the banner offers "Push now"). */
+data class UiMessage(val text: String, val kind: Kind, val repoId: String? = null, val pushRepo: String? = null) {
     enum class Kind { INFO, ERROR, BIOMETRIC, CONFLICT }
 }
 
@@ -100,6 +104,23 @@ class AppState(
     var joinStatus by mutableStateOf(JoinStatus.UNKNOWN); private set
     /** Shown on the Join screen once the blob is stored. */
     var grantHint by mutableStateOf<String?>(null); private set
+
+    /**
+     * Environments this session unlocked (Go holds their keys; it has no query, so
+     * the app tracks it like iOS). Cleared by Lock, onStop, a new Client and
+     * DiscardLocal; a Go "locked" error (e.g. key dropped on a remote rotation)
+     * removes the entry before the automatic re-unlock.
+     */
+    var unlocked by mutableStateOf<Set<EnvRef>>(emptySet()); private set
+
+    fun isUnlocked(repoId: String, project: String, env: String) = EnvRef(repoId, project, env) in unlocked
+
+    /** Lock button: zeroes every unlocked environment's key (Go Client.Lock); the next reveal asks again. */
+    fun lock() = launchOp {
+        unlocked = emptySet()
+        val c = client ?: return@launchOp
+        withContext(io) { c.lock() }
+    }
 
     /** Camera scanner shown (Scan QR). */
     var scanning by mutableStateOf(false); private set
@@ -254,6 +275,7 @@ class AppState(
     /** The conflict way out: drop local edits, keep the remote. Confirmed in the UI first. */
     fun discardLocal(repoId: String) = launchOp(repoId) {
         withContext(io) { requireClient().discardLocal(repoId) }
+        unlocked = unlocked.filterTo(mutableSetOf()) { it.repoId != repoId } // Go dropped the repo's keys
         message = UiMessage("Local changes discarded", UiMessage.Kind.INFO)
         reloadCurrent()
     }
@@ -312,7 +334,7 @@ class AppState(
         val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.put(s.repoId, s.project, s.env, key, value) }
         revealed = null
-        message = UiMessage("Saved $key locally: Push on the repo screen to publish", UiMessage.Kind.INFO)
+        message = UiMessage("Saved $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
         if (stops != gen || screen != s) return@launchOp
         onSaved()
         if (s.key == null) {
@@ -325,22 +347,38 @@ class AppState(
         val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.delete(s.repoId, s.project, s.env, key) }
         if (stops == gen && screen == s) back()
-        message = UiMessage("Deleted $key locally: Push on the repo screen to publish", UiMessage.Kind.INFO)
+        message = UiMessage("Deleted $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
     }
 
     fun grant(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
         withUnlock(s.repoId, s.project, s.env) { it.grant(s.repoId, s.project, s.env, machine) }
-        message = UiMessage("Granted $machine on ${s.env} locally: Push on the repo screen to publish", UiMessage.Kind.INFO)
+        message = UiMessage("Granted $machine on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
     }
 
     /** Runs [op]; if the environment is locked, unlocks it (fingerprint) and retries once. */
     private suspend fun <T> withUnlock(repoId: String, project: String, env: String, op: (VaultClient) -> T): T {
         val c = requireClient()
-        return withContext(io) {
+        val ref = EnvRef(repoId, project, env)
+        val gen = stops
+        var sawLocked = false
+        val result = try {
+            withContext(io) { unlockingOp(c, repoId, project, env, op) { sawLocked = true } }
+        } catch (e: Exception) {
+            if (sawLocked) unlocked = unlocked - ref
+            throw e
+        }
+        // Stopped meanwhile: onStop locked (or is locking) the Client, never show Unlocked.
+        if (stops == gen) unlocked = unlocked + ref
+        return result
+    }
+
+    private suspend fun <T> unlockingOp(c: VaultClient, repoId: String, project: String, env: String, op: (VaultClient) -> T, onLocked: () -> Unit): T {
+        return run {
             try {
                 op(c)
             } catch (e: Exception) {
                 if (e.message?.contains(VaultClient.LOCKED) != true) throw e
+                onLocked()
                 val blob = blobs.load(repoId)
                     ?: throw IllegalStateException("this phone has not joined this repo yet: Join it first")
                 val id = ids.load(repoId) ?: machineIdFor(repoId, parseMachines(c.listMachines(repoId)))
@@ -362,6 +400,7 @@ class AppState(
     }
 
     private suspend fun storeToken(t: String) {
+        unlocked = emptySet()
         withContext(io) {
             if (t.isEmpty()) tokens.clear() else tokens.save(t)
             client?.lock()
@@ -420,6 +459,7 @@ class AppState(
     /** Activity stopped (background, screen off): zero master keys, drop shown values. */
     fun onStop() {
         dropSecrets()
+        unlocked = emptySet()
         stops++
         val c = client ?: return
         scope.launch(io) { c.lock() }

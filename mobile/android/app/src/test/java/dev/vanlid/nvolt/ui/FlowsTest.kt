@@ -93,6 +93,123 @@ class FlowsTest {
         assertEquals("device name as hostname", "Pixel 10", h.client.joinHostname)
     }
 
+    // --- rc2: lock state on the keys screen (item 7) -------------------------------
+
+    private fun openKeys() {
+        click("acme_vault"); click("web"); click("prod")
+    }
+
+    @Test
+    fun keysScreenShowsLockStateAndLocks() {
+        val h = show(joined())
+        openKeys()
+        seen("Locked")
+        rule.onNodeWithText("Lock").assertIsNotEnabled()
+        click("API_KEY")
+        click("Reveal") // unlocks automatically
+        seen("s3cret-value")
+        click("Back")
+        seen("Unlocked")
+        click("Lock")
+        assertEquals(1, h.client.lockCount)
+        seen("Locked")
+        rule.onNodeWithText("Lock").assertIsNotEnabled()
+        click("API_KEY")
+        click("Reveal")
+        assertEquals("fingerprint again after Lock", 2, h.client.calls.count { it == "unlock" })
+    }
+
+    @Test
+    fun stopShowsLocked() {
+        val h = show(joined())
+        openSecret()
+        click("Reveal")
+        click("Back")
+        seen("Unlocked")
+        rule.runOnIdle { h.state.onStop() }
+        seen("Locked")
+    }
+
+    @Test
+    fun goLockedErrorCorrectsIndicator() {
+        val h = show(joined())
+        openSecret()
+        click("Reveal")
+        rule.runOnIdle { h.client.lock() } // Go dropped the key (e.g. remote rotation on sync)
+        click("Hide")
+        click("Reveal")
+        assertEquals(2, h.client.calls.count { it == "unlock" })
+        click("Back")
+        seen("Unlocked")
+    }
+
+    // --- rc2: Push now (item 9) ---------------------------------------------------------
+
+    private fun saveDraft() {
+        openSecret()
+        rule.onNodeWithText("New value").performTextInput("v2")
+        click("Save")
+    }
+
+    @Test
+    fun saveOffersPushNow() {
+        val h = show(joined())
+        saveDraft()
+        seen("Saved API_KEY locally", substring = true)
+        click("Push now")
+        assertTrue("push" in h.client.calls)
+        seen("Pushed")
+        absent("Push now")
+    }
+
+    @Test
+    fun deleteOffersPushNow() {
+        val h = show(joined())
+        openSecret()
+        click("Delete")
+        click("Yes, delete")
+        seen("Deleted API_KEY locally", substring = true)
+        click("Push now")
+        assertTrue("push" in h.client.calls)
+    }
+
+    @Test
+    fun pushNowConflictShowsDiscard() {
+        val h = joined()
+        h.client.pushError = "push: sync conflict: web/secrets/prod/API_KEY.json changed locally and on the remote"
+        show(h)
+        saveDraft()
+        click("Push now")
+        seen("sync conflict: web/secrets/prod/API_KEY.json", substring = true)
+        seen("Discard local changes")
+    }
+
+    @Test
+    fun pushNowReadOnlyToken() {
+        val h = joined()
+        h.client.pushError = "push: the GitHub token needs contents: write on this repo: authorization failed"
+        show(h)
+        saveDraft()
+        click("Push now")
+        seen("contents: write", substring = true)
+    }
+
+    @Test
+    fun noPushNowWithoutPendingChange() {
+        val h = show(joined())
+        click("acme_vault")
+        click("Sync")
+        seen("Up to date")
+        absent("Push now")
+        click("Back")
+        click("Settings")
+        rule.onNodeWithText("GitHub token").performTextInput("github_pat_new")
+        click("Save token")
+        seen("Token saved")
+        absent("Push now")
+        assertTrue("push" !in h.client.calls)
+    }
+
     // --- rc2: machine name ------------------------------------------------------
 
     private fun nameField() = rule.onNode(hasSetTextAction() and hasText("Machine name"))
