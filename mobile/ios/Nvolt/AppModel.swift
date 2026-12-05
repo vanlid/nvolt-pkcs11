@@ -541,7 +541,7 @@ final class AppModel {
         hasToken = !token.isEmpty
     }
 
-    // MARK: - QR onboarding (`nvolt mobile link`)
+    // MARK: - QR onboarding (`pqvolt mobile link`)
 
     func startScan() {
         pendingLink = nil
@@ -558,7 +558,7 @@ final class AppModel {
         } catch {
             pendingLink = nil
             // Go's parse errors never contain the token.
-            message = UIMessage(text: "This is not a pqvolt QR code (from `nvolt mobile link`): "
+            message = UIMessage(text: "This is not a pqvolt QR code (from `pqvolt mobile link`): "
                 + error.localizedDescription, kind: .error)
         }
     }

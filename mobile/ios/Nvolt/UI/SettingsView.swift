@@ -45,7 +45,7 @@ struct SettingsView: View {
             } header: {
                 Text("Add from QR code")
             } footer: {
-                Text("Reads the code from `nvolt mobile link --repo <owner/repo> [--with-token]`. "
+                Text("Reads the code from `pqvolt mobile link --repo <owner/repo> [--with-token]`. "
                     + "You confirm the repo, and whether a token is stored, before anything is saved.")
             }
             Section("About") {

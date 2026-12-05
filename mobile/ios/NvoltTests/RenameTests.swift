@@ -24,6 +24,7 @@ final class RenameTests: XCTestCase {
     func testUsageDescriptionsSayPqvolt() throws {
         let camera = try XCTUnwrap(info("NSCameraUsageDescription"))
         XCTAssertTrue(camera.contains("pqvolt"), camera)
+        XCTAssertTrue(camera.contains("`pqvolt mobile link`"), camera)
         let faceID = try XCTUnwrap(info("NSFaceIDUsageDescription"))
         XCTAssertTrue(faceID.contains("pqvolt"), faceID)
     }

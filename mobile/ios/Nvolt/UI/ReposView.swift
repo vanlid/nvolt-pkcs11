@@ -49,7 +49,7 @@ struct ReposView: View {
             } footer: {
                 Text((model.hasToken ? "Cloned with your GitHub token." :
                     "No GitHub token yet: set one in Settings for private repos.")
-                    + " Scan QR reads the code from `nvolt mobile link --repo <owner/repo>` on your computer.")
+                    + " Scan QR reads the code from `pqvolt mobile link --repo <owner/repo>` on your computer.")
             }
         }
         .navigationTitle(Brand.name)

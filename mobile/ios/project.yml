@@ -42,7 +42,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSFaceIDUsageDescription: Face ID unlocks your pqvolt vault keys.
-        NSCameraUsageDescription: pqvolt uses the camera to scan the QR code from `nvolt mobile link` to add a vault repo.
+        NSCameraUsageDescription: pqvolt uses the camera to scan the QR code from `pqvolt mobile link` to add a vault repo.
     settings:
       base:
         # rc2 item 14: the product is pqvolt.app (executable pqvolt) with a

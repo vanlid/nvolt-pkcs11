@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// The QR onboarding sheet (`nvolt mobile link`): the camera scanner, then
+/// The QR onboarding sheet (`pqvolt mobile link`): the camera scanner, then
 /// the confirmation of what the code asks for. Nothing is stored or cloned
 /// until "Add" is tapped; the token itself is never shown.
 struct OnboardingSheet: View {
@@ -87,7 +87,7 @@ private struct ScanView: View {
                     QRCameraView { model.scanned($0) }
                         .ignoresSafeArea(edges: .bottom)
                         .overlay(alignment: .bottom) {
-                            Text("Point the camera at the QR code from `nvolt mobile link`.")
+                            Text("Point the camera at the QR code from `pqvolt mobile link`.")
                                 .padding(8)
                                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                                 .padding()
