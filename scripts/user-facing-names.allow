@@ -7,7 +7,7 @@
 # --- Everywhere ---------------------------------------------------------------
 ** :: github\.com/iluxav/nvolt :: Go module path (kept for upstream merges)
 ** :: iluxav/nvolt :: upstream repository (attribution; upstream release tracking)
-** :: vanlid/nvolt-pkcs11 :: this fork's GitHub repository slug (a repo rename is a separate decision)
+** :: vanlid/nvolt-pkcs11 :: this fork's GitHub repository slug (user ruling 2026-12-05: repo stays vanlid/nvolt-pkcs11)
 ** :: \.nvolt :: vault dirs .nvolt/ and ~/.nvolt (format compatibility with upstream nvolt)
 ** :: NVOLT_[A-Z0-9_]* :: NVOLT_* environment variables (PQVOLT_* is only an alias)
 ** :: nvolt:// :: QR onboarding link scheme the apps register (pinned in internal/compat)
