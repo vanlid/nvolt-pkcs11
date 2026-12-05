@@ -13,7 +13,9 @@
  *    be used through a salted policy session with TPM2_PolicyAuthValue
  *    (userWithAuth clear), so the PIN itself never crosses the TPM bus (only
  *    an HMAC keyed with sessionKey || PIN) and the unsealed key is
- *    response-encrypted; C_InitPIN / C_SetPIN create
+ *    response-encrypted by a second, non-authorizing salted HMAC session
+ *    (see wp11_Tpm_Unseal for why not by the policy session itself);
+ *    C_InitPIN / C_SetPIN create
  *    a new random key and seal it (C_SetPIN re-keys every object);
  *  - the SO PIN is checked the same way: a random secret sealed under the SO
  *    PIN, "unseal succeeded" is the check;
@@ -160,9 +162,11 @@ static int wp11_Tpm_Unseal(WP11_Slot* slot, const WOLFTPM2_KEYBLOB* blob,
     int rc;
     int loaded = 0;
     int started = 0;
+    int encStarted = 0;
     int tries = 0;
     WOLFTPM2_KEYBLOB key;
     WOLFTPM2_SESSION sess;
+    WOLFTPM2_SESSION encSess;
     Unseal_In in;
     Unseal_Out res;
 
@@ -173,6 +177,7 @@ static int wp11_Tpm_Unseal(WP11_Slot* slot, const WOLFTPM2_KEYBLOB* blob,
     XMEMCPY(&key, blob, sizeof(key));
     XMEMSET(&res, 0, sizeof(res));
     XMEMSET(&sess, 0, sizeof(sess));
+    XMEMSET(&encSess, 0, sizeof(encSess));
     /* Load under the SRK (empty password auth; the blob is TPM-encrypted). */
     rc = wolfTPM2_LoadKey(&slot->tpmDev, &key, &slot->tpmSrk.handle);
     loaded = (rc == 0);
@@ -180,21 +185,41 @@ static int wp11_Tpm_Unseal(WP11_Slot* slot, const WOLFTPM2_KEYBLOB* blob,
         /* Authorize the Unseal with a salted POLICY session that ran
          * TPM2_PolicyAuthValue (the object's only authorization path): the
          * PIN never crosses the TPM bus, only an HMAC keyed with
-         * sessionKey || PIN; the session also encrypts the response (the
-         * unsealed key). (wolfTPM 4.2 cannot use a plain HMAC session for
-         * an object authorization at index 0, so a policy session it is.) */
+         * sessionKey || PIN. (wolfTPM 4.2 cannot use a plain HMAC session
+         * for an object authorization at index 0, so a policy session it
+         * is.) */
         rc = wolfTPM2_StartSession(&slot->tpmDev, &sess, &slot->tpmSrk, NULL,
             TPM_SE_POLICY, TPM_ALG_CFB);
         started = (rc == 0);
+    }
+    if (rc == 0) {
+        /* The response (the unsealed key) is encrypted by a SEPARATE salted
+         * HMAC session that authorizes nothing, never by the policy session:
+         * the encryption key of an authorizing session is sessionKey ||
+         * authValue, and TPMs disagree on whether the authValue is included
+         * for an object whose userWithAuth is clear (ours). With such a TPM
+         * (Hyper-V vTPM, Linux /dev/tpmrm0, rc2 blocker) the Unseal
+         * "succeeded" but the client decrypted it with the other key: every
+         * C_Login got a different, wrong token key, so token-key-encrypted
+         * objects (nvolt's AES sealing key) failed to decode in the next
+         * process and became invisible. A non-authorizing session has no
+         * associated entity, so its key is sessionKey alone on every TPM. */
+        rc = wolfTPM2_StartSession(&slot->tpmDev, &encSess, &slot->tpmSrk,
+            NULL, TPM_SE_HMAC, TPM_ALG_CFB);
+        encStarted = (rc == 0);
     }
     if (rc == 0)
         rc = wolfTPM2_PolicyAuthValue(&slot->tpmDev, &sess, (const byte*)pin, pinLen);
     if (rc == 0) {
         rc = wolfTPM2_SetAuthSession(&slot->tpmDev, 0, &sess,
-            (TPMA_SESSION_encrypt | TPMA_SESSION_continueSession));
+            TPMA_SESSION_continueSession);
     }
     if (rc == 0)
         rc = wolfTPM2_SetAuthHandleName(&slot->tpmDev, 0, &key.handle);
+    if (rc == 0) {
+        rc = wolfTPM2_SetAuthSession(&slot->tpmDev, 1, &encSess,
+            (TPMA_SESSION_encrypt | TPMA_SESSION_continueSession));
+    }
     if (rc == 0) {
         XMEMSET(&in, 0, sizeof(in));
         in.itemHandle = key.handle.hndl;
@@ -204,6 +229,10 @@ static int wp11_Tpm_Unseal(WP11_Slot* slot, const WOLFTPM2_KEYBLOB* blob,
         do {
             rc = TPM2_Unseal(&in, &res);
         } while (rc == TPM_RC_RETRY && ++tries < 5);
+    }
+    if (encStarted) {
+        wolfTPM2_UnsetAuth(&slot->tpmDev, 1);
+        wolfTPM2_UnloadHandle(&slot->tpmDev, &encSess.handle);
     }
     if (started) {
         wolfTPM2_UnsetAuth(&slot->tpmDev, 0);
@@ -223,6 +252,7 @@ static int wp11_Tpm_Unseal(WP11_Slot* slot, const WOLFTPM2_KEYBLOB* blob,
     wc_ForceZero(&res, sizeof(res));
     wc_ForceZero(&key.handle.auth, sizeof(key.handle.auth));
     wc_ForceZero(&sess, sizeof(sess));
+    wc_ForceZero(&encSess, sizeof(encSess));
     return wp11_Tpm_PinRc(rc);
 }
 
