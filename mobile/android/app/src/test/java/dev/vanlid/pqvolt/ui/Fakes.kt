@@ -62,7 +62,7 @@ class FakeVaultClient : VaultClient {
     var syncSummary = """{"pulled":0,"head":"","local_unpushed":0}"""
     /** ListAccess JSON (pkg/mobile accessJSON), in Go's order. */
     var access = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
-        """"wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""}]"""
+        """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""}]"""
 
     override fun addRepo(url: String): String { calls += "addRepo:$url"; return "x" }
     override fun listRepos() = repos

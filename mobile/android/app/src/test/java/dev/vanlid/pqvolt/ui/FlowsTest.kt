@@ -125,15 +125,19 @@ class FlowsTest {
 
     private val accessJson =
         """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
-            """"wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""},""" +
+            """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""},""" +
             """{"id":"oldbox","hostname":"old","key_type":"p256","has_pq":false,"has_access":false,""" +
-            """"wrap_scheme":"","can_grant":false,"can_rewrap":false,"reason":"machine oldbox needs `nvolt machine upgrade` (vault policy: hybrid)"},""" +
+            """"classical_alg":"p256-ecdh","wrap_scheme":"","can_grant":false,"can_rewrap":false,"reason":"machine oldbox needs `nvolt machine upgrade` (vault policy: hybrid)"},""" +
             """{"id":"mac-v1","hostname":"m1","key_type":"p256","has_pq":true,"has_access":true,""" +
-            """"wrap_scheme":"v1","can_grant":false,"can_rewrap":true,"reason":"has access"},""" +
+            """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"v1","can_grant":false,"can_rewrap":true,"reason":"has access"},""" +
             """{"id":"mac-v2","hostname":"m2","key_type":"p256","has_pq":true,"has_access":true,""" +
-            """"wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"},""" +
+            """"classical_alg":"p256-ecdh","wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"},""" +
+            """{"id":"x-srv","hostname":"srv","key_type":"x25519","has_pq":false,"has_access":true,""" +
+            """"classical_alg":"x25519","wrap_scheme":"classical","can_grant":false,"can_rewrap":false,"reason":"has access"},""" +
+            """{"id":"p384-box","hostname":"b384","key_type":"p384","has_pq":true,"has_access":false,""" +
+            """"classical_alg":"p384-ecdh","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""},""" +
             """{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true,"has_access":true,""" +
-            """"wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"}]"""
+            """"classical_alg":"p256-ecdh","wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"}]"""
 
     private fun openGrant(h: Harness): Harness {
         h.client.access = accessJson
@@ -146,13 +150,22 @@ class FlowsTest {
     @Test
     fun grantShowsAccessAndOnlyGrantableAreSelectable() {
         val h = openGrant(joined())
-        seen("has access (v1)", substring = true)
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("has access (hybrid v2)", substring = true))
-        seen("has access (hybrid v2)", substring = true)
+        seen("has access (v1, rsa-oaep-sha256)", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("has access (hybrid v2, p256-ecdh)", substring = true))
+        seen("has access (hybrid v2, p256-ecdh)", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("has access (classical-v1, x25519)", substring = true))
+        seen("has access (classical-v1, x25519)", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("will get a hybrid v2 wrap", substring = true))
+        seen("p384 · p384-ecdh · no access · will get a hybrid v2 wrap", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("laptop"))
+        seen("rsa · rsa-oaep-sha256 · no access · will get a classical-v1 wrap", substring = true)
         seen("needs `nvolt machine upgrade` (vault policy: hybrid)", substring = true)
         absent(MACHINE) // this phone is not offered
-        click("mac-v2")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("oldbox"))
         click("oldbox")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v2"))
+        click("mac-v2")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v1"))
         click("mac-v1")
         assertTrue("no grant for granted or refused machines", h.client.calls.none { it.startsWith("grant:") })
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("laptop"))

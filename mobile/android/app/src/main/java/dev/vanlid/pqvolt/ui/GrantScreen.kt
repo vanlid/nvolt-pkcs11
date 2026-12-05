@@ -30,7 +30,7 @@ import dev.vanlid.pqvolt.Screen
 /**
  * Access to one environment (Go ListAccess, grantable first). Machines Grant
  * would accept: tap to grant. Machines with access (not this phone): greyed
- * "has access (v1 | hybrid v2)", multi-selectable for Revoke (with or without
+ * "has access (v1 | hybrid v2 | classical-v1, <classical alg>)", multi-selectable for Revoke (with or without
  * rotating, confirmed first), plus an explicit "Re-wrap as v2" for a v1 wrap.
  * Refused machines show Go's reason. Grant, re-wrap and revoke need the env
  * unlocked (one fingerprint); revoke pushes right away, the others via Push.
@@ -122,11 +122,12 @@ private fun AccessRow(
             val color = if (m.canGrant) LocalContentColor.current else muted
             Text(m.id, style = MaterialTheme.typography.bodyLarge, color = color)
             val status = when {
-                m.hasAccess -> "has access (" + (if (m.scheme == "v2") "hybrid v2" else m.scheme.ifEmpty { "unknown" }) + ")"
-                m.canGrant -> "no access · tap to grant"
+                m.hasAccess -> m.accessLabel
+                m.canGrant -> "no access · ${m.willGetLabel} · tap to grant"
                 else -> m.reason.ifEmpty { "cannot be granted" }
             }
-            Text("${m.hostname} · ${m.keyType} · $status", style = MaterialTheme.typography.bodySmall, color = color)
+            val alg = if (m.hasAccess || m.classicalAlg.isEmpty()) "" else " · ${m.classicalAlg}"
+            Text("${m.hostname} · ${m.keyType}$alg · $status", style = MaterialTheme.typography.bodySmall, color = color)
         }
         if (m.canRewrap) {
             OutlinedButton(onClick = onRewrap, enabled = enabled) { Text("Re-wrap as v2") }
