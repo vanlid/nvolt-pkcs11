@@ -68,8 +68,12 @@ func keyFileE2E(t *testing.T, bin, kind, pass, wantAlg string) {
 		cmd.Dir = project
 		cmd.Env = append(os.Environ(), "HOME="+home, "NVOLT_CONFIG="+filepath.Join(home, ".nvolt"),
 			"PQVOLT_CONFIG=", "NO_COLOR=1", "NVOLT_SSH_KEY_PASSPHRASE=")
-		if home == homeA && pass != "" {
-			cmd.Env = append(cmd.Env, "NVOLT_SSH_KEY_PASSPHRASE="+pass)
+		if home == homeA {
+			// pqvolt's own credentials, which `run` must not hand on.
+			cmd.Env = append(cmd.Env, "NVOLT_PKCS11_PIN=4321", "PQVOLT_PKCS11_PIN=4321")
+			if pass != "" {
+				cmd.Env = append(cmd.Env, "NVOLT_SSH_KEY_PASSPHRASE="+pass, "PQVOLT_SSH_KEY_PASSPHRASE="+pass)
+			}
 		}
 		cmd.Stdin = strings.NewReader(stdin)
 		out, err := cmd.CombinedOutput()
@@ -131,6 +135,10 @@ func keyFileE2E(t *testing.T, bin, kind, pass, wantAlg string) {
 	out = run(homeA, "", "run", "-c", `printf 'got:%s\n' "$FOO"`)
 	if !strings.Contains(out, "got:bar") {
 		t.Fatalf("A cannot read FOO:\n%s", out)
+	}
+	out = run(homeA, "", "run", "-c", `printf 'leak:%s|%s|%s|%s:end\n' "$NVOLT_SSH_KEY_PASSPHRASE" "$PQVOLT_SSH_KEY_PASSPHRASE" "$NVOLT_PKCS11_PIN" "$PQVOLT_PKCS11_PIN"`)
+	if !strings.Contains(out, "leak:|||:end") {
+		t.Fatalf("the child of run sees pqvolt's credentials:\n%s", out)
 	}
 
 	// A pushes (rewraps for both), B reads it.

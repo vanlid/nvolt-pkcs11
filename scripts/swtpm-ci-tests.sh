@@ -26,13 +26,18 @@
 #                        20 ECDH rounds each == crypto/ecdh, no derived-object leak),
 #                        TestSwtpmThreadAffinity + TestSwtpmConcurrentCallers (item 16
 #                        regression), TestCgo* (tpm_static, NVOLT_TEST_TPM)
-#   internal/keyprovider TestPKCS11SealerSwtpm (tpm seed sealer, AES-256-GCM)
+#   internal/keyprovider TestPKCS11SealerSwtpm (tpm seed sealer, AES-256-GCM),
+#                        TestPKCS11SealerSwtpmBound (item 20G: bound NVPQ2 blobs, binding
+#                        and tamper refusal on the real token)
 #   internal/cli         TestSwtpmCLIEndToEnd (built binary: generate/init/join/push/
 #                        machine upgrade --sealer tpm/run/pull on a local vault),
 #                        TestSwtpmCLIECEndToEnd (items 19-20: TPM P-256 (default type) and
 #                        P-384: generate, machine init --pkcs11, join, grant from a software
 #                        machine as classical-v1, run/push, machine upgrade --sealer tpm ->
-#                        hybrid-v1); each e2e run uses its own token store
+#                        hybrid-v1), TestSwtpmCLISealedSeedVaultCopy (item 20G: upgrade
+#                        --sealer tpm --publish-sealed, run from the vault copy with no
+#                        local cache, fresh home on the same token, tampered copy refused);
+#                        each e2e run uses its own token store
 set -euo pipefail
 : "${NVOLT_TEST_SWTPM:?run inside scripts/swtpm-test.sh or the tpm-swtpm CI job}"
 

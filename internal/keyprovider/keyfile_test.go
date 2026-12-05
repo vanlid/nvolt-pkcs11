@@ -139,6 +139,7 @@ func TestKeyFileWrongPassphraseRetries(t *testing.T) {
 func TestKeyFilePassphraseEnv(t *testing.T) {
 	keyFileMachine(t, sshtest.Ed25519, "envpw")
 	fp := withPrompter(t)
+	withStdinTerminal(t, false)
 	t.Setenv(SSHPassphraseEnv, "envpw")
 	if _, _, err := LoadClassicalKey(); err != nil {
 		t.Fatal(err)
@@ -150,6 +151,58 @@ func TestKeyFilePassphraseEnv(t *testing.T) {
 	}
 	if len(fp.calls) != 0 {
 		t.Fatal("prompted although the env var is set")
+	}
+}
+
+func withStdinTerminal(t *testing.T, tty bool) {
+	t.Helper()
+	old := stdinIsTerminal
+	stdinIsTerminal = func() bool { return tty }
+	t.Cleanup(func() { stdinIsTerminal = old })
+}
+
+// The env passphrase is removed from the process environment as soon as it
+// is read (so no child process inherits it), yet stays usable for the rest
+// of the command (a second key-file load).
+func TestKeyFilePassphraseEnvUnsetAfterRead(t *testing.T) {
+	keyFileMachine(t, sshtest.Ed25519, "envpw")
+	fp := withPrompter(t)
+	withStdinTerminal(t, false)
+	t.Setenv(SSHPassphraseEnv, "envpw")
+	t.Setenv("PQVOLT_SSH_KEY_PASSPHRASE", "envpw")
+	if _, _, err := LoadClassicalKey(); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{SSHPassphraseEnv, "PQVOLT_SSH_KEY_PASSPHRASE"} {
+		if v, ok := os.LookupEnv(n); ok {
+			t.Fatalf("%s still in the environment after use: %q", n, v)
+		}
+	}
+	keyFileCache.Lock()
+	keyFileCache.m = nil // parse again, the env value must still be known
+	keyFileCache.Unlock()
+	if _, _, err := LoadClassicalKey(); err != nil {
+		t.Fatalf("second load in the same command: %v", err)
+	}
+	if len(fp.calls) != 0 {
+		t.Fatal("prompted although the env var was set")
+	}
+}
+
+// At a terminal the env passphrase is ignored (CI only): the user is asked.
+func TestKeyFilePassphraseEnvIgnoredAtTerminal(t *testing.T) {
+	keyFileMachine(t, sshtest.Ed25519, "rightpw")
+	fp := withPrompter(t, "rightpw")
+	withStdinTerminal(t, true)
+	t.Setenv(SSHPassphraseEnv, "wrongpw")
+	if _, _, err := LoadClassicalKey(); err != nil {
+		t.Fatalf("at a terminal: %v", err)
+	}
+	if len(fp.calls) != 1 {
+		t.Fatalf("%d prompts, want 1 (env ignored at a terminal)", len(fp.calls))
+	}
+	if _, ok := os.LookupEnv(SSHPassphraseEnv); ok {
+		t.Fatal("ignored env passphrase left in the environment")
 	}
 }
 

@@ -103,10 +103,21 @@ func TestSoftHSMImportECPrivateKeyECDH(t *testing.T) {
 	}{{ecdh.P256(), 32}, {ecdh.P384(), 48}, {ecdh.P521(), 66}} {
 		key, _ := tc.curve.GenerateKey(rand.Reader)
 		id := []byte{0x40 + byte(i)}
-		if _, err := s.ImportECPrivateKey("ec-import", id, key); err != nil {
+		if _, err := s.ImportECPrivateKey("ec-import", id, key, false); err != nil {
 			t.Fatalf("import %d: %v", tc.size, err)
 		}
 		priv := testFindECPrivateKey(t, s, id)
+		// Not a TPM: the imported key is explicitly sensitive and not
+		// extractable, and its scalar cannot be read back.
+		if v, err := s.getAttribute(priv, CKA_SENSITIVE); err != nil || len(v) != 1 || v[0] != 1 {
+			t.Fatalf("P-%d CKA_SENSITIVE %x: %v", tc.size*8, v, err)
+		}
+		if v, err := s.getAttribute(priv, CKA_EXTRACTABLE); err != nil || len(v) != 1 || v[0] != 0 {
+			t.Fatalf("P-%d CKA_EXTRACTABLE %x: %v", tc.size*8, v, err)
+		}
+		if v, err := s.getAttribute(priv, ckaValue); err == nil && len(v) > 0 {
+			t.Fatalf("P-%d: the imported scalar is readable", tc.size*8)
+		}
 		peer, _ := tc.curve.GenerateKey(rand.Reader)
 		want, _ := peer.ECDH(key.PublicKey())
 		got := testDeriveECDH(t, s, priv, peer.PublicKey().Bytes(), tc.size)

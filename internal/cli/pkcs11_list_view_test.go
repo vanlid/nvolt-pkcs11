@@ -36,6 +36,11 @@ var pkcs11ListCases = []struct {
 		Env:     []envVar{{"NVOLT_CONFIG", `C:\Users\w\.nvolt-c-test`}},
 		Modules: []moduleView{tpmModule(pkcs11.TokenListing{Label: "wolfPKCS11"})},
 	}},
+	// tpm_static binary (module linked in, discovered as "builtin").
+	{"tpm-static-builtin-no-key", pkcs11ListView{
+		Modules: []moduleView{{Kind: moduleKindOf("builtin", "builtin"), Name: "Built-in TPM module", Path: "builtin",
+			Source: "builtin", TPMInfo: tpmCaps, Tokens: []pkcs11.TokenListing{{Label: "wolfPKCS11"}}}},
+	}},
 	{"tpm-with-key-current", pkcs11ListView{
 		Current: &currentPKCS11Key{Module: "embedded", Token: "wolfPKCS11", ID: []byte{1}},
 		Modules: []moduleView{tpmModule(pkcs11.TokenListing{Label: "wolfPKCS11", Keys: []pkcs11.KeyInfo{rsaKey("wolfPKCS11", 1)}})},
@@ -204,6 +209,10 @@ func TestModuleKindOf(t *testing.T) {
 		want         moduleKind
 	}{
 		{"embedded", "embedded", moduleTPM},
+		// tpm_static builds (pqvolt-linux-*-tpm-static): the module is linked in
+		// and discovered as "builtin".
+		{"builtin", "builtin", moduleTPM},
+		{"builtin", "", moduleTPM},
 		{"/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so", "path", moduleOpenSC},
 		{`C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll`, "registry", moduleOpenSC},
 		{"/usr/lib/softhsm/libsofthsm2.so", "path", moduleOther},

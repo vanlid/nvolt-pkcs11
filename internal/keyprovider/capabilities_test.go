@@ -184,3 +184,28 @@ func TestCapabilityTableDocumented(t *testing.T) {
 		t.Fatalf("summary: %s", s)
 	}
 }
+
+// pqvolt never generates on a PIV card, whatever the module path: the token
+// label, manufacturer or model (PIV, Yubico, YubiKey), or an OpenSC/ykcs11
+// module, is enough.
+func TestRefusePIVGenerate(t *testing.T) {
+	for _, c := range []struct {
+		module string
+		tok    pkcs11.TokenIdentity
+		refuse bool
+	}{
+		{"/usr/lib/p11-kit-proxy.so", pkcs11.TokenIdentity{Label: "YubiKey PIV #123", Manufacturer: "Yubico (www.yubico.com)", Model: "YubiKey YK5"}, true},
+		{"/usr/lib/p11-kit-proxy.so", pkcs11.TokenIdentity{Label: "my token", Manufacturer: "Yubico", Model: "x"}, true},
+		{"/opt/vendor/libfoo.so", pkcs11.TokenIdentity{Label: "card", Manufacturer: "acme", Model: "yubikey 5"}, true},
+		{"/opt/vendor/libfoo.so", pkcs11.TokenIdentity{Label: "piv_ii", Manufacturer: "piv_II", Model: "PKCS#15 emulated"}, true},
+		{"/usr/lib/opensc-pkcs11.so", pkcs11.TokenIdentity{Label: "OpenPGP card (User PIN)", Manufacturer: "ZeitControl", Model: "PKCS#15 emulated"}, true},
+		{`C:\Program Files\Yubico\YKCS11.dll`, pkcs11.TokenIdentity{Label: "slot", Manufacturer: "x", Model: "y"}, true},
+		{"/usr/lib/softhsm/libsofthsm2.so", pkcs11.TokenIdentity{Label: "nvolt", Manufacturer: "SoftHSM project", Model: "SoftHSM v2"}, false},
+		{"embedded", pkcs11.TokenIdentity{Label: "wolfPKCS11", Manufacturer: "wolfSSL", Model: "wolfPKCS11"}, false},
+	} {
+		err := RefusePIVGenerate(c.module, c.tok)
+		if (err != nil) != c.refuse {
+			t.Errorf("RefusePIVGenerate(%q, %+v) = %v, want refuse=%v", c.module, c.tok, err, c.refuse)
+		}
+	}
+}

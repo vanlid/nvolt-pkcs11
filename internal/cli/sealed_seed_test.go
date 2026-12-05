@@ -17,6 +17,8 @@ import (
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -236,6 +238,7 @@ func (plainKeychain) Unseal(p []byte) ([]byte, error) { return append([]byte{}, 
 func TestFreshHomeSameAuthenticator(t *testing.T) {
 	auth := newFakeAuthenticator()
 	useAuthenticator(t, auth)
+	allowAdopt(t)
 	f := newLocalUpgradeFixture(t)
 	if out, err := upgrade(t, "fido2", false); err != nil {
 		t.Fatalf("upgrade fido2: %v\n%s", err, out)
@@ -295,16 +298,50 @@ func TestFreshHomeSameAuthenticator(t *testing.T) {
 		}
 	})
 
-	t.Run("other authenticator", func(t *testing.T) {
-		useAuthenticator(t, newFakeAuthenticator())
-		freshHome(t)
+	// Lost ~/.nvolt on the same computer: the fresh home derives the SAME
+	// machine ID (same name + key), so the vault already lists it; the pq
+	// block and sealer must still be taken from the vault.
+	t.Run("same machine id", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("NVOLT_CONFIG", "")
+		priv, err := decodeTestKey(keyPEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mi, err := vault.InitializeMachineWithRSAKey(f.self.ID[:len(f.self.ID)-8], priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mi.ID != f.self.ID || mi.PQ != nil {
+			t.Fatalf("fixture: fresh home id %q (want %q), pq %v", mi.ID, f.self.ID, mi.PQ)
+		}
 		out, err := captureStdout(initLocalMode)
 		if err != nil {
 			t.Fatalf("join: %v\n%s", err, out)
 		}
-		if !strings.Contains(out, "Could not unseal") {
-			t.Fatalf("want an unseal warning:\n%s", out)
+		if !strings.Contains(out, "Recovered the pq seed from the vault") {
+			t.Fatalf("no recovery:\n%s", out)
 		}
+		mi, _ = vault.LoadMachineInfo()
+		if mi.ID != f.self.ID || mi.PQ == nil || mi.KeySource == nil || mi.KeySource.PQSealer != "fido2" {
+			t.Fatalf("pq identity not taken from the vault: %+v", mi)
+		}
+		if err := pullProd(t); err != nil {
+			t.Fatalf("pull on the fresh home: %v", err)
+		}
+	})
+
+	t.Run("other authenticator", func(t *testing.T) {
+		useAuthenticator(t, newFakeAuthenticator())
+		freshHome(t)
+		hp, _ := vault.GetHomePaths()
+		before, _ := os.ReadFile(hp.MachineInfo)
+		out, err := captureStdout(initLocalMode)
+		if err == nil || !strings.Contains(err.Error(), "could not unseal") {
+			t.Fatalf("want an unseal refusal: %v\n%s", err, out)
+		}
+		assertNothingAdopted(t, before, f.self.ID)
 		if err := pullProd(t); err == nil {
 			t.Fatal("pull with another authenticator succeeded")
 		}
@@ -361,4 +398,216 @@ func TestVaultVerifyAcceptsSealedSeed(t *testing.T) {
 			t.Fatalf("verify flags the sealed seed: %s", line)
 		}
 	}
+}
+
+// allowAdopt confirms adoption from the cwd-local vault (--adopt-identity).
+func allowAdopt(t *testing.T) {
+	t.Helper()
+	old := adoptIdentityFlag
+	adoptIdentityFlag = true
+	t.Cleanup(func() { adoptIdentityFlag = old })
+}
+
+// adoptFixture: a fido2 machine that published its sealed seed, and a
+// fresh-home helper with the same key (another machine id).
+type adoptFixture struct {
+	f      *upgradeFixture
+	victim *types.MachineInfo
+	keyPEM []byte
+	auth   *fakeAuthenticator
+}
+
+func newAdoptFixture(t *testing.T) *adoptFixture {
+	t.Helper()
+	a := &adoptFixture{auth: newFakeAuthenticator()}
+	useAuthenticator(t, a.auth)
+	a.f = newLocalUpgradeFixture(t)
+	if out, err := upgrade(t, "fido2", false); err != nil {
+		t.Fatalf("upgrade fido2: %v\n%s", err, out)
+	}
+	a.victim = vaultMachine(t, a.f, a.f.self.ID)
+	hp, _ := vault.GetHomePaths()
+	var err error
+	if a.keyPEM, err = os.ReadFile(hp.PrivateKey); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// freshHome switches to a new home with the same key; it returns the
+// machine-info.json bytes to compare after a refused adoption.
+func (a *adoptFixture) freshHome(t *testing.T) []byte {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("NVOLT_CONFIG", "")
+	priv, err := decodeTestKey(a.keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vault.InitializeMachineWithRSAKey("newpc", priv); err != nil {
+		t.Fatal(err)
+	}
+	hp, _ := vault.GetHomePaths()
+	b, err := os.ReadFile(hp.MachineInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// plant writes a vault machine file id with the victim's public key and pq.
+func (a *adoptFixture) plant(t *testing.T, id string, pq *types.PQInfo) {
+	t.Helper()
+	m := *a.victim
+	m.ID = id
+	m.PQ = pq
+	if err := vault.SaveMachineInfo(vault.GetVaultPaths(a.f.vaultPath, "").GetMachineInfoPath(id), &m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// attackerPQ is a pq block for id under the attacker's ML-KEM key, its seed
+// sealed (bound to id) with the attacker's own authenticator.
+func attackerPQ(t *testing.T, id string, auth *fakeAuthenticator) *types.PQInfo {
+	t.Helper()
+	seed, err := hybrid.GenerateMLKEMSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ek, err := hybrid.NewMLKEMKeyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := hybrid.Fingerprint(ek)
+	blob, err := seal.SealSeedBound(fakeFIDO2Sealer{a: auth, machineID: id}, seed, seal.Binding{MachineID: id, PQFingerprint: fp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := keyprovider.PublishedSealedSeed(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &types.PQInfo{Alg: model.AlgMLKEM, PublicKey: base64.StdEncoding.EncodeToString(ek), Fingerprint: fp, Sealer: "fido2", SealedSeed: ss}
+}
+
+// assertNothingAdopted: the home machine info is unchanged and no sealed
+// seed was cached for any of ids.
+func assertNothingAdopted(t *testing.T, before []byte, ids ...string) {
+	t.Helper()
+	hp, _ := vault.GetHomePaths()
+	after, err := os.ReadFile(hp.MachineInfo)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("machine-info.json changed by a refused adoption:\n%s", after)
+	}
+	for _, id := range ids {
+		sp, _ := keyprovider.SealedPath(id)
+		if _, err := os.Stat(sp); err == nil {
+			t.Fatalf("sealed seed cached for %s by a refused adoption", id)
+		}
+	}
+}
+
+func TestAdoptHardening(t *testing.T) {
+	// A planted machine file with the victim's public key and the
+	// attacker's pq key (sealed with the attacker's authenticator) is the
+	// only match: the unseal fails, nothing is adopted or saved.
+	t.Run("planted machine refused", func(t *testing.T) {
+		a := newAdoptFixture(t)
+		allowAdopt(t)
+		a.plant(t, "evil", attackerPQ(t, "evil", newFakeAuthenticator()))
+		os.Remove(vault.GetVaultPaths(a.f.vaultPath, "").GetMachineInfoPath(a.victim.ID))
+		before := a.freshHome(t)
+		out, err := captureStdout(initLocalMode)
+		if err == nil || !strings.Contains(err.Error(), "evil") {
+			t.Fatalf("planted machine adopted: %v\n%s", err, out)
+		}
+		assertNothingAdopted(t, before, "evil")
+	})
+
+	// The planted pq block reuses the victim's (valid) sealed seed but
+	// names the attacker's public key: refused before anything is saved.
+	t.Run("planted pq key with the victim's sealed seed", func(t *testing.T) {
+		a := newAdoptFixture(t)
+		allowAdopt(t)
+		pq := attackerPQ(t, a.victim.ID, newFakeAuthenticator())
+		pq.SealedSeed = a.victim.PQ.SealedSeed
+		a.plant(t, a.victim.ID, pq)
+		before := a.freshHome(t)
+		if out, err := captureStdout(initLocalMode); err == nil {
+			t.Fatalf("adopted a pq key the sealed seed does not derive:\n%s", out)
+		}
+		assertNothingAdopted(t, before, a.victim.ID)
+	})
+
+	t.Run("pq without a sealed seed refused", func(t *testing.T) {
+		a := newAdoptFixture(t)
+		allowAdopt(t)
+		pq := attackerPQ(t, "evil", newFakeAuthenticator())
+		pq.SealedSeed = nil
+		a.plant(t, "evil", pq)
+		os.Remove(vault.GetVaultPaths(a.f.vaultPath, "").GetMachineInfoPath(a.victim.ID))
+		before := a.freshHome(t)
+		if out, err := captureStdout(initLocalMode); err == nil {
+			t.Fatalf("adopted an unverifiable pq key:\n%s", out)
+		}
+		assertNothingAdopted(t, before, "evil")
+	})
+
+	t.Run("multiple matches refused", func(t *testing.T) {
+		a := newAdoptFixture(t)
+		allowAdopt(t)
+		a.plant(t, "zz-copy", a.victim.PQ)
+		before := a.freshHome(t)
+		out, err := captureStdout(initLocalMode)
+		if err == nil || !strings.Contains(err.Error(), "more than one machine") {
+			t.Fatalf("want a multiple-match refusal: %v\n%s", err, out)
+		}
+		assertNothingAdopted(t, before, a.victim.ID, "zz-copy")
+	})
+
+	t.Run("fingerprint mismatch refused", func(t *testing.T) {
+		a := newAdoptFixture(t)
+		allowAdopt(t)
+		pq := *a.victim.PQ
+		pq.Fingerprint = attackerPQ(t, "x", a.auth).Fingerprint
+		a.plant(t, a.victim.ID, &pq)
+		before := a.freshHome(t)
+		out, err := captureStdout(initLocalMode)
+		if err == nil || !strings.Contains(err.Error(), "fingerprint") {
+			t.Fatalf("want a fingerprint refusal: %v\n%s", err, out)
+		}
+		assertNothingAdopted(t, before, a.victim.ID)
+	})
+
+	// The cwd-local vault (./.nvolt) needs --adopt-identity (or a yes at a
+	// terminal); without it nothing is adopted.
+	t.Run("cwd-local vault needs confirmation", func(t *testing.T) {
+		a := newAdoptFixture(t)
+		old := stdinIsTerminal
+		stdinIsTerminal = func() bool { return false }
+		t.Cleanup(func() { stdinIsTerminal = old })
+		before := a.freshHome(t)
+		out, err := captureStdout(initLocalMode)
+		if err == nil || !strings.Contains(err.Error(), "--adopt-identity") {
+			t.Fatalf("adopted from ./.nvolt without confirmation: %v\n%s", err, out)
+		}
+		assertNothingAdopted(t, before, a.victim.ID)
+	})
+
+	t.Run("valid adoption", func(t *testing.T) {
+		a := newAdoptFixture(t)
+		allowAdopt(t)
+		a.freshHome(t)
+		out, err := captureStdout(initLocalMode)
+		if err != nil || !strings.Contains(out, "Recovered the pq seed from the vault") {
+			t.Fatalf("valid adoption: %v\n%s", err, out)
+		}
+		mi, _ := vault.LoadMachineInfo()
+		if mi.ID != a.victim.ID || mi.PQ == nil || mi.PQ.PublicKey != a.victim.PQ.PublicKey {
+			t.Fatalf("not adopted: %+v", mi)
+		}
+		if err := pullProd(t); err != nil {
+			t.Fatalf("pull after adoption: %v", err)
+		}
+	})
 }

@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/keytype"
@@ -317,7 +319,13 @@ func (v Vault) CheckAll(ms []*types.MachineInfo) error {
 // binary rewrite); a classical wrap would silently downgrade it.
 // (Before item 20F an EC machine without pq in a marker vault was also taken
 // as proof; EC machines may now legitimately be classical-only.)
+//
+// A Secure Enclave machine gets its ML-KEM key from `machine init`, so one
+// without a pq block is always a downgrade.
 func (v Vault) checkNoDowngrade(m *types.MachineInfo) error {
+	if isSecureEnclave(m) {
+		return fmt.Errorf("machine %s is a Secure Enclave machine, which always has a pq key, but its pq block is missing; restore machines/%s.json", m.ID, m.ID)
+	}
 	had, err := v.hasHybridWrap(m.ID)
 	if err != nil {
 		return err
@@ -328,24 +336,70 @@ func (v Vault) checkNoDowngrade(m *types.MachineInfo) error {
 	return nil
 }
 
+// isSecureEnclave reports key_source.source == secure-enclave: a machine
+// that always has a pq key (pq required).
+func isSecureEnclave(m *types.MachineInfo) bool {
+	return m != nil && m.KeySource != nil && m.KeySource.Source == types.KeySourceSecureEnclave
+}
+
+// pqRequired reports whether m has, or must have, a pq key.
+func pqRequired(m *types.MachineInfo) bool {
+	return m != nil && (m.PQ != nil || isSecureEnclave(m))
+}
+
+// allWrappedKeysDirs returns this vault's wrapped-keys directory and, in an
+// org vault, those of every other project (<root>/<project>/wrapped_keys):
+// machines are vault-wide, so a hybrid wrap in any project is evidence.
+func (v Vault) allWrappedKeysDirs() ([]string, error) {
+	dirs := []string{v.WrappedKeysDir}
+	if v.Project == "" {
+		return dirs, nil
+	}
+	root := v.machinesParent()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read directory %s: %w", root, err)
+	}
+	base := filepath.Base(v.WrappedKeysDir)
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Name() == filepath.Base(v.MachinesDir) {
+			continue
+		}
+		d := filepath.Join(root, e.Name(), base)
+		if d == v.WrappedKeysDir {
+			continue
+		}
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs, nil
+}
+
 // hasHybridWrap reports whether machineID has a hybrid (hybrid-v1) wrap file
-// in any env of the vault. Unparsable files are not counted (they prove
-// nothing); unreadable ones are an error.
+// in any env of the vault (in an org vault: of any project). Unparsable files
+// are not counted (they prove nothing); unreadable ones are an error.
 func (v Vault) hasHybridWrap(machineID string) (bool, error) {
-	envs, err := v.envs()
+	dirs, err := v.allWrappedKeysDirs()
 	if err != nil {
 		return false, err
 	}
-	for _, env := range envs {
-		b, err := os.ReadFile(v.wrapPath(env, machineID))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+	for _, dir := range dirs {
+		envs, err := (Vault{WrappedKeysDir: dir}).envs()
 		if err != nil {
-			return false, fmt.Errorf("failed to read wrapped key for %s in %s: %w", machineID, env, err)
+			return false, err
 		}
-		if wrapVersion(b) >= 2 && wrapScheme(b) != model.SchemeClassical {
-			return true, nil
+		for _, env := range envs {
+			b, err := os.ReadFile(filepath.Join(dir, env, machineID+".json"))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return false, fmt.Errorf("failed to read wrapped key for %s in %s: %w", machineID, env, err)
+			}
+			if wrapVersion(b) >= 2 && wrapScheme(b) != model.SchemeClassical {
+				return true, nil
+			}
 		}
 	}
 	return false, nil

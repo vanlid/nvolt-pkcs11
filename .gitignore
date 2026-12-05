@@ -1,5 +1,7 @@
 # Build artifacts
 bin/
+# ...except the signer container's scripts (deploy/signer/bin is source, not output)
+!deploy/signer/bin/
 *.exe
 *.dll
 *.so

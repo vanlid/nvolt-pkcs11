@@ -7,6 +7,8 @@ import (
 	"os"
 	"sync"
 
+	"github.com/mattn/go-isatty"
+
 	"github.com/iluxav/nvolt/internal/pinentry"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -20,9 +22,56 @@ import (
 // every use. pqvolt never copies, moves or rewrites it.
 
 // SSHPassphraseEnv, when set, supplies the passphrase of an encrypted key
-// file instead of the terminal prompt (CI; same idea as NVOLT_PKCS11_PIN
-// for pin_mode env). It is tried once: a wrong value is an error.
+// file instead of the terminal prompt. CI only: it is honoured only when
+// stdin is not a terminal (at a terminal the user is asked), it is removed
+// from the process environment as soon as it is read (with its PQVOLT_
+// alias) so no child process inherits it, and `pqvolt run` scrubs it from
+// the child's environment too. It is tried once: a wrong value is an error.
 const SSHPassphraseEnv = "NVOLT_SSH_KEY_PASSPHRASE"
+
+// sshPassphraseEnvAlias is the PQVOLT_ spelling of SSHPassphraseEnv.
+const sshPassphraseEnvAlias = "PQVOLT_SSH_KEY_PASSPHRASE"
+
+// stdinIsTerminal reports whether stdin is a terminal (go-isatty, which also
+// recognises Windows consoles and mintty). A variable so tests can choose.
+var stdinIsTerminal = func() bool {
+	fd := os.Stdin.Fd()
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
+}
+
+// envPassphrase holds SSHPassphraseEnv after it was taken out of the process
+// environment, for the rest of the command (memory only).
+var envPassphrase struct {
+	sync.Mutex
+	v string
+}
+
+// takeEnvPassphrase returns the CI passphrase from SSHPassphraseEnv (or one
+// already taken by this process), or "" when there is none or stdin is a
+// terminal. Either way the variable and its alias are unset at once.
+func takeEnvPassphrase() string {
+	envPassphrase.Lock()
+	defer envPassphrase.Unlock()
+	v := os.Getenv(sshPassphraseEnvAlias)
+	if v == "" {
+		v = os.Getenv(SSHPassphraseEnv)
+	}
+	_ = os.Unsetenv(SSHPassphraseEnv)
+	_ = os.Unsetenv(sshPassphraseEnvAlias)
+	if v != "" {
+		envPassphrase.v = v
+	}
+	if envPassphrase.v == "" {
+		return ""
+	}
+	if stdinIsTerminal() {
+		if v != "" {
+			fmt.Fprintf(os.Stderr, "Note: %s is ignored at a terminal (it is for CI); asking instead.\n", SSHPassphraseEnv)
+		}
+		return ""
+	}
+	return envPassphrase.v
+}
 
 // sshPassphraseAttempts is how many times a wrong passphrase is asked for
 // again, like ssh (NumberOfPasswordPrompts 3).
@@ -50,11 +99,15 @@ var keyFileCache = struct {
 	m map[string]*sshkey.Key
 }{}
 
-// ResetKeyFileCache forgets the parsed key files (tests).
+// ResetKeyFileCache forgets the parsed key files and a taken env
+// passphrase (tests).
 func ResetKeyFileCache() {
 	keyFileCache.Lock()
 	keyFileCache.m = nil
 	keyFileCache.Unlock()
+	envPassphrase.Lock()
+	envPassphrase.v = ""
+	envPassphrase.Unlock()
 }
 
 // KeyFileMissingError is returned when a key-file machine's key file is not
@@ -68,7 +121,8 @@ func (e *KeyFileMissingError) Error() string {
 
 // LoadKeyFile reads and parses the private key file at path (OpenSSH or PEM;
 // see sshkey.Parse), asking for its passphrase when it is encrypted: from
-// SSHPassphraseEnv if set, else a hidden prompt, up to 3 attempts. The file
+// SSHPassphraseEnv if set and stdin is not a terminal (CI), else a hidden
+// prompt, up to 3 attempts. The file
 // is only read.
 func LoadKeyFile(path string) (*sshkey.Key, error) {
 	data, err := os.ReadFile(path)
@@ -88,7 +142,7 @@ func LoadKeyFile(path string) (*sshkey.Key, error) {
 	}
 
 	var k *sshkey.Key
-	if env := os.Getenv(SSHPassphraseEnv); env != "" {
+	if env := takeEnvPassphrase(); env != "" {
 		k, err = sshkey.Parse(data, func() ([]byte, error) { return []byte(env), nil })
 		if errors.Is(err, sshkey.ErrWrongPassphrase) {
 			return nil, fmt.Errorf("%w %s (from %s)", sshkey.ErrWrongPassphrase, path, SSHPassphraseEnv)

@@ -348,6 +348,28 @@ func (s *Session) RelabelKeyByID(id []byte, label string) (int, error) {
 	return count, nil
 }
 
+// TokenIdentity returns the label, manufacturerID and model of the token
+// labelled tokenLabel, space-trimmed.
+func (m *Module) TokenIdentity(tokenLabel string) (TokenIdentity, error) {
+	if err := m.initialize(); err != nil {
+		return TokenIdentity{}, err
+	}
+	slot, _, err := m.findSlot(tokenLabel)
+	if err != nil {
+		return TokenIdentity{}, err
+	}
+	var info C.CK_TOKEN_INFO
+	if rv := m.c(func() C.CK_RV { return C.C_GetTokenInfo(slot, &info) }); rv != C.CKR_OK {
+		return TokenIdentity{}, fmt.Errorf("C_GetTokenInfo: %s", rvStr(rv))
+	}
+	trim := func(p unsafe.Pointer, n int) string { return string(bytes.TrimRight(C.GoBytes(p, C.int(n)), " \x00")) }
+	return TokenIdentity{
+		Label:        trim(unsafe.Pointer(&info.label[0]), 32),
+		Manufacturer: trim(unsafe.Pointer(&info.manufacturerID[0]), 32),
+		Model:        trim(unsafe.Pointer(&info.model[0]), 16),
+	}, nil
+}
+
 // tokenLabel reads the space-trimmed CKA label from a slot's CK_TOKEN_INFO.
 func (m *Module) tokenLabel(slot C.CK_SLOT_ID) (string, error) {
 	var info C.CK_TOKEN_INFO

@@ -61,7 +61,7 @@ COPY versions.env /tmp/versions.env
 RUN . /tmp/versions.env \
  && apt-get update --snapshot "$APT_SNAPSHOT" \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
-      git openssh-client jq util-linux \
+      git openssh-client jq util-linux unzip \
  && rm -rf /var/lib/apt/lists/* /tmp/versions.env \
  && groupadd --system --gid 10001 signer \
  && useradd --system --uid 10001 --gid 10001 --home-dir /work/home --no-create-home --shell /usr/sbin/nologin signer \
