@@ -47,6 +47,7 @@ jobs:
     steps:
       - run: go build -tags "pkcs11 nvolt_dev" ./...
 EOF
+# shellcheck disable=SC2016 # literal backquotes in fixture text
 	printf '# Runbook\n\nRun `pqvolt init`.\n' >"$d/docs/runbook.md"
 	mkdir -p "$d/scripts"
 	cat >"$d/scripts/user-facing-names.allow" <<'EOF'
@@ -89,6 +90,7 @@ printf 'const hint = "run nvolt init first"\n' >>"$d/internal/cli/root.go"
 expect 1 "new nvolt in a Go string" "$d" "NEW internal/cli/root.go:9: const hint = \"run nvolt init first\"" "1 line(s)"
 
 d=$(mktree go-raw)
+# shellcheck disable=SC2016 # literal backquotes in fixture text
 printf 'const long = `Usage:\n  Nvolt init\n`\n' >>"$d/internal/cli/root.go"
 expect 1 "new Nvolt (other case) inside a raw help string" "$d" "NEW internal/cli/root.go:10: Nvolt init"
 
@@ -97,6 +99,7 @@ printf 'echo "nvolt installed" # says nvolt\n' >>"$d/install.sh"
 expect 1 "new nvolt in install.sh output (trailing comment does not hide it)" "$d" "NEW install.sh:5:"
 
 d=$(mktree md)
+# shellcheck disable=SC2016 # literal backquotes in fixture text
 printf 'Then run `nvolt pull`.\n' >>"$d/docs/runbook.md"
 expect 1 "new nvolt in a Markdown doc" "$d" "NEW docs/runbook.md:4: Then run \`nvolt pull\`."
 
