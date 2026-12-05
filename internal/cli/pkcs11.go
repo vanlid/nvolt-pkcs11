@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/keyprovider"
@@ -385,25 +384,29 @@ func revealPIN(label string) (string, bool) {
 	return pin, pin != ""
 }
 
-// enrollPKCS11Machine enrolls the on-card key at uri (via module) as this
-// machine's identity, mirroring vault.InitializeMachine's machine-info
-// construction but sourcing the keypair from the token instead of generating a
-// software one. It is the fresh-enrollment path used by the --pkcs11 branch
-// of init/join (via ensurePKCS11MachineInitialized); `pqvolt rebind --pkcs11`
+// stagePKCS11Machine reads the on-card key at uri (via module) and builds
+// the identity a fresh enrollment would create, mirroring
+// vault.InitializeMachine's machine-info construction but sourcing the
+// keypair from the token instead of generating a software one. It writes
+// nothing and names nothing: the caller first checks whether a vault already
+// lists this key (init/join adopt that identity, rc2 join naming UX), and only
+// then commits a new identity (pendingMachine.commit asks for the machine
+// name, derives the ID, saves machine-info and prints it). It is the
+// fresh-enrollment path of init/join/machine init; `pqvolt rebind --pkcs11`
 // swaps an already-enrolled machine's backing and calls keyprovider.Enroll
 // directly instead, since it must preserve the existing machine-info rather
 // than create a new identity.
-func enrollPKCS11Machine(module, uri, pinMode string) error {
+func stagePKCS11Machine(module, uri, pinMode string) (*pendingMachine, error) {
 	if module == "" {
-		return fmt.Errorf("no PKCS#11 module specified; use --pkcs11-module or set NVOLT_PKCS11_MODULE")
+		return nil, fmt.Errorf("no PKCS#11 module specified; use --pkcs11-module or set NVOLT_PKCS11_MODULE")
 	}
 	if uri == "" {
-		return fmt.Errorf("no PKCS#11 URI specified; use --pkcs11-uri")
+		return nil, fmt.Errorf("no PKCS#11 URI specified; use --pkcs11-uri")
 	}
 
 	homePaths, err := vault.GetHomePaths()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Never clobber an existing identity. Replacing one is intentionally not a
@@ -413,7 +416,7 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 	// migrating a software identity to hardware without losing access is a
 	// separate, future flow that re-wraps the master key first.
 	if vault.FileExists(homePaths.MachineInfo) {
-		return fmt.Errorf("this machine already has an identity (%s); remove it to enroll a different key", homePaths.MachineInfo)
+		return nil, fmt.Errorf("this machine already has an identity (%s); remove it to enroll a different key", homePaths.MachineInfo)
 	}
 
 	// EnrollKey uses the key that is on the token, whatever its type, and
@@ -423,14 +426,10 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 		return pinentry.Read(pinMode)
 	})
 	if err != nil {
-		return fmt.Errorf("failed to enroll PKCS#11 key: %w", err)
+		return nil, fmt.Errorf("failed to enroll PKCS#11 key: %w", err)
 	}
 	if n := pinNoneNotice(&src); n != "" {
 		ui.Info("%s", n)
-	}
-
-	if err := vault.InitializeHomeDirectory(); err != nil {
-		return fmt.Errorf("failed to initialize home directory: %w", err)
 	}
 
 	// RSA machines keep exactly the pre-EC machine-info (PKCS#1-less PEM from
@@ -440,10 +439,10 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 	var fingerprint, keyType string
 	if key.RSA != nil {
 		if publicKeyPEM, err = nvcrypto.EncodePublicKeyPEM(key.RSA); err != nil {
-			return fmt.Errorf("failed to encode public key: %w", err)
+			return nil, fmt.Errorf("failed to encode public key: %w", err)
 		}
 		if fingerprint, err = nvcrypto.GenerateFingerprint(key.RSA); err != nil {
-			return fmt.Errorf("failed to generate fingerprint: %w", err)
+			return nil, fmt.Errorf("failed to generate fingerprint: %w", err)
 		}
 	} else {
 		publicKeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: key.SPKI})
@@ -456,68 +455,36 @@ func enrollPKCS11Machine(module, uri, pinMode string) error {
 		hostname = "unknown"
 	}
 
-	// Offer a custom machine name, mirroring software init's first-time setup.
-	// Gated on isInteractive() (like the module/token/key wizard) so scripted
-	// and headless runs silently fall back to the hostname-derived default
-	// rather than blocking on stdin. Prompted after enrollment so we never ask
-	// a user to name a machine whose card/PIN just failed.
-	customName := ""
-	if isInteractive() {
-		name, err := ui.PromptMachineName()
-		if err != nil {
-			return fmt.Errorf("failed to read machine name: %w", err)
-		}
-		if err := vault.ValidateMachineName(name); err != nil {
-			return err
-		}
-		customName = name
-	}
-
-	machineInfo := &types.MachineInfo{
-		ID:          vault.GenerateMachineID(customName, hostname, fingerprint),
+	p := newPendingMachine(homePaths, &types.MachineInfo{
 		PublicKey:   string(publicKeyPEM),
 		Fingerprint: fingerprint,
 		Hostname:    hostname,
 		Description: fmt.Sprintf("Machine: %s", hostname),
-		CreatedAt:   time.Now(),
 		KeySource:   &src,
 		KeyType:     keyType,
+	})
+	// What a new identity prints once it is saved (pendingMachine.commit);
+	// an adopted identity prints the vault's ID instead.
+	p.announce = func(mi *types.MachineInfo) {
+		// Technical detail behind --verbose: ui.Verbose is a single-pass Printf
+		// (format+args, no re-parse), so uri/module survive as plain %s
+		// arguments with no escaping needed -- unlike the ui.PrintKeyValue ->
+		// ui.Info double-format pattern used elsewhere in this file, a "%" byte
+		// in uri (e.g. RFC7512 percent-encoded ids like "%01", present in
+		// virtually every real pkcs11 URI) prints literally here.
+		ui.Verbose("  Fingerprint: %s", mi.Fingerprint)
+		ui.Verbose("  Module: %s", module)
+		ui.Verbose("  URI: %s", uri)
+		if src.OAEPMode != "" {
+			ui.Verbose("  OAEP mode: %s", src.OAEPMode)
+		}
+		ui.Verbose("  Key: %s (%s)", (pkcs11.KeyInfo{KeyType: key.KeyType, Bits: key.Bits}).Describe(), key.Scheme)
+		ui.Success("Machine %s is now backed by the on-card key", mi.ID)
+		if keyType != "" {
+			ui.Info("Key type %s: works in v1 vaults without an ML-KEM key (classical-only wraps); run 'pqvolt machine upgrade' for a hybrid (ML-KEM-768) key.", keyType)
+		}
 	}
-
-	if err := vault.SaveMachineInfo(homePaths.MachineInfo, machineInfo); err != nil {
-		return fmt.Errorf("failed to save machine info: %w", err)
-	}
-
-	// We only reach here when no machine-info existed, but a stray software
-	// private_key.pem can still be on disk from a half-finished software init.
-	// The identity is now backed by the card, so nothing needs that file
-	// anymore, but nvolt never deletes a user's key file on their behalf
-	// (same non-destructive principle as `pqvolt rebind`): inform instead, and
-	// let the user remove it once they've confirmed the card works.
-	if vault.FileExists(homePaths.PrivateKey) {
-		ui.Info("A software private key remains at %s; it can still decrypt your secrets.", homePaths.PrivateKey)
-		ui.Info("Remove it once you've confirmed the card works: rm %s", homePaths.PrivateKey)
-	}
-
-	// Technical detail behind --verbose: ui.Verbose is a single-pass Printf
-	// (format+args, no re-parse), so uri/module survive as plain %s
-	// arguments with no escaping needed -- unlike the ui.PrintKeyValue ->
-	// ui.Info double-format pattern used elsewhere in this file, a "%" byte
-	// in uri (e.g. RFC7512 percent-encoded ids like "%01", present in
-	// virtually every real pkcs11 URI) prints literally here.
-	ui.Verbose("  Fingerprint: %s", machineInfo.Fingerprint)
-	ui.Verbose("  Module: %s", module)
-	ui.Verbose("  URI: %s", uri)
-	if src.OAEPMode != "" {
-		ui.Verbose("  OAEP mode: %s", src.OAEPMode)
-	}
-	ui.Verbose("  Key: %s (%s)", (pkcs11.KeyInfo{KeyType: key.KeyType, Bits: key.Bits}).Describe(), key.Scheme)
-	ui.Success("Machine %s is now backed by the on-card key", machineInfo.ID)
-	if keyType != "" {
-		ui.Info("Key type %s: works in v1 vaults without an ML-KEM key (classical-only wraps); run 'pqvolt machine upgrade' for a hybrid (ML-KEM-768) key.", keyType)
-	}
-
-	return nil
+	return p, nil
 }
 
 // isInteractive reports whether stdin is attached to a terminal. It gates the

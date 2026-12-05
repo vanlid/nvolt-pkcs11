@@ -33,11 +33,12 @@ func resolveEnrollTarget(_, _ string, _ *rsa.PublicKey) (module, uri string, err
 	return "", "", errNoPKCS11()
 }
 
-// enrollPKCS11Machine is the default build's stub for the real pkcs11.go
-// function: machine_setup.go's ensurePKCS11MachineInitialized calls it to
-// enroll an on-card key as this machine's identity.
-func enrollPKCS11Machine(_, _, _ string) error {
-	return errNoPKCS11()
+// stagePKCS11Machine is the default build's stub for the real pkcs11.go
+// function: machine_setup.go's ensurePKCS11MachineInitialized and
+// enrollPKCS11Machine call it to read an on-card key as this machine's
+// identity.
+func stagePKCS11Machine(_, _, _ string) (*pendingMachine, error) {
+	return nil, errNoPKCS11()
 }
 
 // ReadTokenPublicKey is the default build's stub for the real pkcs11.go

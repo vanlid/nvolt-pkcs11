@@ -87,6 +87,14 @@ func pkcs11OptsFromFlags(cmd *cobra.Command) (*pkcs11EnrollOpts, error) {
 func runInit(repoSpec string, pkcs11Opts *pkcs11EnrollOpts) error {
 	ui.PrintBanner("Initializing pqvolt vault...")
 
+	// Local mode puts the vault in ./.nvolt: refuse before anything is
+	// created when that is the config home (init/join run in $HOME).
+	if repoSpec == "" {
+		if err := refuseConfigHomeAsLocalVault(); err != nil {
+			return err
+		}
+	}
+
 	// Step 1: Establish this machine's identity.
 	//
 	// --pkcs11 enrolls the on-card key as the identity (writing machine-info.json
@@ -95,8 +103,15 @@ func runInit(repoSpec string, pkcs11Opts *pkcs11EnrollOpts) error {
 	// requires a software private_key.pem — absent by design for a hardware-backed
 	// machine — and would wrongly re-prompt to generate a software keypair.
 	// The default (software) path is unchanged.
+	//
+	// A fresh --pkcs11 enrollment stays pending (nothing named or saved)
+	// until the vault step has checked whether the vault already lists the
+	// key (settleIdentity): then that identity is adopted and its ID is the
+	// only one printed, and a refused adoption leaves nothing behind.
+	var pending *pendingMachine
 	if pkcs11Opts != nil {
-		if err := ensurePKCS11MachineInitialized(pkcs11Opts); err != nil {
+		var err error
+		if pending, err = ensurePKCS11MachineInitialized(pkcs11Opts); err != nil {
 			return err
 		}
 	} else {
@@ -106,35 +121,57 @@ func runInit(repoSpec string, pkcs11Opts *pkcs11EnrollOpts) error {
 		}
 	}
 
-	// Load machine info
-	machineInfo, err := vault.LoadMachineInfo()
-	if err != nil {
-		return fmt.Errorf("failed to load machine info: %w", err)
+	if pending == nil {
+		machineInfo, err := vault.LoadMachineInfo()
+		if err != nil {
+			return fmt.Errorf("failed to load machine info: %w", err)
+		}
+		printMachineReady(machineInfo)
 	}
-	ui.Success("Machine keypair ready")
-	ui.PrintKeyValue("  Machine ID", machineInfo.ID)
-	ui.PrintKeyValue("  Fingerprint", machineInfo.Fingerprint)
 
 	// Step 2: Determine mode (Local or Global) and initialize vault
 	if repoSpec != "" {
-		return initGlobalMode(repoSpec)
+		return initGlobalMode(repoSpec, pending)
 	}
 
-	return initLocalMode()
+	return initLocalModeFor(pending)
 }
 
-func initLocalMode() error {
-	ui.PrintModeInfo("Local")
-
-	vaultPath, err := vault.GetLocalVaultPath()
+// refuseConfigHomeAsLocalVault refuses local-mode init/join when ./.nvolt is
+// a config home (rc2 home .nvolt finding): the vault would be written into
+// ~/.nvolt itself.
+func refuseConfigHomeAsLocalVault() error {
+	local, err := vault.GetLocalVaultPath()
 	if err != nil {
 		return fmt.Errorf("failed to get local vault path: %w", err)
 	}
+	if vault.IsConfigHomeDir(local) {
+		return fmt.Errorf("%s is pqvolt's configuration directory, not a project vault; run this in a project directory, or use a shared vault: pqvolt join org/repo", local)
+	}
+	return nil
+}
 
-	// Load current machine info
-	machineInfo, err := vault.LoadMachineInfo()
+// initLocalMode runs local-mode init/join for this machine's existing
+// identity.
+func initLocalMode() error { return initLocalModeFor(nil) }
+
+// initLocalModeFor is local-mode init/join; pending is a fresh enrollment
+// still to be settled against the vault (nil: the existing identity).
+func initLocalModeFor(pending *pendingMachine) (err error) {
+	settled := pending == nil
+	defer func() {
+		if err != nil && !settled {
+			pending.discard()
+		}
+	}()
+	ui.PrintModeInfo("Local")
+
+	if err := refuseConfigHomeAsLocalVault(); err != nil {
+		return err
+	}
+	vaultPath, err := vault.GetLocalVaultPath()
 	if err != nil {
-		return fmt.Errorf("failed to load machine info: %w", err)
+		return fmt.Errorf("failed to get local vault path: %w", err)
 	}
 
 	// Check if vault already exists
@@ -145,9 +182,11 @@ func initLocalMode() error {
 
 		// Check if current machine is already in the vault
 		paths := vault.GetVaultPaths(vaultPath, "")
-		if machineInfo, _, err = adoptVaultIdentity(paths, machineInfo, true); err != nil {
+		machineInfo, _, err := settleIdentity(paths, pending, true)
+		if err != nil {
 			return err
 		}
+		settled = true
 		machinePath := paths.GetMachineInfoPath(machineInfo.ID)
 		if vault.FileExists(machinePath) {
 			ui.Success("Machine already registered in vault")
@@ -163,6 +202,13 @@ func initLocalMode() error {
 		ui.PrintBasicUsage()
 		return nil
 	}
+
+	// A new vault knows no key: a pending enrollment is a new identity.
+	machineInfo, _, err := settleIdentity(nil, pending, true)
+	if err != nil {
+		return err
+	}
+	settled = true
 
 	// Initialize vault directory
 	ui.Step("Creating vault directory")
@@ -184,7 +230,20 @@ func initLocalMode() error {
 	return nil
 }
 
-func initGlobalMode(repoSpec string) error {
+// initGlobalMode is global-mode init/join; pending is a fresh enrollment
+// still to be settled against the vault (nil: the existing identity).
+func initGlobalMode(repoSpec string, pending *pendingMachine) (err error) {
+	settled := pending == nil
+	var cloned string // the clone this run made, removed with a pending identity
+	defer func() {
+		if err != nil && !settled {
+			if cloned != "" {
+				pending.discard(cloned)
+			} else {
+				pending.discard()
+			}
+		}
+	}()
 	ui.PrintModeInfo("Global")
 
 	// Check if git is available
@@ -209,12 +268,6 @@ func initGlobalMode(repoSpec string) error {
 	// Determine repo root path (no .nvolt subdirectory in global mode)
 	repoPath := filepath.Join(homePaths.Orgs, org, repo)
 
-	// Load current machine info
-	machineInfo, err := vault.LoadMachineInfo()
-	if err != nil {
-		return fmt.Errorf("failed to load machine info: %w", err)
-	}
-
 	// Check if repository already exists
 	repoExists := git.IsGitRepo(repoPath)
 	if repoExists {
@@ -232,9 +285,11 @@ func initGlobalMode(repoSpec string) error {
 
 		// Check if current machine is already registered (or registered
 		// under another ID with this same key: adopt that identity)
-		if machineInfo, _, err = adoptVaultIdentity(vault.GetVaultPaths(repoPath, ""), machineInfo, false); err != nil {
+		machineInfo, _, err := settleIdentity(vault.GetVaultPaths(repoPath, ""), pending, false)
+		if err != nil {
 			return err
 		}
+		settled = true
 		machinePath := filepath.Join(machinesDir, fmt.Sprintf("%s.json", machineInfo.ID))
 		machineExists := vault.FileExists(machinePath)
 
@@ -285,6 +340,9 @@ func initGlobalMode(repoSpec string) error {
 	}
 
 	ui.Step("Cloning repository")
+	if !vault.FileExists(repoPath) {
+		cloned = repoPath
+	}
 	if err := git.Clone(repoURL, repoPath); err != nil {
 		return fmt.Errorf("failed to clone repository: %w", err)
 	}
@@ -302,10 +360,11 @@ func initGlobalMode(repoSpec string) error {
 	// root level), unless the vault already lists this key under another ID
 	// (same hardware key on a new computer): then adopt that identity.
 	paths := vault.GetVaultPaths(repoPath, "")
-	machineInfo, adopted, err := adoptVaultIdentity(paths, machineInfo, false)
+	machineInfo, adopted, err := settleIdentity(paths, pending, false)
 	if err != nil {
 		return err
 	}
+	settled = true
 	if adopted || vault.FileExists(paths.GetMachineInfoPath(machineInfo.ID)) {
 		ui.Success("Machine already registered in vault")
 		ui.Success("Global vault joined")

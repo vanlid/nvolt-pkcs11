@@ -97,6 +97,9 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 		// Unwrap master key for this project
 		masterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)
 		if err != nil {
+			if skipLocalLayer(projectInfo, projects, err) {
+				continue
+			}
 			return fmt.Errorf("failed to unwrap master key for project '%s': %w", projectInfo.DisplayName, err)
 		}
 

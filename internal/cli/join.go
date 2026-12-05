@@ -21,6 +21,10 @@ This command:
 2. Registers the machine's public key to the vault
 3. In global mode: clones the repository to ~/.nvolt/orgs/org/repo
 
+With --pkcs11, the vault is checked for the on-card key before a machine
+ID is chosen: a key the vault already lists keeps that machine's ID, and
+if taking it over fails nothing is left behind (re-run join to retry).
+
 If the local vault (./.nvolt) already lists this machine's key under
 another machine (the same hardware key on a new computer), pqvolt asks
 before taking over that identity; --adopt-identity answers yes (CI).
