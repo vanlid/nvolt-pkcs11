@@ -388,9 +388,24 @@ func (s *Session) GenerateECKeyPair(label string, id []byte, c Curve, tpm bool) 
 		return 0, fmt.Errorf("C_GenerateKeyPair(%s): %s", c.Name, rv)
 	}
 	if err := s.CheckECKeyProtected(priv); err != nil {
-		_ = s.destroyObject(priv)
-		_ = s.destroyObject(pub)
-		return 0, err
+		return 0, discardExposedKey(err, s.destroyObject, priv, pub)
 	}
 	return priv, nil
+}
+
+// discardExposedKey destroys the objects of a refused key pair and returns
+// cause, joined with any C_DestroyObject failure: the key that could not be
+// removed may still be on the token (and is extractable).
+func discardExposedKey(cause error, destroy func(Object) error, objs ...Object) error {
+	var errs []error
+	for _, o := range objs {
+		if err := destroy(o); err != nil {
+			errs = append(errs, fmt.Errorf("object %d: %w", o, err))
+		}
+	}
+	if len(errs) == 0 {
+		return cause
+	}
+	return fmt.Errorf("%w; removing the refused key failed, so it may still be on the token (delete it with the token's tool): %w",
+		cause, errors.Join(errs...))
 }
