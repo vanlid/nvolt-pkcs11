@@ -9,7 +9,7 @@ OUT=${OUT:-$HOME/dev/work/out}
 APK_NAME=${APK_NAME:-pqvolt-android.apk}
 : "${ANDROID_HOME:?set ANDROID_HOME (see ~/.zprofile)}"
 
-nvolt run -q -p nvolt-android-signing -- bash -c '
+pqvolt run -q -p nvolt-android-signing -- bash -c '
   set -euo pipefail
   umask 077
   dir=$(mktemp -d); trap "rm -rf \"$dir\"" EXIT
