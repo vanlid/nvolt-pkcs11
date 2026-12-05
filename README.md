@@ -408,6 +408,8 @@ Or set `NVOLT_PKCS11_MODULE` once in your shell profile so you never type it aga
 
 Then plug in the token and run `pqvolt pkcs11 list` again. (`pkcs11-tool --list-slots`, which comes with OpenSC, is a quick way to confirm the card is detected at all.)
 
+**YubiKey: change the factory PIN, PUK and management key.** A new YubiKey's PIV application ships with well-known defaults. Change them once with `ykman piv access change-pin`, `ykman piv access change-puk` and `ykman piv access change-management-key --generate --protect`. That is the device owner's job: pqvolt never checks or changes them.
+
 **Entering your PIN.** By default nvolt asks for the token PIN and hides it as you type. For automation, use `--pkcs11-pin-mode env` to read it from `NVOLT_PKCS11_PIN`, or `--pkcs11-pin-mode none` for tokens that don't require a PIN.
 
 ### Using the built-in TPM module
