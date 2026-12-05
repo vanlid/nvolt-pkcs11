@@ -421,9 +421,45 @@ func (s *Session) FindRSAPrivateKey(id []byte) (Object, error) {
 // findRSAObjects returns all handles of RSA objects of the given class,
 // optionally filtered to a specific CKA_ID (nil id means no id filter).
 func (s *Session) findRSAObjects(class C.CK_ULONG, id []byte) ([]Object, error) {
+	return s.findObjects(class, true, id)
+}
+
+// listObjectIDsOnToken mirrors the purego discover.go version: distinct
+// CKA_IDs of all key and certificate objects of any type, and whether every
+// search succeeded.
+func (s *Session) listObjectIDsOnToken() ([][]byte, bool) {
+	seen := map[string]bool{}
+	var out [][]byte
+	ok := true
+	for _, class := range []C.CK_ULONG{C.CKO_PRIVATE_KEY, C.CKO_PUBLIC_KEY, C.CKO_CERTIFICATE} {
+		objs, err := s.findObjects(class, false, nil)
+		if err != nil {
+			ok = false
+			continue
+		}
+		for _, obj := range objs {
+			id, err := s.getAttribute(C.CK_OBJECT_HANDLE(obj), C.CKA_ID)
+			if err != nil {
+				ok = false
+				continue
+			}
+			if !seen[string(id)] {
+				seen[string(id)] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out, ok
+}
+
+// findObjects returns all handles of objects of the given class, limited to
+// RSA keys when rsaOnly, optionally filtered to a specific CKA_ID.
+func (s *Session) findObjects(class C.CK_ULONG, rsaOnly bool, id []byte) ([]Object, error) {
 	tmpl := &cTemplate{}
 	tmpl.addULong(C.CKA_CLASS, class)
-	tmpl.addULong(C.CKA_KEY_TYPE, C.CKK_RSA)
+	if rsaOnly {
+		tmpl.addULong(C.CKA_KEY_TYPE, C.CKK_RSA)
+	}
 	if len(id) > 0 {
 		tmpl.addBytes(C.CKA_ID, id)
 	}
@@ -803,8 +839,9 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		}
 		s := &Session{m: m, handle: handle}
 		keys := s.listRSAKeysOnToken(label)
+		ids, listed := s.listObjectIDsOnToken()
 		_ = s.Close()
-		out = append(out, TokenListing{Label: label, Keys: keys})
+		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed})
 	}
 	return out, nil
 }

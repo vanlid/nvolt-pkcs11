@@ -1,0 +1,8 @@
+Module: OpenSC (YubiKey, smart cards)
+  Path:  /opt/homebrew/lib/opensc-pkcs11.so
+  Token: PIV_II
+    no key yet
+    Could not read which PIV slots are in use.
+    On a YubiKey: run `ykman piv info`, pick a slot that is empty, and use it with
+    `ykman piv keys generate --algorithm RSA2048 <slot> pub.pem` (this replaces whatever is in the slot),
+    then `ykman piv certificates generate --subject "CN=pqvolt" <slot> pub.pem`.

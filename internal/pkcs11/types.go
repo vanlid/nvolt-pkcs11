@@ -130,6 +130,7 @@ func checkSealingKeyAttrs(keyType, sensitive, extractable []byte) error {
 
 // Object classes, key types, session/user flags, mechanisms.
 const (
+	CKO_CERTIFICATE    uintptr = 1
 	CKO_PUBLIC_KEY     uintptr = 2
 	CKO_PRIVATE_KEY    uintptr = 3
 	CKK_RSA            uintptr = 0
@@ -317,4 +318,12 @@ func pubFingerprint(pub *rsa.PublicKey) string {
 type TokenListing struct {
 	Label string
 	Keys  []KeyInfo
+	// ObjectIDs holds the distinct CKA_IDs of every private-key, public-key
+	// and certificate object visible without a PIN, of any key type (EC keys
+	// and bare certificates included), so a caller can tell which IDs (e.g.
+	// PIV slots) are in use even when Keys (RSA only) is empty.
+	ObjectIDs [][]byte
+	// ObjectsListed is true only when that enumeration fully succeeded; when
+	// false, ObjectIDs is incomplete and occupancy is unknown.
+	ObjectsListed bool
 }

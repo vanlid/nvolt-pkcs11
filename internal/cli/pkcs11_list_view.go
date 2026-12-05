@@ -139,7 +139,11 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 	fmt.Fprintf(w, "  Token: %s%s\n", tok.Label, marker)
 
 	if len(tok.Keys) == 0 {
-		fmt.Fprintln(w, "    no key yet")
+		if slots, known := pivSlotsInUse(m, tok); known && len(slots) > 0 {
+			fmt.Fprintf(w, "    no RSA key pqvolt can use yet (PIV slot %s holds another key or certificate)\n", strings.Join(slots, ", "))
+		} else {
+			fmt.Fprintln(w, "    no key yet")
+		}
 		renderNoKeyHint(w, m, tok)
 		return
 	}
@@ -174,16 +178,20 @@ func renderNoKeyHint(w io.Writer, m moduleView, tok pkcs11.TokenListing) {
 		fmt.Fprintln(w, "    Create one on the TPM with:")
 		fmt.Fprintf(w, "      pqvolt pkcs11 generate --pkcs11-module embedded --token %s\n", tok.Label)
 	case moduleOpenSC:
-		slot := freePIVSlot(tok.Keys)
-		if slot == "" {
-			fmt.Fprintln(w, "    Every PIV key slot (9a, 9c, 9d, 9e) already holds a key: no command suggested.")
+		if !pivToken(m, tok) {
+			fmt.Fprintln(w, "    Create an RSA key with the card's own management tool.")
 			return
 		}
-		fmt.Fprintf(w, "    On a YubiKey you can create one in PIV slot %s with ykman.\n", slot)
-		fmt.Fprintf(w, "    WARNING: this REPLACES whatever key and certificate are in slot %s now,\n", slot)
-		fmt.Fprintln(w, "    including keys pqvolt cannot see (e.g. EC keys). Check first: ykman piv info")
-		fmt.Fprintf(w, "      ykman piv keys generate --algorithm RSA2048 %s pub.pem\n", slot)
-		fmt.Fprintf(w, "      ykman piv certificates generate --subject \"CN=pqvolt\" %s pub.pem\n", slot)
+		// Never a slot-specific command: OpenSC does not show a PIV key that
+		// has no certificate, so a slot that looks empty here may hold a key.
+		if slots, known := pivSlotsInUse(m, tok); !known {
+			fmt.Fprintln(w, "    Could not read which PIV slots are in use.")
+		} else if len(slots) > 0 {
+			fmt.Fprintf(w, "    PIV slots seen in use: %s (a key without a certificate is not shown here).\n", strings.Join(slots, ", "))
+		}
+		fmt.Fprintln(w, "    On a YubiKey: run `ykman piv info`, pick a slot that is empty, and use it with")
+		fmt.Fprintln(w, "    `ykman piv keys generate --algorithm RSA2048 <slot> pub.pem` (this replaces whatever is in the slot),")
+		fmt.Fprintln(w, "    then `ykman piv certificates generate --subject \"CN=pqvolt\" <slot> pub.pem`.")
 	default:
 		fmt.Fprintln(w, "    Create one on the token with:")
 		fmt.Fprintf(w, "      pqvolt pkcs11 generate --pkcs11-module %s --token %s\n", m.Path, tok.Label)
@@ -212,26 +220,32 @@ func pivSlot(m moduleView, tok pkcs11.TokenListing, id []byte) string {
 	return ""
 }
 
-// freePIVSlot returns the slot to suggest for a new key: 9d (the usual
-// key-management slot) unless a visible key already uses it, then the first
-// other free slot; "" when all are taken. It never returns an occupied slot.
-func freePIVSlot(keys []pkcs11.KeyInfo) string {
-	used := map[byte]bool{}
-	for _, k := range keys {
-		if len(k.ID) == 1 {
-			used[k.ID[0]] = true
+// pivSlotsInUse returns the PIV key slots (9a/9c/9d/9e, in that order) that
+// hold any visible key or certificate object, of any key type, and whether
+// the object listing succeeded (false: occupancy unknown). It only reports
+// what OpenSC shows; an empty result does not prove a slot is empty.
+func pivSlotsInUse(m moduleView, tok pkcs11.TokenListing) ([]string, bool) {
+	if !pivToken(m, tok) {
+		return nil, false
+	}
+	used := map[string]bool{}
+	for _, k := range tok.Keys {
+		if slot := pivSlot(m, tok, k.ID); slot != "" {
+			used[slot] = true
 		}
 	}
-	for _, id := range []byte{0x03, 0x01, 0x02, 0x04} {
-		if !used[id] {
-			for _, p := range pivSlotByID {
-				if p.id == id {
-					return p.slot
-				}
-			}
+	for _, id := range tok.ObjectIDs {
+		if slot := pivSlot(m, tok, id); slot != "" {
+			used[slot] = true
 		}
 	}
-	return ""
+	var out []string
+	for _, p := range pivSlotByID {
+		if used[p.slot] {
+			out = append(out, p.slot)
+		}
+	}
+	return out, tok.ObjectsListed
 }
 
 func sameModule(a, b string) bool {

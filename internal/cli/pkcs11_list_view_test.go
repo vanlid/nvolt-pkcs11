@@ -45,7 +45,18 @@ var pkcs11ListCases = []struct {
 		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", Keys: []pkcs11.KeyInfo{rsaKey("PIV_II", 3)}})},
 	}},
 	{"yubikey-no-key", pkcs11ListView{
-		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II"})},
+		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: true})},
+	}},
+	// An EC key (with certificate) in 9d: RSA-only discovery leaves Keys
+	// empty, but the slot is occupied and must not be suggested.
+	{"yubikey-ec-key-in-9d", pkcs11ListView{
+		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectIDs: [][]byte{{3}}, ObjectsListed: true})},
+	}},
+	{"yubikey-occupancy-unknown", pkcs11ListView{
+		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: false})},
+	}},
+	{"opensc-non-piv-card", pkcs11ListView{
+		Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "OpenPGP card (User PIN)", ObjectsListed: true})},
 	}},
 	{"opensc-and-tpm-verbose", pkcs11ListView{
 		Env:     []envVar{{"NVOLT_CONFIG", "/home/w/.nvolt-test"}, {"PQVOLT_CONFIG", "/home/w/.nvolt-test"}},
@@ -106,36 +117,53 @@ func TestRenderPKCS11ListHintsOnlyWhereTheyApply(t *testing.T) {
 	if strings.Contains(yk, "ykman") || strings.Contains(yk, "generate") {
 		t.Errorf("YubiKey with a key in 9d got a create-key hint:\n%s", yk)
 	}
-	empty := render(pkcs11ListView{Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II"})}})
+	empty := render(pkcs11ListView{Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "PIV_II", ObjectsListed: true})}})
 	if strings.Contains(empty, "--pkcs11-module embedded") {
 		t.Errorf("YubiKey token got the TPM hint:\n%s", empty)
 	}
-	if !strings.Contains(empty, "WARNING") || strings.Index(empty, "WARNING") > strings.Index(empty, "ykman piv keys generate") {
-		t.Errorf("ykman command not preceded by the replace warning:\n%s", empty)
+	if !strings.Contains(empty, "ykman piv info") || strings.Index(empty, "ykman piv info") > strings.Index(empty, "ykman piv keys generate") {
+		t.Errorf("ykman command not preceded by the check-first instruction:\n%s", empty)
+	}
+	card := render(pkcs11ListView{Modules: []moduleView{openSCModule(pkcs11.TokenListing{Label: "OpenPGP card (User PIN)", ObjectsListed: true})}})
+	if strings.Contains(card, "ykman") || strings.Contains(card, "--pkcs11-module embedded") {
+		t.Errorf("non-PIV smart card got a YubiKey/TPM hint:\n%s", card)
 	}
 }
 
-func TestFreePIVSlotNeverOccupied(t *testing.T) {
-	k := func(ids ...byte) []pkcs11.KeyInfo {
-		var out []pkcs11.KeyInfo
-		for _, id := range ids {
-			out = append(out, pkcs11.KeyInfo{ID: []byte{id}})
-		}
-		return out
-	}
-	for _, c := range []struct {
-		keys []pkcs11.KeyInfo
-		want string
-	}{
-		{nil, "9d"},
-		{k(3), "9a"},
-		{k(3, 1), "9c"},
-		{k(3, 1, 2), "9e"},
-		{k(1, 2, 3, 4), ""},
+// No slot-specific ykman command is ever printed: OpenSC cannot see a PIV key
+// that has no certificate, so an empty-looking slot may be occupied.
+func TestNoSlotSpecificYkmanCommand(t *testing.T) {
+	for _, tok := range []pkcs11.TokenListing{
+		{Label: "PIV_II", ObjectsListed: true},
+		{Label: "PIV_II", ObjectIDs: [][]byte{{3}}, ObjectsListed: true},
+		{Label: "PIV_II", ObjectIDs: [][]byte{{1}, {2}}, ObjectsListed: true},
+		{Label: "PIV_II"},
 	} {
-		if got := freePIVSlot(c.keys); got != c.want {
-			t.Errorf("freePIVSlot(%v) = %q, want %q", c.keys, got, c.want)
+		var b bytes.Buffer
+		renderPKCS11List(&b, pkcs11ListView{Modules: []moduleView{openSCModule(tok)}})
+		out := b.String()
+		for _, slot := range []string{"9a", "9c", "9d", "9e"} {
+			if strings.Contains(out, "generate --algorithm RSA2048 "+slot) || strings.Contains(out, "\" "+slot+" pub.pem") {
+				t.Errorf("%+v: slot-specific command for %s:\n%s", tok, slot, out)
+			}
 		}
+		if !strings.Contains(out, "ykman piv info") || !strings.Contains(out, "this replaces whatever is in the slot") {
+			t.Errorf("%+v: missing generic ykman instruction:\n%s", tok, out)
+		}
+	}
+}
+
+func TestPIVSlotsInUse(t *testing.T) {
+	m := openSCModule()
+	tok := pkcs11.TokenListing{Label: "PIV_II", ObjectIDs: [][]byte{{3}, {1}, {0x0a, 0x0b}}, ObjectsListed: true,
+		Keys: []pkcs11.KeyInfo{{ID: []byte{3}}}}
+	got, known := pivSlotsInUse(m, tok)
+	if !known || strings.Join(got, ",") != "9a,9d" {
+		t.Errorf("pivSlotsInUse = %v, %v; want [9a 9d], true", got, known)
+	}
+	tok.ObjectsListed = false
+	if _, known := pivSlotsInUse(m, tok); known {
+		t.Error("occupancy reported known although the object listing failed")
 	}
 }
 

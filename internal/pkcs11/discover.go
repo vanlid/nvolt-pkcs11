@@ -52,8 +52,9 @@ func ListTokensAndKeys(module string) ([]TokenListing, error) {
 		}
 		s := &Session{m: m, handle: handle.get()}
 		keys := s.listRSAKeysOnToken(label)
+		ids, listed := s.listObjectIDsOnToken()
 		_ = s.Close()
-		out = append(out, TokenListing{Label: label, Keys: keys})
+		out = append(out, TokenListing{Label: label, Keys: keys, ObjectIDs: ids, ObjectsListed: listed})
 	}
 	return out, nil
 }
@@ -148,10 +149,44 @@ func (s *Session) listRSAKeysOnToken(tokenLabel string) []KeyInfo {
 // (match any RSA object of the class); a non-nil id adds a CKA_ID term to
 // the search template so only the object(s) with that id are returned.
 func (s *Session) findRSAObjects(class uintptr, id []byte) ([]Object, error) {
+	return s.findObjects(class, true, id)
+}
+
+// listObjectIDsOnToken returns the distinct CKA_IDs of all private-key,
+// public-key and certificate objects of any key type, and whether every
+// search succeeded (false: the list may be incomplete).
+func (s *Session) listObjectIDsOnToken() ([][]byte, bool) {
+	seen := map[string]bool{}
+	var out [][]byte
+	ok := true
+	for _, class := range []uintptr{CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKO_CERTIFICATE} {
+		objs, err := s.findObjects(class, false, nil)
+		if err != nil {
+			ok = false
+			continue
+		}
+		for _, obj := range objs {
+			id, err := s.getAttribute(obj, CKA_ID)
+			if err != nil {
+				ok = false
+				continue
+			}
+			if !seen[string(id)] {
+				seen[string(id)] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out, ok
+}
+
+// findObjects returns all handles of objects of the given class, limited to
+// RSA keys when rsaOnly, optionally filtered to a specific CKA_ID.
+func (s *Session) findObjects(class uintptr, rsaOnly bool, id []byte) ([]Object, error) {
 	// CKA_CLASS/CKA_KEY_TYPE values are CK_ULONGs (encodeCKULong sizes per ABI).
-	attrs := []attr{
-		{typ: CKA_CLASS, val: encodeCKULong(class)},
-		{typ: CKA_KEY_TYPE, val: encodeCKULong(CKK_RSA)},
+	attrs := []attr{{typ: CKA_CLASS, val: encodeCKULong(class)}}
+	if rsaOnly {
+		attrs = append(attrs, attr{typ: CKA_KEY_TYPE, val: encodeCKULong(CKK_RSA)})
 	}
 	if len(id) > 0 {
 		attrs = append(attrs, attr{typ: CKA_ID, val: id})

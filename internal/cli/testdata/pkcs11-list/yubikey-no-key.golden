@@ -2,8 +2,6 @@ Module: OpenSC (YubiKey, smart cards)
   Path:  /opt/homebrew/lib/opensc-pkcs11.so
   Token: PIV_II
     no key yet
-    On a YubiKey you can create one in PIV slot 9d with ykman.
-    WARNING: this REPLACES whatever key and certificate are in slot 9d now,
-    including keys pqvolt cannot see (e.g. EC keys). Check first: ykman piv info
-      ykman piv keys generate --algorithm RSA2048 9d pub.pem
-      ykman piv certificates generate --subject "CN=pqvolt" 9d pub.pem
+    On a YubiKey: run `ykman piv info`, pick a slot that is empty, and use it with
+    `ykman piv keys generate --algorithm RSA2048 <slot> pub.pem` (this replaces whatever is in the slot),
+    then `ykman piv certificates generate --subject "CN=pqvolt" <slot> pub.pem`.
