@@ -620,10 +620,25 @@ script (`--all`) in the `build-tags` job.
 
 ### Running only some CI jobs
 
-A manual run of `ci.yml` takes an input `only` (comma separated job groups, default `all` = the full matrix): `fast`,
-`build-tags`, `native` (or `native-windows`, `native-macos`, `native-linux-arm`), `swtpm`, `tpm2`, `tpm-probe`, `android`,
-`android-emulator`, `ios`, `ios-ui`, and the families `go` and `mobile`. For example
-`gh workflow run ci.yml --ref <branch> -f only=native-windows` or `-f only=fast,build-tags`. An unknown name fails the run.
+A manual run of `ci.yml` takes an input `only` (comma separated job groups, default `all` = the full matrix). For
+example `gh workflow run ci.yml --ref <branch> -f only=native-windows` or `-f only=fast,build-tags`. An unknown name fails
+the run.
+
+| group | jobs |
+| --- | --- |
+| `fast` | `checks`, `unit`, `softhsm` (what the single "Build, vet, and test" job was) |
+| `checks` | Checks (fixture tests, cgo-free builds, vet) |
+| `unit` | Go tests (software build, rest and 1/4 .. 4/4): every package but `internal/cli`, and `internal/cli` in 4 shards |
+| `softhsm` | Go tests (pkcs11 build, rest and 1/4 .. 4/4): the same split, `-tags pkcs11` against SoftHSM2 |
+| `build-tags` | Build tags (gofmt + vet per tag set) |
+| `native`, `native-windows`, `native-macos`, `native-linux-arm` | Go tests on that OS (rest and 1/3 .. 3/3) |
+| `swtpm`, `tpm2`, `tpm-probe` | TPM tests on swtpm, tpm2-pkcs11 module on swtpm, Windows TPM probe |
+| `android`, `android-emulator`, `ios`, `ios-ui` | the job of that name |
+| `go` | `fast`, `build-tags`, `native`, `swtpm`, `tpm2`, `tpm-probe` |
+| `mobile` | `android`, `android-emulator`, `ios`, `ios-ui` |
+
+`scripts/go-test-shard.sh` runs one of those parts locally too, e.g. `scripts/go-test-shard.sh 2/4 -vet=off` or
+`GO_TEST_TAGS=pkcs11 scripts/go-test-shard.sh rest -vet=off`.
 
 ## Links
 

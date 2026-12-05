@@ -12,6 +12,10 @@
 #                                  (CODE_SIGNING_ALLOWED=NO) -> Payload/pqvolt.app zipped
 #                                  to $IPA_OUT (default ~/dev/work/out/pqvolt-ios.ipa);
 #                                  Sideloadly signs and installs it
+#   scripts/ios-build.sh sim-udid  print the UDID of the simulator `test` would use
+#                                  (SIM_NAME/SIM_UDID; creates it like `test` does).
+#                                  CI boots it early (in the background) and hands
+#                                  it to `test` as SIM_UDID.
 #   scripts/ios-build.sh device-build
 #                                  project + build-for-testing for generic iOS
 #                                  devices, unsigned (scheme NvoltDevice: the
@@ -260,6 +264,7 @@ main() {
 	bind) cmd_bind ;;
 	project) cmd_project ;;
 	test) cmd_test ;;
+	sim-udid) pick_simulator ;;
 	device-build) cmd_device_build ;;
 	ipa) cmd_ipa ;;
 	*) usage ;;
