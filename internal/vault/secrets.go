@@ -2,10 +2,12 @@ package vault
 
 import (
 	"bufio"
+	"bytes"
 	stdcrypto "crypto"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -343,14 +345,20 @@ func UnwrapMasterKey(paths *Paths, environment string, ck hybrid.ClassicalKey, p
 		return nil, fmt.Errorf("failed to get current machine ID: %w", err)
 	}
 	masterKey, err := coreVault(paths).Unwrap(environment, machineID, ck, pq)
-	if errors.Is(err, fs.ErrNotExist) {
+	// No wrap for this machine is "access denied"; a missing file further
+	// down (e.g. the local sealed pq seed) is not.
+	if errors.Is(err, fs.ErrNotExist) && !FileExists(paths.GetWrappedKeyPath(environment, machineID)) {
 		return nil, fmt.Errorf("access denied to '%s' environment: %w\nYou may need to request access from someone with push permissions", environment, err)
 	}
 	if err != nil {
-		if stale := staleWrapError(paths, environment, machineID); stale != nil {
-			return nil, stale
+		mk, perr := pqMismatch(paths, environment, machineID, ck)
+		if perr != nil {
+			return nil, perr
 		}
-		return nil, fmt.Errorf("failed to unwrap master key: %w", err)
+		if mk == nil {
+			return nil, fmt.Errorf("failed to unwrap master key: %w", err)
+		}
+		masterKey = mk
 	}
 	if AfterUnwrap != nil {
 		AfterUnwrap()
@@ -363,27 +371,112 @@ func UnwrapMasterKey(paths *Paths, environment string, ck hybrid.ClassicalKey, p
 // pre-migration backup, rc2 item 24 C).
 var AfterUnwrap func()
 
-// staleWrapError explains a v2 wrap made for a pq key this machine no longer
-// has (its key was rotated, e.g. by the TPM token migration, and this vault
-// was not updated): it names the machine and how to get access again. nil
-// when that is not the cause.
-func staleWrapError(paths *Paths, environment, machineID string) error {
+// AdoptPublishedPQ, set by the CLI, takes over the pq key the vault
+// publishes for this machine (vm, the vault's machines/<id>.json) when it
+// differs from this home's key: it must verify the published sealed seed
+// with this machine's own sealer before it changes anything (rc2 finding 7).
+// It returns the adopted key, or an error saying why it was not adopted
+// (nothing changed then).
+var AdoptPublishedPQ func(paths *Paths, mi, vm *types.MachineInfo) (hybrid.PQKey, error)
+
+// pqMismatch handles a failed unwrap whose v2 wrap was made for another pq
+// key than this home's. When the vault publishes that key for this machine
+// (rotated on another computer that shares this machine's identity, e.g.
+// the same YubiKey), the key is taken over after verification
+// (AdoptPublishedPQ) and the unwrap retried: it returns the master key.
+// Otherwise it returns an error that says which side has the newer key and
+// what to do; nil, nil when the pq key is not the cause.
+func pqMismatch(paths *Paths, environment, machineID string, ck hybrid.ClassicalKey) ([]byte, error) {
 	data, err := os.ReadFile(paths.GetWrappedKeyPath(environment, machineID))
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	_, w2, err := model.ParseWrapped(data)
 	if err != nil || w2 == nil || w2.IsClassical() {
-		return nil
+		return nil, nil
 	}
 	mi, err := LoadMachineInfo()
 	if err != nil || mi.PQ == nil || mi.PQ.Fingerprint == "" || w2.PQ.PublicKeyFingerprint == mi.PQ.Fingerprint {
-		return nil
+		return nil, nil
 	}
-	return fmt.Errorf("machine %s cannot open the '%s' environment here: its wrap was made for this machine's previous post-quantum key %s, "+
-		"and the machine now has key %s (rotated, e.g. by the TPM token migration; this vault was not updated).\n"+
-		"Run `pqvolt machine upgrade --republish-pq` in this vault (publishes the new key), then ask a machine with access to run `pqvolt machine grant %s -e %s` (and commit/push)",
-		machineID, environment, w2.PQ.PublicKeyFingerprint, mi.PQ.Fingerprint, machineID, environment)
+	wrapFP, localFP := w2.PQ.PublicKeyFingerprint, mi.PQ.Fingerprint
+	var vaultPQ *types.PQInfo
+	vm, verr := LoadMachineInfoFromFile(paths.GetMachineInfoPath(machineID))
+	if verr == nil {
+		vaultPQ = vm.PQ
+	}
+	grant := fmt.Sprintf("ask a machine with access to run `pqvolt machine grant %s -e %s` (and commit/push)", machineID, environment)
+
+	switch {
+	case mi.PQ.ReplacesKey(wrapFP):
+		// This computer's key is the newer one: it was rotated here and
+		// this vault (or this wrap) was not updated.
+		how := "rotated on this computer with `pqvolt machine upgrade --rotate-pq`"
+		if mi.KeySource != nil && mi.KeySource.PQSealer == "tpm" {
+			how = "rotated on this computer, e.g. by the TPM token migration or `pqvolt machine upgrade --rotate-pq`"
+		}
+		if vaultPQ != nil && vaultPQ.Fingerprint == localFP {
+			return nil, fmt.Errorf("machine %s cannot open the '%s' environment here: its wrap was made for this machine's older "+
+				"post-quantum key %s, which this computer replaced with %s (%s); the vault already lists the new key.\n"+
+				"To get access again, %s", machineID, environment, wrapFP, localFP, how, grant)
+		}
+		return nil, fmt.Errorf("machine %s cannot open the '%s' environment here: its wrap was made for this machine's older "+
+			"post-quantum key %s, which this computer replaced with %s (%s; this vault was not updated).\n"+
+			"Run `pqvolt machine upgrade --republish-pq` in this vault (publishes the new key), then %s",
+			machineID, environment, wrapFP, localFP, how, grant)
+
+	case vaultPQ != nil && vaultPQ.Fingerprint == wrapFP:
+		// The vault has another key for this machine than this computer and
+		// the wrap is for the vault's key: published from another computer
+		// with this machine's identity (same hardware key). Take it over if
+		// it verifies here.
+		newer := "a different"
+		if vaultPQ.ReplacesKey(localFP) {
+			newer = "a newer"
+		}
+		why := "this build cannot take over a published key"
+		if vaultPQ.SealedSeed == nil {
+			why = "the vault publishes no sealed seed for it, so this computer cannot verify it holds that key"
+		} else if !spkiEqual(vm.PublicKey, mi.PublicKey) {
+			why = "the vault's machine file has another classical public key than this computer"
+		} else if AdoptPublishedPQ != nil {
+			key, aerr := AdoptPublishedPQ(paths, mi, vm)
+			if aerr == nil {
+				mk, uerr := coreVault(paths).Unwrap(environment, machineID, ck, key)
+				if uerr != nil {
+					return nil, fmt.Errorf("failed to unwrap master key with the post-quantum key taken over from the vault: %w", uerr)
+				}
+				return mk, nil
+			}
+			why = aerr.Error()
+		}
+		sealer := ""
+		if vaultPQ.SealedSeed != nil {
+			sealer = fmt.Sprintf(" (sealer %s)", vaultPQ.SealedSeed.Sealer)
+		}
+		return nil, fmt.Errorf("machine %s cannot open the '%s' environment here: the vault has %s post-quantum key %s for this machine, "+
+			"published from another computer with the same machine key, and this computer still has %s; "+
+			"the vault's key could not be taken over: %s.\n"+
+			"With the same security key/token plugged in%s, run the command again (it verifies and takes over the vault's key); "+
+			"or run `pqvolt machine upgrade --force` here for a new key of this computer's own (it replaces the key for every computer "+
+			"that shares this machine's identity, and the v2 environments must then be granted again: %s)",
+			machineID, environment, newer, wrapFP, localFP, why, sealer, grant)
+
+	default:
+		vaultSays := "the vault lists no post-quantum key for this machine"
+		if vaultPQ != nil {
+			vaultSays = fmt.Sprintf("the vault lists key %s", vaultPQ.Fingerprint)
+		}
+		return nil, fmt.Errorf("machine %s cannot open the '%s' environment here: its wrap was made for post-quantum key %s, "+
+			"this computer has %s and %s.\nTo get access again, %s", machineID, environment, wrapFP, localFP, vaultSays, grant)
+	}
+}
+
+// spkiEqual compares two PEM public keys by their DER.
+func spkiEqual(a, b string) bool {
+	pa, _ := pem.Decode([]byte(a))
+	pb, _ := pem.Decode([]byte(b))
+	return pa != nil && pb != nil && bytes.Equal(pa.Bytes, pb.Bytes)
 }
 
 // FormatEnvOutput formats secrets as .env format

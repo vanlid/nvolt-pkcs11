@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -193,6 +194,35 @@ func LoadPQKey(machineID string) (hybrid.PQKey, error) {
 // them when the local cache is missing or unusable.
 var VaultSealedSeeds func(machineID string) []*types.SealedSeed
 
+// VaultPQKeys, when set (by the cli), returns the pq blocks the vaults this
+// process can see publish for machineID (machines/<id>.json pq). UnsealSeed
+// uses it to tell whether this computer's pq key has been superseded by a
+// key published from another computer with the same identity.
+var VaultPQKeys func(machineID string) []*types.PQInfo
+
+// supersededLocally reports whether local (this home's pq key) is
+// superseded in the vaults: at least one visible vault lists another key for
+// this machine that local did not itself replace (so not an older one), and
+// none lists local. Then restoring local's sealed seed from machine-info.json
+// would bring back a key no vault uses, over a newer published one (rc2
+// finding 7 c).
+func supersededLocally(machineID string, local *types.PQInfo) bool {
+	if VaultPQKeys == nil || local == nil || local.Fingerprint == "" {
+		return false
+	}
+	newer := false
+	for _, p := range VaultPQKeys(machineID) {
+		switch {
+		case p == nil:
+		case p.Fingerprint == local.Fingerprint:
+			return false
+		case !local.ReplacesKey(p.Fingerprint):
+			newer = true
+		}
+	}
+	return newer
+}
+
 // UnsealSeed returns this machine's ML-KEM seed, unsealed with the sealer
 // named by src.PQSealer. Sources, in order (item 20G):
 //
@@ -211,10 +241,12 @@ func UnsealSeed(machineID string, src *types.KeySource) ([]byte, error) {
 	}
 	var want *seal.Binding
 	var homeCopy *types.SealedSeed
+	var localPQ *types.PQInfo
 	if hp, err := vault.GetHomePaths(); err == nil && vault.FileExists(hp.MachineInfo) {
 		if mi, err := vault.LoadMachineInfoFromFile(hp.MachineInfo); err == nil && mi.ID == machineID && mi.PQ != nil {
 			want = &seal.Binding{MachineID: machineID, PQFingerprint: mi.PQ.Fingerprint}
 			homeCopy = mi.PQ.SealedSeed
+			localPQ = mi.PQ
 		}
 	}
 	s, err := SealerFor(machineID, src)
@@ -235,6 +267,15 @@ func UnsealSeed(machineID string, src *types.KeySource) ([]byte, error) {
 		localErr = fmt.Errorf("unseal %s: %w", p, err)
 	}
 
+	// The published copies are bound to want (this home's pq key). When
+	// the vaults have moved on to a key published from another computer
+	// with this identity, none of them is restored: the old key opens
+	// nothing there, and the caller takes over the vault's key instead
+	// (vault.AdoptPublishedPQ, after verifying it).
+	if supersededLocally(machineID, localPQ) {
+		return nil, fmt.Errorf("pq key: %w; not restoring this computer's previous pq key %s from its published copy: "+
+			"the vault lists a newer post-quantum key for machine %s (published from another computer)", localErr, localPQ.Fingerprint, machineID)
+	}
 	var copies []*types.SealedSeed
 	if homeCopy != nil {
 		copies = append(copies, homeCopy)
@@ -275,44 +316,59 @@ func UnsealSeed(machineID string, src *types.KeySource) ([]byte, error) {
 // and that fingerprint, to the seed of exactly that public key. It writes
 // nothing; on success it returns the bound blob for the local cache.
 func VerifyPublishedPQ(machineID string, src *types.KeySource, pq *types.PQInfo) ([]byte, error) {
+	blob, _, err := VerifyPublishedPQKey(machineID, src, pq)
+	return blob, err
+}
+
+// VerifyPublishedPQKey is VerifyPublishedPQ that also returns the verified
+// key (so the caller does not unseal, and touch the security key, again).
+func VerifyPublishedPQKey(machineID string, src *types.KeySource, pq *types.PQInfo) ([]byte, hybrid.PQKey, error) {
+	blob, key, err := verifyPublishedPQ(machineID, src, pq)
+	if err != nil {
+		return nil, nil, err
+	}
+	return blob, key, nil
+}
+
+func verifyPublishedPQ(machineID string, src *types.KeySource, pq *types.PQInfo) ([]byte, hybrid.PQKey, error) {
 	if pq == nil {
-		return nil, errors.New("no pq block")
+		return nil, nil, errors.New("no pq block")
 	}
 	ek, err := base64.StdEncoding.DecodeString(pq.PublicKey)
 	if err != nil || len(ek) == 0 {
-		return nil, errors.New("bad pq public key")
+		return nil, nil, errors.New("bad pq public key")
 	}
 	if fp := hybrid.Fingerprint(ek); pq.Fingerprint != fp {
-		return nil, fmt.Errorf("pq fingerprint %s is not that of the published pq public key (%s)", pq.Fingerprint, fp)
+		return nil, nil, fmt.Errorf("pq fingerprint %s is not that of the published pq public key (%s)", pq.Fingerprint, fp)
 	}
 	if pq.SealedSeed == nil {
-		return nil, errors.New("no sealed seed is published for this pq key, so it cannot be verified")
+		return nil, nil, errors.New("no sealed seed is published for this pq key, so it cannot be verified")
 	}
 	blob, err := decodePublishedSeed(pq.SealedSeed)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if src == nil || src.PQSealer != pq.SealedSeed.Sealer {
-		return nil, fmt.Errorf("sealer %q does not match the published seed (%q)", srcSealer(src), pq.SealedSeed.Sealer)
+		return nil, nil, fmt.Errorf("sealer %q does not match the published seed (%q)", srcSealer(src), pq.SealedSeed.Sealer)
 	}
 	s, err := SealerFor(machineID, src)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer CloseSealer(s)
 	seed, err := seal.UnsealSeedBound(s, blob, seal.Binding{MachineID: machineID, PQFingerprint: pq.Fingerprint})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer clear(seed)
-	_, got, err := hybrid.NewMLKEMKeyFromSeed(seed)
+	key, got, err := hybrid.NewMLKEMKeyFromSeed(seed)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !bytes.Equal(got, ek) {
-		return nil, errors.New("the unsealed seed does not derive the published pq public key")
+		return nil, nil, errors.New("the unsealed seed does not derive the published pq public key")
 	}
-	return blob, nil
+	return blob, key, nil
 }
 
 func srcSealer(src *types.KeySource) string {
@@ -386,11 +442,44 @@ type lazyPQKey struct {
 	machineID string
 	mu        sync.Mutex
 	key       hybrid.PQKey
+	gen       uint64 // pqStateGen when key was loaded
+}
+
+// pqStateGen counts the pq key changes this process made to the home
+// (SetAdoptedPQKey): a lazy key loaded before one reloads.
+var pqStateGen atomic.Uint64
+
+// adoptedPQ is the key this process last took over from a vault (rc2
+// finding 7), so a lazy key reloads it without unsealing (and touching the
+// security key) again.
+var adoptedPQ struct {
+	mu        sync.Mutex
+	machineID string
+	key       hybrid.PQKey
+}
+
+// SetAdoptedPQKey records that the home's pq key of machineID was just
+// replaced by key (already verified and saved by the caller): lazy keys
+// handed out earlier in this process switch to it.
+func SetAdoptedPQKey(machineID string, key hybrid.PQKey) {
+	adoptedPQ.mu.Lock()
+	adoptedPQ.machineID, adoptedPQ.key = machineID, key
+	adoptedPQ.mu.Unlock()
+	pqStateGen.Add(1)
 }
 
 func (l *lazyPQKey) Decapsulate(ct []byte) ([]byte, error) {
 	l.mu.Lock()
+	if g := pqStateGen.Load(); l.key != nil && l.gen != g {
+		l.key = nil
+		adoptedPQ.mu.Lock()
+		if adoptedPQ.machineID == l.machineID && adoptedPQ.key != nil {
+			l.key, l.gen = adoptedPQ.key, g
+		}
+		adoptedPQ.mu.Unlock()
+	}
 	if l.key == nil {
+		gen := pqStateGen.Load()
 		k, err := LoadPQKey(l.machineID)
 		if err == nil && k == nil {
 			err = errors.New("pq key: machine has no pq sealer configured")
@@ -399,7 +488,7 @@ func (l *lazyPQKey) Decapsulate(ct []byte) ([]byte, error) {
 			l.mu.Unlock()
 			return nil, err
 		}
-		l.key = k
+		l.key, l.gen = k, gen
 	}
 	k := l.key
 	l.mu.Unlock()

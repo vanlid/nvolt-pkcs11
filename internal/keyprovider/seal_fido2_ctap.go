@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 )
 
 // webauthnPRFLabel is the WebAuthn PRF extension's salt prefix (WebAuthn L3
@@ -142,7 +143,55 @@ type libfido2Device struct {
 	// notify tells the user to touch the key (stderr).
 	notify func(msg string)
 	pin    []byte // the PIN, kept within one Seal/Unseal (Seal: create + derive); wiped when it returns
+	// procPIN, when set, keeps the PIN for the rest of the process (rc2
+	// finding 7 d): one pqvolt command (e.g. `machine upgrade --rotate-pq`:
+	// unseal the old seed, seal the new one, round-trip check) asks for it
+	// once instead of once per Seal/Unseal. The real device uses
+	// processFIDO2PIN; nil (tests) keeps the per-operation behaviour.
+	procPIN *fido2PINCache
 }
+
+// fido2PINCache holds a FIDO2 PIN in memory for one pqvolt process: never
+// written anywhere, wiped on a wrong/blocked PIN and by ForgetFIDO2PIN, which
+// the CLI calls when the command ends (so it is never kept across commands).
+type fido2PINCache struct {
+	mu  sync.Mutex
+	pin []byte
+}
+
+// get returns a copy of the kept PIN (nil when none).
+func (c *fido2PINCache) get() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pin == nil {
+		return nil
+	}
+	return append([]byte(nil), c.pin...)
+}
+
+// set keeps a copy of pin.
+func (c *fido2PINCache) set(pin []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.pin)
+	c.pin = append([]byte(nil), pin...)
+}
+
+// forget wipes the kept PIN.
+func (c *fido2PINCache) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.pin)
+	c.pin = nil
+}
+
+// processFIDO2PIN is the FIDO2 PIN of this process (libfido2 path; Windows
+// asks in its own Security dialog, which pqvolt does not see).
+var processFIDO2PIN fido2PINCache
+
+// ForgetFIDO2PIN wipes the FIDO2 PIN kept for this process. The CLI calls it
+// when a command ends, success or not.
+func ForgetFIDO2PIN() { processFIDO2PIN.forget() }
 
 // fido2PINAttempts bounds the PIN prompts in one call: a YubiKey blocks
 // the PIN until it is re-inserted after 3 wrong PINs in a row.
@@ -218,6 +267,9 @@ func probeOneKeyWithPIN(b ctapBackend) error {
 // known or was wrong.
 func (d *libfido2Device) withPIN(op func(pin []byte) ([]byte, error)) ([]byte, error) {
 	for try := 0; ; try++ {
+		if d.pin == nil && d.procPIN != nil {
+			d.pin = d.procPIN.get()
+		}
 		if d.pin == nil {
 			p, err := d.readPIN()
 			if err != nil {
@@ -230,15 +282,23 @@ func (d *libfido2Device) withPIN(op func(pin []byte) ([]byte, error)) ([]byte, e
 		}
 		out, err := op(d.pin)
 		var fe *fidoError
-		if err != nil && errors.As(err, &fe) && fe.code == fidoErrPINInvalid && try+1 < fido2PINAttempts {
+		badPIN := err != nil && errors.As(err, &fe) &&
+			(fe.code == fidoErrPINInvalid || fe.code == fidoErrPINBlocked || fe.code == fidoErrPINAuthBlocked)
+		if badPIN && d.procPIN != nil {
+			d.procPIN.forget()
+		}
+		if badPIN && fe.code == fidoErrPINInvalid && try+1 < fido2PINAttempts {
 			clear(d.pin)
 			d.pin = nil
 			d.notify("Wrong FIDO2 PIN; try again.")
 			continue
 		}
-		if err != nil && errors.As(err, &fe) && (fe.code == fidoErrPINInvalid || fe.code == fidoErrPINBlocked || fe.code == fidoErrPINAuthBlocked) {
+		if badPIN {
 			clear(d.pin)
 			d.pin = nil
+		}
+		if err == nil && d.procPIN != nil {
+			d.procPIN.set(d.pin) // a PIN the key accepted
 		}
 		return out, err
 	}
