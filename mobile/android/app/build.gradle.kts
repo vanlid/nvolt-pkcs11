@@ -66,6 +66,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true // Settings > About shows the version
     }
 
     testOptions {
@@ -73,6 +74,8 @@ android {
     }
 
     sourceSets {
+        // Settings > About > License: the repo's LICENSE, copied at build time (copyLicenseAsset).
+        getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/license-assets"))
         // The plan-A golden vectors, bundled as JVM test resources.
         getByName("test").resources.srcDir(repoRoot.resolve("testdata/vectors"))
     }
@@ -137,6 +140,13 @@ val hostJni by tasks.registering(Exec::class) {
     environment("JAVA_HOME", System.getProperty("java.home"))
     commandLine(rootDir.resolve("scripts/host-jni.sh").path, hostJniDir.get().asFile.path)
 }
+
+// The in-app License screen shows the repo's LICENSE verbatim; copied on every build so it cannot drift.
+val copyLicenseAsset by tasks.registering(Copy::class) {
+    from(repoRoot.resolve("LICENSE"))
+    into(layout.buildDirectory.dir("generated/license-assets"))
+}
+tasks.named("preBuild") { dependsOn(copyLicenseAsset) }
 
 // The .aar check runs at build time, not configuration time, so tasks that do
 // not compile (clean, help, tasks) work without it.

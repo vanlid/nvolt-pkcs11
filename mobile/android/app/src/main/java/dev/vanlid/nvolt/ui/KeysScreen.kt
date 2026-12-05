@@ -22,6 +22,7 @@ import dev.vanlid.nvolt.Screen
 fun KeysScreen(state: AppState, s: Screen.Keys) {
     Column {
         Header(state, s.env, "${s.repoId} · ${s.project.ifEmpty { "(project vault)" }}")
+        RotationPendingBanner(state.rotationPending)
         val open = state.isUnlocked(s.repoId, s.project, s.env)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(

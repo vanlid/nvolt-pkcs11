@@ -57,6 +57,7 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
                     is Screen.Secret -> SecretScreen(state, s)
                     is Screen.Join -> JoinScreen(state, s)
                     is Screen.Grant -> GrantScreen(state, s)
+                    Screen.License -> LicenseScreen(state)
                 }
             }
         }

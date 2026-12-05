@@ -55,6 +55,9 @@ class FakeVaultClient : VaultClient {
     }
 
     var joinError: String? = null
+    /** RotationPending JSON per "repo/project/env" (default: not pending). */
+    val pending = mutableMapOf<String, String>()
+    var revokeError: String? = null
     /** SyncWithSummary JSON (pkg/mobile syncSummary). */
     var syncSummary = """{"pulled":0,"head":"","local_unpushed":0}"""
     /** ListAccess JSON (pkg/mobile accessJSON), in Go's order. */
@@ -103,6 +106,19 @@ class FakeVaultClient : VaultClient {
         return syncSummary
     }
     override fun listAccess(repoId: String, project: String, environment: String) = access
+    override fun revoke(repoId: String, project: String, environment: String, machineIdsJson: String, rotate: Boolean) {
+        requireUnlocked(repoId, project, environment)
+        revokeError?.let { throw Exception(it) }
+        val ids = Regex("\"([^\"]+)\"").findAll(machineIdsJson).map { it.groupValues[1] }.toList()
+        calls += "revoke:${ids.joinToString(",")}:rotate=$rotate"
+        val k = envKey(repoId, project, environment)
+        pending[k] = if (rotate) """{"pending":false,"removed":[]}""" else
+            """{"pending":true,"removed":[""" + ids.joinToString(",") {
+                """{"machine_id":"$it","removed_at":"2026-12-05T10:00:00Z","removed_by":"$MACHINE"}"""
+            } + "]}"
+    }
+    override fun rotationPending(repoId: String, project: String, environment: String) =
+        pending[envKey(repoId, project, environment)] ?: """{"pending":false,"removed":[]}"""
     override fun rewrap(repoId: String, project: String, environment: String, machineId: String) {
         requireUnlocked(repoId, project, environment); calls += "rewrap:$machineId"
     }

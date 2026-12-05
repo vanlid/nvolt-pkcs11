@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertCountEquals
@@ -154,6 +155,7 @@ class FlowsTest {
         click("oldbox")
         click("mac-v1")
         assertTrue("no grant for granted or refused machines", h.client.calls.none { it.startsWith("grant:") })
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("laptop"))
         click("laptop")
         assertEquals(listOf("grant:laptop"), h.client.calls.filter { it.startsWith("grant:") })
     }
@@ -166,6 +168,110 @@ class FlowsTest {
         assertEquals(listOf("unlock", "rewrap:mac-v1"), h.client.calls.filter { it == "unlock" || it.startsWith("rewrap") })
         seen("Re-wrapped mac-v1", substring = true)
         seen("Push now")
+    }
+
+    // --- rc2: revoke (item 12) -------------------------------------------------------------
+
+    private fun selectAndRevoke(h: Harness, button: String, confirm: String) {
+        openGrant(h)
+        click("mac-v1") // has access: toggles selection, never grants
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v2"))
+        click("mac-v2")
+        assertTrue(h.client.calls.none { it.startsWith("grant:") })
+        click(button)
+        assertTrue("confirm first", h.client.calls.none { it.startsWith("revoke") })
+        click(confirm)
+    }
+
+    @Test
+    fun revokeSelectedRotatesOnceAndPushes() {
+        val h = joined()
+        selectAndRevoke(h, "Revoke selected", "Yes, revoke and rotate")
+        seen("rotated", substring = true) // dialog text is gone, message mentions the rotation
+        assertEquals(listOf("unlock", "revoke:mac-v1,mac-v2:rotate=true", "push"),
+            h.client.calls.filter { it == "unlock" || it.startsWith("revoke") || it == "push" })
+        absent("Rotation pending", substring = true)
+    }
+
+    @Test
+    fun revokeConfirmTextsArePlain() {
+        val h = joined()
+        openGrant(h)
+        click("mac-v1")
+        click("Revoke without rotating")
+        seen("still know the old key", substring = true)
+        click("Cancel")
+        assertTrue(h.client.calls.none { it.startsWith("revoke") })
+        click("Revoke selected")
+        seen("rotated", substring = true)
+        click("Cancel")
+        assertTrue(h.client.calls.none { it.startsWith("revoke") })
+    }
+
+    @Test
+    fun revokeWithoutRotatingShowsPendingBanner() {
+        val h = joined()
+        selectAndRevoke(h, "Revoke without rotating", "Yes, revoke without rotating")
+        assertTrue("revoke:mac-v1,mac-v2:rotate=false" in h.client.calls)
+        assertTrue("push" in h.client.calls)
+        seen("Rotation pending: mac-v1, mac-v2", substring = true)
+        click("Back")
+        seen("Rotation pending: mac-v1, mac-v2", substring = true) // keys screen too
+    }
+
+    @Test
+    fun rotatingRevokeClearsPending() {
+        val h = joined()
+        h.client.pending["acme_vault/web/prod"] =
+            """{"pending":true,"removed":[{"machine_id":"oldie","removed_at":"2026-12-01T00:00:00Z","removed_by":"x"}]}"""
+        openGrant(h)
+        seen("Rotation pending: oldie", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v1"))
+        click("mac-v1")
+        click("Revoke selected")
+        click("Yes, revoke and rotate")
+        absent("Rotation pending", substring = true)
+    }
+
+    @Test
+    fun revokeRefusalShowsGoMessage() {
+        val h = joined()
+        h.client.revokeError = "revoke: would leave no machine with access to prod"
+        selectAndRevoke(h, "Revoke selected", "Yes, revoke and rotate")
+        seen("would leave no machine with access to prod", substring = true)
+        assertTrue("push" !in h.client.calls)
+    }
+
+    @Test
+    fun failedPushAfterRevokeOffersPushNow() {
+        val h = joined()
+        h.client.pushError = "push: network unreachable"
+        selectAndRevoke(h, "Revoke selected", "Yes, revoke and rotate")
+        seen("network unreachable", substring = true)
+        seen("Push now")
+    }
+
+    @Test
+    fun revokeButtonsNeedASelection() {
+        openGrant(joined())
+        rule.onNodeWithText("Revoke selected").assertIsNotEnabled()
+        rule.onNodeWithText("Revoke without rotating").assertIsNotEnabled()
+    }
+
+    // --- rc2: About (item 13) --------------------------------------------------------------
+
+    @Test
+    fun settingsAboutAndLicense() {
+        show(Harness())
+        click("Settings")
+        rule.onNodeWithText("License").performScrollTo()
+        seen("Made by vanlid. Unofficial — based on nvolt by iluxav (nvolt.io). Not affiliated with nvolt.io.")
+        seen("https://github.com/vanlid/nvolt-pkcs11", substring = true)
+        seen("Version 1.0.25.2", substring = true)
+        absent("fork of nvolt", substring = true)
+        click("License")
+        seen("Commons Clause", substring = true)
+        seen("Portions Copyright (c) 2025-2026 vanlid", substring = true)
     }
 
     // --- rc2: lock state on the keys screen (item 7) -------------------------------
