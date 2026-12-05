@@ -379,6 +379,86 @@ jobs:
           retention-days: 1
 
   # ---------------------------------------------------------------------
+  # rc2 item 27 B: every CLI artifact runs on its native runner before it can
+  # be published. scripts/smoke-release.sh downloads nothing itself: this
+  # job downloads the target's artifacts (pqvolt-<target>*, wolfpkcs11-tpm-
+  # <target>*) and smoke-tests each one with scripts/smoke-artifact.sh:
+  # `version`/`--version` (= this run's version), the TPM module load (no TPM
+  # on the runner = the clean "C_Initialize: CKR_..." error, never a crash or
+  # load failure; darwin: the "no embedded module" error; no-pkcs11-static:
+  # the stub error), a software round trip in a throwaway home + local vault
+  # (machine init, init, push, pull, run) and the hybrid round trip (machine
+  # upgrade --sealer software, push, pull, run). A runner that exposes a TPM
+  # also runs the TPM key + tpm sealer round trip (temp token store). The
+  # wolfpkcs11-tpm modules (and dev -debug modules) are loaded by their
+  # target's pqvolt. Records (<artifact>.smoke: result + sha256 of the tested
+  # file) go to the smoke-<target> artifact; github-release refuses to
+  # publish any runnable asset without a passing record for its exact bytes
+  # (scripts/check-smoke-results.sh; fixture test scripts/test-smoke.sh in
+  # ci.yml). darwin-amd64 runs natively on the Intel macos-15-intel runner.
+  # ---------------------------------------------------------------------
+  smoke:
+    name: Smoke ${{ matrix.target }}
+    needs: [version, build]
+    if: ${{ always() && needs.version.result == 'success' }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            runs_on: ubuntu-latest
+          - target: linux-arm64
+            runs_on: ubuntu-24.04-arm
+          - target: windows-amd64
+            runs_on: windows-latest
+          - target: windows-arm64
+            runs_on: windows-11-arm
+          - target: darwin-amd64
+            runs_on: macos-15-intel
+          - target: darwin-arm64
+            runs_on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Download this target's CLI binaries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: pqvolt-${{ matrix.target }}*
+          path: ./binaries
+
+      - name: Download this target's TPM modules
+        if: ${{ !startsWith(matrix.target, 'darwin-') }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: wolfpkcs11-tpm-${{ matrix.target }}*
+          path: ./binaries
+
+      - name: Smoke test every artifact
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -uo pipefail
+          rc=0
+          scripts/smoke-release.sh ./binaries "$TARGET" "$VERSION" "./smoke/smoke-$TARGET" || rc=$?
+          cat "./smoke/smoke-$TARGET/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          exit "$rc"
+
+      - name: Upload smoke records
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smoke-${{ matrix.target }}
+          path: ./smoke/smoke-${{ matrix.target }}
+          retention-days: 7
+
+  # ---------------------------------------------------------------------
   # rc2 item 23 A: UNSIGNED app builds attached to every release.
   # pqvolt-android-unsigned.apk: release variant built with -Pnvolt.unsigned=true
   # (no signing config -> AGP's app-release-unsigned.apk; no zipalign/apksigner
@@ -632,7 +712,7 @@ jobs:
     # into SHA256SUMS like every other asset; the signer later appends the
     # signed pqvolt-android.apk to SHA256SUMS). attest: assets go public only
     # after their attestations exist.
-    needs: [version, build, android-release, ios-release, attest]
+    needs: [version, build, android-release, ios-release, attest, smoke]
     # Runs for every channel — dev, rc, and stable -p11 — as long as the
     # version job succeeded (`always()`, so one flaky secondary variant does not
     # skip the job). FAIL CLOSED (rc2 item 25 A): the "Require ..." steps below
@@ -642,7 +722,11 @@ jobs:
     # modules) were built (scripts/check-release-assets.sh; fixture test
     # scripts/test-check-release-assets.sh, run in ci.yml). The no-pkcs11-static,
     # tpm-static and app assets stay best effort: a failed one is omitted and a
-    # later re-run adds it.
+    # later re-run adds it. rc2 item 27 B: and unless every runnable asset
+    # (all pqvolt-<os>-<arch>* CLI binaries, all wolfpkcs11-tpm-* modules)
+    # passed its smoke test on its native runner, for the exact bytes about to
+    # be published (scripts/check-smoke-results.sh). The smoke records are
+    # downloaded apart from the assets and never published.
     if: ${{ always() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -651,10 +735,26 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - name: Download all artifacts
+      # Assets by name pattern (CLI binaries + app files, TPM modules), so the
+      # smoke-<target> records never land in ./binaries (and never in the
+      # release).
+      - name: Download the CLI binaries and app files
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: pqvolt-*
           path: ./binaries
+
+      - name: Download the TPM modules
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: wolfpkcs11-*
+          path: ./binaries
+
+      - name: Download the smoke records
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: smoke-*
+          path: ./smoke
 
       # Assets must never go public without their attestations (the signer
       # refuses unattested APKs, and users verify the CLI by attestation).
@@ -671,6 +771,18 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: scripts/check-release-assets.sh ./binaries "$VERSION"
+
+      - name: Require a passing smoke test for every runnable asset
+        env:
+          SMOKE_RESULT: ${{ needs.smoke.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p ./smoke
+          scripts/check-smoke-results.sh ./binaries ./smoke
+          if [[ "$SMOKE_RESULT" != "success" ]]; then
+            echo "::error::smoke job result is '$SMOKE_RESULT', not success; refusing to publish"
+            exit 1
+          fi
 
       - name: Collect binaries + checksums
         run: |
