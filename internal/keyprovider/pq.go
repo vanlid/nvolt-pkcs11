@@ -268,6 +268,60 @@ func UnsealSeed(machineID string, src *types.KeySource) ([]byte, error) {
 	return nil, fmt.Errorf("pq key: %s", strings.Join(errs, "; "))
 }
 
+// VerifyPublishedPQ checks a pq block published in a vault before this
+// machine takes it over as machineID (identity adoption on a fresh home): the
+// fingerprint must be that of the public key, and the published sealed seed
+// must unseal, with the sealer it names (src.PQSealer) and bound to machineID
+// and that fingerprint, to the seed of exactly that public key. It writes
+// nothing; on success it returns the bound blob for the local cache.
+func VerifyPublishedPQ(machineID string, src *types.KeySource, pq *types.PQInfo) ([]byte, error) {
+	if pq == nil {
+		return nil, errors.New("no pq block")
+	}
+	ek, err := base64.StdEncoding.DecodeString(pq.PublicKey)
+	if err != nil || len(ek) == 0 {
+		return nil, errors.New("bad pq public key")
+	}
+	if fp := hybrid.Fingerprint(ek); pq.Fingerprint != fp {
+		return nil, fmt.Errorf("pq fingerprint %s is not that of the published pq public key (%s)", pq.Fingerprint, fp)
+	}
+	if pq.SealedSeed == nil {
+		return nil, errors.New("no sealed seed is published for this pq key, so it cannot be verified")
+	}
+	blob, err := decodePublishedSeed(pq.SealedSeed)
+	if err != nil {
+		return nil, err
+	}
+	if src == nil || src.PQSealer != pq.SealedSeed.Sealer {
+		return nil, fmt.Errorf("sealer %q does not match the published seed (%q)", srcSealer(src), pq.SealedSeed.Sealer)
+	}
+	s, err := SealerFor(machineID, src)
+	if err != nil {
+		return nil, err
+	}
+	defer CloseSealer(s)
+	seed, err := seal.UnsealSeedBound(s, blob, seal.Binding{MachineID: machineID, PQFingerprint: pq.Fingerprint})
+	if err != nil {
+		return nil, err
+	}
+	defer clear(seed)
+	_, got, err := hybrid.NewMLKEMKeyFromSeed(seed)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(got, ek) {
+		return nil, errors.New("the unsealed seed does not derive the published pq public key")
+	}
+	return blob, nil
+}
+
+func srcSealer(src *types.KeySource) string {
+	if src == nil {
+		return ""
+	}
+	return src.PQSealer
+}
+
 // decodePublishedSeed checks and decodes a pq.sealed_seed record.
 func decodePublishedSeed(c *types.SealedSeed) ([]byte, error) {
 	if c.V != 1 {
