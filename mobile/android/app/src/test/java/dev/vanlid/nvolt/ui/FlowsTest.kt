@@ -4,9 +4,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -91,6 +95,77 @@ class FlowsTest {
         seen("nvolt machine grant $id", substring = true)
         assertEquals(listOf("join:$id"), h.client.calls.filter { it.startsWith("join") })
         assertEquals("device name as hostname", "Pixel 10", h.client.joinHostname)
+    }
+
+    // --- rc2: sync summary (item 10) ----------------------------------------------------
+
+    @Test
+    fun syncShowsGoSummaryText() {
+        val h = joined()
+        show(h)
+        click("acme_vault")
+        seen("Already up to date") // opening a repo syncs and reports it too
+        h.client.syncSummary = SYNC_SUMMARIES[1]
+        click("Sync")
+        seen("Updated: 2 new change(s) (latest: add GREETING) · 1 local change(s) not pushed")
+        absent("Up to date")
+    }
+
+    @Test
+    fun openingRepoShowsPulledChanges() {
+        val h = joined()
+        h.client.syncSummary = SYNC_SUMMARIES[2]
+        show(h)
+        click("acme_vault")
+        seen("Updated: 1 new change(s)")
+    }
+
+    // --- rc2: grant screen with access state (item 11) ---------------------------------
+
+    private val accessJson =
+        """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
+            """"wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""},""" +
+            """{"id":"oldbox","hostname":"old","key_type":"p256","has_pq":false,"has_access":false,""" +
+            """"wrap_scheme":"","can_grant":false,"can_rewrap":false,"reason":"machine oldbox needs `nvolt machine upgrade` (vault policy: hybrid)"},""" +
+            """{"id":"mac-v1","hostname":"m1","key_type":"p256","has_pq":true,"has_access":true,""" +
+            """"wrap_scheme":"v1","can_grant":false,"can_rewrap":true,"reason":"has access"},""" +
+            """{"id":"mac-v2","hostname":"m2","key_type":"p256","has_pq":true,"has_access":true,""" +
+            """"wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"},""" +
+            """{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true,"has_access":true,""" +
+            """"wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"}]"""
+
+    private fun openGrant(h: Harness): Harness {
+        h.client.access = accessJson
+        show(h)
+        click("acme_vault"); click("web"); click("prod")
+        click("Grant access")
+        return h
+    }
+
+    @Test
+    fun grantShowsAccessAndOnlyGrantableAreSelectable() {
+        val h = openGrant(joined())
+        seen("has access (v1)", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("has access (hybrid v2)", substring = true))
+        seen("has access (hybrid v2)", substring = true)
+        seen("needs `nvolt machine upgrade` (vault policy: hybrid)", substring = true)
+        absent(MACHINE) // this phone is not offered
+        click("mac-v2")
+        click("oldbox")
+        click("mac-v1")
+        assertTrue("no grant for granted or refused machines", h.client.calls.none { it.startsWith("grant:") })
+        click("laptop")
+        assertEquals(listOf("grant:laptop"), h.client.calls.filter { it.startsWith("grant:") })
+    }
+
+    @Test
+    fun rewrapIsExplicitAndUnlocks() {
+        val h = openGrant(joined())
+        rule.onAllNodesWithText("Re-wrap as v2").assertCountEquals(1) // only the v1 machine
+        click("Re-wrap as v2")
+        assertEquals(listOf("unlock", "rewrap:mac-v1"), h.client.calls.filter { it == "unlock" || it.startsWith("rewrap") })
+        seen("Re-wrapped mac-v1", substring = true)
+        seen("Push now")
     }
 
     // --- rc2: lock state on the keys screen (item 7) -------------------------------
@@ -199,7 +274,7 @@ class FlowsTest {
         val h = show(joined())
         click("acme_vault")
         click("Sync")
-        seen("Up to date")
+        seen("Already up to date")
         absent("Push now")
         click("Back")
         click("Settings")
@@ -555,8 +630,6 @@ class FlowsTest {
     @Test
     fun grantPicksMachine() {
         val h = joined()
-        h.client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true},""" +
-            """{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false}]"""
         show(h)
         click("acme_vault"); click("web"); click("prod")
         click("Grant access")

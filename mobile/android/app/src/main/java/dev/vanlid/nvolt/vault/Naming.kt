@@ -22,6 +22,9 @@ interface Naming {
     /** The machine ID for [name] and [fingerprint] ("<name>-<7 chars of the fingerprint>"). */
     fun machineId(name: String, fingerprint: String): String
 
+    /** The text shown after a sync, from SyncWithSummary JSON (Go SyncMessage, same wording as iOS). */
+    fun syncMessage(summaryJson: String): String
+
     /** Strictly parses a scanned `nvolt://add?...` link; throws with Go's error text otherwise. */
     fun parseLink(uri: String): OnboardingLink
 }
@@ -44,6 +47,8 @@ object GoNaming : Naming {
     }
 
     override fun machineId(name: String, fingerprint: String): String = Mobile.machineID(name, fingerprint)
+
+    override fun syncMessage(summaryJson: String): String = Mobile.syncMessage(summaryJson)
 
     override fun parseLink(uri: String): OnboardingLink {
         val o = JSONObject(Mobile.parseLink(uri))

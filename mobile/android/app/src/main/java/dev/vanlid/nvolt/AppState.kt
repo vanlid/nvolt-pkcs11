@@ -39,6 +39,18 @@ sealed interface Screen {
 data class RepoInfo(val id: String, val url: String, val kind: String)
 data class MachineInfo(val id: String, val hostname: String, val keyType: String, val hasPq: Boolean)
 
+/** One ListAccess entry: [scheme] "v1" | "v2" | ""; [reason] why not grantable (or "has access"). */
+data class AccessInfo(
+    val id: String,
+    val hostname: String,
+    val keyType: String,
+    val hasAccess: Boolean,
+    val scheme: String,
+    val canGrant: Boolean,
+    val canRewrap: Boolean,
+    val reason: String,
+)
+
 /** This phone vs one repo: is our machine JSON there, is our sealed blob here. */
 enum class JoinStatus {
     UNKNOWN,
@@ -101,6 +113,8 @@ class AppState(
     var envs by mutableStateOf<List<String>>(emptyList()); private set
     var keys by mutableStateOf<List<String>>(emptyList()); private set
     var machines by mutableStateOf<List<MachineInfo>>(emptyList()); private set
+    /** Grant screen: every machine with its access to the env, in Go's order (grantable first). */
+    var access by mutableStateOf<List<AccessInfo>>(emptyList()); private set
     var joinStatus by mutableStateOf(JoinStatus.UNKNOWN); private set
     /** Shown on the Join screen once the blob is stored. */
     var grantHint by mutableStateOf<String?>(null); private set
@@ -174,6 +188,7 @@ class AppState(
         grantHint = null
         joinStatus = JoinStatus.UNKNOWN
         projects = emptyList()
+        access = emptyList()
         machineId = null
         suggestedName = null
     }
@@ -186,14 +201,15 @@ class AppState(
                 // Fresh remote state first (machine list for the join check);
                 // a failed sync still shows the local clone.
                 try {
-                    withContext(io) { c.sync(s.repoId) }
+                    val summary = withContext(io) { c.syncWithSummary(s.repoId) }
+                    if (screen == s) message = UiMessage(naming.syncMessage(summary), UiMessage.Kind.INFO)
                 } finally {
                     loadRepo(s.repoId)
                 }
             }
             is Screen.Envs -> envs = strings(withContext(io) { c.listEnvs(s.repoId, s.project) })
             is Screen.Keys -> keys = strings(withContext(io) { c.listKeys(s.repoId, s.project, s.env) })
-            is Screen.Grant -> machines = parseMachines(withContext(io) { c.listMachines(s.repoId) })
+            is Screen.Grant -> loadAccess(s)
             is Screen.Join -> {
                 val json = withContext(io) { c.listMachines(s.repoId) }
                 val ms = parseMachines(json)
@@ -259,8 +275,8 @@ class AppState(
 
     fun sync(repoId: String) = launchOp(repoId) {
         try {
-            withContext(io) { requireClient().sync(repoId) }
-            message = UiMessage("Up to date", UiMessage.Kind.INFO)
+            val summary = withContext(io) { requireClient().syncWithSummary(repoId) }
+            message = UiMessage(naming.syncMessage(summary), UiMessage.Kind.INFO)
         } finally {
             loadRepo(repoId)
         }
@@ -353,6 +369,19 @@ class AppState(
     fun grant(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
         withUnlock(s.repoId, s.project, s.env) { it.grant(s.repoId, s.project, s.env, machine) }
         message = UiMessage("Granted $machine on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
+        if (screen == s) loadAccess(s)
+    }
+
+    /** Explicit "re-wrap as v2" for a machine whose wrap is v1 (Go Rewrap; needs the env unlocked, like Grant). */
+    fun rewrap(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
+        withUnlock(s.repoId, s.project, s.env) { it.rewrap(s.repoId, s.project, s.env, machine) }
+        message = UiMessage("Re-wrapped $machine as hybrid v2 on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
+        if (screen == s) loadAccess(s)
+    }
+
+    private suspend fun loadAccess(s: Screen.Grant) {
+        val list = parseAccess(withContext(io) { requireClient().listAccess(s.repoId, s.project, s.env) })
+        if (screen == s) access = list
     }
 
     /** Runs [op]; if the environment is locked, unlocks it (fingerprint) and retries once. */
@@ -528,6 +557,18 @@ class AppState(
         fun strings(json: String): List<String> {
             val a = JSONArray(json)
             return List(a.length()) { a.getString(it) }
+        }
+
+        fun parseAccess(json: String): List<AccessInfo> {
+            val a = JSONArray(json)
+            return List(a.length()) {
+                a.getJSONObject(it).run {
+                    AccessInfo(
+                        getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_access"),
+                        optString("wrap_scheme"), optBoolean("can_grant"), optBoolean("can_rewrap"), optString("reason"),
+                    )
+                }
+            }
         }
 
         fun parseMachines(json: String): List<MachineInfo> {

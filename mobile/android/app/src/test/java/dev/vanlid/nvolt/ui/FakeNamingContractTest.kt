@@ -38,6 +38,11 @@ class FakeNamingContractTest {
     }
 
     @Test
+    fun syncMessages() {
+        for (json in SYNC_SUMMARIES) assertEquals(json, GoNaming.syncMessage(json), fake.syncMessage(json))
+    }
+
+    @Test
     fun links() {
         for (uri in listOf(LINK, TOKEN_LINK)) {
             val go = GoNaming.parseLink(uri)

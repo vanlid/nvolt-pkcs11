@@ -55,6 +55,11 @@ class FakeVaultClient : VaultClient {
     }
 
     var joinError: String? = null
+    /** SyncWithSummary JSON (pkg/mobile syncSummary). */
+    var syncSummary = """{"pulled":0,"head":"","local_unpushed":0}"""
+    /** ListAccess JSON (pkg/mobile accessJSON), in Go's order. */
+    var access = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
+        """"wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""}]"""
 
     override fun addRepo(url: String): String { calls += "addRepo:$url"; return "x" }
     override fun listRepos() = repos
@@ -92,7 +97,15 @@ class FakeVaultClient : VaultClient {
     override fun grant(repoId: String, project: String, environment: String, machineId: String) {
         requireUnlocked(repoId, project, environment); calls += "grant:$machineId"
     }
-    override fun sync(repoId: String) { calls += "sync"; syncError?.let { throw Exception(it) } }
+    override fun syncWithSummary(repoId: String): String {
+        calls += "sync"
+        syncError?.let { throw Exception(it) }
+        return syncSummary
+    }
+    override fun listAccess(repoId: String, project: String, environment: String) = access
+    override fun rewrap(repoId: String, project: String, environment: String, machineId: String) {
+        requireUnlocked(repoId, project, environment); calls += "rewrap:$machineId"
+    }
     override fun push(repoId: String, message: String) { calls += "push"; pushError?.let { throw Exception(it) } }
     override fun discardLocal(repoId: String) { calls += "discardLocal"; syncError = null }
     override fun lock() { lockCount++; unlocked.clear() }
@@ -198,9 +211,25 @@ class FakeNaming : Naming {
     override fun machineId(name: String, fingerprint: String): String =
         name + "-" + fingerprint.removePrefix("SHA256:").take(7).map { if (it in "/\\:") '_' else it }.joinToString("")
 
+    override fun syncMessage(summaryJson: String): String {
+        val n = { k: String -> Regex("\"$k\":(\\d+)").find(summaryJson)?.groupValues?.get(1)?.toInt() }
+        val pulled = n("pulled") ?: return "Synced"
+        val local = n("local_unpushed") ?: return "Synced"
+        val head = Regex("\"head\":\"([^\"]*)\"").find(summaryJson)?.groupValues?.get(1).orEmpty()
+        val base = if (pulled > 0) "Updated: $pulled new change(s)" + (if (head.isNotEmpty()) " (latest: $head)" else "") else "Already up to date"
+        return base + if (local > 0) " · $local local change(s) not pushed" else ""
+    }
+
     override fun parseLink(uri: String): OnboardingLink = when (uri) {
         LINK -> OnboardingLink("https://github.com/acme/new-vault", null)
         TOKEN_LINK -> OnboardingLink("https://github.com/acme/new-vault", "github_pat_SECRET123")
         else -> throw Exception("invalid nvolt link: repo must be an https://github.com/<owner>/<repo> URL")
     }
 }
+
+/** SyncWithSummary results the flow tests use (FakeNamingContractTest checks Go's text for each). */
+val SYNC_SUMMARIES = listOf(
+    """{"pulled":0,"head":"","local_unpushed":0}""",
+    """{"pulled":2,"head":"add GREETING","local_unpushed":1}""",
+    """{"pulled":1,"head":"","local_unpushed":0}""",
+)
