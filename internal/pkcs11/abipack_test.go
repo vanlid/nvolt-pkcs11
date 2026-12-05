@@ -1,4 +1,4 @@
-//go:build pkcs11 && !windows
+//go:build pkcs11
 
 package pkcs11
 
