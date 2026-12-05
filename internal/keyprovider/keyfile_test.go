@@ -18,7 +18,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
-func withSealer(src *types.KeySource, name string) *types.KeySource {
+func srcWithSealer(src *types.KeySource, name string) *types.KeySource {
 	c := *src
 	c.PQSealer = name
 	return &c
@@ -212,7 +212,7 @@ func TestSoftwareSealerKeyFileSurvivesReencoding(t *testing.T) {
 				t.Fatal(err)
 			}
 			withPrompter(t, "one", "two")
-			s, err := SealerFor(mi.ID, withSealer(mi.KeySource, SealerSoftware))
+			s, err := SealerFor(mi.ID, srcWithSealer(mi.KeySource, SealerSoftware))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -231,7 +231,7 @@ func TestSoftwareSealerKeyFileSurvivesReencoding(t *testing.T) {
 				t.Fatal(err)
 			}
 			ResetKeyFileCache()
-			s2, err := SealerFor(mi.ID, withSealer(mi.KeySource, SealerSoftware))
+			s2, err := SealerFor(mi.ID, srcWithSealer(mi.KeySource, SealerSoftware))
 			if err != nil {
 				t.Fatal(err)
 			}
