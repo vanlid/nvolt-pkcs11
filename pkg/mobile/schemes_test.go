@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,8 +270,9 @@ func TestGrantClassicalOnly(t *testing.T) {
 	}
 }
 
-// TestUnlockClassicalWrap: the phone's own key opens a classical-only wrap
-// (its PQ key is loaded but not needed).
+// TestUnlockClassicalWrap: a classical-only wrap for the phone (a pq machine)
+// in a hybrid (marker) vault is refused since rc2 item 25 B (it was opened
+// before, ignoring the PQ key); the error names the machine and the fix.
 func TestUnlockClassicalWrap(t *testing.T) {
 	e := setupOrg(t, true)
 	mk, _, err := e.phone.masterKey(e.phID, "demo", "default")
@@ -290,12 +292,13 @@ func TestUnlockClassicalWrap(t *testing.T) {
 	p := filepath.Join(e.phone.repoDir(e.phID), "demo", "wrapped_keys", "staging", e.phoneI.id+".json")
 	os.MkdirAll(filepath.Dir(p), 0o755)
 	writeJSON(t, p, w)
-	if err := e.phone.Unlock(e.phID, "demo", "staging", e.phoneI.id, e.phoneI.ck, e.phoneI.s, e.phoneI.blob); err != nil {
+	err = e.phone.Unlock(e.phID, "demo", "staging", e.phoneI.id, e.phoneI.ck, e.phoneI.s, e.phoneI.blob)
+	if !errors.Is(err, vaultops.ErrNonHybridWrap) || !strings.Contains(err.Error(), "machine "+e.phoneI.id) ||
+		!strings.Contains(err.Error(), "pqvolt machine upgrade") {
 		t.Fatalf("unlock classical: %v", err)
 	}
-	got, _, err := e.phone.masterKey(e.phID, "demo", "staging")
-	if err != nil || !bytes.Equal(got, mk) {
-		t.Fatalf("staging key: %v", err)
+	if _, _, err := e.phone.masterKey(e.phID, "demo", "staging"); err == nil {
+		t.Fatal("staging unlocked from a refused classical wrap")
 	}
 }
 

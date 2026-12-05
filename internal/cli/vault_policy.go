@@ -23,7 +23,10 @@ var vaultPolicyCmd = &cobra.Command{
 
   v1      machines without a pq key get v1 (RSA-only) wraps (default)
   hybrid  every wrap must be v2 (hybrid RSA/P-256 + ML-KEM-768); granting,
-          pushing or syncing for a machine without a pq key is refused
+          pushing or syncing for a machine without a pq key is refused, and
+          reading a v1 or classical-only wrap is refused too (the error names
+          the machine; fix: 'pqvolt machine upgrade' on it, which rewraps its
+          own wraps, or a rewrap by another machine with 'pqvolt rotate')
 
 Setting hybrid is refused while a machine with access to any environment
 has no pq key: run 'pqvolt machine upgrade' on it first (or remove its access).
