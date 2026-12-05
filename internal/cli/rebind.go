@@ -96,6 +96,7 @@ func rebindToHardware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 			"rebind only relocates the same key. To change to a different key, register it " +
 			"with 'pqvolt machine add' and re-grant")
 	}
+	oldSrc := mi.KeySource
 	mi.KeySource = rebindKeySource(mi.KeySource, src)
 	if err := vault.SaveMachineInfo(homePaths.MachineInfo, mi); err != nil {
 		return err
@@ -109,12 +110,33 @@ func rebindToHardware(mi *types.MachineInfo, identityPub *rsa.PublicKey, homePat
 	if n := pinNoneNotice(mi.KeySource); n != "" {
 		ui.Info("%s", n)
 	}
+	afterRebind(mi, homePaths, oldSrc)
+	return nil
+}
+
+// afterRebind deals with the key backing a rebind left behind (rc2 item
+// 26): a token backing is recorded (~/.nvolt/retired/<id>.json) so `machine
+// forget --retired` finds it later, and the leftovers are offered for
+// deletion (asked on a terminal with pin_mode prompt, else the command is
+// printed); never deleted automatically. A software key that keys the
+// software pq sealer is not a leftover: the do-NOT-remove advice stays.
+func afterRebind(mi *types.MachineInfo, homePaths *vault.HomePaths, oldSrc *types.KeySource) {
+	if err := recordRetiredSource(mi, oldSrc, mi.KeySource, "rebind"); err != nil {
+		ui.Warning("%s", fmt.Sprintf("could not record the old key backing for 'pqvolt machine forget --retired': %v", err))
+	}
 	if vault.FileExists(homePaths.PrivateKey) && !vault.IsKeyRefGuard(homePaths.PrivateKey) {
 		for _, line := range softwareKeyAdvice(mi.KeySource, homePaths.PrivateKey) {
 			ui.Info("%s", line)
 		}
 	}
-	return nil
+	pinMode := ""
+	if mi.KeySource != nil {
+		pinMode = mi.KeySource.PinMode
+	}
+	if oldSrc != nil && oldSrc.Source == sourcePKCS11 && !sameTokenKey(oldSrc, mi.KeySource) {
+		pinMode = oldSrc.PinMode // the old token is the one forget logs into
+	}
+	offerForget(mi.ID, true, pinMode)
 }
 
 // rebindKeySource is the key_source a rebind writes: next (the new classical
@@ -136,17 +158,16 @@ func rebindKeySource(old *types.KeySource, next types.KeySource) *types.KeySourc
 // softwareKeyAdvice is what rebind --pkcs11 says about the software private
 // key left at path. With pq_sealer software that PEM file keys the sealer of
 // the ML-KEM seed, so deleting it would lose the seed (and every v2 wrap).
+// Without the software sealer the file is a leftover: afterRebind offers it
+// to `machine forget --retired` instead (nil here).
 func softwareKeyAdvice(src *types.KeySource, path string) []string {
-	if src != nil && src.PQSealer == keyprovider.SealerSoftware {
+	if src != nil && src.PQSealer == keyprovider.SealerSoftware && src.Path == "" {
 		return []string{
 			fmt.Sprintf("Your software private key is still at %s.", path),
 			fmt.Sprintf("do NOT remove %s: it seals your ML-KEM (post-quantum) seed (pq_sealer software); without it your v2 wraps cannot be opened.", path),
 		}
 	}
-	return []string{
-		fmt.Sprintf("Your software private key is still at %s and can still decrypt your secrets.", path),
-		fmt.Sprintf("Remove it once you've confirmed the card works: rm %s", path),
-	}
+	return nil
 }
 
 func rebindToSoftware(mi *types.MachineInfo, homePaths *vault.HomePaths) error {
@@ -241,6 +262,7 @@ func rebindToSoftware(mi *types.MachineInfo, homePaths *vault.HomePaths) error {
 	ui.Verbose("  Fingerprint: %s", mi.Fingerprint)
 	ui.Verbose("  Key path: %s", homePaths.PrivateKey)
 	ui.Success("%s now backed by software", mi.ID)
+	afterRebind(mi, homePaths, oldSrc)
 	return nil
 }
 
@@ -296,6 +318,7 @@ func rebindToKeyFile(mi *types.MachineInfo, homePaths *vault.HomePaths, oldSrc *
 	if keptCopy {
 		ui.Info("%s still holds a copy of the same key; you may remove it once this works.", homePaths.PrivateKey)
 	}
+	afterRebind(mi, homePaths, oldSrc)
 	return nil
 }
 

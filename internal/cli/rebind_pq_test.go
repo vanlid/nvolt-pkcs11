@@ -60,9 +60,10 @@ func TestRebindAdviceKeepsPEMForSoftwareSealer(t *testing.T) {
 	if !strings.Contains(adv, "do NOT remove") || strings.Contains(adv, "rm /h/private_key.pem") {
 		t.Fatalf("advice for a software-sealed pq seed:\n%s", adv)
 	}
-	adv = strings.Join(softwareKeyAdvice(&types.KeySource{Source: "pkcs11"}, "/h/private_key.pem"), "\n")
-	if !strings.Contains(adv, "rm /h/private_key.pem") {
-		t.Fatalf("advice without pq:\n%s", adv)
+	// Without the software sealer the PEM is a leftover for `machine forget
+	// --retired` (rc2 item 26, offered by afterRebind): no advice here.
+	if adv := softwareKeyAdvice(&types.KeySource{Source: "pkcs11"}, "/h/private_key.pem"); adv != nil {
+		t.Fatalf("advice without pq: %q", adv)
 	}
 }
 

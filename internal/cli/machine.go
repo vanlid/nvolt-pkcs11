@@ -549,6 +549,16 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 		}
 		ui.Success("Changes committed and pushed")
 	}
+	// rc2 item 26: key material of a removed machine that this computer
+	// still holds (an old identity of this computer) is offered for
+	// `machine forget`; never deleted automatically.
+	pinMode := ""
+	if cur, err := vault.LoadMachineInfo(); err == nil && cur.KeySource != nil {
+		pinMode = cur.KeySource.PinMode
+	}
+	for _, id := range ids {
+		offerForget(id, false, pinMode)
+	}
 	return nil
 }
 

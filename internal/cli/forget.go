@@ -242,6 +242,11 @@ func executeForget(p forgetPlan) int {
 				continue
 			}
 			ui.Success("%s", "Deleted "+it.Path)
+			if it.ThenGuard != "" {
+				if err := vault.WriteKeyRefGuard(it.Path, it.ThenGuard); err != nil {
+					fail("key file guard "+it.Path, err)
+				}
+			}
 		}
 	}
 	if failed > 0 {

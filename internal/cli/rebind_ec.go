@@ -45,6 +45,7 @@ func rebindECToHardware(mi *types.MachineInfo, homePaths *vault.HomePaths) error
 			"rebind only relocates the same key. To change to a different key, register it " +
 			"with 'pqvolt machine add' and re-grant")
 	}
+	oldSrc := mi.KeySource
 	mi.KeySource = rebindKeySource(mi.KeySource, src)
 	if err := vault.SaveMachineInfo(homePaths.MachineInfo, mi); err != nil {
 		return err
@@ -53,5 +54,6 @@ func rebindECToHardware(mi *types.MachineInfo, homePaths *vault.HomePaths) error
 	ui.Verbose("  Module: %s", module)
 	ui.Verbose("  URI: %s", uri)
 	ui.Success("%s now backed by hardware (PKCS#11)", mi.ID)
+	afterRebind(mi, homePaths, oldSrc)
 	return nil
 }

@@ -56,6 +56,10 @@ type forgetItem struct {
 	Path   string // file or directory to delete (file kinds)
 	// Token is what ForgetTokenObjects destroys (kindTokenKey/kindSealKey).
 	Token *keyprovider.TokenForget
+	// ThenGuard: after deleting private_key.pem, put the key-file guard
+	// folder naming this key file there (a key-file machine whose PEM copy
+	// goes: older builds must still see an initialized machine).
+	ThenGuard string
 	// PQOld marks old post-quantum material (a replaced seed or sealing
 	// key): --retired refuses it while a vault still lists an older pq key.
 	PQOld bool
@@ -312,7 +316,12 @@ func planRetired(st forgetState, p forgetPlan, cur *types.KeySource, spki []byte
 		}
 	}
 	if st.PrivateKeyState == pkMatch && !pemNeeded(cur) {
-		add(forgetItem{Kind: kindPrivateKey, Action: forgetDelete, What: st.PrivateKey + " (pqvolt's software copy; the machine now uses another backing)", Path: st.PrivateKey})
+		it := forgetItem{Kind: kindPrivateKey, Action: forgetDelete, What: st.PrivateKey + " (pqvolt's software copy; the machine now uses another backing)", Path: st.PrivateKey}
+		if cur != nil && cur.Path != "" {
+			it.ThenGuard = cur.Path
+			it.What += "; replaced by the folder that names the key file, as rebind --privkey makes it"
+		}
+		add(it)
 	}
 	if st.Record != nil && !p.empty() {
 		add(forgetItem{Kind: kindRetired, Action: forgetDelete, What: st.RecordPath, Path: st.RecordPath})
