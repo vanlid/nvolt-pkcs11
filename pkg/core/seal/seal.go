@@ -28,6 +28,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 )
 
 // Magic starts every sealed blob.
@@ -80,11 +83,25 @@ func SealedPath(home, machineID string) string {
 }
 
 // WriteSealed writes blob to path atomically (temp file + rename) with
-// FileMode, creating the parent directory with mode 0700.
+// FileMode, creating the parent directory with mode 0700. An existing parent
+// directory that is group/world accessible is tightened to 0700 (rc2 item
+// 25 F; unix only, Windows has no such mode bits). The rename is made
+// durable with a directory fsync (best effort).
 func WriteSealed(path string, blob []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
+	}
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(dir)
+		if err != nil {
+			return err
+		}
+		if st.Mode().Perm()&0o077 != 0 {
+			if err := os.Chmod(dir, dirMode); err != nil {
+				return fmt.Errorf("seal: tighten %s to %o: %w", dir, dirMode, err)
+			}
+		}
 	}
 	f, err := os.CreateTemp(dir, ".sealed-*")
 	if err != nil {
@@ -113,6 +130,7 @@ func WriteSealed(path string, blob []byte) error {
 		os.Remove(tmp)
 		return err
 	}
+	atomicfile.SyncDir(dir)
 	return nil
 }
 

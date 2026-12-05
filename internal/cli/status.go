@@ -14,6 +14,7 @@ import (
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/model"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/spf13/cobra"
 )
 
@@ -379,20 +380,21 @@ func statusEnvNames(envDirs []string) []string {
 	return out
 }
 
-// projectWraps holds the wrap versions of one project: env -> machine -> 1|2.
+// projectWraps holds the wrap schemes of one project: env -> machine ->
+// vaultops.WrapSchemeV1|Hybrid|Classical.
 // An env whose wrap files could not all be parsed is in unreadable; its
 // cells fall back to "?" for every machine that has a wrap file there.
 type projectWraps struct {
 	paths      *vault.Paths
-	versions   map[string]map[string]int
+	versions   map[string]map[string]string
 	unreadable map[string]bool
 }
 
 func loadProjectWraps(paths *vault.Paths, envs []string) projectWraps {
-	pw := projectWraps{paths: paths, versions: map[string]map[string]int{}, unreadable: map[string]bool{}}
+	pw := projectWraps{paths: paths, versions: map[string]map[string]string{}, unreadable: map[string]bool{}}
 	cv := vault.CoreVault(paths)
 	for _, env := range envs {
-		vers, err := cv.WrapVersions(env)
+		vers, err := cv.WrapSchemes(env)
 		if err != nil {
 			pw.unreadable[env] = true
 			continue
@@ -402,8 +404,9 @@ func loadProjectWraps(paths *vault.Paths, envs []string) projectWraps {
 	return pw
 }
 
-// cell is the access cell of machineID in env: "v1", "v2", "?" (wrap file
-// present but unreadable) or "-" (no access).
+// cell is the access cell of machineID in env: "v1", "v2" (hybrid),
+// "classical" (classical-v1, no ML-KEM; rc2 item 25 F: it showed as "v2"),
+// "?" (wrap file present but unreadable) or "-" (no access).
 func (pw projectWraps) cell(env, machineID string) string {
 	if pw.unreadable[env] {
 		if vault.FileExists(pw.paths.GetWrappedKeyPath(env, machineID)) {
@@ -412,10 +415,12 @@ func (pw projectWraps) cell(env, machineID string) string {
 		return "-"
 	}
 	switch pw.versions[env][machineID] {
-	case 1:
+	case vaultops.WrapSchemeV1:
 		return "v1"
-	case 2:
+	case vaultops.WrapSchemeHybrid:
 		return "v2"
+	case vaultops.WrapSchemeClassical:
+		return "classical"
 	}
 	return "-"
 }
@@ -446,8 +451,10 @@ func printAccessTable(rows [][]string, envs []string) {
 }
 
 // printPolicyStatus prints the vault policy and, under policy hybrid, how
-// many v1 wraps remain anywhere in the vault (all projects and envs,
-// regardless of -p/-e: the warning is about the vault, not the view).
+// many non-hybrid wraps (v1, and classical-v1 since rc2 item 25 F) remain
+// anywhere in the vault (all projects and envs, regardless of -p/-e: the
+// warning is about the vault, not the view). Such wraps are refused when
+// read under policy hybrid.
 func printPolicyStatus(vaultPath string, isGlobal bool) {
 	machines := vault.GetVaultPaths(vaultPath, "").Machines
 	pol, err := model.LoadPolicy(filepath.Dir(machines))
@@ -463,24 +470,34 @@ func printPolicyStatus(vaultPath string, isGlobal bool) {
 	if isGlobal {
 		projects = orgProjects(vaultPath)
 	}
-	n := 0
+	n, nc, bad := 0, 0, 0
 	for _, project := range projects {
 		paths := vault.GetVaultPaths(vaultPath, project)
 		envDirs, _ := vault.ListDirs(paths.WrappedKeys)
 		for _, d := range envDirs {
-			vers, err := vault.CoreVault(paths).WrapVersions(vault.GetDirName(d))
+			vers, err := vault.CoreVault(paths).WrapSchemes(vault.GetDirName(d))
 			if err != nil {
+				bad++
 				continue
 			}
 			for _, v := range vers {
-				if v == 1 {
+				switch v {
+				case vaultops.WrapSchemeV1:
 					n++
+				case vaultops.WrapSchemeClassical:
+					nc++
 				}
 			}
 		}
 	}
 	if n > 0 {
 		fmt.Println(ui.Yellow(fmt.Sprintf("⚠ %d v1 wraps remain (policy hybrid)", n)))
+	}
+	if nc > 0 {
+		fmt.Println(ui.Yellow(fmt.Sprintf("⚠ %d classical-v1 wraps remain (policy hybrid)", nc)))
+	}
+	if bad > 0 {
+		fmt.Println(ui.Yellow(fmt.Sprintf("⚠ %d environment(s) have wrap files that do not parse (policy hybrid not checked there)", bad)))
 	}
 }
 

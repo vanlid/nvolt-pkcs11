@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -231,8 +232,8 @@ func TestMachineRmRefusalsWriteNothing(t *testing.T) {
 		}
 	}
 	// "no" at the prompt aborts
-	if _, err := withStdin(t, "no\n", func() error { return runMachineRm([]string{"other-1"}, false) }); err != nil {
-		t.Fatal(err)
+	if _, err := withStdin(t, "no\n", func() error { return runMachineRm([]string{"other-1"}, false) }); !errors.Is(err, ErrAborted) {
+		t.Fatalf("declined rm: want ErrAborted (non-zero exit), got %v", err)
 	}
 	if !vault.FileExists(vault.GetVaultPaths(f.vaultPath, "").GetMachineInfoPath("other-1")) {
 		t.Fatal("aborted rm removed the machine")

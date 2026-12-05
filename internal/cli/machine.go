@@ -2,6 +2,7 @@ package cli
 
 import (
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -289,6 +290,13 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 	return nil
 }
 
+// ErrAborted is returned when the user declines a confirmation prompt (or
+// stdin gives no answer), so a script sees a failure instead of exit 0 for an
+// action that did not happen (rc2 item 25 F).
+var ErrAborted = errors.New("aborted at the confirmation prompt")
+
+func errAborted(what string) error { return fmt.Errorf("%w: %s", ErrAborted, what) }
+
 // rmEnv is one environment that holds wraps of machines being removed.
 type rmEnv struct {
 	project string
@@ -435,7 +443,7 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 	fmt.Scanln(&response)
 	if response != "yes" {
 		ui.Warning("Aborted")
-		return nil
+		return errAborted("nothing removed")
 	}
 
 	var ch vaultops.Changes
@@ -699,7 +707,7 @@ func runMachineGrant(machineID, environment, project string) error {
 
 	if response != "y" && response != "yes" {
 		ui.Warning("Aborted")
-		return nil
+		return errAborted("access not granted")
 	}
 
 	// Load master key for the environment

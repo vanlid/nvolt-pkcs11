@@ -4,6 +4,7 @@ package keyprovider
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -219,12 +220,17 @@ type securityOutput struct{ stdout, stderr string }
 // run executes the security tool. Exit statuses are returned, not errors;
 // err is only set when the tool could not be run at all.
 func (k *keychainSealer) run(stdin string, args ...string) (securityOutput, int, error) {
-	cmd := exec.Command(k.security, args...)
+	ctx, cancel := helperContext()
+	defer cancel()
+	cmd := exec.CommandContext(ctx, k.security, args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	err := cmd.Run()
 	out := securityOutput{stdout: o.String(), stderr: e.String()}
+	if ctx.Err() == context.DeadlineExceeded {
+		return out, -1, helperTimeoutError(k.security)
+	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return out, ee.ExitCode(), nil

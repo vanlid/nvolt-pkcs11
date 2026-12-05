@@ -37,3 +37,18 @@ func TestPullRefusesV1WrapUnderHybridPolicyUntilUpgrade(t *testing.T) {
 		t.Fatalf("pull after upgrade: %v\n%s", err, out)
 	}
 }
+
+// rc2 item 25 F: a declined (or unanswered) grant confirmation is an error
+// (non-zero exit), not a silent success; nothing is written.
+func TestGrantDeclinedIsAnError(t *testing.T) {
+	f := newLocalUpgradeFixture(t)
+	idle := addTestMachine(t, f, "idle-1")
+	before := snapshot(t, f.vaultPath)
+	for _, answer := range []string{"n\n", ""} {
+		_, err := withStdin(t, answer, func() error { return runMachineGrant(idle.info.ID, "prod", "") })
+		if !errors.Is(err, ErrAborted) {
+			t.Fatalf("answer %q: want ErrAborted, got %v", answer, err)
+		}
+	}
+	assertUnchanged(t, "declined grant", before, snapshot(t, f.vaultPath))
+}

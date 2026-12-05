@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -468,19 +469,9 @@ func syncParents(ws []fileWrite) {
 		d := filepath.Dir(w.path)
 		if !seen[d] {
 			seen[d] = true
-			syncDir(d)
+			atomicfile.SyncDir(d)
 		}
 	}
-}
-
-// syncDir fsyncs directory d, ignoring errors (see syncParents).
-func syncDir(d string) {
-	f, err := os.Open(d)
-	if err != nil {
-		return
-	}
-	_ = f.Sync()
-	_ = f.Close()
 }
 
 // RecoveryHint tells the user how to undo an interrupted rotation.

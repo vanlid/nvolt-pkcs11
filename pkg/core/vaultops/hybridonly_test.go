@@ -2,6 +2,7 @@ package vaultops
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -102,5 +103,28 @@ func TestUnwrapHybridUnderHybridPolicy(t *testing.T) {
 	setPolicy(t, v, "hybrid")
 	if got, err := v.Unwrap("prod", "h1", f.ck, f.pq); err != nil || !bytes.Equal(got, mk) {
 		t.Fatalf("hybrid under hybrid policy: %v", err)
+	}
+}
+
+// rc2 item 25 F: a machine file whose id would escape the vault's
+// directories stops ListMachines (and so every wrap) instead of being used
+// in a path.
+func TestListMachinesRefusesUnsafeID(t *testing.T) {
+	for _, id := range []string{"../../evil", `a\b`, "x/y", "a..b", "ctl\x01"} {
+		v := newOrgVault(t, "proj")
+		f := rsaMachine(t, "ok-1", false)
+		saveMachine(t, v, f.m)
+		bad := rsaMachine(t, "bad", false)
+		bad.m.ID = id
+		b, _ := json.Marshal(bad.m)
+		if err := os.WriteFile(machinePath(v, "bad"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.ListMachines(); err == nil || !strings.Contains(err.Error(), "bad.json") {
+			t.Fatalf("%q: %v", id, err)
+		}
+		if err := v.RewrapExisting("prod", masterKey(t), "ok-1"); err == nil {
+			t.Fatalf("%q: rewrap went ahead", id)
+		}
 	}
 }

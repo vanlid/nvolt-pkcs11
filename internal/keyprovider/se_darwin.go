@@ -4,6 +4,7 @@ package keyprovider
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
@@ -169,13 +170,18 @@ func checkSEHelper(p string) (string, error) {
 // {"error": "..."}. Anything else is reported as a broken helper with the
 // `make pqvolt-se` hint, never as a raw JSON decode error.
 func runSEHelper(helper string, stdin []byte, out any, args ...string) error {
-	cmd := exec.Command(helper, args...)
+	ctx, cancel := helperContext()
+	defer cancel()
+	cmd := exec.CommandContext(ctx, helper, args...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
 	runErr := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		return helperTimeoutError("Secure Enclave helper " + filepath.Base(helper))
+	}
 	var ee *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &ee) {
 		return fmt.Errorf("cannot run Secure Enclave helper %s: %v: %s", helper, runErr, seBuildHint)
