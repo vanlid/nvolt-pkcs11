@@ -35,7 +35,7 @@ build() {
 	# gomobile/gobind at the version go.sum pins (as the jobs install them).
 	go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 	gomobile init
-	go build ./...
+	go build ./... || echo "mac-layer: go build ./... failed (only less warm)"
 	key=$(.github/scripts/ios-bind-key.sh)
 	FORCE=1 scripts/ios-build.sh bind
 	rm -rf "${dir:?}/NvoltCore.xcframework"
