@@ -7,8 +7,10 @@ import XCTest
 /// (Grant screen from Go's ListAccess, Rewrap) against the fake client.
 @MainActor
 final class AccessSyncTests: XCTestCase {
+    private let fake = FakeVaultClient()
+
     private func makeModel() -> AppModel {
-        let fake = FakeVaultClient()
+        let fake = self.fake
         return AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                         device: DeviceInfo(model: "iPhone"), biometry: AvailableBiometry()) { _ in fake }
     }
@@ -146,8 +148,12 @@ final class AccessSyncTests: XCTestCase {
 
     func testGrantMovesMachineToHasAccess() async throws {
         let model = makeModel()
+        let pushes = fake.pushCount
         await model.grant(ref, machineID: "acme-laptop-Lp0p+x1")
-        XCTAssertEqual(model.message?.kind, .info)
+        XCTAssertEqual(model.message?.kind, .pushHint(repo: ref.repo), model.message?.text ?? "")
+        XCTAssertEqual(model.message?.text, "Granted acme-laptop-Lp0p+x1 on \(ref.title) locally. Push to publish it.")
+        XCTAssertEqual(fake.pushCount, pushes, "grant stays local until Push (as on Android)")
+        XCTAssertEqual(model.unpushedCount(ref.repo), AppModel.unpushedUnknown)
         let laptop = try XCTUnwrap(model.access[ref]?.first { $0.id == "acme-laptop-Lp0p+x1" })
         XCTAssertTrue(laptop.hasAccess)
         XCTAssertEqual(laptop.wrapScheme, "v2")

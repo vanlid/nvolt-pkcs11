@@ -519,20 +519,17 @@ final class AppModel {
         }
     }
 
-    /// Grants `machineID` on the environment (needs it unlocked) and pushes.
+    /// Grants `machineID` on the environment locally (needs it unlocked: Face ID
+    /// the first time). Not pushed: several grants in a row go out with one Push,
+    /// as on Android (user ruling 2026-12-06).
     func grant(_ ref: EnvRef, machineID: String) async {
         await perform(ref.repo) {
             try await self.withUnlock(ref) {
                 try await $0.grant(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
             }
-            do {
-                try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "grant \(machineID) on \(ref.title)"))
-            } catch {
-                self.markUnpushed(ref.repo) // the change stays local: Push in the toolbar
-                throw error
-            }
-            self.unpushed[ref.repo] = nil
-            self.message = UIMessage(text: "Granted \(machineID) on \(ref.title) and pushed", kind: .info)
+            self.markUnpushed(ref.repo)
+            self.message = UIMessage(text: "Granted \(machineID) on \(ref.title) locally. Push to publish it.",
+                                     kind: .pushHint(repo: ref.repo))
             try? await self.refreshAccess(ref)
         }
     }

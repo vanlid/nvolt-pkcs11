@@ -1,14 +1,14 @@
 import SwiftUI
 
 /// Grant: the repo's machines with their access to this environment (Go's
-/// ListAccess). Machines without access that can be granted come first and
-/// are the selectable ones; refused ones show why; granted ones are greyed
-/// with their wrap scheme, plus an explicit "Re-wrap as v2" for a v1 wrap.
-/// Grant and re-wrap need the environment unlocked (Face ID), then push.
+/// ListAccess). Machines without access that can be granted come first: a tap
+/// grants that machine locally (Face ID the first time, to unlock the
+/// environment), so several are granted in a row and published with one Push,
+/// as on Android (user ruling 2026-12-06). Refused ones show why; granted ones
+/// are greyed with their wrap scheme, plus an explicit "Re-wrap as v2" for a v1 wrap.
 struct GrantView: View {
     @Environment(AppModel.self) private var model
     let ref: EnvRef
-    @State private var selected: String?
     /// Machines with access selected for revocation.
     @State private var revoking: Set<String> = []
     /// The confirm sheet is open; its switch picks rotation (on by default).
@@ -22,23 +22,29 @@ struct GrantView: View {
         let granted = all.filter(\.hasAccess)
         List {
             RotationPendingSection(ref: ref)
-            Section("Can be granted") {
+            Section {
                 if grantable.isEmpty {
                     Text("No machine without access that can be granted.").foregroundStyle(.secondary)
                 }
                 ForEach(grantable) { m in
                     Button {
-                        selected = m.id
+                        Task { await model.grant(ref, machineID: m.id) }
                     } label: {
                         HStack {
                             MachineLabel(m: m)
                             Spacer()
-                            if selected == m.id { Image(systemName: "checkmark") }
+                            Image(systemName: "plus.circle").foregroundStyle(.tint)
                         }
                     }
                     .foregroundStyle(.primary)
+                    .disabled(model.isBusy)
+                    .accessibilityLabel("Grant \(m.id)")
                     .accessibilityIdentifier("machine-\(m.id)")
                 }
+            } header: {
+                Text("Can be granted")
+            } footer: {
+                Text("Tap a machine to grant it access to \(ref.title). Face ID the first time; Push publishes the grants.")
             }
             if !refused.isEmpty {
                 Section("Cannot be granted") {
@@ -51,18 +57,6 @@ struct GrantView: View {
                         .foregroundStyle(.secondary)
                     }
                 }
-            }
-            Section {
-                Button("Grant \(ref.title) and push") {
-                    if let id = selected {
-                        selected = nil
-                        Task { await model.grant(ref, machineID: id) }
-                    }
-                }
-                .disabled(selected == nil || model.isBusy || !grantable.contains { $0.id == selected })
-                .accessibilityIdentifier("grantButton")
-            } footer: {
-                Text("Unlocks \(ref.title) with Face ID if needed, wraps its key for the machine, then pushes.")
             }
             if !granted.isEmpty {
                 Section {

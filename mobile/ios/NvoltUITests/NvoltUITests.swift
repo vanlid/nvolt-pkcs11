@@ -135,10 +135,9 @@ final class NvoltUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["machineInfo-acme-pc-NoPQ123"].label.hasSuffix("· rsa-oaep-sha256"),
                       app.staticTexts["machineInfo-acme-pc-NoPQ123"].label)
         XCTAssertFalse(app.buttons["machine-acme-mac-AbC12_x"].exists, "granted machines are not selectable")
-        XCTAssertFalse(app.buttons["grantButton"].isEnabled)
+        XCTAssertFalse(app.buttons["grantButton"].exists, "a tap on the machine grants it, no extra button")
 
         laptop.tap()
-        tap(app.buttons["grantButton"])
         let message = app.staticTexts["messageText"]
         XCTAssertTrue(message.waitForExistence(timeout: timeout))
         XCTAssertTrue(message.label.hasPrefix("Granted acme-laptop-Lp0p+x1"), "message was \(message.label)")
