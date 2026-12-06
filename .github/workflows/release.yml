@@ -1,13 +1,23 @@
 name: Build and Release Binaries
 
 on:
-  # Tags (v*) cut stable/rc releases. Dev releases are cut on demand via
-  # workflow_dispatch (Actions tab / gh workflow run) rather than on every push,
-  # to avoid a full matrix build per commit.
+  # Tags (v*) cut stable/rc releases. A push (merge) to `develop` builds the
+  # rolling dev release (user decision 2026-12-06: one shared integration branch,
+  # not a dev build per PR/branch; the branch can't be called `dev` because the
+  # rolling release's tag is `dev`). workflow_dispatch still builds a dev release
+  # from any branch on demand.
   push:
+    branches: [develop]
+    paths-ignore: ["docs/**", "**/*.md"]
     tags:
       - "v*"
   workflow_dispatch:
+
+# A newer merge to develop cancels the older dev build; tags and manual runs
+# each get their own group and are never cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/develop' }}
 
 # Least privilege: every job gets a read-only token unless it says otherwise
 # (github-release: contents write; attest: id-token + attestations write;

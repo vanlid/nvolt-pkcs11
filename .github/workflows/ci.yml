@@ -75,7 +75,7 @@ name: CI
 #     the simulator boots in the background while the iOS jobs build.
 on:
   push:
-    branches: [main, dist]
+    branches: [main, dist, develop]
     tags: ["v*"]
     paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
