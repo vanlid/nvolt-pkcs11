@@ -629,7 +629,12 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           cli=(binaries/pqvolt-linux-*/pqvolt-linux-* binaries/pqvolt-darwin-*/pqvolt-darwin-* binaries/pqvolt-windows-*/pqvolt-windows-*.exe)
-          apps=(binaries/pqvolt-android-unsigned.apk/pqvolt-android-unsigned.apk binaries/pqvolt-ios.ipa/pqvolt-ios.ipa)
+          # Literal paths survive nullglob even when missing (it drops only patterns), so test each one:
+          # develop pushes build no apps.
+          apps=()
+          for f in binaries/pqvolt-android-unsigned.apk/pqvolt-android-unsigned.apk binaries/pqvolt-ios.ipa/pqvolt-ios.ipa; do
+            [ -f "$f" ] && apps+=("$f")
+          done
           printf 'subject: %s\n' "${cli[@]}" "${apps[@]}"
           echo "cli=${#cli[@]}" >> "$GITHUB_OUTPUT"
           echo "apps=${#apps[@]}" >> "$GITHUB_OUTPUT"
