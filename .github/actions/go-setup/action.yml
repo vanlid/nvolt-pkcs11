@@ -20,6 +20,13 @@
 # 4. .github/scripts/git-mtime.sh: content-derived file mtimes; without them
 #    every test that reads a repo file (testdata) re-runs on every checkout.
 #
+# 5. vanlid-mac warm VM layer (.github/scripts/mac-layer.sh): when the runner
+#    VM was booted from a layer (env VANLID_LAYER, from the runner's .env) whose
+#    Go is the wanted version, Go is on PATH and GOMODCACHE/GOCACHE are already
+#    warm in the VM: setup-go and the cache restore/save are skipped
+#    (CI_GO_LAYER=true for the job; nothing else to restore). GitHub-hosted
+#    runners never have VANLID_LAYER.
+#
 # The save step (go-cache-save) runs on success AND failure (not on cancel):
 # compile work of a failing run is kept; a failed test's result is never cached
 # by Go. It skips an exact key hit and a module cache that was already found.
@@ -57,8 +64,16 @@ runs:
         v=${IN:-${GO_VERSION:-}}   # the workflow's env GO_VERSION (process env)
         [ -n "$v" ] || { echo "::error::go-setup: no go-version input and no env GO_VERSION" >&2; exit 1; }
         echo "version=$v" >> "$GITHUB_OUTPUT"
+        # vanlid-mac warm layer (5. above); VANLID_LAYER is unset elsewhere.
+        if [ -n "${VANLID_LAYER:-}" ] && [ -f "$VANLID_LAYER/layer.env" ] &&
+          [ "$(go env GOVERSION 2>/dev/null)" = "go$v" ]; then
+          echo "layer=true" >> "$GITHUB_OUTPUT"
+          echo "CI_GO_LAYER=true" >> "$GITHUB_ENV"
+          echo "warm VM layer: $(go env GOVERSION), $(sed -n 's/^LAYER_SHA=//p' "$VANLID_LAYER/layer.env"); no Go cache restore/save"
+        fi
 
-    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+    - if: steps.ver.outputs.layer != 'true'
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
       with:
         go-version: ${{ steps.ver.outputs.version }}
         cache: false
@@ -68,6 +83,7 @@ runs:
     # in through env:, never into the script text.
     - name: Go cache keys
       id: keys
+      if: steps.ver.outputs.layer != 'true'
       shell: bash
       env:
         ID: ${{ inputs.id }}
@@ -91,6 +107,7 @@ runs:
 
     - name: Restore Go module cache
       id: gomod
+      if: steps.ver.outputs.layer != 'true'
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.keys.outputs.gomodcache }}
@@ -98,7 +115,7 @@ runs:
 
     - name: Restore Go build/test cache
       id: gocache
-      if: inputs.gocache == 'true'
+      if: inputs.gocache == 'true' && steps.ver.outputs.layer != 'true'
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.keys.outputs.gocache }}
@@ -109,6 +126,7 @@ runs:
 
     # Hands the save step (go-cache-save) what to save.
     - name: Go cache state for the save step
+      if: steps.ver.outputs.layer != 'true'
       shell: bash
       env:
         GOMOD_PATH: ${{ steps.keys.outputs.gomodcache }}

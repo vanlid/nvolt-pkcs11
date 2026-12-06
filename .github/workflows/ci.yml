@@ -902,13 +902,23 @@ jobs:
         with:
           id: ios-bind
 
+      # vanlid-mac warm VM layer (go-setup found it): versions, the baked
+      # xcframework if its key fits, the layer's DerivedData; replaces the
+      # steps below that have `env.CI_GO_LAYER != 'true'`.
+      - name: Warm VM layer (versions, xcframework, DerivedData)
+        id: layer
+        if: env.CI_GO_LAYER == 'true'
+        run: .github/scripts/mac-layer.sh use
+
       - name: Toolchain versions
+        if: env.CI_GO_LAYER != 'true'
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
           xcrun simctl list runtimes
 
       - name: Install xcodegen
+        if: env.CI_GO_LAYER != 'true'
         run: brew install xcodegen
 
       # The xcframework is a pure function of the Go sources pkg/mobile
@@ -917,19 +927,19 @@ jobs:
       # ios-ui. Unsigned static frameworks: no signing material in it.
       - name: gomobile bind cache key
         id: bind-key
-        run: |
-          label="ios,iossimulator $(xcodebuild -version | tr '\n' ' ') iphoneos=$(xcrun --sdk iphoneos --show-sdk-version) iphonesimulator=$(xcrun --sdk iphonesimulator --show-sdk-version)"
-          echo "key=mobile-xcframework-v1-$(.github/scripts/mobile-bind-key.sh "$label" scripts/ios-build.sh)" >> "$GITHUB_OUTPUT"
+        if: env.CI_GO_LAYER != 'true'
+        run: echo "key=$(.github/scripts/ios-bind-key.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Cache the gomobile xcframework
         id: xcfw
+        if: env.CI_GO_LAYER != 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: mobile/ios/build/NvoltCore.xcframework
           key: ${{ steps.bind-key.outputs.key }}
 
       - name: Install gomobile + gobind
-        if: steps.xcfw.outputs.cache-hit != 'true'
+        if: env.CI_GO_LAYER != 'true' && steps.xcfw.outputs.cache-hit != 'true'
         run: |
           go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
           gomobile init
@@ -938,6 +948,7 @@ jobs:
       # touched, so scripts/ios-build.sh finds it newer than every Go source
       # and does not bind again.
       - name: gomobile bind (ios, iossimulator)
+        if: steps.layer.outputs.bind-hit != 'true'
         env:
           HIT: ${{ steps.xcfw.outputs.cache-hit }}
         run: |
@@ -949,7 +960,7 @@ jobs:
       - name: Build + unit tests (simulator)
         env:
           ONLY_TESTING: NvoltTests
-          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+          DERIVED_DATA: ${{ env.CI_DERIVED_DATA || format('{0}/DerivedData', runner.temp) }}
           FIXTURE_DIR: ${{ runner.temp }}/ios-fixture
         run: scripts/ios-build.sh test
 
@@ -957,7 +968,7 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/sim-boot.log" || true
 
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && env.CI_GO_LAYER != 'true' }}
         uses: ./.github/actions/go-cache-save
 
   # ===== rc2 item 27 G: Android emulator tests (begin) =====
@@ -1126,29 +1137,39 @@ jobs:
         with:
           id: ios-bind
 
+      # vanlid-mac warm VM layer (go-setup found it): versions, the baked
+      # xcframework if its key fits, the layer's DerivedData; replaces the
+      # steps below that have `env.CI_GO_LAYER != 'true'`.
+      - name: Warm VM layer (versions, xcframework, DerivedData)
+        id: layer
+        if: env.CI_GO_LAYER == 'true'
+        run: .github/scripts/mac-layer.sh use
+
       - name: Install xcodegen
+        if: env.CI_GO_LAYER != 'true'
         run: brew install xcodegen
 
       - name: gomobile bind cache key
         id: bind-key
-        run: |
-          label="ios,iossimulator $(xcodebuild -version | tr '\n' ' ') iphoneos=$(xcrun --sdk iphoneos --show-sdk-version) iphonesimulator=$(xcrun --sdk iphonesimulator --show-sdk-version)"
-          echo "key=mobile-xcframework-v1-$(.github/scripts/mobile-bind-key.sh "$label" scripts/ios-build.sh)" >> "$GITHUB_OUTPUT"
+        if: env.CI_GO_LAYER != 'true'
+        run: echo "key=$(.github/scripts/ios-bind-key.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Cache the gomobile xcframework
         id: xcfw
+        if: env.CI_GO_LAYER != 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: mobile/ios/build/NvoltCore.xcframework
           key: ${{ steps.bind-key.outputs.key }}
 
       - name: Install gomobile + gobind
-        if: steps.xcfw.outputs.cache-hit != 'true'
+        if: env.CI_GO_LAYER != 'true' && steps.xcfw.outputs.cache-hit != 'true'
         run: |
           go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
           gomobile init
 
       - name: gomobile bind (ios, iossimulator)
+        if: steps.layer.outputs.bind-hit != 'true'
         env:
           HIT: ${{ steps.xcfw.outputs.cache-hit }}
         run: |
@@ -1158,7 +1179,7 @@ jobs:
       - name: Build + UI tests (simulator)
         env:
           ONLY_TESTING: NvoltUITests
-          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+          DERIVED_DATA: ${{ env.CI_DERIVED_DATA || format('{0}/DerivedData', runner.temp) }}
           FIXTURE_DIR: ${{ runner.temp }}/ios-fixture
         run: scripts/ios-build.sh test
 
@@ -1166,6 +1187,6 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/sim-boot.log" || true
 
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && env.CI_GO_LAYER != 'true' }}
         uses: ./.github/actions/go-cache-save
   # ===== rc2 item 27 G: iOS UI tests (end) =====

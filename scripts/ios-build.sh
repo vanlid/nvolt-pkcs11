@@ -16,6 +16,9 @@
 #                                  (SIM_NAME/SIM_UDID; creates it like `test` does).
 #                                  CI boots it early (in the background) and hands
 #                                  it to `test` as SIM_UDID.
+#   scripts/ios-build.sh sim-build project + build-for-testing for the simulator `test`
+#                                  would use, no tests (warms DERIVED_DATA; the
+#                                  vanlid-mac warm VM layer, .github/scripts/mac-layer.sh)
 #   scripts/ios-build.sh device-build
 #                                  project + build-for-testing for generic iOS
 #                                  devices, unsigned (scheme NvoltDevice: the
@@ -162,6 +165,16 @@ sys.exit("no available iOS simulator (is the iOS simulator runtime installed? xc
 	}
 }
 
+cmd_sim_build() {
+	cmd_project
+	local udid
+	udid="$(pick_simulator)"
+	[ -n "$udid" ] || { echo "no simulator" >&2; exit 1; }
+	log "xcodebuild build-for-testing (simulator $udid)"
+	xcodebuild build-for-testing -project "$IOS/Nvolt.xcodeproj" -scheme "$SCHEME" \
+		-destination "id=$udid" -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO
+}
+
 cmd_test() {
 	cmd_project
 	local udid
@@ -272,6 +285,7 @@ main() {
 	project) cmd_project ;;
 	test) cmd_test ;;
 	sim-udid) pick_simulator ;;
+	sim-build) cmd_sim_build ;;
 	device-build) cmd_device_build ;;
 	ipa) cmd_ipa ;;
 	*) usage ;;
