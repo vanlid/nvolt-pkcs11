@@ -16,6 +16,9 @@
 #                                  (SIM_NAME/SIM_UDID; creates it like `test` does).
 #                                  CI boots it early (in the background) and hands
 #                                  it to `test` as SIM_UDID.
+#   scripts/ios-build.sh sim-boot  like sim-udid, and also shuts down every other booted
+#                                  simulator and boots this one in the background
+#                                  (log: $SIM_BOOT_LOG, default /dev/null)
 #   scripts/ios-build.sh sim-build project + build-for-testing for the simulator `test`
 #                                  would use, no tests (warms DERIVED_DATA; the
 #                                  vanlid-mac warm VM layer, .github/scripts/mac-layer.sh)
@@ -37,6 +40,9 @@
 #                       one build, xcodebuild clones the simulator per worker;
 #                       1 = serial on the one simulator)
 #   DERIVED_DATA        xcodebuild -derivedDataPath (keep it on the internal disk)
+#   IOS_PREBUILT=1      `test` skips build-for-testing when DERIVED_DATA already has
+#                       the products of this commit (the vanlid-mac warm layer sets
+#                       it on an exact key match: .github/scripts/mac-layer.sh use)
 #   IPA_OUT             where `ipa` writes the .ipa
 #   FIXTURE_DIR         vault fixture for testSoftwareFakeJoinUnlockReveal and
 #                       RealCoreUITests (internal/tools/iosfixture; recreated on
@@ -165,6 +171,25 @@ sys.exit("no available iOS simulator (is the iOS simulator runtime installed? xc
 	}
 }
 
+# Shuts down every booted simulator except $1 (a VM has room for one).
+stop_other_sims() {
+	local u
+	for u in $(xcrun simctl list devices booted | sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/\1/p'); do
+		[ "$u" = "$1" ] && continue
+		log "shutting down the other booted simulator $u"
+		xcrun simctl shutdown "$u" >/dev/null 2>&1 || true
+	done
+}
+
+cmd_sim_boot() {
+	local udid
+	udid="$(pick_simulator)"
+	[ -n "$udid" ] || { echo "no simulator" >&2; exit 1; }
+	stop_other_sims "$udid"
+	nohup xcrun simctl bootstatus "$udid" -b >"${SIM_BOOT_LOG:-/dev/null}" 2>&1 &
+	echo "$udid"
+}
+
 cmd_sim_build() {
 	cmd_project
 	local udid
@@ -191,11 +216,21 @@ cmd_test() {
 	)
 	# Boot and wait for SpringBoard first: a test launch while the simulator
 	# is still booting is refused ("Application failed preflight checks").
+	stop_other_sims "$udid"
 	log "booting simulator $udid"
 	xcrun simctl boot "$udid" >/dev/null 2>&1 || true
 	xcrun simctl bootstatus "$udid" >/dev/null
-	log "xcodebuild build-for-testing (simulator $udid)"
-	xcodebuild build-for-testing "${common[@]}"
+	local xctestrun
+	xctestrun="$(ls "$DERIVED"/Build/Products/"$SCHEME"_iphonesimulator*.xctestrun 2>/dev/null | head -1 || true)"
+	if [ "${IOS_PREBUILT:-}" = 1 ] && [ -n "$xctestrun" ]; then
+		log "build products of this commit in $DERIVED: no build-for-testing"
+	else
+		log "xcodebuild build-for-testing (simulator $udid)"
+		xcodebuild build-for-testing "${common[@]}"
+		xctestrun="$(ls "$DERIVED"/Build/Products/"$SCHEME"_iphonesimulator*.xctestrun | head -1)"
+	fi
+	# project.yml: screenshots, not a screen recording (software H.264 in a VM).
+	log "UI test screen capture: $(plutil -extract NvoltUITests.PreferredScreenCaptureFormat raw -o - "$xctestrun" 2>/dev/null || echo '?')"
 	# One test bundle per run: run together, the hosted unit tests and the UI
 	# tests launch pqvolt.app at the same time and the simulator refuses one
 	# of them ("Application failed preflight checks", Busy).
@@ -285,6 +320,7 @@ main() {
 	project) cmd_project ;;
 	test) cmd_test ;;
 	sim-udid) pick_simulator ;;
+	sim-boot) cmd_sim_boot ;;
 	sim-build) cmd_sim_build ;;
 	device-build) cmd_device_build ;;
 	ipa) cmd_ipa ;;

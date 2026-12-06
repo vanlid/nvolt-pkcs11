@@ -14,7 +14,9 @@
 #        found the layer: env CI_GO_LAYER=true) toolchain versions; the baked
 #        xcframework when its key (.github/scripts/ios-bind-key.sh) equals this
 #        commit's (step output bind-hit=true); DerivedData of the layer
-#        (CI_DERIVED_DATA) when the job runs in the workspace the layer was built in
+#        (CI_DERIVED_DATA) when the job runs in the workspace the layer was built in,
+#        and IOS_PREBUILT=1 (no build-for-testing, scripts/ios-build.sh) when its
+#        app key (app_key below) also equals this commit's
 #
 # Env VANLID_LAYER (set by the runner's .env in a layer VM): the layer folder.
 # A stale layer is never wrong, only less warm: Go's caches are content
@@ -25,6 +27,18 @@ cd "$(git rev-parse --show-toplevel)"
 XCFW=mobile/ios/build/NvoltCore.xcframework
 # Simulators of the ios and ios-ui jobs (ci.yml SIM_NAME / matrix.sim).
 SIMS=("iPhone 17" "iPad Air 11-inch (M3)")
+
+# Everything the simulator build products depend on: the app sources and
+# project, the build script, the resources it copies in, the xcframework (its
+# own key) and Xcode. Equal key: the layer's DerivedData products are this
+# commit's, the job runs them with test-without-building.
+app_key() {
+	{
+		git rev-parse HEAD:mobile/ios HEAD:scripts/ios-build.sh HEAD:testdata/vectors HEAD:LICENSE
+		.github/scripts/ios-bind-key.sh
+		xcodebuild -version
+	} | shasum | cut -c1-16
+}
 
 build() {
 	local dir=$1 key udid name
@@ -50,8 +64,10 @@ build() {
 		fi
 		xcrun simctl shutdown "$udid"
 	done
+	xcrun simctl shutdown all   # a job VM boots only the simulator it needs
 	{
 		echo "LAYER_BIND_KEY=$key"
+		echo "LAYER_APP_KEY=$(app_key)"
 		echo "LAYER_GO=$(go env GOVERSION)"
 		echo "LAYER_SHA=$(git rev-parse HEAD)"
 		echo "LAYER_WORKSPACE=$PWD"
@@ -82,6 +98,14 @@ use() {
 	if [ "$PWD" = "$(sed -n 's/^LAYER_WORKSPACE=//p' "$env")" ]; then
 		echo "CI_DERIVED_DATA=$VANLID_LAYER/DerivedData" >>"$GITHUB_ENV"
 		echo "DerivedData from the warm layer"
+		want=$(sed -n 's/^LAYER_APP_KEY=//p' "$env")
+		key=$(app_key)
+		if [ "$hit" = true ] && [ "$key" = "$want" ]; then
+			echo "IOS_PREBUILT=1" >>"$GITHUB_ENV"
+			echo "build products of this commit in the layer ($key): tests without building"
+		else
+			echo "app key: layer ${want:-none}, this commit $key: incremental build"
+		fi
 	fi
 }
 

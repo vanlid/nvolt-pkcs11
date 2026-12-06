@@ -140,6 +140,10 @@ schemes:
         NvoltUITests: [test]
     test:
       config: Debug
+      # Screenshots instead of a screen recording of every UI test (Xcode 15+
+      # default: H.264 video, software-encoded in the vanlid-mac VM, ~0.5 GB of
+      # VTEncoderXPCService). Kept only for failing tests (deleteOnSuccess).
+      preferredScreenCaptureFormat: screenshots
       targets:
         - NvoltTests
         - NvoltUITests

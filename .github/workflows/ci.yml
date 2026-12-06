@@ -891,10 +891,10 @@ jobs:
       # scripts/ios-build.sh test boots it again (no-op) and waits for
       # `simctl bootstatus` before it builds; SIM_UDID makes it use this one.
       - name: Boot the simulator (background)
+        # Only this job's simulator: any other booted one is shut down first.
         run: |
-          udid=$(scripts/ios-build.sh sim-udid)
+          udid=$(SIM_BOOT_LOG="$RUNNER_TEMP/sim-boot.log" scripts/ios-build.sh sim-boot)
           echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
-          nohup xcrun simctl bootstatus "$udid" -b >"$RUNNER_TEMP/sim-boot.log" 2>&1 &
           echo "booting $SIM_NAME ($udid) in the background"
 
       # GOCACHE shared with ios-ui (same bind, same fixture tool).
@@ -1127,10 +1127,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Boot the simulator (background)
+        # Only this job's simulator: any other booted one is shut down first.
         run: |
-          udid=$(scripts/ios-build.sh sim-udid)
+          udid=$(SIM_BOOT_LOG="$RUNNER_TEMP/sim-boot.log" scripts/ios-build.sh sim-boot)
           echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
-          nohup xcrun simctl bootstatus "$udid" -b >"$RUNNER_TEMP/sim-boot.log" 2>&1 &
           echo "booting $SIM_NAME ($udid) in the background"
 
       - uses: ./.github/actions/go-setup
