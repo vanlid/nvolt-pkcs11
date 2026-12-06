@@ -25,7 +25,10 @@ name: CI
 #           true too (every job runs).
 # Everything is true for non-draft PRs, tags, workflow_dispatch, a first push
 # or an unknown diff range (.github/scripts/ci-changed.sh, tested by
-# scripts/test-ci-changed.sh). Docs-only changes start no run (paths-ignore).
+# scripts/test-ci-changed.sh). A push to a PR compares only that push
+# (synchronize: before..after), not the whole PR, so a docs-only push to a PR
+# with code changes runs just the gate (paths-ignore cannot do that: GitHub
+# applies it to the whole PR diff). Docs-only push events start no run.
 # To gate a job the same way:
 #     needs: gate
 #     if: needs.gate.outputs.go == 'true'      # or mobile; plus heavy for
@@ -159,8 +162,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           HEAVY: ${{ steps.decide.outputs.heavy }}
+          ACTION: ${{ github.event.action }}
           BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.pull_request.head.sha }}
         run: |
           .github/scripts/ci-changed.sh | tee -a "$GITHUB_STEP_SUMMARY"
           # tee hides the script's exit status; it only fails open, never fails.

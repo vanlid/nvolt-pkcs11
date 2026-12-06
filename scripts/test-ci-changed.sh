@@ -60,6 +60,27 @@ check dispatch "docs/a.md" workflow_dispatch "$T"
 check tag "docs/a.md" push "$T" true tag
 check ready-pr "docs/a.md" pull_request "$T" true
 
+# pull_request synchronize: only the pushed range (BEFORE..AFTER) counts, not the
+# whole PR. PR = base -> code commit (cmd/main.go) -> pushed docs commit.
+sync() {
+	name=$1 before=$2 after=$3 expect=$4
+	got=$(EVENT=pull_request ACTION=synchronize REF_TYPE=branch HEAVY=false BASE=$base BEFORE=$before AFTER=$after GITHUB_OUTPUT= sh "$script" | tr '\n' ' ')
+	if [ "$got" = "$expect " ]; then echo "ok   $name"; else echo "FAIL $name: got '$got' want '$expect'"; fail=1; fi
+}
+git checkout -q -B pr "$base"
+echo code >>cmd/main.go && git add -A && git commit -qm code && code=$(git rev-parse HEAD)
+echo doc >>docs/a.md && git add -A && git commit -qm doc && doc=$(git rev-parse HEAD)
+sync sync-docs-on-code-pr "$code" "$doc" "go=false mobile=false ci=false"
+sync sync-code-push "$base" "$code" "go=true mobile=false ci=false"
+sync sync-forced-gone deadbeefdeadbeefdeadbeefdeadbeefdeadbeef "$doc" "$T"
+sync sync-zero-before 0000000000000000000000000000000000000000 "$doc" "go=true mobile=false ci=false"
+# HEAD is GitHub's merge commit: a base-branch change in it must not count.
+echo merged >>mobile/android/App.kt && git add -A && git commit -qm fake-merge
+sync sync-ignores-merge-head "$code" "$doc" "go=false mobile=false ci=false"
+# opened/reopened (no ACTION=synchronize) keep the whole PR diff.
+got=$(EVENT=pull_request ACTION=opened HEAVY=false BASE=$base BEFORE=$code AFTER=$doc GITHUB_OUTPUT= sh "$script" | tr '\n' ' ')
+if [ "$got" = "go=true mobile=true ci=false " ]; then echo "ok   opened-whole-pr"; else echo "FAIL opened-whole-pr: got '$got'"; fail=1; fi
+
 # GITHUB_OUTPUT is appended to when set.
 git checkout -q -B t "$base"
 echo x >>cmd/main.go && git add -A && git commit -qm out

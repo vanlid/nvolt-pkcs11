@@ -21,15 +21,29 @@
 # workflow_dispatch), for tags and workflow_dispatch regardless, for a
 # branch's first push, and when the diff cannot be computed.
 #
-# Env: EVENT (github.event_name), REF_TYPE (github.ref_type), HEAVY,
-#      BASE (pull_request.base.sha), BEFORE (push: github.event.before).
+# Range: push = BEFORE..HEAD. pull_request synchronize = BEFORE..AFTER, only
+# the commits of this push (the whole PR diff would make every push to a PR
+# with code changes run everything, also a docs-only push; AFTER, not HEAD,
+# because HEAD is GitHub's merge commit and would pull in base-branch changes).
+# Other pull_request actions (opened, reopened) = BASE...HEAD.
+#
+# Env: EVENT (github.event_name), ACTION (github.event.action), REF_TYPE
+#      (github.ref_type), HEAVY, BASE (pull_request.base.sha), BEFORE
+#      (github.event.before: push and pull_request synchronize), AFTER
+#      (pull_request.head.sha).
 # Needs the history of both ends (actions/checkout fetch-depth: 0).
 set -u
 
 zero=0000000000000000000000000000000000000000
 range=
 case "${EVENT:-}" in
-pull_request) range="${BASE:-}...HEAD" ;;
+pull_request)
+	if [ "${ACTION:-}" = synchronize ] && [ -n "${BEFORE:-}" ] && [ "${BEFORE:-}" != "$zero" ] && [ -n "${AFTER:-}" ]; then
+		range="$BEFORE..$AFTER"
+	else
+		range="${BASE:-}...HEAD"
+	fi
+	;;
 push)
 	if [ "${REF_TYPE:-}" != tag ] && [ -n "${BEFORE:-}" ] && [ "${BEFORE:-}" != "$zero" ]; then
 		range="$BEFORE..HEAD"
