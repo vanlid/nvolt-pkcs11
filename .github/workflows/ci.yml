@@ -91,12 +91,12 @@ on:
 # One run per PR (or ref): a newer push cancels the older run. Tag runs are
 # never cancelled.
 concurrency:
-  # One group per branch for PR and manual runs (rc2 item 27 I follow-up, user
-  # decision 2026-12-05): a newer run on the same branch cancels an older one, so
-  # a PR run and a dispatch run on one branch never both run. Newest wins: to get
-  # a full run on the final commit, push FIRST, then dispatch. Tags have their own
-  # group (head_ref is empty, ref_name is the tag) and are never cancelled.
-  group: ci-${{ github.head_ref || github.ref_name }}
+  # One group per branch, and manual (workflow_dispatch) runs in a group of their
+  # own (user decision 2026-12-06, replaces the shared group of 2026-12-05): a
+  # newer push/PR run cancels an older push/PR run, a newer manual run an older
+  # manual run, but a push never cancels a running manual full run. Tags have
+  # their own group (head_ref is empty, ref_name is the tag) and are never cancelled.
+  group: ci-${{ github.event_name == 'workflow_dispatch' && 'manual-' || '' }}${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 # Read-only token for every job (fork PRs get read-only tokens and no secrets
