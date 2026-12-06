@@ -1,0 +1,9 @@
+{
+  "id": "mac-mini",
+  "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----\n",
+  "fingerprint": "SHA256:abc",
+  "hostname": "mini.local",
+  "description": "test",
+  "created_at": "2025-01-02T03:04:05Z",
+  "key_source": {"source": "software"}
+}

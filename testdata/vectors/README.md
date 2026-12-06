@@ -1,0 +1,95 @@
+# Golden vectors (schema `nvolt-vector/1`) — TEST ONLY — private keys are public
+
+Every private key and ML-KEM seed in these files is published. Never use them,
+or anything derived from them, to protect real data.
+
+Cross-platform contract for the v2 hybrid wrap (`hybrid-v1`). Produced once by
+`go run ./internal/tools/genvectors` and committed; the generator refuses to
+overwrite existing files (`-force` replaces them, which invalidates every
+implementation that pinned them). The Go core (`pkg/core/vectors_test.go`) and
+the Android/iOS apps (through `pkg/mobile`) must all open every file here and
+recover `expected_master_key`.
+
+The direction is decrypt-only: ML-KEM encapsulation is randomized, so a wrap
+cannot be reproduced byte for byte; instead each file carries a wrap made once
+and the key it must open to.
+
+| File | classical key | project | environment |
+|---|---|---|---|
+| `rsa-default.json` | `rsa` | `demo` | `default` |
+| `rsa-prod.json` | `rsa` | `""` (project vault) | `prod` |
+| `p256-default.json` | `p256` | `demo` | `default` |
+| `p256-prod.json` | `p256` | `""` (project vault) | `prod` |
+| `p384-default.json` | `p384` | `demo` | `default` |
+| `p521-default.json` | `p521` | `demo` | `default` |
+| `x25519-default.json` | `x25519` | `demo` | `default` |
+| `rsa3072-default.json` | `rsa` (3072-bit) | `demo` | `default` |
+| `rsa4096-default.json` | `rsa` (4096-bit) | `demo` | `default` |
+| `p256-classical-default.json` | `p256`, classical-only | `demo` | `default` |
+| `p384-classical-default.json` | `p384`, classical-only | `demo` | `default` |
+| `p521-classical-default.json` | `p521`, classical-only | `demo` | `default` |
+| `x25519-classical-default.json` | `x25519`, classical-only | `demo` | `default` |
+
+The first four are the rc1 set. rc2 added five hybrid vectors (item 20) and four
+classical-only vectors (item 20F: `scheme` `classical-v1`, no ML-KEM part; the
+vector has no `pq` object). `pkg/mobile` `RunVectors` returns `ok 13` on the full directory. Re-running the
+generator keeps existing files and only writes missing ones.
+
+## Fields
+
+All binary values are standard base64 (RFC 4648, with padding) unless noted.
+
+| Field | Meaning |
+|---|---|
+| `schema` | `"nvolt-vector/1"` |
+| `test_only` | always `true`: the keys are public |
+| `name`, `description` | human-readable; `description` starts with `TEST ONLY — private keys are public.` |
+| `classical.key_type` | `"rsa"`, `"p256"`, `"p384"`, `"p521"` or `"x25519"` |
+| `classical.private_key_format` | `"pem-pkcs1"`: `private_key` is a PEM `RSA PRIVATE KEY` (PKCS#1) string (RSA-2048, 3072 or 4096). `"p256-scalar-b64"` / `"p384-scalar-b64"` / `"p521-scalar-b64"`: the big-endian private scalar (32 / 48 / 66 bytes), base64. `"x25519-scalar-b64"`: the 32-byte X25519 private key (RFC 7748), base64 |
+| `classical.private_key` | the private key, encoded per the format above |
+| `classical.public_key_spki_b64` | PKIX/SPKI DER of the public key |
+| `pq.alg` | `"ml-kem-768"` |
+| `pq.seed_b64` | 64-byte ML-KEM-768 seed (FIPS 203 `d \|\| z`); derive the decapsulation key from it |
+| `pq.encapsulation_key_b64` | 1184-byte encapsulation key derived from the seed (check it) |
+| `context.machine_id`, `.project`, `.environment` | the binding context. `project` is `""` for a project (`.nvolt`) vault |
+| `wrap_file` | the v2 wrap file exactly as stored at `wrapped_keys/<environment>/<machine_id>.json` (a JSON object, not a string) |
+| `expected_master_key` | the 32-byte master key the wrap must open to |
+
+`wrap_file` fields: `version` (2), `scheme` (`hybrid-v1`), `machine_id`,
+`classical {alg, public_key_fingerprint, ct}`, `pq {alg, public_key_fingerprint, ct}`,
+`nonce` (12 bytes), `wrapped_key` (ciphertext + 16-byte GCM tag), `granted_by`, `granted_at`.
+`classical.alg` is `rsa-oaep-sha256` (ct = RSA-OAEP-SHA256 of a 32-byte share, no label)
+or `p256-ecdh` (ct = ephemeral uncompressed P-256 point, 65 bytes; share = ECDH x-coordinate, 32 bytes),
+`p384-ecdh` (97-byte point; 48-byte share), `p521-ecdh` (133-byte point; 66-byte share)
+or `x25519` (ct = ephemeral X25519 public key, 32 bytes; share = X25519 output, 32 bytes, all-zero rejected).
+The share length is checked per alg. The HKDF info / AAD below is the same for every scheme
+(the alg string is not part of it).
+
+### Classical-only wraps (`scheme` = `classical-v1`)
+
+EC/X25519 machines without an ML-KEM key in a vault with policy v1 get a
+version-2 wrap file with `scheme` `classical-v1`, `classical {alg, public_key_fingerprint, ct}`
+(alg `p256-ecdh`, `p384-ecdh`, `p521-ecdh` or `x25519`; never `rsa-oaep-sha256`, since RSA
+without ML-KEM keeps the upstream v1 format) and NO `pq` member. To open one:
+
+1. `c` = ECDH / X25519 of the machine key with `classical.ct` (share length per alg as above).
+2. `info = "nvolt/wrap/classical-v1"` followed by, for each of `machine_id`, `project`,
+   `environment`, `classical_ct`: a uint16 big-endian length, then the bytes.
+3. `KEK = HKDF-SHA256(ikm = c, salt = none, info, 32 bytes)`.
+4. `master = AES-256-GCM-open(KEK, nonce, wrapped_key, aad = info)`.
+
+A vault with policy `hybrid` never writes these files.
+
+## How to open one
+
+1. Parse the file; load the classical private key and derive the ML-KEM key from `pq.seed_b64`.
+2. `c` = recover the classical share from `wrap_file.classical.ct` (RSA-OAEP-SHA256 decrypt, or ECDH / X25519 with the ephemeral public key).
+3. `ss` = ML-KEM-768 decapsulate `wrap_file.pq.ct`.
+4. `info = "nvolt/wrap/v2"` followed by, for each of `machine_id`, `project`, `environment`,
+   `classical_ct`, `pq_ct` (raw bytes of the two ciphertexts): a uint16 big-endian length, then the bytes.
+5. `KEK = HKDF-SHA256(ikm = c || ss, salt = none, info, 32 bytes)`.
+6. `master = AES-256-GCM-open(KEK, nonce, wrapped_key, aad = info)`; it must equal `expected_master_key`.
+
+Opening with a different `project`, `environment` or `machine_id` must fail (context binding);
+the Go test checks all three.
+Go reference: `vaultops.Vault.Unwrap` and `hybrid.Unwrap`.

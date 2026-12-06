@@ -1,0 +1,46 @@
+# Saves what ./.github/actions/go-setup restored (rc2 CI speed): the module
+# cache when it was missing, the job's build/test cache unless it was an exact
+# hit. Use as the last step of a job:
+#     - if: ${{ !cancelled() }}
+#       uses: ./.github/actions/go-cache-save
+# (success and failure: a failing run's compile work is worth keeping; Go
+# never caches a failed test. Not on cancel: a newer run superseded this one.)
+# No trimming here: Go trims its own cache (entries unused for 5 days), the
+# restore-keys chain keeps one lineage per job, and GitHub evicts the least
+# recently used entries beyond the repo's cache quota.
+name: Save Go caches
+description: Saves GOMODCACHE / GOCACHE as decided by go-setup
+runs:
+  using: composite
+  steps:
+    # go-setup handed its decision over in CI_GO* variables ($GITHUB_ENV);
+    # read from the process environment and passed on as step outputs.
+    # Explicit !cancelled() on every step: the caller runs this after a failed
+    # step too, and an implicit success() must not skip the saves then.
+    - name: Go caches to save
+      id: what
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        {
+          echo "mod=${CI_GOMOD_SAVE:-false}"
+          echo "mod-path=${CI_GOMOD_PATH:-}"
+          echo "mod-key=${CI_GOMOD_KEY:-}"
+          echo "build=${CI_GOCACHE_SAVE:-false}"
+          echo "build-path=${CI_GOCACHE_PATH:-}"
+          echo "build-key=${CI_GOCACHE_KEY:-}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Save Go module cache
+      if: ${{ !cancelled() && steps.what.outputs.mod == 'true' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.what.outputs.mod-path }}
+        key: ${{ steps.what.outputs.mod-key }}
+
+    - name: Save Go build/test cache
+      if: ${{ !cancelled() && steps.what.outputs.build == 'true' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.what.outputs.build-path }}
+        key: ${{ steps.what.outputs.build-key }}

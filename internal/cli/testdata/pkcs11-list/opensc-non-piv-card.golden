@@ -1,0 +1,6 @@
+Module: OpenSC (YubiKey, smart cards)
+  Path:  /opt/homebrew/lib/opensc-pkcs11.so
+  Token: OpenPGP card (User PIN)
+    Protection: PIN in hardware
+    no key yet
+    Create an RSA or EC P-256 key with the card's own management tool.

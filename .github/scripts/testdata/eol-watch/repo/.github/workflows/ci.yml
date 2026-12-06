@@ -1,0 +1,11 @@
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.9"
+  b:
+    runs-on: ubuntu-20.04
+env:
+  GO_VERSION: "1.27.4"

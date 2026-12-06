@@ -43,7 +43,7 @@ func TestPKCS11UnsupportedInDefaultBuild(t *testing.T) {
 		t.Fatal("pkcs11OptsFromFlags: want non-nil opts when --pkcs11 is set")
 	}
 
-	err = ensurePKCS11MachineInitialized(opts)
+	_, err = ensurePKCS11MachineInitialized(opts)
 	if err == nil || !strings.Contains(err.Error(), "not built with PKCS#11") {
 		t.Fatalf("want 'not built with PKCS#11' error, got %v", err)
 	}

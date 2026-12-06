@@ -4,20 +4,20 @@ import "fmt"
 
 // PrintBasicUsage prints usage instructions for local mode
 func PrintBasicUsage() {
-	Info(Gray("  • nvolt push -f .env"))
-	Info(Gray("  • nvolt push -k ENV_KEY=<value>"))
-	Info(Gray("  • nvolt pull"))
+	Info(Gray("  • pqvolt push -f .env"))
+	Info(Gray("  • pqvolt push -k ENV_KEY=<value>"))
+	Info(Gray("  • pqvolt pull"))
 	fmt.Println()
 	Info(Yellow("  Note: ") + Gray("In local mode, you manage Git operations manually"))
 }
 
 // PrintGlobalUsage prints usage instructions for global mode
 func PrintGlobalUsage() {
-	Info(Gray("  • nvolt push -f .env -p <project>"))
-	Info(Gray("  • nvolt push -k ENV_KEY=<value> -p <project>"))
-	Info(Gray("  • nvolt pull -p <project>"))
+	Info(Gray("  • pqvolt push -f .env -p <project>"))
+	Info(Gray("  • pqvolt push -k ENV_KEY=<value> -p <project>"))
+	Info(Gray("  • pqvolt pull -p <project>"))
 	fmt.Println()
-	Info(Yellow("  Note: ") + Gray("nvolt automatically commits and pushes to the repository"))
+	Info(Yellow("  Note: ") + Gray("pqvolt automatically commits and pushes to the repository"))
 }
 
 // Section prints a section header

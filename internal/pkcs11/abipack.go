@@ -179,3 +179,112 @@ func packOAEPWindows(hashAlg, mgf, source uintptr, packed bool) []byte {
 	// pSourceData and ulSourceDataLen stay zero in both ABIs.
 	return buf
 }
+
+// Windows CK_GCM_PARAMS (LLP64, Cryptoki 2.40 layout with ulIvBits):
+//
+//	pIv@0 (ptr8), ulIvLen@8 (u32), ulIvBits@12 (u32), pAAD@16 (ptr8), ulAADLen@24 (u32), ulTagBits@28 (u32)   size 32
+//
+// Unlike CK_MECHANISM/CK_ATTRIBUTE, this struct is the SAME under pack(1) and
+// natural alignment: both 8-byte pointers already sit on 8-byte boundaries and
+// the trailing two CK_ULONGs fill the last 8 bytes, so there is no padding to
+// remove. Only the enclosing CK_MECHANISM header (mechLayout) differs.
+const (
+	winGCMSize       = 32
+	winGCMIvOff      = 0
+	winGCMIvLenOff   = 8
+	winGCMIvBitsOff  = 12
+	winGCMAADOff     = 16
+	winGCMAADLenOff  = 24
+	winGCMTagBitsOff = 28
+)
+
+// packMechGCMWindows marshals a Windows-ABI CK_MECHANISM whose parameter is a
+// CK_GCM_PARAMS, in ONE buffer:
+//
+//	[CK_MECHANISM header][CK_GCM_PARAMS (32)][IV copy][AAD copy]
+//
+// pParameter points at the params, and the params' pIv/pAAD point at the IV and
+// AAD copies inside the same buffer. packMechWindows cannot be reused here: it
+// copies its param bytes, which would leave pIv/pAAD pointing at the caller's
+// original slices instead of memory anchored by the mechanism buffer. An empty
+// aad yields pAAD=NULL, ulAADLen=0. ulIvBits is len(iv)*8.
+func packMechGCMWindows(mechanism uintptr, iv, aad []byte, tagBits int, packed bool) []byte {
+	size, paramOff, lenOff := mechLayout(packed)
+	ivOff := size + winGCMSize
+	aadOff := ivOff + len(iv)
+	buf := make([]byte, aadOff+len(aad))
+	binary.LittleEndian.PutUint32(buf[winMechTypeOff:], uint32(mechanism))
+	binary.LittleEndian.PutUint64(buf[paramOff:], uint64(uintptr(unsafe.Pointer(&buf[size]))))
+	binary.LittleEndian.PutUint32(buf[lenOff:], winGCMSize)
+
+	g := buf[size : size+winGCMSize]
+	if len(iv) > 0 {
+		copy(buf[ivOff:], iv)
+		binary.LittleEndian.PutUint64(g[winGCMIvOff:], uint64(uintptr(unsafe.Pointer(&buf[ivOff]))))
+	}
+	binary.LittleEndian.PutUint32(g[winGCMIvLenOff:], uint32(len(iv)))
+	binary.LittleEndian.PutUint32(g[winGCMIvBitsOff:], uint32(len(iv)*8))
+	if len(aad) > 0 {
+		copy(buf[aadOff:], aad)
+		binary.LittleEndian.PutUint64(g[winGCMAADOff:], uint64(uintptr(unsafe.Pointer(&buf[aadOff]))))
+	}
+	binary.LittleEndian.PutUint32(g[winGCMAADLenOff:], uint32(len(aad)))
+	binary.LittleEndian.PutUint32(g[winGCMTagBitsOff:], uint32(tagBits))
+	return buf
+}
+
+// Windows CK_ECDH1_DERIVE_PARAMS (LLP64), for CKM_ECDH1_DERIVE (rc2 items
+// 19-20). The leading kdf/ulSharedDataLen CK_ULONGs and the pSharedData
+// pointer are at the same offsets in both ABIs; pPublicData moves from @20
+// (pack(1)) to @24 (natural, 4 bytes of padding after ulPublicDataLen):
+//
+//	pack(1):  kdf@0, ulSharedDataLen@4, pSharedData@8 (ptr8), ulPublicDataLen@16, pPublicData@20 (ptr8)   size 28
+//	natural:  kdf@0, ulSharedDataLen@4, pSharedData@8 (ptr8), ulPublicDataLen@16, pPublicData@24 (ptr8)   size 32
+//
+// wolfPKCS11 checks ulParameterLen == sizeof(CK_ECDH1_DERIVE_PARAMS), so the
+// size must match the module's packing (mechPacked). pqvolt uses CKD_NULL
+// with no shared data, so pSharedData is NULL and ulSharedDataLen 0.
+const (
+	winECDHSize      = 28
+	winECDHPubPtrOff = 20
+	natECDHSize      = 32
+	natECDHPubPtrOff = 24
+
+	winECDHKdfOff       = 0
+	winECDHPubLenOff    = 16
+	winECDHSharedLenOff = 4
+)
+
+// ecdhLayout returns the CK_ECDH1_DERIVE_PARAMS size and pPublicData offset.
+func ecdhLayout(packed bool) (size, pubPtrOff int) {
+	if packed {
+		return winECDHSize, winECDHPubPtrOff
+	}
+	return natECDHSize, natECDHPubPtrOff
+}
+
+// packMechECDHWindows marshals a Windows-ABI CK_MECHANISM whose parameter is
+// a CK_ECDH1_DERIVE_PARAMS, in ONE buffer:
+//
+//	[CK_MECHANISM header][CK_ECDH1_DERIVE_PARAMS][public data copy]
+//
+// pParameter points at the params and pPublicData at the copy, so the buffer
+// is the single keep-alive anchor (as packMechGCMWindows).
+func packMechECDHWindows(mechanism, kdf uintptr, pub []byte, packed bool) []byte {
+	hdr, paramOff, lenOff := mechLayout(packed)
+	size, pubPtrOff := ecdhLayout(packed)
+	pubOff := hdr + size
+	buf := make([]byte, pubOff+len(pub))
+	binary.LittleEndian.PutUint32(buf[winMechTypeOff:], uint32(mechanism))
+	binary.LittleEndian.PutUint64(buf[paramOff:], uint64(uintptr(unsafe.Pointer(&buf[hdr]))))
+	binary.LittleEndian.PutUint32(buf[lenOff:], uint32(size))
+	p := buf[hdr : hdr+size]
+	binary.LittleEndian.PutUint32(p[winECDHKdfOff:], uint32(kdf))
+	binary.LittleEndian.PutUint32(p[winECDHSharedLenOff:], 0)
+	binary.LittleEndian.PutUint32(p[winECDHPubLenOff:], uint32(len(pub)))
+	if len(pub) > 0 {
+		copy(buf[pubOff:], pub)
+		binary.LittleEndian.PutUint64(p[pubPtrOff:], uint64(uintptr(unsafe.Pointer(&buf[pubOff]))))
+	}
+	return buf
+}

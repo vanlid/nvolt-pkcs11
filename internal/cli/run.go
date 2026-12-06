@@ -6,9 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/iluxav/nvolt/internal/crypto"
-	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
@@ -20,10 +20,19 @@ var runCmd = &cobra.Command{
 	Long: `Load decrypted secrets into environment and execute a command.
 
 Examples:
-  nvolt run npm start
-  nvolt run -e production ./app
-  nvolt run -p db-connections -p file-storage node index.js  # Compose multiple projects
-  nvolt run -c "go test ./..."`,
+  pqvolt run npm start
+  pqvolt run -e production ./app
+  pqvolt run -p db-connections -p file-storage node index.js  # Compose multiple projects
+  pqvolt run -c "go test ./..."
+
+-c runs the string through "sh -c", on Windows too: there it needs sh on PATH
+(Git for Windows, MSYS2) and %VAR% is not expanded by sh. Without sh, pass the
+command as arguments instead, for example: pqvolt run cmd /c echo %REH%
+
+The command does not inherit pqvolt's own credentials: NVOLT_SSH_KEY_PASSPHRASE
+and NVOLT_PKCS11_PIN (and their PQVOLT_ aliases) are removed from its
+environment. NVOLT_SSH_KEY_PASSPHRASE is for CI only: it is ignored when
+stdin is a terminal.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		environment, _ := cmd.Flags().GetString("env")
 		projects, _ := cmd.Flags().GetStringSlice("project")
@@ -68,11 +77,17 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 	// Load this machine's decrypter ONCE for the whole run: for a PKCS#11
 	// machine this opens a single token session (one PIN entry) reused across
 	// every project's unwrap.
-	dec, closeDec, err := keyprovider.LoadDecrypter()
+	ck, closeDec, err := loadClassicalKey()
 	if err != nil {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
-	defer func() { _ = closeDec() }()
+	var closeOnce sync.Once
+	releaseKey := func() { closeOnce.Do(func() { _ = closeDec() }) }
+	defer releaseKey()
+	pq, err := loadPQKey()
+	if err != nil {
+		return fmt.Errorf("failed to load machine pq key: %w", err)
+	}
 
 	// Load and merge secrets from all projects
 	allSecrets := make(map[string]string)
@@ -80,8 +95,11 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 		paths := vault.GetVaultPaths(projectInfo.VaultPath, projectInfo.ProjectName)
 
 		// Unwrap master key for this project
-		masterKey, err := vault.UnwrapMasterKey(paths, environment, dec)
+		masterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)
 		if err != nil {
+			if skipLocalLayer(projectInfo, projects, err) {
+				continue
+			}
 			return fmt.Errorf("failed to unwrap master key for project '%s': %w", projectInfo.DisplayName, err)
 		}
 
@@ -135,13 +153,15 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 	}
 
 	ui.Success("%s", fmt.Sprintf("Loaded %d secrets from environment '%s'", len(allSecrets), ui.Cyan(environment)))
-	ui.Info(fmt.Sprintf("Running: %s\n", ui.Gray(strings.Join(cmdArgs, " "))))
+	announceRunning(cmdArgs)
 
-	// Prepare environment
-	env := os.Environ()
-	for key, value := range allSecrets {
-		env = append(env, fmt.Sprintf("%s=%s", key, value))
-	}
+	// Release the token before the child runs: the built-in TPM module holds
+	// the token store lock until it is closed (rc2 item 24 review 3), and
+	// other pqvolt processes must not wait for the child.
+	releaseKey()
+
+	// Prepare environment (without pqvolt's own credentials)
+	env := childEnv(os.Environ(), allSecrets)
 
 	// Execute command
 	cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
@@ -162,9 +182,46 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 	return nil
 }
 
+// scrubbedChildEnv are the credentials pqvolt itself consumes (the CI SSH key
+// passphrase and the PKCS#11 PIN for pin_mode env, with their PQVOLT_
+// aliases). They are never handed to the command `run` starts.
+var scrubbedChildEnv = []string{
+	"NVOLT_SSH_KEY_PASSPHRASE", "PQVOLT_SSH_KEY_PASSPHRASE",
+	"NVOLT_PKCS11_PIN", "PQVOLT_PKCS11_PIN",
+}
+
+// childEnv is base without scrubbedChildEnv, plus the decrypted secrets.
+func childEnv(base []string, secrets map[string]string) []string {
+	env := make([]string, 0, len(base)+len(secrets))
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		scrub := false
+		for _, n := range scrubbedChildEnv {
+			// Windows environment names are case-insensitive.
+			if strings.EqualFold(k, n) {
+				scrub = true
+				break
+			}
+		}
+		if !scrub {
+			env = append(env, kv)
+		}
+	}
+	for key, value := range secrets {
+		env = append(env, fmt.Sprintf("%s=%s", key, value))
+	}
+	return env
+}
+
 func init() {
 	runCmd.Flags().StringP("env", "e", "default", "Environment name")
 	runCmd.Flags().StringSliceP("project", "p", []string{}, "Project name(s) - can be specified multiple times for composition")
 	runCmd.Flags().StringP("command", "c", "", "Command to execute")
 	rootCmd.AddCommand(runCmd)
+}
+
+// announceRunning prints the command line as plain text: a "%" in the user's
+// command (cmd /c echo %VAR%) is never a format verb.
+func announceRunning(cmdArgs []string) {
+	ui.Info("Running: %s\n", ui.Gray(strings.Join(cmdArgs, " ")))
 }

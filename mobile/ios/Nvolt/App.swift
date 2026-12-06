@@ -1,0 +1,91 @@
+import SwiftUI
+
+@main
+struct NvoltApp: App {
+    @State private var model: AppModel = Self.makeModel()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The UI tests (Debug builds) may ask for the fake client; Release
+    /// builds always use the real one.
+    private static func makeModel() -> AppModel {
+        #if DEBUG
+        // `-uiTestFixtureVault <dir>`: the real Go client on the iosfixture vault (rc2 item 27 G).
+        if ProcessInfo.processInfo.arguments.contains(AppModel.fixtureLaunchArgument),
+           let dir = UserDefaults.standard.string(forKey: "uiTestFixtureVault") {
+            return AppModel.fixture(dir: dir)
+        }
+        if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) {
+            // `-uiTestScanResult <text>` lands in the argument domain of UserDefaults.
+            return AppModel.fake(scanResult: UserDefaults.standard.string(forKey: "uiTestScanResult"))
+        }
+        #endif
+        return AppModel.live()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+                // Not in front (app switcher, background, Control Center):
+                // master keys zeroed, values dropped (Review Focus 3) ...
+                .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(phase) }
+                // ... and the app switcher snapshot shows only the cover.
+                .overlay {
+                    if scenePhase != .active { PrivacyCover() }
+                }
+        }
+    }
+}
+
+/// Navigation root: the repo list, every other screen pushed on top, the
+/// message banner below all of them.
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationStack(path: $model.path) {
+            ReposView()
+                .readableWidth()
+                .navigationDestination(for: Route.self) { route in
+                    Group {
+                        switch route {
+                        case .repo(let repo): RepoView(repo: repo)
+                        // Below the repo screen: its Sync / Push in the toolbar too.
+                        case .envs(let repo, let project): EnvsView(repo: repo, project: project).repoActionsToolbar(repo)
+                        case .keys(let ref): KeysView(ref: ref).repoActionsToolbar(ref.repo)
+                        case .secret(let ref, let key): SecretView(ref: ref, key: key).repoActionsToolbar(ref.repo)
+                        case .join(let repo): JoinView(repo: repo)
+                        case .grant(let ref): GrantView(ref: ref).repoActionsToolbar(ref.repo)
+                        case .settings: SettingsView()
+                        case .license: LicenseView()
+                        }
+                    }
+                    .readableWidth()
+                }
+        }
+        // At most the readable width on a wide iPad (no effect on an iPhone).
+        .safeAreaInset(edge: .bottom) { MessageBanner().frame(maxWidth: 760) }
+        // One sheet for the whole QR flow: scanner, then confirmation.
+        .sheet(isPresented: Binding(get: { model.scanning || model.pendingLink != nil },
+                                    set: { if !$0 { model.cancelOnboarding() } })) {
+            OnboardingSheet().environment(model)
+        }
+    }
+}
+
+/// Covers the whole window while the app is not active.
+struct PrivacyCover: View {
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.regularMaterial)
+            VStack(spacing: 12) {
+                Image(systemName: "lock.shield").font(.system(size: 56))
+                Text(Brand.name).font(.title2.bold())
+            }
+            .foregroundStyle(.secondary)
+        }
+        .ignoresSafeArea()
+        .accessibilityIdentifier("privacyCover")
+    }
+}

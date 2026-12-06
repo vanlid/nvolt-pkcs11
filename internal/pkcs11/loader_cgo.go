@@ -3,12 +3,15 @@
 package pkcs11
 
 // #include <wolfpkcs11/pkcs11.h>
+// #include <wolfpkcs11/version.h>
 import "C"
 
 import (
 	"fmt"
 	"sync"
 	"unsafe"
+
+	"github.com/iluxav/nvolt/internal/testguard"
 )
 
 // wolfPKCS11 is linked in as a single process-global library, so C_Initialize /
@@ -18,10 +21,30 @@ import (
 // provider correct (e.g. a migrate flow decrypting with the old key while
 // encrypting with the new one): closing one no longer tears the library out
 // from under the other. The mutex also makes initialize/Close race-free.
+//
+// All calls into the linked-in library run on ONE thread worker (see
+// worker.go), shared by every Module because the library is process-global:
+// the embedded wolfTPM keeps its active TPM context thread-local, so a call on
+// any other OS thread would find no TPM context. openCount counts live Modules;
+// the worker starts with the first Open and stops when the last Module closes.
 var (
 	initMu    sync.Mutex
 	initCount int
+	openCount int
+	cgoWorker *threadWorker
 )
+
+// c runs one call into the library on the shared worker thread and returns
+// its CK_RV. A call on a closed Module (or after the worker stopped) returns
+// CKR_CRYPTOKI_NOT_INITIALIZED instead of reaching the library.
+func (m *Module) c(f func() C.CK_RV) C.CK_RV {
+	if m == nil || m.w == nil {
+		return C.CKR_CRYPTOKI_NOT_INITIALIZED
+	}
+	rv := C.CK_RV(C.CKR_CRYPTOKI_NOT_INITIALIZED)
+	_ = m.w.do(func() { rv = f() })
+	return rv
+}
 
 // Module is an opened PKCS#11 provider in the statically-linked build. Unlike
 // the purego loader there is no dlopen handle: wolfPKCS11 is linked into the
@@ -35,6 +58,19 @@ type Module struct {
 	// initialized records whether this Module contributed to the global
 	// init refcount, so Close decrements exactly once.
 	initialized bool
+
+	// w is the shared library worker (cgoWorker) this Module dispatches its
+	// calls to; nil once closed.
+	w *threadWorker
+
+	// storeUnlock releases the token store lock held from Open to Close.
+	storeUnlock func()
+}
+
+// staticWolfVersion is the linked wolfPKCS11's version, from its headers.
+var staticWolfVersion = wolfVersion{
+	major: int((C.LIBWOLFPKCS11_VERSION_HEX >> 24) & 0xff),
+	minor: int((C.LIBWOLFPKCS11_VERSION_HEX >> 16) & 0xff),
 }
 
 // Open ignores the path (the module is linked in) and resolves the function
@@ -43,14 +79,45 @@ type Module struct {
 // (and the TPM it needs) is a later concern; Open only proves the module is
 // reachable and hands back a usable function list.
 func Open(_ string) (*Module, error) {
-	var list C.CK_FUNCTION_LIST_PTR
-	if rv := C.C_GetFunctionList(&list); rv != C.CKR_OK {
-		return nil, fmt.Errorf("C_GetFunctionList: 0x%X", uint(rv))
+	// Test binaries only with NVOLT_TEST_BUILTIN_MODULE=1 (swtpm scripts):
+	// the linked-in module reaches the real TPM (internal/testguard).
+	if err := testguard.BuiltinModuleError(); err != nil {
+		return nil, err
 	}
-	if list == nil {
+	initMu.Lock()
+	defer initMu.Unlock()
+	// The linked-in library is nvolt's own wolfPKCS11 build: back up a
+	// 2.1-era token store once before a >= 2.2 library first touches it
+	// (tokenstore.go). Fails closed.
+	if err := prepareWolfTokenStore(staticWolfVersion); err != nil {
+		return nil, err
+	}
+	// One pqvolt process at a time on the token store (review 3; see
+	// loader.go), held until Close.
+	unlock, err := lockTokenStoreSession()
+	if err != nil {
+		return nil, err
+	}
+	if cgoWorker == nil {
+		cgoWorker = newThreadWorker()
+	}
+	m := &Module{w: cgoWorker, storeUnlock: unlock}
+	var list C.CK_FUNCTION_LIST_PTR
+	rv := m.c(func() C.CK_RV { return C.C_GetFunctionList(&list) })
+	if rv != C.CKR_OK || list == nil {
+		if openCount == 0 {
+			cgoWorker.stop()
+			cgoWorker = nil
+		}
+		unlock()
+		if rv != C.CKR_OK {
+			return nil, cryptokiCallError("C_GetFunctionList", CKRV(rv))
+		}
 		return nil, fmt.Errorf("C_GetFunctionList returned a nil function list")
 	}
-	return &Module{fnList: unsafe.Pointer(list)}, nil
+	m.fnList = unsafe.Pointer(list)
+	openCount++
+	return m, nil
 }
 
 // initialize calls the process-global C_Initialize once, when the first live
@@ -65,9 +132,9 @@ func (m *Module) initialize() error {
 		return nil
 	}
 	if initCount == 0 {
-		rv := C.C_Initialize(nil)
+		rv := m.c(func() C.CK_RV { return C.C_Initialize(nil) })
 		if rv != C.CKR_OK && rv != C.CKR_CRYPTOKI_ALREADY_INITIALIZED {
-			return fmt.Errorf("C_Initialize: 0x%X", uint(rv))
+			return cryptokiCallError("C_Initialize", CKRV(rv))
 		}
 	}
 	initCount++
@@ -80,20 +147,32 @@ func (m *Module) initialize() error {
 // only teardown is the process-global C_Finalize, which runs only when the LAST
 // initialized Module closes — so closing one Module never finalizes the library
 // out from under another that is still live.
+//
+// The shared worker stops (goroutine ends, thread unlocked) when the last open
+// Module closes.
 func (m *Module) Close() error {
-	if m == nil {
+	if m == nil || m.w == nil {
 		return nil
 	}
+	initMu.Lock()
+	defer initMu.Unlock()
 	if m.initialized {
-		initMu.Lock()
 		initCount--
 		if initCount == 0 {
 			// Best-effort C_Finalize; its return is ignored.
-			C.C_Finalize(nil)
+			m.c(func() C.CK_RV { return C.C_Finalize(nil) })
 		}
-		initMu.Unlock()
 		m.initialized = false
 	}
 	m.fnList = nil
+	m.w = nil
+	if openCount--; openCount == 0 && cgoWorker != nil {
+		cgoWorker.stop()
+		cgoWorker = nil
+	}
+	if m.storeUnlock != nil {
+		m.storeUnlock()
+		m.storeUnlock = nil
+	}
 	return nil
 }

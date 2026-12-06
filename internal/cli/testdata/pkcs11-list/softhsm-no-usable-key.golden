@@ -1,0 +1,11 @@
+Module: SoftHSM
+  Path:  /usr/lib/softhsm/libsofthsm2.so
+  Token: dev
+    Protection: software token
+    EC secp256k1  id 01
+      usable by pqvolt: no (EC curve secp256k1 is not supported: use an EC P-256/P-384 or RSA key)
+    RSA-1024  id 02
+      usable by pqvolt: no (RSA-1024 is too small (pqvolt needs at least 2048 bits))
+    no key pqvolt can use yet
+    Create one on the token with (RSA-2048 by default; --key-type rsa2048|rsa3072|rsa4096|p256|p384|p521):
+      pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so --token dev

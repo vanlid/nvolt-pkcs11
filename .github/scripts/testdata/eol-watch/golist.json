@@ -1,0 +1,4 @@
+{"Path":"example.com/old","Version":"v1.0.0","Time":"2025-01-01T00:00:00Z","Update":{"Path":"example.com/old","Version":"v1.4.0","Time":"2026-06-01T00:00:00Z"}}
+{"Path":"example.com/fresh","Version":"v1.0.0","Time":"2026-10-01T00:00:00Z","Update":{"Path":"example.com/fresh","Version":"v1.0.1","Time":"2026-11-01T00:00:00Z"}}
+{"Path":"example.com/ind","Version":"v1.0.0","Time":"2020-01-01T00:00:00Z","Indirect":true,"Update":{"Path":"example.com/ind","Version":"v2.0.0","Time":"2026-06-01T00:00:00Z"}}
+{"Path":"example.com/uptodate","Version":"v1.0.0","Time":"2020-01-01T00:00:00Z"}

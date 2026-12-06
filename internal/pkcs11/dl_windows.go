@@ -1,7 +1,7 @@
 //go:build pkcs11 && windows
 
 // Package pkcs11 loads PKCS#11 modules via the Win32 dynamic loader on
-// Windows. This lets nvolt run directly on a Windows machine that has a
+// Windows. This lets pqvolt run directly on a Windows machine that has a
 // YubiKey plugged in locally, dlopen-ing a module such as OpenSC's
 // opensc-pkcs11.dll or Yubico's ykcs11.dll — no WSL/p11-kit/usbip forwarding
 // required for that topology.

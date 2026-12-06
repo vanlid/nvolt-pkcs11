@@ -1,0 +1,4 @@
+#!/bin/sh
+# Enable with scripts/setup-hooks.sh. Exits at once when no Go files are staged.
+root=$(git rev-parse --show-toplevel) || exit 1
+exec "$root/scripts/check-build-tags.sh" --staged

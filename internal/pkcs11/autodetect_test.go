@@ -5,6 +5,7 @@ package pkcs11
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -104,6 +105,10 @@ func TestCleanModuleKeyResolvesSymlinks(t *testing.T) {
 	}
 	link := filepath.Join(dir, "symlink-pkcs11.so")
 	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			// Needs SeCreateSymbolicLinkPrivilege (admin or Developer Mode).
+			t.Skipf("Symlink: %v", err)
+		}
 		t.Fatalf("Symlink: %v", err)
 	}
 

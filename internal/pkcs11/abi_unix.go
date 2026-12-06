@@ -59,6 +59,9 @@ func (t *ckTemplate) setValue(i int, p unsafe.Pointer, n uintptr) {
 type ckMech struct {
 	m    CK_MECHANISM
 	oaep *ckOAEPParams
+	gcm  *ckGCMParams
+	ecdh *ckECDHParams
+	keep [][]byte // IV/AAD copies referenced by gcm, peer point referenced by ecdh
 }
 
 // packMechanismSimple builds a CK_MECHANISM with no parameter (e.g.
@@ -77,6 +80,28 @@ func packMechanismOAEP(mechanism, hashAlg, mgf, source uintptr, _ bool) *ckMech 
 		m:    CK_MECHANISM{Mechanism: mechanism, Param: unsafe.Pointer(p), ParamLen: unsafe.Sizeof(*p)},
 		oaep: p,
 	}
+}
+
+// packMechanismGCM builds a CK_MECHANISM whose parameter is a CK_GCM_PARAMS
+// (caller IV, optional AAD, tag length in bits). IV and AAD are copied so the
+// ckMech is the single keep-alive anchor. The packed flag is ignored on unix.
+func packMechanismGCM(mechanism uintptr, iv, aad []byte, tagBits int, _ bool) *ckMech {
+	c := &ckMech{}
+	p := &ckGCMParams{IvLen: uintptr(len(iv)), IvBits: uintptr(len(iv) * 8), TagBits: uintptr(tagBits)}
+	if len(iv) > 0 {
+		v := append([]byte(nil), iv...)
+		c.keep = append(c.keep, v)
+		p.Iv = unsafe.Pointer(&v[0])
+	}
+	if len(aad) > 0 {
+		a := append([]byte(nil), aad...)
+		c.keep = append(c.keep, a)
+		p.AAD = unsafe.Pointer(&a[0])
+		p.AADLen = uintptr(len(a))
+	}
+	c.gcm = p
+	c.m = CK_MECHANISM{Mechanism: mechanism, Param: unsafe.Pointer(p), ParamLen: unsafe.Sizeof(*p)}
+	return c
 }
 
 func (c *ckMech) ptr() unsafe.Pointer { return unsafe.Pointer(&c.m) }
@@ -107,4 +132,41 @@ type ckOAEPParams struct {
 	SourceType uintptr
 	SourceData unsafe.Pointer
 	SourceLen  uintptr
+}
+
+// ckGCMParams is CK_GCM_PARAMS (Cryptoki 2.40 layout, with ulIvBits) for
+// CKM_AES_GCM: 48 bytes on LP64.
+type ckGCMParams struct {
+	Iv      unsafe.Pointer
+	IvLen   uintptr
+	IvBits  uintptr
+	AAD     unsafe.Pointer
+	AADLen  uintptr
+	TagBits uintptr
+}
+
+// ckECDHParams is CK_ECDH1_DERIVE_PARAMS for CKM_ECDH1_DERIVE (LP64,
+// natural alignment: 40 bytes).
+type ckECDHParams struct {
+	Kdf           uintptr
+	SharedDataLen uintptr
+	SharedData    unsafe.Pointer
+	PublicDataLen uintptr
+	PublicData    unsafe.Pointer
+}
+
+// packMechanismECDH builds a CKM_ECDH1_DERIVE mechanism: kdf (CKD_NULL), no
+// shared data, pub as the peer's public point. The point is copied and the
+// copy anchored in the returned value.
+func packMechanismECDH(mechanism, kdf uintptr, pub []byte, _ bool) *ckMech {
+	c := &ckMech{}
+	p := &ckECDHParams{Kdf: kdf, PublicDataLen: uintptr(len(pub))}
+	if len(pub) > 0 {
+		v := append([]byte(nil), pub...)
+		c.keep = append(c.keep, v)
+		p.PublicData = unsafe.Pointer(&v[0])
+	}
+	c.ecdh = p
+	c.m = CK_MECHANISM{Mechanism: mechanism, Param: unsafe.Pointer(p), ParamLen: unsafe.Sizeof(*p)}
+	return c
 }
