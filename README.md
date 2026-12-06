@@ -446,7 +446,9 @@ NVOLT_GITHUB_TOKEN=github_pat_... pqvolt mobile link --repo myorg/vault --with-t
 
 Only `https://github.com` repositories are accepted. With `--with-token` the token comes from `NVOLT_GITHUB_TOKEN` or a
 hidden prompt, never from the command line, and the QR code then contains a secret: anyone who photographs it gets access
-to the repo. Show it only to your own phone, and delete the token afterwards if it was made for this.
+to the repo. Show it only to your own phone. The app keeps using the token for Sync and Push, so do not delete it on
+GitHub while the app needs it: use a token made for that phone (fine-grained, this repo only, Contents read/write), and
+revoke it and link again if someone else may have seen the code.
 
 ## Using a hardware key (PKCS#11)
 

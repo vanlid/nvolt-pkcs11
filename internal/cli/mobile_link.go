@@ -34,8 +34,10 @@ Only https://github.com repositories are accepted.
 --with-token also puts a GitHub fine-grained token in the QR code, read from
 NVOLT_GITHUB_TOKEN or a hidden prompt (never from the command line). The QR
 code then contains a secret: anyone who photographs it gets access to the
-repo. Show it only to your own phone and delete the token afterwards if it
-was made for this.
+repo. Show it only to your own phone. The app keeps using the token for Sync
+and Push, so do not delete it on GitHub while the app needs it; use a token
+made for that phone (fine-grained, this repo only, Contents read/write), and
+revoke it and link again if someone else may have seen the code.
 
 Examples:
   pqvolt mobile link --repo myorg/vault
@@ -109,9 +111,11 @@ func runMobileLink(w io.Writer, repo string, withToken, plain bool, readToken fu
 	if withToken {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "WARNING: this QR code contains a secret GitHub token. Anyone who photographs")
-		fmt.Fprintln(w, "it (or this screen) gets access to the repo. Scan it only with your own phone,")
-		fmt.Fprintln(w, "clear the terminal afterwards, and delete the token on GitHub once the app has")
-		fmt.Fprintln(w, "stored it if it was made just for this.")
+		fmt.Fprintln(w, "it (or this screen) gets access to the repo. Scan it only with your own phone")
+		fmt.Fprintln(w, "and clear the terminal afterwards. The app keeps using this token for Sync and")
+		fmt.Fprintln(w, "Push, so keep it on GitHub; best is a token made for this phone (fine-grained,")
+		fmt.Fprintln(w, "this repo only, Contents read/write). If someone else may have seen the code,")
+		fmt.Fprintln(w, "revoke the token on GitHub and link again with a new one.")
 	}
 	return nil
 }

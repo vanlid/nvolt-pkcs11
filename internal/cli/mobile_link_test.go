@@ -110,7 +110,7 @@ func TestMobileLinkWithToken(t *testing.T) {
 	if strings.Contains(out, linkTestToken) {
 		t.Fatalf("the token appears in the text output:\n%s", out)
 	}
-	for _, want := range []string{"WARNING", "secret", "photograph", "delete the token"} {
+	for _, want := range []string{"WARNING", "secret", "photograph", "keeps using this token", "revoke the token"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("token warning lacks %q:\n%s", want, out)
 		}
@@ -172,5 +172,20 @@ func TestMobileLinkTokenSource(t *testing.T) {
 	defer func() { stdinIsTerminal = orig }()
 	if _, err := readGitHubToken(); err == nil {
 		t.Fatal("no env token and no terminal must fail")
+	}
+}
+
+// The warning must never tell the user to delete the token the app keeps using.
+func TestMobileLinkWarningKeepsToken(t *testing.T) {
+	var buf bytes.Buffer
+	read := func() (string, error) { return linkTestToken, nil }
+	if err := runMobileLink(&buf, "org/repo", true, true, read); err != nil {
+		t.Fatal(err)
+	}
+	if out := buf.String(); strings.Contains(out, "delete the token") {
+		t.Fatalf("warning still says to delete the token the app uses:\n%s", out)
+	}
+	if strings.Contains(mobileLinkCmd.Long, "delete the token afterwards") {
+		t.Fatalf("help text still says to delete the token afterwards")
 	}
 }
