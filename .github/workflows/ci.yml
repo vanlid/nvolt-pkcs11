@@ -75,7 +75,9 @@ name: CI
 #     the simulator boots in the background while the iOS jobs build.
 on:
   push:
-    branches: [main, dist, develop]
+    # develop is not here (user 2026-12-06): code reaches develop through a PR,
+    # which runs CI; the push after the merge only builds the dev release.
+    branches: [main, dist]
     tags: ["v*"]
     paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
