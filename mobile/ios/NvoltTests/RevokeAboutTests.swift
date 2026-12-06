@@ -90,7 +90,7 @@ final class RevokeAboutTests: XCTestCase {
 
     func testAttributionText() {
         XCTAssertEqual(About.attribution,
-                       "pqvolt — made by vanlid. Unofficial — based on nvolt by iluxav (nvolt.io). Not affiliated with nvolt.io.")
+                       "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io.")
         XCTAssertFalse(About.attribution.contains("fork of"))
         XCTAssertEqual(About.repoURL.absoluteString, "https://github.com/vanlid/nvolt-pkcs11")
     }

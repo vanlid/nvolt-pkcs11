@@ -220,7 +220,7 @@ final class NvoltUITests: XCTestCase {
         for _ in 0..<3 where !made.exists { app.swipeUp() }
         XCTAssertTrue(made.waitForExistence(timeout: timeout))
         XCTAssertEqual(made.label,
-                       "pqvolt — made by vanlid. Unofficial — based on nvolt by iluxav (nvolt.io). Not affiliated with nvolt.io.")
+                       "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io.")
         XCTAssertTrue(app.buttons["aboutRepoLink"].exists || app.links["aboutRepoLink"].exists)
         tap(app.buttons["licenseLink"])
         let text = app.staticTexts["licenseText"]

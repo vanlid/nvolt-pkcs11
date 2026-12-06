@@ -5,7 +5,7 @@ import SwiftUI
 /// the repo's own LICENSE file as a resource at build time (no copy to drift).
 enum About {
     static let attribution =
-        "pqvolt — made by vanlid. Unofficial — based on nvolt by iluxav (nvolt.io). Not affiliated with nvolt.io."
+        "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io."
     static let repoURL = URL(string: "https://github.com/vanlid/nvolt-pkcs11")!
 
     /// The bundled LICENSE (MIT with Commons Clause), or nil if missing.
