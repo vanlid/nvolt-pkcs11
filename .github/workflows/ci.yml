@@ -1179,6 +1179,9 @@ jobs:
       - name: Build + UI tests (simulator)
         env:
           ONLY_TESTING: NvoltUITests
+          # vanlid-mac (a 6-8 GB VM): fewer cloned simulators, so the VM never
+          # swaps; GitHub-hosted keeps 3 (scripts/ios-build.sh default).
+          UI_TEST_WORKERS: ${{ runner.environment == 'self-hosted' && '1' || '3' }}
           DERIVED_DATA: ${{ env.CI_DERIVED_DATA || format('{0}/DerivedData', runner.temp) }}
           FIXTURE_DIR: ${{ runner.temp }}/ios-fixture
         run: scripts/ios-build.sh test
