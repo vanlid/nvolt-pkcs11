@@ -30,6 +30,9 @@
 #   SIM_NAME            simulator name (default "iPhone 16")
 #   SIM_UDID            use this simulator directly
 #   ONLY_TESTING        passed as -only-testing:<value> to xcodebuild test
+#   UI_TEST_WORKERS     parallel XCUITest workers for NvoltUITests (default 3:
+#                       one build, xcodebuild clones the simulator per worker;
+#                       1 = serial on the one simulator)
 #   DERIVED_DATA        xcodebuild -derivedDataPath (keep it on the internal disk)
 #   IPA_OUT             where `ipa` writes the .ipa
 #   FIXTURE_DIR         vault fixture for testSoftwareFakeJoinUnlockReveal and
@@ -185,7 +188,7 @@ cmd_test() {
 	# of them ("Application failed preflight checks", Busy).
 	local bundles=(NvoltTests NvoltUITests)
 	[ -n "${ONLY_TESTING:-}" ] && bundles=("$ONLY_TESTING")
-	local b try out rc
+	local b try out rc par
 	out="$(mktemp "${TMPDIR:-/tmp}/nvolt-test.XXXXXX")"
 	for b in "${bundles[@]}"; do
 		# Back-to-back launches also hit "Busy": settle, and retry that once.
@@ -194,11 +197,15 @@ cmd_test() {
 			sleep 5
 			log "xcodebuild test-without-building -only-testing:$b (attempt $try)"
 			rc=0
+			par=()
+			if [ "$b" = NvoltUITests ] && [ "${UI_TEST_WORKERS:-3}" -gt 1 ]; then
+				par=(-parallel-testing-enabled YES -parallel-testing-worker-count "${UI_TEST_WORKERS:-3}")
+			fi
 			# xcodebuild hands TEST_RUNNER_<X> to the test process as <X>.
 			TEST_RUNNER_NVOLT_FIXTURE="$FIXTURE" xcodebuild test-without-building "${common[@]}" \
 				-test-timeouts-enabled YES \
 				-default-test-execution-time-allowance 120 \
-				"-only-testing:$b" 2>&1 | tee "$out" || rc=$?
+				${par[@]+"${par[@]}"} "-only-testing:$b" 2>&1 | tee "$out" || rc=$?
 			[ "$rc" -eq 0 ] && break
 			if [ "$try" -eq 1 ] && grep -q "Application failed preflight checks" "$out"; then
 				log "simulator was busy launching the app; rebooting it and retrying $b once"

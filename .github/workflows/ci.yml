@@ -135,6 +135,8 @@ jobs:
       native_os: ${{ steps.pick.outputs.native_os }}
       probe_os: ${{ steps.pick.outputs.probe_os }}
       swtpm_runners: ${{ steps.pick.outputs.swtpm_runners }}
+      linux_runner: ${{ steps.pick.outputs.linux_runner }}
+      mac_runner: ${{ steps.pick.outputs.mac_runner }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -174,6 +176,13 @@ jobs:
       # the `only` input). ONLY goes through the environment, never into the
       # script text; ci-only.sh validates it against an allowlist and fails the
       # gate on an unknown group. It writes $GITHUB_OUTPUT itself.
+      # PC runner (vanlid/github-runners pc/): repo variables PC_RUNNER (on/off,
+      # the user's switch), PC_RUNNER_SEEN and PC_RUNNER_OS (written by the PC's
+      # dispatcher) move the ubuntu-latest / windows-latest jobs to the PC's
+      # throwaway VMs; never for a fork PR, and GitHub-hosted whenever the PC has
+      # not checked in for 15 min (ci-only.sh header). Mac runner (mac/): MAC_RUNNER
+      # and MAC_RUNNER_SEEN likewise move the macOS jobs (test-native macOS, ios,
+      # ios-ui) to vanlid-mac, an on-demand Tart VM on the Mac mini.
       - name: Pick jobs
         id: pick
         env:
@@ -182,6 +191,13 @@ jobs:
           GO: ${{ steps.changed.outputs.go }}
           MOBILE: ${{ steps.changed.outputs.mobile }}
           HEAVY: ${{ steps.decide.outputs.heavy }}
+          PC_RUNNER: ${{ vars.PC_RUNNER }}
+          PC_RUNNER_SEEN: ${{ vars.PC_RUNNER_SEEN }}
+          PC_RUNNER_OS: ${{ vars.PC_RUNNER_OS }}
+          MAC_RUNNER: ${{ vars.MAC_RUNNER }}
+          MAC_RUNNER_SEEN: ${{ vars.MAC_RUNNER_SEEN }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
         run: .github/scripts/ci-only.sh
 
   # The former single `test` job ("Build, vet, and test (incl. SoftHSM2 PKCS#11
@@ -193,7 +209,7 @@ jobs:
     name: Checks (fixture tests, cgo-free builds, vet)
     needs: gate
     if: needs.gate.outputs.run_checks == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.gate.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -299,7 +315,7 @@ jobs:
     name: Go tests (${{ matrix.variant }} build, ${{ matrix.part }})
     needs: gate
     if: needs.gate.outputs.run_unit == 'true' || needs.gate.outputs.run_softhsm == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.gate.outputs.linux_runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -366,7 +382,7 @@ jobs:
     name: Build tags (gofmt + vet per tag set)
     needs: gate
     if: needs.gate.outputs.run_build_tags == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.gate.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -692,7 +708,7 @@ jobs:
     name: tpm2-pkcs11 module on swtpm
     needs: gate
     if: needs.gate.outputs.run_tpm2 == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.gate.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -862,7 +878,7 @@ jobs:
     name: iOS app (gomobile bind, simulator unit tests)
     needs: gate
     if: needs.gate.outputs.run_ios == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ needs.gate.outputs.mac_runner }}
     timeout-minutes: 60
     env:
       # "iPhone 17" is preinstalled on the macOS 26 image (Xcode 26.6, iOS 26.x
@@ -1086,7 +1102,7 @@ jobs:
     name: iOS UI tests (${{ matrix.sim }})
     needs: gate
     if: needs.gate.outputs.run_ios_ui == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ needs.gate.outputs.mac_runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false

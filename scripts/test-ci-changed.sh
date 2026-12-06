@@ -130,6 +130,32 @@ checkonly softhsm "$D ONLY=softhsm" 'run_checks=false run_unit=false run_softhsm
 checkonly unit-softhsm "$D ONLY=unit,softhsm" 'run_checks=false run_unit=true run_softhsm=true run_build_tags=false'
 checkonly unit-softhsm-variants "$D ONLY=unit,softhsm" 'test_variants=["software","pkcs11"] native_os'
 checkonly mobile-variants "$D ONLY=mobile" 'test_variants=["software"]'
+# PC runner labels (vanlid/github-runners pc/): NOW fixed, PC_RUNNER_SEEN relative to it.
+P="EVENT=pull_request GO=true MOBILE=true HEAVY=true NOW=1000000 REPO=vanlid/nvolt-pkcs11"
+PCON="PC_RUNNER=on PC_RUNNER_SEEN=999700 PC_RUNNER_OS=linux,windows"
+checkonly pc-off "$P" 'native_os=["windows-latest","windows-11-arm","ubuntu-24.04-arm","macos-latest"] probe_os=["windows-latest","windows-11-arm"] swtpm_runners=["ubuntu-latest","ubuntu-24.04-arm"] linux_runner=ubuntu-latest'
+checkonly pc-on "$P $PCON HEAD_REPO=vanlid/nvolt-pkcs11" 'native_os=["vanlid-pc-windows","windows-11-arm","ubuntu-24.04-arm","macos-latest"] probe_os=["vanlid-pc-windows","windows-11-arm"] swtpm_runners=["vanlid-pc-linux","ubuntu-24.04-arm"] linux_runner=vanlid-pc-linux'
+checkonly pc-on-push "EVENT=push GO=true MOBILE=true HEAVY=false NOW=1000000 REPO=vanlid/nvolt-pkcs11 $PCON" 'swtpm_runners=["vanlid-pc-linux"] linux_runner=vanlid-pc-linux'
+checkonly pc-linux-only "$P PC_RUNNER=on PC_RUNNER_SEEN=999700 PC_RUNNER_OS=linux" 'probe_os=["windows-latest","windows-11-arm"] swtpm_runners=["vanlid-pc-linux","ubuntu-24.04-arm"] linux_runner=vanlid-pc-linux'
+checkonly pc-fork-pr "$P $PCON HEAD_REPO=someone/nvolt-pkcs11" 'probe_os=["windows-latest","windows-11-arm"] swtpm_runners=["ubuntu-latest","ubuntu-24.04-arm"] linux_runner=ubuntu-latest'
+checkonly pc-stale "$P PC_RUNNER=on PC_RUNNER_SEEN=999000 PC_RUNNER_OS=linux,windows" 'linux_runner=ubuntu-latest'
+checkonly pc-switched-off "$P PC_RUNNER=off PC_RUNNER_SEEN=999700 PC_RUNNER_OS=linux,windows" 'linux_runner=ubuntu-latest'
+checkonly pc-bad-seen "$P PC_RUNNER=on PC_RUNNER_SEEN=99x PC_RUNNER_OS=linux" 'linux_runner=ubuntu-latest'
+checkonly pc-future-seen "$P PC_RUNNER=on PC_RUNNER_SEEN=9999999 PC_RUNNER_OS=linux" 'linux_runner=ubuntu-latest'
+# Mac runner label (vanlid/github-runners mac/), same clock.
+MACON="MAC_RUNNER=on MAC_RUNNER_SEEN=999700"
+checkonly mac-off "$P" 'native_os=["windows-latest","windows-11-arm","ubuntu-24.04-arm","macos-latest"] probe_os=["windows-latest","windows-11-arm"] swtpm_runners=["ubuntu-latest","ubuntu-24.04-arm"] linux_runner=ubuntu-latest mac_runner=macos-latest'
+checkonly mac-on "$P $MACON HEAD_REPO=vanlid/nvolt-pkcs11" 'native_os=["windows-latest","windows-11-arm","ubuntu-24.04-arm","vanlid-mac"] probe_os=["windows-latest","windows-11-arm"] swtpm_runners=["ubuntu-latest","ubuntu-24.04-arm"] linux_runner=ubuntu-latest mac_runner=vanlid-mac'
+checkonly mac-on-push "EVENT=push GO=true MOBILE=true HEAVY=true NOW=1000000 REPO=vanlid/nvolt-pkcs11 $MACON" 'mac_runner=vanlid-mac'
+checkonly mac-pc-on "$P $MACON $PCON HEAD_REPO=vanlid/nvolt-pkcs11" 'native_os=["vanlid-pc-windows","windows-11-arm","ubuntu-24.04-arm","vanlid-mac"] probe_os=["vanlid-pc-windows","windows-11-arm"] swtpm_runners=["vanlid-pc-linux","ubuntu-24.04-arm"] linux_runner=vanlid-pc-linux mac_runner=vanlid-mac'
+checkonly mac-on-pc-stale "$P $MACON PC_RUNNER=on PC_RUNNER_SEEN=999000 PC_RUNNER_OS=linux HEAD_REPO=vanlid/nvolt-pkcs11" 'linux_runner=ubuntu-latest mac_runner=vanlid-mac'
+checkonly mac-native-macos "EVENT=workflow_dispatch ONLY=native-macos NOW=1000000 REPO=vanlid/nvolt-pkcs11 $MACON" 'run_native=true run_swtpm=false run_tpm2=false run_probe=false run_android=false run_ios=false run_emulator=false run_ios_ui=false test_variants=["software"] native_os=["vanlid-mac"]'
+checkonly mac-fork-pr "$P $MACON HEAD_REPO=someone/nvolt-pkcs11" 'mac_runner=macos-latest'
+checkonly mac-stale "$P MAC_RUNNER=on MAC_RUNNER_SEEN=999000" 'mac_runner=macos-latest'
+checkonly mac-switched-off "$P MAC_RUNNER=off MAC_RUNNER_SEEN=999700" 'mac_runner=macos-latest'
+checkonly mac-no-seen "$P MAC_RUNNER=on" 'mac_runner=macos-latest'
+checkonly mac-bad-seen "$P MAC_RUNNER=on MAC_RUNNER_SEEN=-5" 'mac_runner=macos-latest'
+checkonly mac-future-seen "$P MAC_RUNNER=on MAC_RUNNER_SEEN=9999999" 'mac_runner=macos-latest'
 checkonly unknown "$D ONLY=fast,bogus" "unknown group 'bogus'"
 checkonly injection "$D ONLY=fast;id" "invalid group name"
 checkonly empty-item "$D ONLY=fast,,ios" "invalid group name"

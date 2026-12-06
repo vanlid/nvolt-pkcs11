@@ -33,6 +33,22 @@
 #   go                   fast (checks unit softhsm), build-tags, native, swtpm,
 #                        tpm2, tpm-probe
 #   mobile               android, android-emulator, ios, ios-ui
+#
+# PC runner (vanlid/github-runners pc/): with repo variable PC_RUNNER=on, the
+# PC's dispatcher alive (PC_RUNNER_SEEN, epoch seconds it refreshes every 5
+# min, at most 15 min old) and the run not from a fork, jobs that would run on
+# ubuntu-latest / windows-latest run on the PC labels instead, for the OS
+# families the dispatcher serves (PC_RUNNER_OS, e.g. linux or linux,windows).
+# Anything else keeps the GitHub-hosted labels. Env: PC_RUNNER, PC_RUNNER_SEEN,
+# PC_RUNNER_OS, HEAD_REPO (pull request head repo, empty otherwise), REPO, NOW
+# (tests only). Outputs linux_runner; native_os, probe_os, swtpm_runners use
+# the PC labels too.
+#
+# Mac runner (vanlid/github-runners mac/): likewise with MAC_RUNNER=on and
+# MAC_RUNNER_SEEN (the Mac host service's heartbeat, every 5 min) at most 15
+# min old and not a fork, macOS jobs run on vanlid-mac (an on-demand Tart VM on
+# the Mac mini) instead of macos-latest. Env: MAC_RUNNER, MAC_RUNNER_SEEN.
+# Output mac_runner (ios, ios-ui); native_os uses it too.
 set -u
 
 known=" all fast checks unit softhsm build-tags native native-windows native-macos native-linux-arm swtpm tpm2 tpm-probe android android-emulator ios ios-ui go mobile "
@@ -93,6 +109,24 @@ else
 	swtpm_runners='["ubuntu-latest","ubuntu-24.04-arm"]'
 fi
 
+# Self-hosted (PC / Mac) or GitHub-hosted (see the header). Values only ever compared.
+now=${NOW:-$(date +%s)}
+fresh() { # epoch seconds from a host's heartbeat variable: at most 15 min old (5 min clock skew)
+	case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac
+	[ $((now - $1)) -le 900 ] && [ $((now - $1)) -ge -300 ]
+}
+own=false
+{ [ -z "${HEAD_REPO:-}" ] || [ "${HEAD_REPO:-}" = "${REPO:-}" ]; } && own=true
+lin=ubuntu-latest win=windows-latest mac=macos-latest
+if [ "${PC_RUNNER:-}" = on ] && [ "$own" = true ] && fresh "${PC_RUNNER_SEEN:-}"; then
+	case ",${PC_RUNNER_OS:-}," in *,linux,*) lin=vanlid-pc-linux ;; esac
+	case ",${PC_RUNNER_OS:-}," in *,windows,*) win=vanlid-pc-windows ;; esac
+fi
+if [ "${MAC_RUNNER:-}" = on ] && [ "$own" = true ] && fresh "${MAC_RUNNER_SEEN:-}"; then
+	mac=vanlid-mac
+fi
+swtpm_runners=$(printf '%s' "$swtpm_runners" | sed "s/\"ubuntu-latest\"/\"$lin\"/")
+
 # Matrix lists (never empty: an unselected job is skipped by its `if`).
 join() { # join the arguments as a JSON string array
 	out=
@@ -100,21 +134,22 @@ join() { # join the arguments as a JSON string array
 	echo "[$out]"
 }
 set --
-[ "$nwin" = true ] && set -- "$@" windows-latest windows-11-arm
+[ "$nwin" = true ] && set -- "$@" "$win" windows-11-arm
 [ "$narm" = true ] && set -- "$@" ubuntu-24.04-arm
-[ "$nmac" = true ] && set -- "$@" macos-latest
-[ $# -gt 0 ] || set -- windows-latest
+[ "$nmac" = true ] && set -- "$@" "$mac"
+[ $# -gt 0 ] || set -- "$win"
 native_os=$(join "$@")
 set --
 [ "$unit" = true ] && set -- "$@" software
 [ "$softhsm" = true ] && set -- "$@" pkcs11
 [ $# -gt 0 ] || set -- software
 test_variants=$(join "$@")
-probe_os='["windows-latest","windows-11-arm"]'
+probe_os=$(join "$win" windows-11-arm)
 
 for kv in run_checks=$checks run_unit=$unit run_softhsm=$softhsm run_build_tags=$build_tags run_native=$native run_swtpm=$swtpm \
 	run_tpm2=$tpm2 run_probe=$probe run_android=$android run_ios=$ios run_emulator=$emu \
-	run_ios_ui=$ios_ui "test_variants=$test_variants" "native_os=$native_os" "probe_os=$probe_os" "swtpm_runners=$swtpm_runners"; do
+	run_ios_ui=$ios_ui "test_variants=$test_variants" "native_os=$native_os" "probe_os=$probe_os" "swtpm_runners=$swtpm_runners" "linux_runner=$lin" \
+	"mac_runner=$mac"; do
 	echo "$kv"
 	if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$kv" >>"$GITHUB_OUTPUT"; fi
 done
