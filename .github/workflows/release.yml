@@ -28,8 +28,8 @@ permissions:
 env:
   GO_VERSION: "1.27.4"
   # The repo the attestations are issued for. It is github.repository, never
-  # a literal, so a rename/transfer (vanlid/nvolt-pkcs11 -> pqvolt/pqvolt is
-  # still open) needs no workflow edit. The one literal lives in the signer
+  # a literal, so a rename/transfer needs no workflow edit (the repo moved
+  # from vanlid/nvolt-pkcs11 to pqvolt/pqvolt; rc2 and older stay attested to the old slug). The one literal lives in the signer
   # (deploy/signer), which must name the same slug for `gh attestation verify
   # --repo`. NDK: the one scripts/android-env.sh installs and the app pins.
   ATTEST_REPO: ${{ github.repository }}
@@ -845,7 +845,7 @@ jobs:
 
           Corresponding source / build recipe: these modules are reproducible from
           the pinned tags above with build/pkcs11/build-module.sh in the
-          nvolt-pkcs11 repository, which fetches each component at its tag and links
+          pqvolt repository (pqvolt/pqvolt), which fetches each component at its tag and links
           them into the module.
           EOF
 

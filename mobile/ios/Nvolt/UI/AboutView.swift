@@ -6,7 +6,7 @@ import SwiftUI
 enum About {
     static let attribution =
         "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io."
-    static let repoURL = URL(string: "https://github.com/vanlid/nvolt-pkcs11")!
+    static let repoURL = URL(string: "https://github.com/pqvolt/pqvolt")!
 
     /// The bundled LICENSE (MIT with Commons Clause), or nil if missing.
     static func licenseText(bundle: Bundle = .main) -> String? {

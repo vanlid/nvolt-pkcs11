@@ -7,7 +7,8 @@
 # --- Everywhere ---------------------------------------------------------------
 ** :: github\.com/iluxav/nvolt :: Go module path (kept for upstream merges)
 ** :: iluxav/nvolt :: upstream repository (attribution; upstream release tracking)
-** :: vanlid/nvolt-pkcs11 :: this fork's GitHub repository slug (user ruling 2026-12-05: repo stays vanlid/nvolt-pkcs11)
+** :: pqvolt/pqvolt :: this fork's GitHub repository slug (the repo moved from vanlid/nvolt-pkcs11 to the pqvolt org, user ruling 2026-12-06)
+** :: vanlid/nvolt-pkcs11 :: former slug, kept in history and older release notes
 ** :: \.nvolt :: vault dirs .nvolt/ and ~/.nvolt (format compatibility with upstream nvolt)
 ** :: NVOLT_[A-Z0-9_]* :: NVOLT_* environment variables (PQVOLT_* is only an alias)
 ** :: nvolt:// :: QR onboarding link scheme the apps register (pinned in internal/compat)
@@ -77,7 +78,6 @@ deploy/signer/Dockerfile :: /data/nvolt :: the signer's config dir in its data v
 .github/workflows/*.yml :: -Pnvolt\.[a-z]+ :: Gradle properties of mobile/android (nvolt.aar, nvolt.unsigned)
 .github/workflows/ci.yml :: RUNNER_TEMP/nvolt-(token|config)2? :: CI temp dirs
 .github/workflows/ci.yml :: ONLY_TESTING: NvoltU?I?Tests :: Xcode test target names (PRODUCT_MODULE_NAME Nvolt kept, ledger iOS identity)
-.github/workflows/release.yml :: nvolt-pkcs11 repository :: this fork's repository name (GPL notice)
 
 # --- Docs: links to design notes whose file names contain nvolt -----------------------
 docs/*.md :: superpowers/specs/[0-9-]+nvolt-[a-z0-9-]+\.md :: file name of a design spec (docs/superpowers is not renamed)
@@ -101,8 +101,6 @@ docs/docs.html :: nvolt-windows- :: Windows alias copies of the release assets
 README.md :: bin/nvolt :: alias symlink of make build
 README.md :: cmd/nvolt :: cmd/nvolt builds the alias binary
 docs/*.html :: cmd/nvolt :: cmd/nvolt builds the alias binary
-README.md :: cd nvolt-pkcs11 :: clone directory of this fork's repository
-docs/*.html :: cd nvolt-pkcs11 :: clone directory of this fork's repository
 README.md :: !requires-nvolt-hybrid :: marker file name in vaults (pinned)
 docs/docs.html :: !requires-nvolt-hybrid :: marker file name in vaults (pinned)
 README.md :: (nvolt/pqvolt|pqvolt/nvolt) :: older binaries were called nvolt

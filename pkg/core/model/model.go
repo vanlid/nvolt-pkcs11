@@ -123,7 +123,7 @@ func (w *WrappedKeyV2) validate() error {
 const MarkerFileName = "!requires-nvolt-hybrid.json"
 
 // MarkerMessage is the human-readable part of the marker.
-const MarkerMessage = "This vault uses hybrid (post-quantum) keys. Upgrade nvolt (vanlid/nvolt-pkcs11 >= hybrid release) to write to it."
+const MarkerMessage = "This vault uses hybrid (post-quantum) keys. Upgrade nvolt (pqvolt/pqvolt >= hybrid release) to write to it."
 
 // markerPEMType is the PEM block type of the marker's public_key: old
 // binaries print it in their "unexpected PEM block type" error.

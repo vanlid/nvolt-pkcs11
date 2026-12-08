@@ -5,7 +5,7 @@ pqvolt is a secrets manager, so security reports are welcome and handled first.
 ## Reporting a vulnerability
 
 Please report privately through GitHub:
-**[Report a vulnerability](https://github.com/vanlid/nvolt-pkcs11/security/advisories/new)**
+**[Report a vulnerability](https://github.com/pqvolt/pqvolt/security/advisories/new)**
 (the repository's Security tab, "Report a vulnerability").
 
 Please do **not** open a public issue, pull request or discussion for a vulnerability until a fix is

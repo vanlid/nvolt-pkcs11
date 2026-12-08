@@ -9,7 +9,7 @@
 
     <!-- Open Graph / Social Media -->
     <meta property="og:type" content="website">
-    <meta property="og:url" content="https://github.com/vanlid/nvolt-pkcs11">
+    <meta property="og:url" content="https://github.com/pqvolt/pqvolt">
     <meta property="og:title" content="pqvolt - Git-native secrets with hardware keys and hybrid post-quantum wraps">
     <meta property="og:description" content="Encrypted environment variables in Git. Per-machine keys on a TPM, YubiKey, Secure Enclave or StrongBox; classical + ML-KEM-768 wraps. Based on nvolt by iluxav.">
     <meta property="og:image" content="assets/og-image.png">
@@ -63,7 +63,7 @@
                     <a href="#how-it-works">How It Works</a>
                     <a href="#comparison">pqvolt and nvolt</a>
                     <a href="docs.html">Docs</a>
-                    <a href="https://github.com/vanlid/nvolt-pkcs11" target="_blank" rel="noopener">GitHub</a>
+                    <a href="https://github.com/pqvolt/pqvolt" target="_blank" rel="noopener">GitHub</a>
                 </div>
                 <a href="#get-started" class="btn btn-primary">Get Started</a>
             </div>
@@ -87,7 +87,7 @@
                 </p>
                 <div class="hero-cta">
                     <a href="#get-started" class="btn btn-large btn-primary">Get Started</a>
-                    <a href="https://github.com/vanlid/nvolt-pkcs11" class="btn btn-large btn-secondary" target="_blank" rel="noopener">
+                    <a href="https://github.com/pqvolt/pqvolt" class="btn btn-large btn-secondary" target="_blank" rel="noopener">
                         <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
                             <path fill-rule="evenodd" d="M10 0C4.477 0 0 4.484 0 10.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0110 4.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.203 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.942.359.31.678.921.678 1.856 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0020 10.017C20 4.484 15.522 0 10 0z" clip-rule="evenodd"/>
                         </svg>
@@ -125,7 +125,7 @@
                 </div>
             </div>
             <div class="quick-install-card">
-                <code>curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh</code>
+                <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
                 <button class="btn btn-small btn-secondary" onclick="copyCode(this)">Copy</button>
             </div>
             <div class="hero-terminal">
@@ -424,19 +424,19 @@
                 <div class="tab-content active" data-tab="script">
                     <div class="code-block large">
                         <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                        <code>curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh</code>
+                        <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
                     </div>
                 </div>
 
                 <div class="tab-content" data-tab="source">
                     <div class="code-block large">
                         <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                        <code>git clone https://github.com/vanlid/nvolt-pkcs11.git
-cd nvolt-pkcs11
+                        <code>git clone https://github.com/pqvolt/pqvolt.git
+cd pqvolt
 go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt</code>
                     </div>
                 </div>
-                <p>Release candidates and dev builds: see <a href="docs.html#installation">Installation</a>. Binaries and the apps are on <a href="https://github.com/vanlid/nvolt-pkcs11/releases">GitHub Releases</a>. <code>nvolt</code> is installed as an alias of <code>pqvolt</code>.</p>
+                <p>Release candidates and dev builds: see <a href="docs.html#installation">Installation</a>. Binaries and the apps are on <a href="https://github.com/pqvolt/pqvolt/releases">GitHub Releases</a>. <code>nvolt</code> is installed as an alias of <code>pqvolt</code>.</p>
             </div>
 
             <div class="quick-start">
@@ -479,7 +479,7 @@ go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt</code>
 
                 <div class="cta-footer">
                     <a href="docs.html" class="btn btn-large btn-primary">Read the Documentation</a>
-                    <a href="https://github.com/vanlid/nvolt-pkcs11" class="btn btn-large btn-secondary" target="_blank" rel="noopener">View on GitHub</a>
+                    <a href="https://github.com/pqvolt/pqvolt" class="btn btn-large btn-secondary" target="_blank" rel="noopener">View on GitHub</a>
                 </div>
             </div>
         </div>
@@ -507,10 +507,10 @@ go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt</code>
                 <div class="footer-section">
                     <h4>pqvolt</h4>
                     <ul>
-                        <li><a href="https://github.com/vanlid/nvolt-pkcs11" target="_blank" rel="noopener">GitHub</a></li>
-                        <li><a href="https://github.com/vanlid/nvolt-pkcs11/issues" target="_blank" rel="noopener">Issues</a></li>
-                        <li><a href="https://github.com/vanlid/nvolt-pkcs11/releases" target="_blank" rel="noopener">Releases</a></li>
-                        <li><a href="https://github.com/vanlid/nvolt-pkcs11/security/advisories/new" target="_blank" rel="noopener">Report a vulnerability</a></li>
+                        <li><a href="https://github.com/pqvolt/pqvolt" target="_blank" rel="noopener">GitHub</a></li>
+                        <li><a href="https://github.com/pqvolt/pqvolt/issues" target="_blank" rel="noopener">Issues</a></li>
+                        <li><a href="https://github.com/pqvolt/pqvolt/releases" target="_blank" rel="noopener">Releases</a></li>
+                        <li><a href="https://github.com/pqvolt/pqvolt/security/advisories/new" target="_blank" rel="noopener">Report a vulnerability</a></li>
                     </ul>
                 </div>
 

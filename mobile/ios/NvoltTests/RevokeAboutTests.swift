@@ -92,7 +92,7 @@ final class RevokeAboutTests: XCTestCase {
         XCTAssertEqual(About.attribution,
                        "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io.")
         XCTAssertFalse(About.attribution.contains("fork of"))
-        XCTAssertEqual(About.repoURL.absoluteString, "https://github.com/vanlid/nvolt-pkcs11")
+        XCTAssertEqual(About.repoURL.absoluteString, "https://github.com/pqvolt/pqvolt")
     }
 
     func testBundledLicenseIsTheRepoLicense() throws {

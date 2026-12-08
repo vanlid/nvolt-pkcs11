@@ -216,7 +216,7 @@ func TestInstallShFallsBackToNvoltAsset(t *testing.T) {
 		t.Fatalf("nvolt alias: %q, %v", target, err)
 	}
 	log, _ := os.ReadFile(logPath)
-	want := "/releases/download/v1.0.24-p11/pqvolt-linux-amd64\n" + "https://github.com/vanlid/nvolt-pkcs11/releases/download/v1.0.24-p11/nvolt-linux-amd64\n"
+	want := "/releases/download/v1.0.24-p11/pqvolt-linux-amd64\n" + "https://github.com/pqvolt/pqvolt/releases/download/v1.0.24-p11/nvolt-linux-amd64\n"
 	if !strings.Contains(string(log), want) {
 		t.Errorf("download order %q, want pqvolt then nvolt", log)
 	}
