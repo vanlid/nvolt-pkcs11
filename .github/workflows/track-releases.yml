@@ -30,10 +30,9 @@ on:
     - cron: "17 4 * * *"
   workflow_dispatch: {}
 
+# Read-only by default; each job gets only the write scopes it uses.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 jobs:
   # ---------------------------------------------------------------------
@@ -42,9 +41,12 @@ jobs:
   wolf-track:
     name: Track wolfSSL/wolfTPM/wolfPKCS11 releases
     runs-on: ubuntu-latest
+    permissions:
+      contents: write        # push the bump branch
+      pull-requests: write   # open the bump PR
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Fetch latest upstream wolf release tags
         id: fetch
@@ -144,7 +146,7 @@ jobs:
 
           # Idempotency: skip if a PR for this exact branch is already open.
           existing=$(gh pr list --state open --json headRefName --jq '.[].headRefName')
-          if printf '%s\n' "$existing" | grep -qxF "$branch"; then
+          if grep -qxF "$branch" <<<"$existing"; then
             echo "PR already open for $branch — no-op."
             exit 0
           fi
@@ -180,8 +182,34 @@ jobs:
 
           git push origin "$branch"
 
+          # Upstream release notes are untrusted text: fetched into files, parsed
+          # by .github/scripts/wolf-vulns.sh (caps length, defuses @mentions) and
+          # only ever passed on via --body-file, never spliced into the script text via a GitHub expression.
+          vulns_file=$(mktemp)
+          collect_vulns() {
+            local name="$1" repo="$2" old="$3" new="$4" notes section
+            [[ "$old" == "$new" ]] && return 0
+            notes=$(mktemp)
+            gh release view "$new" -R "$repo" --json body -q .body > "$notes" 2>/dev/null || return 0
+            section=$(.github/scripts/wolf-vulns.sh "$notes" || true)
+            if [[ -n "$section" ]]; then
+              {
+                echo "### $name \`$new\` release notes: Vulnerabilities"
+                echo
+                printf '%s\n\n' "$section"
+              } >> "$vulns_file"
+            fi
+          }
+          collect_vulns wolfSSL wolfSSL/wolfssl "$WOLFSSL_TAG" "$new_wolfssl"
+          collect_vulns wolfTPM wolfSSL/wolfTPM "$WOLFTPM_TAG" "$new_wolftpm"
+          collect_vulns wolfPKCS11 wolfSSL/wolfPKCS11 "$WOLFPKCS11_TAG" "$new_wolfpkcs11"
+
           body_file=$(mktemp)
           {
+            if [[ -s "$vulns_file" ]]; then
+              echo "**Security-relevant: yes (CVEs listed below)**"
+              echo
+            fi
             echo "Automated pin bump detected by \`.github/workflows/track-releases.yml\`."
             echo
             echo "| Component | Old pin | New pin |"
@@ -190,7 +218,13 @@ jobs:
             echo "| wolfTPM | \`$WOLFTPM_TAG\` | \`$new_wolftpm\` |"
             echo "| wolfPKCS11 | \`$WOLFPKCS11_TAG\` | \`$new_wolfpkcs11\` |"
             echo
-            echo "Verify \`build/pkcs11/build-module.sh\` still builds against the new tags before merging — the release matrix (\`release.yml\`) will rebuild and publish \`nvolt-*\` (pkcs11), \`nvolt-*-no-pkcs11-static\` and \`nvolt-*-tpm-static\` once this lands on \`$BASE_REF\`."
+            echo "Verify \`build/pkcs11/build-module.sh\` still builds against the new tags before merging — the release matrix (\`release.yml\`) will rebuild and publish \`pqvolt-*\` (pkcs11), \`pqvolt-*-no-pkcs11-static\` and \`pqvolt-*-tpm-static\` once this lands on \`$BASE_REF\`."
+            if [[ -s "$vulns_file" ]]; then
+              echo
+              echo "## Upstream-reported vulnerabilities (copied from the release notes)"
+              echo
+              cat "$vulns_file"
+            fi
           } > "$body_file"
 
           gh pr create \
@@ -205,9 +239,12 @@ jobs:
   upstream-track:
     name: Track upstream iluxav/nvolt releases
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write          # open the tracking issue
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
@@ -268,14 +305,14 @@ jobs:
 
           # Idempotency: skip if an open issue with this exact title exists.
           existing=$(gh issue list --state open --json title --jq '.[].title')
-          if printf '%s\n' "$existing" | grep -qxF "$title"; then
+          if grep -qxF "$title" <<<"$existing"; then
             echo "Tracking issue already open for $UPSTREAM_TAG — no-op."
             exit 0
           fi
 
           body_file=$(mktemp)
           {
-            echo "iluxav/nvolt published release \`$UPSTREAM_TAG\`, which this fork (vanlid/nvolt-pkcs11) has not yet merged or rebased onto."
+            echo "iluxav/nvolt published release \`$UPSTREAM_TAG\`, which this fork (pqvolt/pqvolt) has not yet merged or rebased onto."
             echo
             echo "Auto-merging is not attempted here — this fork carries fork-only PKCS#11/TPM changes that a blind merge/rebase could silently conflict with. Please review and merge manually:"
             echo
@@ -284,7 +321,7 @@ jobs:
             echo "git merge upstream/$UPSTREAM_TAG   # or: git rebase upstream/$UPSTREAM_TAG"
             echo '```'
             echo
-            echo "Once merged, the release matrix (\`.github/workflows/release.yml\`) will rebuild and publish \`nvolt-*\` (pkcs11), \`nvolt-*-no-pkcs11-static\` and \`nvolt-*-tpm-static\` reflecting both this upstream tag and the pinned wolf tags."
+            echo "Once merged, the release matrix (\`.github/workflows/release.yml\`) will rebuild and publish \`pqvolt-*\` (pkcs11), \`pqvolt-*-no-pkcs11-static\` and \`pqvolt-*-tpm-static\` reflecting both this upstream tag and the pinned wolf tags."
             echo
             echo "Opened automatically by \`.github/workflows/track-releases.yml\`."
           } > "$body_file"

@@ -1,0 +1,21 @@
+Module: OpenSC (YubiKey, smart cards)
+  Path:  /opt/homebrew/lib/opensc-pkcs11.so
+  Token: PIV_II
+    Protection: PIN in hardware
+    no key pqvolt can use yet (PIV slot 9d holds another key or certificate)
+    PIV slots seen in use: 9d (a key without a certificate is not shown here).
+    A key in a retired slot (82-95) is only listed when the card has a PIV Key History object;
+    ykman does not write one. If your key is in a retired slot, add the object yourself
+    (it only changes what OpenSC lists, no key is touched; 0x14 = 20 retired slots, 82-95).
+    Import overwrites an existing object, so check for one first (an error means there is none):
+      ykman piv objects export KEY_HISTORY -
+    If it prints data, keep a copy (ykman piv objects export KEY_HISTORY key-history.old.bin). Then
+    write the object, on macOS/Linux:
+      printf '\xc1\x01\x14\xc2\x01\x00\xfe\x00' > key-history.bin
+    or in Windows PowerShell (printf does not work in cmd or PowerShell):
+      [IO.File]::WriteAllBytes("$PWD\key-history.bin", [byte[]](0xc1,0x01,0x14,0xc2,0x01,0x00,0xfe,0x00))
+    and import it:
+      ykman piv objects import KEY_HISTORY key-history.bin
+    For a new key on a YubiKey: run `ykman piv info`, pick a slot that is empty, and use it with
+    `ykman piv keys generate --algorithm ECCP256 <slot> pub.pem` (this replaces whatever is in the slot),
+    then `ykman piv certificates generate --subject "CN=pqvolt" <slot> pub.pem`.

@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
@@ -18,10 +20,12 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "nvolt",
-	Short: "nvolt - GitHub-native, Zero-Trust encrypted environment variable manager",
-	Long: `nvolt is a Zero-Trust CLI for managing encrypted environment variables
-without a centralized backend, login, or organization model.
+	Use:   "pqvolt",
+	Short: "pqvolt - GitHub-native, Zero-Trust encrypted environment variable manager (post-quantum hybrid)",
+	Long: `pqvolt is a Zero-Trust CLI for managing encrypted environment variables
+without a centralized backend, login, or organization model. It is based
+on nvolt by iluxav and reads and writes the same vaults (.nvolt/, ~/.nvolt);
+the nvolt command name is kept as an alias of pqvolt.
 
 All data lives in Git repositories, with encryption/decryption happening
 locally using per-machine keypairs. Access control is cryptographically
@@ -82,9 +86,23 @@ enforced through wrapped key files.`,
 // doesn't dump the full flag usage — that's only noise for errors like a wrong
 // PIN or an unsupported operation.
 func Execute() error {
+	applyEnvAliases()
+	// The FIDO2 PIN is asked once per command and kept in memory only for
+	// that command's own later assertions (rc2 finding 7 d).
+	defer keyprovider.ForgetFIDO2PIN()
 	rootCmd.SilenceErrors = true
 	rootCmd.SilenceUsage = true
-	return rootCmd.Execute()
+	return userError(rootCmd.Execute())
+}
+
+// userError shortens errors that have one fixed user-facing message: a
+// locked login keychain is reported with exactly that message (the wrapping
+// "failed to unwrap ... pq decapsulate ..." chain says nothing useful).
+func userError(err error) error {
+	if errors.Is(err, keyprovider.ErrKeychainLocked) {
+		return keyprovider.ErrKeychainLocked
+	}
+	return err
 }
 
 func init() {

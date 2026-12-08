@@ -1,0 +1,32 @@
+{
+  "schema": "nvolt-vector/1",
+  "test_only": true,
+  "name": "x25519-classical-default",
+  "description": "TEST ONLY — private keys are public. classical-v1 (no ML-KEM) wrap, x25519 classical key, org-vault context (project \"demo\", environment \"default\")",
+  "classical": {
+    "key_type": "x25519",
+    "private_key_format": "x25519-scalar-b64",
+    "private_key": "NrjAliul3+HFQzF7sMuQIgwPWtKgeF/Ajkk02OcEF/E=",
+    "public_key_spki_b64": "MCowBQYDK2VuAyEAXeTLVB9viqWTgSTAkqzZkoJ/V1RVZXNaon0MNNyE1DI="
+  },
+  "context": {
+    "machine_id": "vector-x25519-classical",
+    "project": "demo",
+    "environment": "default"
+  },
+  "wrap_file": {
+    "version": 2,
+    "scheme": "classical-v1",
+    "machine_id": "vector-x25519-classical",
+    "classical": {
+      "alg": "x25519",
+      "public_key_fingerprint": "SHA256:b7zDTSYXHqtxQVPHhbyz3c17yUQPH71PACKED9Chg+A=",
+      "ct": "rqNwQbaXQraQR3y7vt9H1nyOY45GdI8JXcA4IRkjvjs="
+    },
+    "nonce": "P4r0tzBrEKqmNd+r",
+    "wrapped_key": "UnpTSdRrzB8CUJVVJwTXDkPKksJnR7ifnn/ejRaH4s1lHEvu4AYOKt+eVTmY06Fe",
+    "granted_by": "genvectors",
+    "granted_at": "2026-12-05T00:00:00Z"
+  },
+  "expected_master_key": "KAgmqPY2ySxTLmg3oTA7IJU+DENtlx9DmPPLnOc5FUg="
+}

@@ -7,23 +7,31 @@ import (
 var joinCmd = &cobra.Command{
 	Use:   "join [org/repo]",
 	Short: "Join an existing vault",
-	Long: `Register this machine to an existing nvolt vault.
+	Long: `Register this machine to an existing pqvolt vault.
 
 For local mode (vault in current directory):
-  nvolt join
+  pqvolt join
 
 For global mode (shared vault repository):
-  nvolt join org/repo
-  nvolt join --repo org/repo
+  pqvolt join org/repo
+  pqvolt join --repo org/repo
 
 This command:
 1. Generates a keypair for this machine (if not already present)
 2. Registers the machine's public key to the vault
 3. In global mode: clones the repository to ~/.nvolt/orgs/org/repo
 
+With --pkcs11, the vault is checked for the on-card key before a machine
+ID is chosen: a key the vault already lists keeps that machine's ID, and
+if taking it over fails nothing is left behind (re-run join to retry).
+
+If the local vault (./.nvolt) already lists this machine's key under
+another machine (the same hardware key on a new computer), pqvolt asks
+before taking over that identity; --adopt-identity answers yes (CI).
+
 After joining, you'll need someone with push access to grant you
 access to specific environments using:
-  nvolt machine grant <your-machine-id> -e <environment>`,
+  pqvolt machine grant <your-machine-id> -e <environment>`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Get repo from flag or positional argument
@@ -46,6 +54,7 @@ access to specific environments using:
 
 func init() {
 	joinCmd.Flags().StringP("repo", "r", "", "Git repository URL (org/repo format)")
+	addAdoptIdentityFlag(joinCmd)
 	addPKCS11EnrollFlags(joinCmd)
 	rootCmd.AddCommand(joinCmd)
 }

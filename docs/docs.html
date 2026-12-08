@@ -3,14 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="nvolt documentation - Learn how to use nvolt, the zero-trust, git-native secret manager for developers.">
-    <title>Documentation - nvolt</title>
+    <meta name="description" content="pqvolt documentation: the Git-native secret manager with hardware keys and hybrid post-quantum key wrapping. pqvolt is an unofficial fork of nvolt by iluxav.">
+    <title>Documentation - pqvolt</title>
 
     <!-- Favicon -->
-    <link rel="icon" type="image/png" sizes="32x32" href="assets/logo.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="assets/logo.png">
-    <link rel="shortcut icon" href="assets/logo.png">
-    <link rel="apple-touch-icon" sizes="180x180" href="assets/logo.png">
+    <link rel="icon" type="image/svg+xml" href="assets/pqvolt-icon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
+    <link rel="icon" href="assets/favicon.ico" sizes="16x16 32x32 48x48">
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
 
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="docs.css">
@@ -24,14 +25,14 @@
         <div class="container">
             <div class="nav-wrapper">
                 <a href="index.html" class="logo">
-                    <img src="assets/logo.png" alt="nvolt logo" width="140" height="auto">
+                    <picture><source srcset="assets/pqvolt-icon.svg" type="image/svg+xml"><img src="assets/logo.png" alt="pqvolt logo" width="40" height="40"></picture>
                 </a>
                 <div class="nav-links">
                     <a href="index.html#features">Features</a>
                     <a href="index.html#how-it-works">How It Works</a>
-                    <a href="index.html#comparison">Comparison</a>
+                    <a href="index.html#comparison">pqvolt and nvolt</a>
                     <a href="docs.html" class="active">Docs</a>
-                    <a href="https://github.com/iluxav/nvolt" target="_blank" rel="noopener">GitHub</a>
+                    <a href="https://github.com/pqvolt/pqvolt" target="_blank" rel="noopener">GitHub</a>
                 </div>
             </div>
         </div>
@@ -44,6 +45,8 @@
                 <div class="docs-section">
                     <h4>Getting Started</h4>
                     <ul>
+                        <li><a href="#about">About pqvolt</a></li>
+                        <li><a href="#status">Status</a></li>
                         <li><a href="#installation">Installation</a></li>
                         <li><a href="#quick-start">Quick Start</a></li>
                         <li><a href="#concepts">Core Concepts</a></li>
@@ -51,39 +54,51 @@
                 </div>
 
                 <div class="docs-section">
-                    <h4>Usage</h4>
+                    <h4>Commands</h4>
                     <ul>
-                        <li><a href="#init">nvolt init</a></li>
-                        <li><a href="#join">nvolt join</a></li>
-                        <li><a href="#push">nvolt push</a></li>
-                        <li><a href="#pull">nvolt pull</a></li>
-                        <li><a href="#run">nvolt run</a></li>
-                        <li><a href="#machine">Machine Management</a></li>
-                        <li><a href="#vault">Vault Commands</a></li>
+                        <li><a href="#init">init / join</a></li>
+                        <li><a href="#push">push / pull / run</a></li>
+                        <li><a href="#machine">machine</a></li>
+                        <li><a href="#machine-upgrade">machine upgrade</a></li>
+                        <li><a href="#machine-forget">machine forget</a></li>
+                        <li><a href="#rebind">rebind</a></li>
+                        <li><a href="#vault">vault / status</a></li>
+                        <li><a href="#key-rotation">rotate / sync</a></li>
+                        <li><a href="#pkcs11">pkcs11</a></li>
+                        <li><a href="#mobile-link">mobile link</a></li>
                     </ul>
                 </div>
 
                 <div class="docs-section">
-                    <h4>Advanced</h4>
+                    <h4>Keys</h4>
                     <ul>
-                        <li><a href="#modes">Local vs Global Mode</a></li>
-                        <li><a href="#environments">Environments</a></li>
-                        <li><a href="#access-control">Access Control</a></li>
-                        <li><a href="#key-rotation">Key Rotation</a></li>
+                        <li><a href="#key-sources">Key sources and types</a></li>
+                        <li><a href="#hardware">Hardware keys (PKCS#11)</a></li>
+                        <li><a href="#tpm">Built-in TPM module</a></li>
+                        <li><a href="#yubikey">YubiKey</a></li>
+                        <li><a href="#ssh-keys">SSH keys</a></li>
+                        <li><a href="#apps">Mobile apps</a></li>
                     </ul>
                 </div>
 
                 <div class="docs-section">
                     <h4>Security</h4>
                     <ul>
-                        <li><a href="#cryptography">Cryptography</a></li>
+                        <li><a href="#cryptography">Wraps and schemes</a></li>
+                        <li><a href="#policy">Vault policy</a></li>
+                        <li><a href="#sealers">Sealers</a></li>
+                        <li><a href="#protection">Protection levels</a></li>
+                        <li><a href="#known-limits">Known limits</a></li>
                         <li><a href="#best-practices">Best Practices</a></li>
                     </ul>
                 </div>
 
                 <div class="docs-section">
-                    <h4>CI/CD</h4>
+                    <h4>More</h4>
                     <ul>
+                        <li><a href="#migration">Migration (p11/rc1)</a></li>
+                        <li><a href="#env-vars">Environment variables</a></li>
+                        <li><a href="#modes">Local vs Global Mode</a></li>
                         <li><a href="#github-actions">GitHub Actions</a></li>
                         <li><a href="#gitlab-ci">GitLab CI</a></li>
                     </ul>
@@ -93,81 +108,110 @@
 
         <!-- Main Content -->
         <main class="docs-content">
-            <h1>nvolt Documentation</h1>
-            <p class="lead">Learn how to securely manage your environment variables with nvolt.</p>
+            <h1>pqvolt Documentation</h1>
+            <p class="lead">Encrypted environment variables in Git, with per-machine keys, hardware keys and hybrid post-quantum key wrapping.</p>
+
+            <section id="about">
+                <h2>About pqvolt</h2>
+                <p><strong>pqvolt</strong> (formerly nvolt-pkcs11) is an unofficial fork of <a href="https://github.com/iluxav/nvolt">nvolt</a>, maintained by <a href="https://github.com/vanlid">vanlid</a>. nvolt itself is created by <a href="https://github.com/iluxav">iluxav</a> (<a href="https://nvolt.io">nvolt.io</a>). This fork is not affiliated with nvolt.io: please report problems with it <a href="https://github.com/pqvolt/pqvolt/issues">in this fork's issue tracker</a>, not upstream.</p>
+                <p>The command is <code>pqvolt</code>; every install also provides <code>nvolt</code> as an alias. Vaults (<code>.nvolt/</code>, <code>~/.nvolt</code>) and <code>NVOLT_*</code> environment variables are unchanged (<code>PQVOLT_*</code> is accepted as an alias and wins).</p>
+                <p>Added on top of nvolt: PKCS#11 hardware keys (TPM, YubiKey), EC (P-256/384/521), X25519 and SSH machine keys, the Mac's Secure Enclave, hybrid post-quantum wraps (classical + ML-KEM-768), a vault policy, revocation that rotates, <code>machine forget</code>, and Android/iOS apps.</p>
+            </section>
+
+            <section id="status">
+                <h2>Status</h2>
+                <p>pqvolt is a small, volunteer-run fork in active development. The release workflow publishes three channels on <a href="https://github.com/pqvolt/pqvolt/releases">GitHub Releases</a>:</p>
+                <table>
+                    <thead><tr><th>Channel</th><th>Tag</th><th>Release</th><th>Install</th></tr></thead>
+                    <tbody>
+                        <tr><td>stable</td><td><code>v&lt;upstream X.Y.Z&gt;.&lt;N&gt;-p11</code></td><td>full release ("Latest")</td><td>default</td></tr>
+                        <tr><td>release candidate</td><td><code>v&lt;upstream X.Y.Z&gt;.&lt;N&gt;-rc&lt;M&gt;</code></td><td>prerelease</td><td><code>PQVOLT_TAG=&lt;tag&gt;</code></td></tr>
+                        <tr><td>dev</td><td><code>dev</code> (rolling)</td><td>prerelease</td><td><code>PQVOLT_TAG=dev</code></td></tr>
+                    </tbody>
+                </table>
+                <div class="info-box">
+                    <strong>Note:</strong> these docs describe the v1.0.25.2 line (rc2). Hybrid keys, EC/X25519/SSH keys, the TPM-sealed PIN, <code>machine forget</code> and the apps are in the v1.0.25.2 release candidates and dev builds. Until a v1.0.25.2 stable (<code>-p11</code>) release exists, the default install does not have them. Only the latest release gets security fixes (<a href="../SECURITY.md">SECURITY.md</a>).
+                </div>
+            </section>
 
             <!-- Installation -->
             <section id="installation">
                 <h2>Installation</h2>
 
-                <h3>macOS</h3>
+                <h3>Install script (macOS, Linux, Git Bash on Windows)</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>brew install nvolt</code>
+                    <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
+                </div>
+                <p>It downloads the release asset for your OS and architecture from GitHub Releases, checks it against the release's <code>SHA256SUMS</code>, installs <code>pqvolt</code> in <code>/usr/local/bin</code> and adds <code>nvolt</code> as an alias (a symlink; a copy on Windows). <code>PQVOLT_TAG=dev</code> or <code>PQVOLT_TAG=&lt;tag&gt;</code> picks another release, <code>PQVOLT_INSTALL_DIR</code> another directory (<code>NVOLT_TAG</code>/<code>NVOLT_INSTALL_DIR</code> work too).</p>
+
+                <h3>Release candidates and dev builds</h3>
+                <p>Every release carries its own <code>install.sh</code>:</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh</code>
                 </div>
 
-                <h3>Linux</h3>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>curl -fsSL https://install.nvolt.io/latest/install.sh | bash</code>
-                </div>
+                <h3>Which binary</h3>
+                <ul>
+                    <li><code>pqvolt-&lt;os&gt;-&lt;arch&gt;</code> (Windows: <code>.exe</code>, also published as <code>nvolt-windows-&lt;arch&gt;.exe</code>): the default build, with PKCS#11 and, on Linux and Windows, the built-in TPM module.</li>
+                    <li><code>pqvolt-linux-&lt;arch&gt;-no-pkcs11-static</code>: software keys only, fully static (containers).</li>
+                    <li><code>pqvolt-linux-&lt;arch&gt;-tpm-static</code>: fully static with wolfPKCS11 linked in.</li>
+                    <li><code>pqvolt-android.apk</code>, <code>pqvolt-ios.ipa</code>: the <a href="#apps">mobile apps</a>.</li>
+                </ul>
 
-                <h3>From Source</h3>
+                <h3>From source</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>git clone https://github.com/iluxav/nvolt.git
-cd nvolt
-go build -o nvolt ./cmd/nvolt
-sudo mv nvolt /usr/local/bin/</code>
+                    <code>git clone https://github.com/pqvolt/pqvolt.git
+cd pqvolt
+go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt   # PKCS#11 for external modules
+# CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt   # software keys only, static
+# make install-embedded                             # PKCS#11 + built-in TPM module (Linux/Windows)
+# make pqvolt-se                                    # macOS Secure Enclave helper</code>
                 </div>
+                <p>A build without <code>-tags pkcs11</code> has no working <code>pkcs11</code> commands ("this pqvolt was not built with PKCS#11 support").</p>
 
                 <h3>Verify Installation</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt --version</code>
+                    <code>pqvolt --version</code>
                 </div>
             </section>
 
             <!-- Quick Start -->
             <section id="quick-start">
                 <h2>Quick Start</h2>
-                <p>Get up and running with nvolt in under a minute:</p>
 
                 <h3>1. Initialize a Vault</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Initialize in current directory (local mode)
-nvolt init
+                    <code># In the current directory (local mode)
+pqvolt init
 
-# OR initialize with a GitHub repo (global mode)
-nvolt init --repo my-org/nvolt-secrets</code>
+# OR in a dedicated GitHub repo (global mode)
+pqvolt init --repo my-org/secrets</code>
                 </div>
 
                 <h3>2. Push Your Secrets</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># From a .env file
-nvolt push -f .env.production -e production
-
-# Or set secrets directly with -k flag
-nvolt push -k DATABASE_URL=postgres://localhost:5432/mydb -k API_KEY=secret123</code>
+                    <code>pqvolt push -f .env.production -e production
+pqvolt push -k DATABASE_URL=postgres://localhost:5432/mydb -k API_KEY=secret123</code>
                 </div>
 
-                <h3>3. Pull Secrets</h3>
+                <h3>3. Pull or Run</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># View secrets
-nvolt pull -e production
-
-# Write to file
-nvolt pull -e production > .env</code>
+                    <code>pqvolt pull -e production
+pqvolt run -e production npm start</code>
                 </div>
 
-                <h3>4. Run Your Application</h3>
+                <h3>4. Optional: hybrid post-quantum wraps</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Load secrets and run command
-nvolt run -e production npm start</code>
+                    <code>pqvolt machine upgrade
+pqvolt vault policy --min-scheme hybrid</code>
                 </div>
             </section>
 
@@ -176,262 +220,426 @@ nvolt run -e production npm start</code>
                 <h2>Core Concepts</h2>
 
                 <h3>Projects</h3>
-                <p>A project represents your application. nvolt automatically detects the project name from:</p>
-                <ul>
-                    <li><code>package.json</code> → <code>name</code> (Node.js)</li>
-                    <li><code>go.mod</code> → full module path (Go)</li>
-                    <li><code>Cargo.toml</code> → <code>package.name</code> (Rust)</li>
-                    <li><code>pyproject.toml</code> → <code>project.name</code> (Python)</li>
-                    <li>Current directory name (fallback)</li>
-                </ul>
-                <p>You can override the project name with <code>-p my-project</code>.</p>
+                <p>A project is your application. pqvolt detects its name from <code>package.json</code>, <code>go.mod</code>, <code>Cargo.toml</code> or <code>pyproject.toml</code>, else the directory name. Override with <code>-p my-project</code>.</p>
 
                 <h3>Environments</h3>
-                <p>Environments separate secrets for different deployment stages:</p>
-                <ul>
-                    <li><code>default</code> - Development (default)</li>
-                    <li><code>staging</code> - Staging environment</li>
-                    <li><code>production</code> - Production environment</li>
-                    <li>Custom environments as needed</li>
-                </ul>
+                <p>Environments (<code>default</code>, <code>staging</code>, <code>production</code>, ...) separate secrets and access. They are created on the first push. <code>-e</code> defaults to <code>default</code>.</p>
 
                 <h3>Machines</h3>
-                <p>Each device or CI server is a "machine" with its own RSA keypair:</p>
-                <ul>
-                    <li>Private key stays on the machine (<code>~/.nvolt/private_key.pem</code>)</li>
-                    <li>Public key is stored in the vault (<code>.nvolt/machines/</code>)</li>
-                    <li>Machines must be granted access to decrypt secrets</li>
-                </ul>
+                <p>Each device, CI runner or phone is a machine with its own key pair. The public key is in the vault (<code>machines/&lt;id&gt;.json</code>); the private key stays on the machine: in <code>~/.nvolt/private_key.pem</code>, an SSH key file, a TPM, a YubiKey, the Secure Enclave or StrongBox. A machine can also have an ML-KEM-768 key for hybrid wraps.</p>
 
                 <h3>Wrapped Keys</h3>
-                <p>Secrets are encrypted with a master key. The master key is "wrapped" (encrypted) for each authorized machine using their public key. This allows:</p>
-                <ul>
-                    <li>Per-machine access control</li>
-                    <li>Easy machine revocation</li>
-                    <li>Key rotation without re-encrypting all secrets</li>
-                </ul>
+                <p>Each environment's secrets are encrypted with AES-256-GCM under a master key. The master key is wrapped (encrypted) separately for each machine that has access. Only a machine that can open its wrap can decrypt. See <a href="#cryptography">Wraps and schemes</a>.</p>
             </section>
 
             <!-- Commands -->
             <section id="init">
-                <h2>nvolt init</h2>
-                <p>Initialize a new vault and generate machine keypair.</p>
-
-                <h3>Usage</h3>
+                <h2>pqvolt init / join</h2>
+                <p><code>init</code> creates this machine's identity (if none) and a vault; <code>join</code> registers this machine in an existing vault.</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Local mode - vault in current directory
-nvolt init
-
-# Global mode - vault in GitHub repo
-nvolt init --repo org/repo-name</code>
+                    <code>pqvolt init                       # ./.nvolt
+pqvolt init --repo org/repo       # clones into ~/.nvolt/orgs/org/repo
+pqvolt join                       # local vault
+pqvolt join org/repo              # or: pqvolt join --repo org/repo</code>
                 </div>
-
-                <h3>What it does</h3>
+                <h3>Flags</h3>
                 <ul>
-                    <li>Generates RSA-4096 keypair for this machine</li>
-                    <li>Stores private key at <code>~/.nvolt/private_key.pem</code></li>
-                    <li>Creates vault structure at <code>.nvolt/</code> or <code>~/.nvolt/orgs/org/repo/</code></li>
-                    <li>In global mode: clones the repository if it doesn't exist</li>
+                    <li><code>-r, --repo</code> - GitHub repository (org/repo) for global mode</li>
+                    <li><code>--pkcs11</code>, <code>--pkcs11-module</code>, <code>--pkcs11-uri</code>, <code>--pkcs11-pin-mode prompt|env|none</code> - use a key already on a PKCS#11 token (RSA or EC)</li>
+                    <li><code>--adopt-identity</code> - take over, without asking, the identity the local vault lists for this machine's key (the same hardware key on a new computer; only for a vault you trust)</li>
                 </ul>
-            </section>
-
-            <section id="join">
-                <h2>nvolt join</h2>
-                <p>Join an existing vault and register this machine.</p>
-
-                <h3>Usage</h3>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Local mode - vault in current directory
-nvolt join
-
-# Global mode - vault in GitHub repo
-nvolt join org/repo-name
-# or
-nvolt join --repo org/repo-name</code>
-                </div>
-
-                <h3>What it does</h3>
-                <ul>
-                    <li>Generates RSA-4096 keypair for this machine (if not already present)</li>
-                    <li>Registers machine's public key to the existing vault</li>
-                    <li>In global mode: clones the repository if it doesn't exist locally</li>
-                </ul>
-
-                <h3>After Joining</h3>
-                <p>After joining a vault, you'll need someone with push access to grant your machine access to specific environments:</p>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Someone with access runs:
-nvolt machine grant your-machine-id -e production</code>
-                </div>
-
-                <div class="info-box">
-                    <strong>Use Case:</strong> Use <code>nvolt join</code> when connecting to an existing vault that was created by someone else. Use <code>nvolt init</code> when creating a new vault for the first time.
-                </div>
+                <p>After joining, someone with access grants you: <code>pqvolt machine grant &lt;your-machine-id&gt; -e &lt;environment&gt;</code>.</p>
             </section>
 
             <section id="push">
-                <h2>nvolt push</h2>
-                <p>Encrypt and push secrets to the vault.</p>
-
-                <h3>Usage</h3>
+                <h2>pqvolt push / pull / run</h2>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># From .env file
-nvolt push -f .env.production -e production
+                    <code>pqvolt push -f .env
+pqvolt push -f .env -k OVERRIDE=value
+pqvolt push -f .env -p myproject -e staging --dry-run
 
-# Set individual secrets with -k flag
-nvolt push -k API_KEY=abc123 -k DB_PASSWORD=secret
+pqvolt pull -e production
+pqvolt pull -p db-connections -p file-storage   # compose projects
+pqvolt pull --write                             # write .env
 
-# Multiple secrets and specify project name
-nvolt push -k API_KEY=abc123 -k DB_SECRET=xyz789 -p my-backend -e staging</code>
+pqvolt run npm start
+pqvolt run -e production ./app
+pqvolt run -c "go test ./..."</code>
                 </div>
-
                 <h3>Flags</h3>
                 <ul>
-                    <li><code>-f, --file</code> - Path to .env file</li>
-                    <li><code>-k, --key</code> - Key=value pairs (can be specified multiple times)</li>
-                    <li><code>-e, --env</code> - Environment name (default: "default")</li>
-                    <li><code>-p, --project</code> - Project name (auto-detected if not specified)</li>
+                    <li><code>push</code>: <code>-f, --file</code>, <code>-k, --key KEY=value</code> (repeatable), <code>-e</code>, <code>-p</code>, <code>--dry-run</code></li>
+                    <li><code>pull</code>: <code>-e</code>, <code>-p</code> (repeatable), <code>-w, --write</code></li>
+                    <li><code>run</code>: <code>-e</code>, <code>-p</code> (repeatable), <code>-c, --command</code></li>
                 </ul>
-            </section>
-
-            <section id="pull">
-                <h2>nvolt pull</h2>
-                <p>Decrypt and retrieve secrets from the vault.</p>
-
-                <h3>Usage</h3>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Print secrets to stdout
-nvolt pull -e production
-
-# Write to file
-nvolt pull -e production > .env.local
-
-# Different project
-nvolt pull -p my-backend -e staging</code>
-                </div>
-
-                <h3>Flags</h3>
-                <ul>
-                    <li><code>-e, --env</code> - Environment name</li>
-                    <li><code>-p, --project</code> - Project name</li>
-                </ul>
-
-                <h3>Output Format</h3>
-                <p>Secrets are output in .env format:</p>
-                <div class="code-block">
-                    <code>DATABASE_URL=postgres://localhost:5432/mydb
-API_KEY=abc123xyz
-SECRET_TOKEN=super-secret</code>
-                </div>
-            </section>
-
-            <section id="run">
-                <h2>nvolt run</h2>
-                <p>Load secrets into environment and run a command.</p>
-
-                <h3>Usage</h3>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Run npm start with production secrets
-nvolt run -e production npm start
-
-# Run Python script
-nvolt run -e staging python app.py
-
-# Run with custom project
-nvolt run -p my-api -e production ./server</code>
-                </div>
-
-                <h3>Flags</h3>
-                <ul>
-                    <li><code>-e, --env</code> - Environment name</li>
-                    <li><code>-p, --project</code> - Project name</li>
-                    <li><code>-c, --command</code> - Command to run (alternative to positional args)</li>
-                </ul>
+                <p><code>run</code> removes <code>NVOLT_SSH_KEY_PASSPHRASE</code> and <code>NVOLT_PKCS11_PIN</code> (and their <code>PQVOLT_</code> aliases) from the command's environment.</p>
             </section>
 
             <section id="machine">
-                <h2>Machine Management</h2>
+                <h2>pqvolt machine</h2>
 
-                <h3>Add a Machine</h3>
-                <p>Generate a new keypair for another device or CI server:</p>
+                <h3>machine init</h3>
+                <p>Create this machine's identity without touching a vault. An existing identity is never replaced.</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt machine add ci-github-actions</code>
+                    <code>pqvolt machine init                                    # software RSA key
+pqvolt machine init --key-type p256 --secure-enclave   # macOS Secure Enclave (needs pqvolt-se)
+pqvolt machine init --privkey ~/.ssh/id_ed25519        # an existing SSH key, used in place
+pqvolt machine init --privkey key.pem                  # an existing RSA PEM key (copied)
+pqvolt machine init --pkcs11                           # the key already on a token</code>
                 </div>
-                <p>This generates a private key that you can copy to the new machine.</p>
 
-                <h3>List Machines</h3>
+                <h3>machine add</h3>
+                <p>Generate a key pair for CI or another device (the private key is printed once: save it to <code>~/.nvolt/private_key.pem</code> on that machine, mode 600), or register an existing public key.</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt machine list</code>
+                    <code>pqvolt machine add ci-server
+pqvolt machine add alice-laptop --pubkey alice-pub.pem</code>
                 </div>
 
-                <h3>Grant Access to a Machine</h3>
-                <p>Grant a specific machine access to decrypt secrets in an environment:</p>
+                <h3>machine grant / list</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Grant access to default environment
-nvolt machine grant ci-server
-
-# Grant access to specific environment
-nvolt machine grant ci-server -e production
-
-# Grant access with project and environment
-nvolt machine grant alice-laptop -p myproject -e staging</code>
+                    <code>pqvolt machine grant ci-server -e production
+pqvolt machine grant alice-laptop -p myproject -e staging
+pqvolt machine list</code>
                 </div>
-                <p>This wraps the master key for the specified machine, allowing it to decrypt secrets.</p>
+                <p>A machine with an ML-KEM key gets a hybrid wrap; one without gets a classical wrap, unless the <a href="#policy">vault policy</a> is <code>hybrid</code> (then it is refused).</p>
 
-                <h3>Remove a Machine</h3>
-                <p>Revoke access for a machine:</p>
+                <h3>machine rm</h3>
+                <p>Remove machines and their wraps in every environment (every project of an org vault), then rotate each affected environment's master key once, so the removed machines cannot decrypt with a key they may have kept. Everything is computed first; if a step fails nothing is written, and a failed push of an org vault rolls back.</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt machine rm ci-github-actions</code>
+                    <code>pqvolt machine rm ci-server
+pqvolt machine rm alice-laptop old-ci
+pqvolt machine rm --no-rotate alice-laptop
+pqvolt machine rm --force last-ci   # retires environments only it can open</code>
                 </div>
-                <p>This removes the machine's wrapped keys, preventing it from decrypting secrets.</p>
+                <ul>
+                    <li>Refused: the current machine; the last machines that can open an environment (unless <code>--force</code>, which makes that environment's secrets unreadable); without <code>--no-rotate</code>, an environment this machine cannot open.</li>
+                    <li><code>--no-rotate</code> records a "rotation pending" entry (<code>.rotation-pending.json</code>), shown by <code>pqvolt status</code> and cleared by <code>pqvolt rotate</code>.</li>
+                </ul>
+            </section>
+
+            <section id="machine-upgrade">
+                <h2>pqvolt machine upgrade</h2>
+                <p>Create an ML-KEM-768 key for this machine, seal its seed on this device (<code>~/.nvolt/pq/&lt;machine-id&gt;.sealed</code>), publish the public key in every vault this machine belongs to, and rewrap this machine's own wraps as hybrid.</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt machine upgrade
+pqvolt machine upgrade --sealer software   # software-key machines only
+pqvolt machine upgrade --publish-sealed    # also publish a tpm/software sealed seed
+pqvolt machine upgrade --rotate-pq         # new ML-KEM key
+pqvolt machine upgrade --republish-pq      # publish the current key where an older one is listed</code>
+                </div>
+                <ul>
+                    <li>Vaults: every org vault under <code>~/.nvolt/orgs/</code> that lists this machine, plus <code>./.nvolt</code>. Run it in other project directories too.</li>
+                    <li>Works for RSA machines, EC token machines and SSH key-file machines. A Secure Enclave machine gets its ML-KEM key from <code>machine init</code>.</li>
+                    <li>Running it again is a no-op; an interrupted run is finished by the next one. <code>--force</code> creates a new key when the sealed seed is lost (wraps under the old key must then be granted again).</li>
+                    <li><code>--sealer auto|software|keychain|tpm|fido2</code>: see <a href="#sealers">Sealers</a>.</li>
+                    <li><code>--rotate-pq</code>: a new ML-KEM key (for the tpm sealer also a new sealing key). Vaults outside <code>./.nvolt</code> and <code>~/.nvolt/orgs</code> keep the old key and need a re-grant. Old wraps in vault git history still open with the old key.</li>
+                </ul>
+            </section>
+
+            <section id="machine-forget">
+                <h2>pqvolt machine forget</h2>
+                <p>Delete what this computer holds of a machine identity's keys. Vaults are not changed.</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt machine forget old-laptop-3f2a1b
+pqvolt machine forget --retired
+pqvolt machine forget ci-runner-9c1d --yes</code>
+                </div>
+                <ul>
+                    <li><strong>Deletes:</strong> the key pair and ML-KEM sealing keys on a TPM or SoftHSM-type token, the macOS keychain item and Secure Enclave key, <code>~/.nvolt/pq/&lt;id&gt;.sealed</code> (and <code>.prev</code>/<code>.new</code>), pqvolt's own <code>~/.nvolt/private_key.pem</code> copy, and <code>machine-info.json</code> for this computer's identity.</li>
+                    <li><strong>Never touched:</strong> a YubiKey/PIV slot (only pqvolt's reference goes), an SSH key file used with <code>--privkey</code>, a FIDO2 credential, token store backups (listed; delete them yourself).</li>
+                    <li>Refused while the machine is still in <code>./.nvolt</code> or an org vault under <code>~/.nvolt/orgs/</code>, unless <code>--force</code>. It lists what it deletes and asks for <code>yes</code>; <code>--yes</code> for scripts.</li>
+                    <li><code>--retired</code>: only what this computer's identity no longer uses (the old backing after <code>rebind</code>, leftovers of an ML-KEM key rotation).</li>
+                </ul>
+            </section>
+
+            <section id="rebind">
+                <h2>pqvolt rebind</h2>
+                <p>Move this machine's identity between a key file and a token. The key stays the same, so the machine ID and its wraps stay valid.</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt rebind --pkcs11 --pkcs11-uri 'pkcs11:token=my-yubikey;id=%01;type=private'
+pqvolt rebind --software
+pqvolt rebind --software --privkey ~/.ssh/id_ed25519   # also: re-point a moved SSH key file</code>
+                </div>
+                <p>After a rebind, <code>pqvolt machine forget --retired</code> can delete the old backing.</p>
             </section>
 
             <section id="vault">
-                <h2>Vault Commands</h2>
-
-                <h3>Show Vault Info</h3>
+                <h2>pqvolt vault / status</h2>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt vault show</code>
+                    <code>pqvolt status                    # vaults, projects, environments, machines, protection, pending rotations
+pqvolt status -p myproject -e staging
+pqvolt vault show                # machines, fingerprints, access, environments
+pqvolt vault verify              # encrypted files, wraps, fingerprints, keyinfo.json
+pqvolt vault policy              # show the policy
+pqvolt vault policy --min-scheme hybrid</code>
                 </div>
-                <p>Displays:</p>
+            </section>
+
+            <section id="key-rotation">
+                <h2>pqvolt rotate / sync</h2>
+                <p><code>rotate</code> makes a new master key for an environment, re-encrypts all its secrets and wraps the key for every machine that already has access (hybrid for machines with an ML-KEM key). Use it after removing a machine without rotation, or to protect future values after a key may have leaked. If any step fails, nothing is written.</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt rotate                    # default environment
+pqvolt rotate -e production
+pqvolt rotate -p myapp --all-envs</code>
+                </div>
+                <p><code>sync</code> re-wraps the keys for all machines in an environment; <code>--rotate</code> rotates the master key, <code>--auto-grant</code> grants all machines without asking.</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt sync -e production
+pqvolt sync -e prod --rotate</code>
+                </div>
+                <div class="warning-box">
+                    <strong>Git history:</strong> rotation protects future values only. Old secrets and wraps stay in the vault's git history and remain readable to whoever could read them before.
+                </div>
+            </section>
+
+            <section id="pkcs11">
+                <h2>pqvolt pkcs11</h2>
+                <p>Needs a build with PKCS#11 support (the default release binaries).</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt pkcs11 list
+pqvolt pkcs11 list --pkcs11-module /usr/lib/softhsm/libsofthsm2.so
+
+pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
+pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so --token my-token --label my-key --id 03 --key-type p384
+
+pqvolt pkcs11 import --token my-token --privkey key.pem
+pqvolt pkcs11 import --token my-token --privkey ~/.ssh/id_ecdsa
+
+pqvolt pkcs11 set-pin</code>
+                </div>
                 <ul>
-                    <li>Registered machines</li>
-                    <li>Projects and environments</li>
-                    <li>Access permissions</li>
+                    <li><code>list</code>: modules, tokens and keys with type and size, whether pqvolt can use each key (and why not), the protection level, and a hint to create a key where there is none.</li>
+                    <li><code>generate</code>: only on an <strong>empty</strong> token; never on a PIV card (use <code>ykman</code>). <code>--key-type rsa2048|rsa3072|rsa4096|p256|p384|p521</code>, as the token allows; default EC P-256 where the token does ECDH (the TPM), RSA-2048 elsewhere.</li>
+                    <li><code>import</code>: an RSA PEM key or an OpenSSH key (ssh-rsa 2048-4096, ecdsa P-256/P-384; P-521 if the token accepts it). The file is never changed; the token holds a copy. ssh-ed25519 cannot go onto a token. Not every token allows import (a YubiKey via OpenSC does not).</li>
+                    <li><code>set-pin</code>: asks for the current and the new PIN; default token is this machine's (<code>--pkcs11-module</code>, <code>--token</code> pick another). For scripts: <code>NVOLT_PKCS11_PIN</code> and <code>NVOLT_PKCS11_NEW_PIN</code> when stdin is not a terminal.</li>
                 </ul>
+            </section>
 
-                <h3>Verify Vault Integrity</h3>
+            <section id="mobile-link">
+                <h2>pqvolt mobile link</h2>
+                <p>Print a QR code (and the link as text) for the apps' "Scan QR" button. Only <code>https://github.com</code> repositories are accepted.</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt vault verify</code>
+                    <code>pqvolt mobile link --repo myorg/vault
+NVOLT_GITHUB_TOKEN=github_pat_... pqvolt mobile link --repo myorg/vault --with-token</code>
                 </div>
-                <p>Verifies:</p>
+                <div class="warning-box">
+                    <strong>--with-token:</strong> the QR code then contains a GitHub token (from <code>NVOLT_GITHUB_TOKEN</code> or a hidden prompt, never the command line). Anyone who photographs it gets access to the repo. Show it only to your own phone. The app keeps using the token for Sync and Push, so do not delete it on GitHub while the app needs it: use a token made for that phone (fine-grained, this repo only, Contents read/write), and revoke it and link again if someone else may have seen the code.
+                </div>
+            </section>
+
+            <!-- Keys -->
+            <section id="key-sources">
+                <h2>Key sources and key types</h2>
+                <p>The hardware only limits which key types a machine can have; pqvolt never changes a key that is already there and refuses, with the reason, what the hardware cannot do.</p>
+                <table>
+                    <thead><tr><th>Key source</th><th>Key types</th><th>New keys</th></tr></thead>
+                    <tbody>
+                        <tr><td>file key / SSH key file</td><td>RSA 2048-8192, P-256, P-384, P-521, X25519</td><td>RSA-4096 (<code>machine init</code>)</td></tr>
+                        <tr><td>TPM (built-in module)</td><td>RSA, P-256, P-384</td><td><code>pkcs11 generate</code>, default P-256</td></tr>
+                        <tr><td>YubiKey / OpenSC PIV</td><td>RSA, P-256, P-384</td><td>with <code>ykman</code> only</td></tr>
+                        <tr><td>Secure Enclave (macOS)</td><td>P-256</td><td><code>machine init --key-type p256 --secure-enclave</code></td></tr>
+                        <tr><td>Android StrongBox (app)</td><td>P-256</td><td>by the app on Join</td></tr>
+                        <tr><td>other PKCS#11 tokens</td><td>RSA, P-256, P-384, P-521 (as the module allows)</td><td><code>pkcs11 generate</code>, default RSA-2048</td></tr>
+                    </tbody>
+                </table>
+                <p>Ed25519/X25519 on a YubiKey need firmware 5.7+ and OpenSC support that pqvolt does not rely on; TPMs have no P-521 or X25519. EC keys on a token need a module that offers ECDH.</p>
+            </section>
+
+            <section id="hardware">
+                <h2>Hardware keys (PKCS#11)</h2>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt pkcs11 list      # tokens and keys pqvolt can find
+pqvolt init --pkcs11    # pick one as this machine's identity
+pqvolt push -f .env     # then work as usual</code>
+                </div>
+                <p>pqvolt finds common PKCS#11 modules (OpenSC, the vendor's) by itself. Otherwise pass <code>--pkcs11-module /path/to/module.so</code> (Windows: the <code>.dll</code>) or set <code>NVOLT_PKCS11_MODULE</code>. No token listed? Install OpenSC: <code>sudo apt install opensc pcscd</code>, <code>brew install opensc</code> or <code>winget install OpenSC.OpenSC</code>.</p>
+                <p><strong>PIN modes</strong> (<code>--pkcs11-pin-mode</code>): <code>prompt</code> (default, hidden), <code>env</code> (<code>NVOLT_PKCS11_PIN</code>), <code>none</code>.</p>
+                <p><strong>tpm2-pkcs11</strong> (Linux) also checks the PIN in the TPM; it needs <code>tpm2-abrmd</code> or <code>/dev/tpmrm0</code> and a token made with <code>tpm2_ptool</code>. Use it with an RSA key: it has no AES-GCM and no ECDH, so EC keys and the tpm sealer do not work with it.</p>
+            </section>
+
+            <section id="tpm">
+                <h2>Built-in TPM module (Linux, Windows)</h2>
+                <p>The default Linux/Windows binary embeds a wolfPKCS11 module backed by the machine's TPM. Select it with <code>--pkcs11-module embedded</code>; the token label is <code>wolfPKCS11</code>, and the token store is <code>~/.nvolt/pkcs11</code> (path at most 64 characters).</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
+pqvolt init --pkcs11 --pkcs11-module embedded --pkcs11-uri 'pkcs11:token=wolfPKCS11;id=%01;type=private'
+pqvolt machine upgrade</code>
+                </div>
+                <p>The token's storage key is sealed by the TPM with your PIN as its authorization: the TPM checks the PIN and counts wrong ones toward its lockout, and a copy of <code>~/.nvolt/pkcs11</code> is useless on another computer. <code>pqvolt pkcs11 list</code> shows "TPM-bound, PIN checked by TPM". With <code>--pkcs11-pin-mode none</code> the token gets an empty PIN: still bound to this machine, but usable by anyone at it.</p>
+            </section>
+
+            <section id="yubikey">
+                <h2>YubiKey</h2>
+                <p>Create the PIV key with <code>ykman</code> (pqvolt never generates on a PIV card: a slot that looks empty may hold a key). <code>pqvolt pkcs11 list</code> shows the commands, e.g. <code>ykman piv keys generate --algorithm ECCP256 &lt;slot&gt; pub.pem</code>. For the ML-KEM seal, <code>--sealer fido2</code> uses the YubiKey's FIDO2 application (Windows; macOS/Linux with libfido2). More: <a href="pkcs11-yubikey-runbook.md">YubiKey runbook</a>.</p>
+                <div class="warning-box">
+                    <strong>Change the factory PIN, PUK and management key</strong> with <code>ykman piv access change-pin</code>, <code>ykman piv access change-puk</code> and <code>ykman piv access change-management-key --generate --protect</code>. That is the device owner's job: pqvolt never checks or changes them.
+                </div>
+            </section>
+
+            <section id="ssh-keys">
+                <h2>SSH keys</h2>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt machine init --privkey ~/.ssh/id_ed25519
+pqvolt join org/secrets-repo</code>
+                </div>
                 <ul>
-                    <li>All encrypted files are readable</li>
-                    <li>Wrapped keys are valid</li>
-                    <li>No corruption in vault structure</li>
+                    <li>ssh-ed25519 (used as X25519), ssh-rsa 2048-8192, ecdsa-sha2-nistp256/384/521. FIDO2 keys (sk-*) are refused: they can only sign.</li>
+                    <li>The file is referenced by path, read on every use, never copied, moved or changed. A passphrase is asked once per command; <code>NVOLT_SSH_KEY_PASSPHRASE</code> is for CI only.</li>
+                    <li>In a <code>v1</code> vault the machine gets a classical-only wrap; <code>pqvolt machine upgrade --sealer software</code> adds an ML-KEM key.</li>
+                    <li>File moved? <code>pqvolt rebind --software --privkey &lt;new path&gt;</code>.</li>
                 </ul>
+            </section>
 
-                <h3>Sync Vault</h3>
+            <section id="apps">
+                <h2>Mobile apps</h2>
+                <p>The Android and iOS apps open the same vaults. The phone is a machine of its own: its key is created in hardware on Join (Android StrongBox P-256, iOS Secure Enclave P-256), its ML-KEM seed is sealed there, and a fingerprint or Face ID/Touch ID unlocks it.</p>
+                <ul>
+                    <li>Add a vault repo by URL or by scanning the QR code from <code>pqvolt mobile link</code>; a GitHub token gives the app access.</li>
+                    <li>Join, then grant the phone from a machine with access: <code>pqvolt machine grant &lt;phone-id&gt; -e &lt;env&gt;</code>.</li>
+                    <li>Reveal, copy (cleared after 60 s), add, edit and delete secrets; push and sync; grant, re-wrap as hybrid, revoke.</li>
+                </ul>
+                <p>Install <code>pqvolt-android.apk</code> (needs StrongBox) or <code>pqvolt-ios.ipa</code> (sideload; needs Face ID or Touch ID) from <a href="https://github.com/pqvolt/pqvolt/releases">Releases</a>.</p>
+            </section>
+
+            <!-- Security -->
+            <section id="cryptography">
+                <h2>Wraps and schemes</h2>
+                <p>Secrets: AES-256-GCM under a random 32-byte master key per environment. The master key is wrapped once per machine with one of these schemes:</p>
+                <table>
+                    <thead><tr><th>Scheme</th><th>Used for</th><th>Classical</th><th>Post-quantum</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>v1</code> (upstream)</td><td>RSA machine without ML-KEM key</td><td>RSA-OAEP-SHA256</td><td>none</td></tr>
+                        <tr><td><code>classical-v1</code></td><td>EC/X25519 machine without ML-KEM key</td><td>P-256/P-384/P-521 ECDH or X25519</td><td>none</td></tr>
+                        <tr><td><code>hybrid-v1</code></td><td>machine with an ML-KEM-768 key</td><td>RSA-OAEP-SHA256, ECDH or X25519</td><td>ML-KEM-768</td></tr>
+                    </tbody>
+                </table>
+                <p>A hybrid wrap derives its key-encryption key with HKDF-SHA256 from both shared secrets, bound to the machine ID, project and environment, and seals the master key with AES-256-GCM. Opening it needs both the classical private key and the ML-KEM secret. A wrap whose algorithm does not match the machine's key type is refused.</p>
+                <p><strong>Compatibility:</strong> a vault with only RSA machines and <code>v1</code> wraps stays usable by upstream nvolt. The first hybrid or classical-only wrap, or the first non-RSA machine, writes <code>machines/!requires-nvolt-hybrid.json</code>, and older builds then stop with an error instead of mis-reading the vault.</p>
+            </section>
+
+            <section id="policy">
+                <h2>Vault policy</h2>
+                <p>ML-KEM is never forced by the key type: the vault policy decides. It is stored in <code>policy.json</code> next to <code>machines/</code>.</p>
+                <ul>
+                    <li><strong><code>v1</code></strong> (default): machines with an ML-KEM key get hybrid wraps, the others classical ones.</li>
+                    <li><strong><code>hybrid</code></strong>: every wrap must be hybrid; granting, pushing or syncing for a machine without an ML-KEM key is refused, and so is reading a <code>v1</code> or classical-only wrap. Setting it is refused while a machine with access has no ML-KEM key.</li>
+                </ul>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Re-wrap keys after machine changes
-nvolt sync
-
-# Rotate master key
-nvolt sync --rotate</code>
+                    <code>pqvolt vault policy --min-scheme hybrid
+pqvolt vault policy --min-scheme v1</code>
                 </div>
+            </section>
+
+            <section id="sealers">
+                <h2>Sealers</h2>
+                <p>The ML-KEM-768 seed is sealed on the device by one of these (<code>machine upgrade --sealer</code>):</p>
+                <table>
+                    <thead><tr><th>Sealer</th><th>Where</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>keychain</code></td><td>macOS login keychain (Secure Enclave machines)</td></tr>
+                        <tr><td><code>tpm</code></td><td>AES-GCM key on the machine's PKCS#11 TPM token; never leaves the TPM</td></tr>
+                        <tr><td><code>fido2</code></td><td>YubiKey FIDO2 hmac-secret (WebAuthn PRF): Windows WebAuthn, or libfido2 on macOS (<code>brew install libfido2</code>) and Linux (<code>apt install libfido2-1</code>, which also installs the udev rules; the <code>pqvolt-linux-&lt;arch&gt;</code> binary). A seed sealed on one OS opens on the others.</td></tr>
+                        <tr><td><code>software</code></td><td>AES-256-GCM keyed from the machine's key file (software and SSH-key-file machines)</td></tr>
+                    </tbody>
+                </table>
+                <p><code>auto</code> (default) picks keychain for a Secure Enclave key, tpm for a TPM module, fido2 for OpenSC (YubiKey) and for a token without AES-GCM (PIV) on Windows, or on macOS/Linux when libfido2 is installed, it runs in a terminal and exactly one FIDO2 key with a PIN is inserted (otherwise a one-line note says why, e.g. what to install), else software. A PKCS#11 machine without a working sealer stays classical: keep the vault policy at <code>v1</code> for it. The apps seal with StrongBox (Android) or the Secure Enclave/keychain (iOS).</p>
+                <p><code>--publish-sealed</code> also stores the <em>sealed</em> seed (never the seed) in the vault, bound to the machine ID and ML-KEM key, so the same hardware key works on another computer. Default on for fido2, opt-in for tpm and software, not available for keychain. A vault copy is only as strong as its sealer.</p>
+            </section>
+
+            <section id="protection">
+                <h2>Protection levels</h2>
+                <p>Shown by <code>pqvolt pkcs11 list</code> and <code>pqvolt status</code>:</p>
+                <table>
+                    <thead><tr><th>Level</th><th>Meaning</th></tr></thead>
+                    <tbody>
+                        <tr><td>TPM-bound, PIN checked by TPM</td><td>built-in TPM module (rc2) or tpm2-pkcs11</td></tr>
+                        <tr><td>TPM-bound key, PIN in software</td><td>a p11/rc1 TPM token store not yet migrated</td></tr>
+                        <tr><td>PIN in hardware</td><td>YubiKey/PIV, Secure Enclave, an HSM slot that reports itself as hardware</td></tr>
+                        <tr><td>software token</td><td>SoftHSM and similar: file permissions only</td></tr>
+                    </tbody>
+                </table>
+                <p>A file key (<code>~/.nvolt/private_key.pem</code>) is protected by file permissions and disk encryption only. With <code>pin_mode none</code> pqvolt prints one line saying what that means for the token in use.</p>
+            </section>
+
+            <section id="known-limits">
+                <h2>Known limits</h2>
+                <p>By design, as in <a href="../SECURITY.md">SECURITY.md</a>:</p>
+                <ul>
+                    <li>A <strong>file key</strong> machine is protected only by file permissions and disk encryption, as in upstream nvolt.</li>
+                    <li>With <strong><code>pin_mode none</code></strong>, a hardware key is bound to the machine, but anyone using the unlocked machine can use it.</li>
+                    <li><strong>Git history keeps old wraps</strong>: secrets that existed before a key change stay readable to whoever could read them before. Only <code>pqvolt rotate</code> protects future values.</li>
+                    <li>The <strong>TPM lockout</strong> counter is TPM-wide: many wrong pqvolt PINs can also delay other TPM users such as Windows Hello.</li>
+                </ul>
+                <p>Report vulnerabilities privately through <a href="https://github.com/pqvolt/pqvolt/security/advisories/new">GitHub's private vulnerability reporting</a>.</p>
+            </section>
+
+            <section id="best-practices">
+                <h2>Security Best Practices</h2>
+                <ul>
+                    <li>Prefer a hardware key source (TPM, YubiKey, Secure Enclave) over a file key, and a PIN (<code>prompt</code> or <code>env</code>) over <code>none</code>.</li>
+                    <li>Keep vault repos private and use strong Git authentication.</li>
+                    <li>Remove machines with <code>pqvolt machine rm</code> (it rotates); after <code>--no-rotate</code>, run <code>pqvolt rotate</code>.</li>
+                    <li>After a rebind or key rotation, delete old key material with <code>pqvolt machine forget --retired</code>.</li>
+                    <li>Never commit <code>~/.nvolt/</code> or private keys; keep a file key at mode 600.</li>
+                    <li>Change a new YubiKey's factory PIN, PUK and management key.</li>
+                </ul>
+            </section>
+
+            <section id="migration">
+                <h2>Migration (from p11/rc1)</h2>
+                <ul>
+                    <li><strong>Apps:</strong> renamed to pqvolt (<code>dev.vanlid.pqvolt</code>), so they install as new apps. Remove the old phone with <code>pqvolt machine rm &lt;old id&gt;</code>, uninstall the old app, install pqvolt and join once.</li>
+                    <li><strong>wolfPKCS11 2.2 token format:</strong> the first use of the built-in TPM module copies the token store to <code>~/.nvolt/pkcs11.backup-wolfpkcs11-2.1-&lt;date&gt;</code>; rc1 and older cannot use the token afterwards (restore that folder to go back).</li>
+                </ul>
+                <h3>TPM token store migration</h3>
+                <ol>
+                    <li>The first rc2 command that logs into an older token store copies it to <code>~/.nvolt/pkcs11.backup-pre-tpmseal-&lt;date&gt;</code>, re-keys it into the TPM-sealed scheme and prints one line.</li>
+                    <li><strong>New PIN:</strong> with <code>pin_mode prompt</code> it offers one (Enter keeps the current PIN); <code>env</code>/<code>none</code> never ask: use <code>--new-pin</code>, <code>NVOLT_PKCS11_NEW_PIN</code> or <code>pqvolt pkcs11 set-pin</code>. A new PIN is recommended: copies made before the migration keep the old protection.</li>
+                    <li><strong>Backup:</strong> deleted after the first successful vault decrypt; <code>--keep-backup</code> or <code>NVOLT_KEEP_TOKEN_BACKUP=1</code> keep it.</li>
+                    <li><strong>ML-KEM key:</strong> on a hybrid machine with the tpm sealer the migration also rotates the ML-KEM key (prompt asks; <code>env</code>/<code>none</code> need <code>--rotate-pq</code>). Vaults outside <code>./.nvolt</code> and <code>~/.nvolt/orgs/</code>: run <code>pqvolt machine upgrade --republish-pq</code> there and ask for <code>pqvolt machine grant &lt;id&gt; -e &lt;env&gt;</code>.</li>
+                </ol>
+                <div class="warning-box">
+                    <strong>What a new PIN does not do:</strong> an old copy of the token store still opens with the old PIN on the same computer and holds the same TPM machine key (and, without an ML-KEM rotation, the same sealing key). Only <code>pqvolt machine upgrade --rotate-pq</code>, a new machine key (<code>pqvolt rebind</code>) and <code>pqvolt rotate</code> take that away. Old wraps in git history stay readable with an old copy and the old PIN; <code>pqvolt rotate</code> protects future values. Older pqvolt/nvolt binaries cannot use a migrated token.
+                </div>
+            </section>
+
+            <section id="env-vars">
+                <h2>Environment variables</h2>
+                <p><code>PQVOLT_&lt;X&gt;</code> is accepted for every <code>NVOLT_&lt;X&gt;</code> and wins.</p>
+                <table>
+                    <thead><tr><th>Variable</th><th>Use</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>NVOLT_CONFIG</code></td><td>config folder instead of <code>~/.nvolt</code></td></tr>
+                        <tr><td><code>NVOLT_PKCS11_MODULE</code></td><td>default PKCS#11 module</td></tr>
+                        <tr><td><code>NVOLT_PKCS11_PIN</code></td><td>token PIN with <code>--pkcs11-pin-mode env</code></td></tr>
+                        <tr><td><code>NVOLT_PKCS11_NEW_PIN</code></td><td>new PIN for <code>pkcs11 set-pin</code> / the TPM migration in scripts</td></tr>
+                        <tr><td><code>NVOLT_KEEP_TOKEN_BACKUP=1</code></td><td>keep the pre-migration backup</td></tr>
+                        <tr><td><code>NVOLT_ROTATE_PQ=1</code></td><td>rotate the ML-KEM key during the TPM migration</td></tr>
+                        <tr><td><code>NVOLT_SSH_KEY_PASSPHRASE</code></td><td>SSH key passphrase, CI only</td></tr>
+                        <tr><td><code>NVOLT_GITHUB_TOKEN</code></td><td>token for <code>mobile link --with-token</code></td></tr>
+                        <tr><td><code>NVOLT_SE_HELPER</code></td><td>path to the <code>pqvolt-se</code> helper</td></tr>
+                        <tr><td><code>WOLFPKCS11_TOKEN_PATH</code></td><td>built-in TPM token store (default <code>&lt;config&gt;/pkcs11</code>)</td></tr>
+                    </tbody>
+                </table>
             </section>
 
             <!-- Advanced -->
@@ -439,346 +647,97 @@ nvolt sync --rotate</code>
                 <h2>Local vs Global Mode</h2>
 
                 <h3>Local Mode</h3>
-                <p>Vault is stored in your project directory at <code>.nvolt/</code>.</p>
-
-                <div class="info-box">
-                    <strong>Use Case:</strong> Single repository, team uses Git to share encrypted secrets.
-                </div>
-
+                <p>The vault is in your project directory at <code>.nvolt/</code>. You commit and push it yourself.</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Initialize
-cd my-project
-nvolt init
-
-# Vault is at ./nvolt/
-# Commit to Git
+                    <code>cd my-project
+pqvolt init
 git add .nvolt/
 git commit -m "Add encrypted secrets"
 git push</code>
                 </div>
 
-                <p><strong>Git Management:</strong> You control all Git operations (add, commit, push).</p>
-
                 <h3>Global Mode</h3>
-                <p>Vault is stored in a dedicated GitHub repository at <code>~/.nvolt/orgs/org/repo/</code>.</p>
-
-                <div class="info-box">
-                    <strong>Use Case:</strong> Share secrets across multiple projects in your organization.
-                </div>
-
+                <p>The vault is a dedicated GitHub repository, cloned to <code>~/.nvolt/orgs/org/repo/</code>, shared by several projects. pqvolt commits and pushes its changes.</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Initialize with repo
-nvolt init --repo my-org/nvolt-secrets
-
-# Vault is at ~/.nvolt/orgs/my-org/nvolt-secrets/
-# nvolt automatically handles Git operations</code>
+                    <code>pqvolt init --repo my-org/secrets</code>
                 </div>
 
-                <p><strong>Git Management:</strong> nvolt automatically pulls before reads and pushes after writes.</p>
-
-                <h3>Directory Structure Comparison</h3>
-
-                <h4>Local Mode</h4>
+                <h3>Directory Structure</h3>
                 <div class="code-block">
-                    <code>my-project/
-├── .nvolt/
-│   ├── machines/
-│   ├── secrets/
-│   │   └── default/
-│   ├── wrapped_keys/
-│   │   └── default/
-│   └── keyinfo.json
-├── src/
-└── package.json</code>
+                    <code>my-project/.nvolt/.nvolt/       (local mode, as created by pqvolt init)
+├── machines/&lt;machine-id&gt;.json
+├── secrets/&lt;env&gt;/
+├── wrapped_keys/&lt;env&gt;/&lt;machine-id&gt;.json
+└── policy.json                 (if a policy was set)
+
+~/.nvolt/
+├── machines/machine-info.json  (this machine's identity)
+├── private_key.pem             (file-key machines)
+├── pq/&lt;machine-id&gt;.sealed      (sealed ML-KEM seed)
+├── pkcs11/                     (built-in TPM token store)
+└── orgs/my-org/secrets/        (global mode)
+    ├── machines/
+    └── my-project/
+        ├── secrets/&lt;env&gt;/
+        └── wrapped_keys/&lt;env&gt;/</code>
                 </div>
-
-                <h4>Global Mode</h4>
-                <div class="code-block">
-                    <code>~/.nvolt/
-├── private_key.pem
-└── orgs/
-    └── my-org/
-        └── nvolt-secrets/
-            ├── machines/
-            ├── my-project/
-            │   ├── secrets/
-            │   │   ├── default/
-            │   │   └── production/
-            │   └── wrapped_keys/
-            └── another-project/</code>
-                </div>
-            </section>
-
-            <section id="environments">
-                <h2>Environments</h2>
-                <p>Separate secrets for different deployment stages.</p>
-
-                <h3>Creating Environments</h3>
-                <p>Environments are created automatically when you push secrets:</p>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt push -f .env.dev -e development
-nvolt push -f .env.staging -e staging
-nvolt push -f .env.prod -e production</code>
-                </div>
-
-                <h3>Environment-Specific Access</h3>
-                <p>You can grant machines access to specific environments:</p>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># CI gets staging access
-nvolt machine add ci-server
-# Push staging secrets - CI can now decrypt them
-nvolt push -f .env.staging -e staging
-
-# Production servers get production access only
-# They won't be able to decrypt staging secrets</code>
-                </div>
-            </section>
-
-            <section id="access-control">
-                <h2>Access Control</h2>
-
-                <h3>How It Works</h3>
-                <p>Access control in nvolt is cryptographically enforced:</p>
-
-                <ol>
-                    <li>Each machine has a unique RSA keypair</li>
-                    <li>Secrets are encrypted with a project master key</li>
-                    <li>The master key is wrapped (encrypted) for each authorized machine</li>
-                    <li>Only machines with a wrapped key can decrypt secrets</li>
-                </ol>
-
-                <h3>Granting Access</h3>
-                <p>When you add a machine and push secrets, that machine automatically gets access:</p>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Add new machine
-nvolt machine add laptop-alice
-
-# Copy the generated private key to Alice's laptop
-# at ~/.nvolt/private_key.pem
-
-# Push or sync secrets - this wraps the master key for Alice
-nvolt sync</code>
-                </div>
-
-                <h3>Revoking Access</h3>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code># Remove machine
-nvolt machine rm laptop-alice
-
-# Re-wrap keys for remaining machines
-nvolt sync</code>
-                </div>
-            </section>
-
-            <section id="key-rotation">
-                <h2>Key Rotation</h2>
-
-                <h3>When to Rotate</h3>
-                <ul>
-                    <li>A machine's private key may be compromised</li>
-                    <li>Regular security policy (e.g., every 90 days)</li>
-                    <li>After removing a team member</li>
-                </ul>
-
-                <h3>Rotating Master Key</h3>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt sync --rotate</code>
-                </div>
-
-                <p>This will:</p>
-                <ol>
-                    <li>Generate a new master key</li>
-                    <li>Re-encrypt all secrets with the new key</li>
-                    <li>Wrap the new key for all authorized machines</li>
-                    <li>Delete the old master key</li>
-                </ol>
-
-                <div class="warning-box">
-                    <strong>⚠️ Warning:</strong> All machines will need to pull the updated vault after rotation.
-                </div>
-            </section>
-
-            <!-- Security -->
-            <section id="cryptography">
-                <h2>Cryptography</h2>
-
-                <h3>Algorithms Used</h3>
-                <ul>
-                    <li><strong>RSA-4096</strong> - Machine keypairs and key wrapping (OAEP with SHA256)</li>
-                    <li><strong>AES-256-GCM</strong> - Secret encryption (authenticated encryption)</li>
-                    <li><strong>SHA256</strong> - Key fingerprints and OAEP padding</li>
-                </ul>
-
-                <h3>Encryption Flow</h3>
-                <ol>
-                    <li>Generate project master key (32 bytes random)</li>
-                    <li>Encrypt each secret value with AES-256-GCM using master key</li>
-                    <li>Wrap master key for each machine using RSA-OAEP</li>
-                    <li>Store encrypted secrets and wrapped keys in vault</li>
-                </ol>
-
-                <h3>Decryption Flow</h3>
-                <ol>
-                    <li>Load machine's wrapped key from vault</li>
-                    <li>Decrypt wrapped key using machine's private RSA key</li>
-                    <li>Decrypt secret values using unwrapped master key</li>
-                    <li>Load secrets into environment</li>
-                </ol>
-
-                <h3>Security Properties</h3>
-                <ul>
-                    <li>✅ Confidentiality - Only authorized machines can decrypt</li>
-                    <li>✅ Integrity - GCM authentication prevents tampering</li>
-                    <li>✅ Forward Secrecy - Rotating master key protects past secrets</li>
-                    <li>✅ No Network Trust - All crypto happens locally</li>
-                </ul>
-            </section>
-
-            <section id="best-practices">
-                <h2>Security Best Practices</h2>
-
-                <h3>✅ Do</h3>
-                <ul>
-                    <li>Keep <code>~/.nvolt/private_key.pem</code> secure (permissions: 0600)</li>
-                    <li>Use separate environments for dev/staging/prod</li>
-                    <li>Rotate master keys regularly (e.g., every 90 days)</li>
-                    <li>Remove machines immediately when team members leave</li>
-                    <li>Use strong Git authentication (SSH keys, not HTTPS passwords)</li>
-                    <li>Enable Git repo access controls (private repos)</li>
-                    <li>Audit vault changes via Git history</li>
-                </ul>
-
-                <h3>❌ Don't</h3>
-                <ul>
-                    <li>Never commit <code>~/.nvolt/private_key.pem</code> to Git</li>
-                    <li>Never share private keys between machines</li>
-                    <li>Never store plaintext secrets in Git</li>
-                    <li>Don't use the same environment for dev and prod</li>
-                    <li>Don't skip machine removal when revoking access</li>
-                </ul>
-
-                <h3>Backup Strategy</h3>
-                <ol>
-                    <li>Vault is backed up via Git - just clone the repo</li>
-                    <li>Back up <code>~/.nvolt/private_key.pem</code> separately (encrypted backup)</li>
-                    <li>Document machine management procedures</li>
-                </ol>
             </section>
 
             <!-- CI/CD -->
             <section id="github-actions">
                 <h2>GitHub Actions</h2>
-
-                <h3>Setup</h3>
+                <p>A CI runner is a machine with a file key. <code>pqvolt machine add</code> generates it, registers it in the vault and prints the private key plus what the runner needs:</p>
+                <div class="code-block">
+                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                    <code>pqvolt machine add ci-github-actions
+pqvolt machine grant &lt;ci-machine-id&gt; -e ci</code>
+                </div>
                 <ol>
-                    <li>Generate a CI machine keypair:</li>
+                    <li>the private key, at <code>~/.nvolt/private_key.pem</code> (mode 600): store it as a CI secret, e.g. <code>NVOLT_PRIVATE_KEY</code>;</li>
+                    <li>the machine info, at <code>~/.nvolt/machines/machine-info.json</code> (the machine's record, <code>machines/&lt;ci-machine-id&gt;.json</code> in the vault).</li>
                 </ol>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt machine add ci-github-actions</code>
-                </div>
+                    <code>      - name: Install pqvolt
+        run: curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 
-                <ol start="2">
-                    <li>Copy the generated private key</li>
-                    <li>Add it as a GitHub secret: <code>NVOLT_PRIVATE_KEY</code></li>
-                    <li>Push your secrets to the vault:</li>
-                </ol>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt push -f .env.ci -e ci
-nvolt sync  # Wrap keys for the new CI machine</code>
-                </div>
-
-                <h3>Workflow Example</h3>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>name: Deploy
-
-on:
-  push:
-    branches: [main]
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-
-      - name: Install nvolt
+      - name: Set up the machine key
         run: |
-          curl -fsSL https://install.nvolt.io/latest/install.sh | bash
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
-
-      - name: Setup nvolt private key
-        run: |
-          mkdir -p ~/.nvolt
+          mkdir -p ~/.nvolt/machines
           echo "${{ secrets.NVOLT_PRIVATE_KEY }}" > ~/.nvolt/private_key.pem
           chmod 600 ~/.nvolt/private_key.pem
+          echo "${{ secrets.NVOLT_MACHINE_INFO }}" > ~/.nvolt/machines/machine-info.json
 
-      - name: Clone vault
-        run: |
-          git clone git@github.com:my-org/nvolt-secrets.git ~/.nvolt/orgs/my-org/nvolt-secrets
-
-      - name: Run app with secrets
-        run: |
-          nvolt run -e ci npm test</code>
+      - name: Run with secrets
+        run: pqvolt run -e ci npm test</code>
+                </div>
+                <div class="info-box">
+                    <strong>Note:</strong> a key from <code>machine add</code> is a file key: whoever can read the CI secret can use it. Grant it only the environments CI needs. For an org vault, the runner also needs read access to the vault repository.
                 </div>
             </section>
 
             <section id="gitlab-ci">
                 <h2>GitLab CI</h2>
-
-                <h3>Setup</h3>
-                <ol>
-                    <li>Generate a CI machine keypair:</li>
-                </ol>
+                <p>Create the machine as above; store the private key and the machine info as CI/CD variables of type "File" (<code>NVOLT_PRIVATE_KEY</code>, <code>NVOLT_MACHINE_INFO</code>), then:</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt machine add ci-gitlab</code>
-                </div>
-
-                <ol start="2">
-                    <li>Add the private key as a GitLab CI/CD variable: <code>NVOLT_PRIVATE_KEY</code></li>
-                    <li>Mark it as "File" type</li>
-                    <li>Push secrets and sync:</li>
-                </ol>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>nvolt push -f .env.ci -e ci
-nvolt sync</code>
-                </div>
-
-                <h3>Pipeline Example</h3>
-                <div class="code-block">
-                    <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>stages:
-  - test
-  - deploy
-
-test:
-  stage: test
+                    <code>test:
   before_script:
-    - curl -fsSL https://install.nvolt.io/latest/install.sh | bash
-    - export PATH="$HOME/.local/bin:$PATH"
-    - mkdir -p ~/.nvolt
+    - curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
+    - mkdir -p ~/.nvolt/machines
     - cp $NVOLT_PRIVATE_KEY ~/.nvolt/private_key.pem
     - chmod 600 ~/.nvolt/private_key.pem
-    - git clone git@gitlab.com:my-org/nvolt-secrets.git ~/.nvolt/orgs/my-org/nvolt-secrets
+    - cp $NVOLT_MACHINE_INFO ~/.nvolt/machines/machine-info.json
   script:
-    - nvolt run -e ci npm test</code>
+    - pqvolt run -e ci npm test</code>
                 </div>
             </section>
 
             <!-- Footer -->
             <div class="docs-footer">
-                <p>Need more help? <a href="https://github.com/iluxav/nvolt/discussions">Join the discussion</a> or <a href="https://github.com/iluxav/nvolt/issues">report an issue</a>.</p>
+                <p>Need help? <a href="https://github.com/pqvolt/pqvolt/issues">Report an issue with pqvolt</a>. pqvolt is based on <a href="https://github.com/iluxav/nvolt">nvolt</a> by iluxav and is not affiliated with nvolt.io.</p>
             </div>
         </main>
     </div>

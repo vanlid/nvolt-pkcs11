@@ -3,25 +3,29 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="nvolt - Zero-Trust, Git-native secret manager. Encrypt environment variables locally, share securely across teams. No servers, no login, no infrastructure costs.">
-    <meta name="keywords" content="secret management, git-native secrets, zero-trust, encrypted environment variables, developer tools, devops, cli tool, open source">
-    <meta name="author" content="nvolt">
+    <meta name="description" content="pqvolt - Git-native secret manager with hardware keys (TPM, YubiKey, Secure Enclave) and hybrid post-quantum key wrapping (ML-KEM-768). An unofficial fork of nvolt by iluxav.">
+    <meta name="keywords" content="secret management, git-native secrets, encrypted environment variables, post-quantum, ML-KEM, TPM, YubiKey, PKCS#11, cli tool">
+    <meta name="author" content="vanlid">
 
     <!-- Open Graph / Social Media -->
     <meta property="og:type" content="website">
-    <meta property="og:url" content="https://nvolt.io/">
-    <meta property="og:title" content="nvolt - Zero-Trust Git-Native Secret Manager">
-    <meta property="og:description" content="Secure environment variable manager built for developers. No servers, no login, just Git and cryptography.">
+    <meta property="og:url" content="https://github.com/pqvolt/pqvolt">
+    <meta property="og:title" content="pqvolt - Git-native secrets with hardware keys and hybrid post-quantum wraps">
+    <meta property="og:description" content="Encrypted environment variables in Git. Per-machine keys on a TPM, YubiKey, Secure Enclave or StrongBox; classical + ML-KEM-768 wraps. Based on nvolt by iluxav.">
+    <meta property="og:image" content="assets/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="pqvolt logo">
 
     <!-- Schema.org markup -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
-      "name": "nvolt",
+      "name": "pqvolt",
       "applicationCategory": "DeveloperApplication",
-      "operatingSystem": "macOS, Linux, Windows",
-      "description": "Zero-Trust, Git-native secret manager for developers",
+      "operatingSystem": "macOS, Linux, Windows, Android, iOS",
+      "description": "Git-native secret manager with hardware keys and hybrid post-quantum key wrapping; an unofficial fork of nvolt",
       "offers": {
         "@type": "Offer",
         "price": "0",
@@ -30,35 +34,36 @@
     }
     </script>
 
-    <title>nvolt - Zero-Trust Git-Native Secret Manager for Developers</title>
+    <title>pqvolt - Git-Native Secrets with Hardware Keys and Hybrid Post-Quantum Wraps</title>
 
     <!-- Favicon -->
-    <link rel="icon" type="image/png" sizes="32x32" href="assets/logo.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="assets/logo.png">
-    <link rel="shortcut icon" href="assets/logo.png">
-    <link rel="apple-touch-icon" sizes="180x180" href="assets/logo.png">
+    <link rel="icon" type="image/svg+xml" href="assets/pqvolt-icon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
+    <link rel="icon" href="assets/favicon.ico" sizes="16x16 32x32 48x48">
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
 
     <link rel="stylesheet" href="styles.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Lucide Icons: vendored lucide 1.77.0 UMD (ISC, see assets/lucide.LICENSE) -->
+    <script src="assets/lucide-1.77.0.min.js"></script>
 </head>
 <body>
     <!-- Navigation -->
     <nav class="navbar">
         <div class="container">
             <div class="nav-wrapper">
-                <a href="/" class="logo">
-                    <img src="assets/logo.png" alt="nvolt logo" width="140" height="auto">
+                <a href="index.html" class="logo">
+                    <picture><source srcset="assets/pqvolt-icon.svg" type="image/svg+xml"><img src="assets/logo.png" alt="pqvolt logo" width="40" height="40"></picture>
                 </a>
                 <div class="nav-links">
                     <a href="#features">Features</a>
                     <a href="#how-it-works">How It Works</a>
-                    <a href="#comparison">Comparison</a>
+                    <a href="#comparison">pqvolt and nvolt</a>
                     <a href="docs.html">Docs</a>
-                    <a href="https://github.com/iluxav/nvolt" target="_blank" rel="noopener">GitHub</a>
+                    <a href="https://github.com/pqvolt/pqvolt" target="_blank" rel="noopener">GitHub</a>
                 </div>
                 <a href="#get-started" class="btn btn-primary">Get Started</a>
             </div>
@@ -69,18 +74,20 @@
     <section class="hero">
         <div class="container">
             <div class="hero-content">
-                <div class="badge">ZERO-TRUST SECURITY</div>
+                <div class="badge">HYBRID POST-QUANTUM · HARDWARE KEYS</div>
                 <h1>
-                    Secure Environment Variable Manager
-                    <span class="highlight">Built for Developers</span>
+                    Encrypted Environment Variables in Git
+                    <span class="highlight">with Keys in Hardware</span>
                 </h1>
                 <p class="hero-description">
-                    Zero-Trust secrets management with CLI-first workflow. Encrypt environment variables locally,
-                    share securely across teams, and inject secrets directly into your applicationsno .env files needed.
+                    pqvolt keeps secrets encrypted in a Git repository, with one key pair per machine: on a TPM, a YubiKey,
+                    the Secure Enclave, StrongBox or in a file. Each environment's key is wrapped per machine, optionally
+                    with ML-KEM-768 next to the classical key. pqvolt is an unofficial fork of
+                    <a href="https://github.com/iluxav/nvolt">nvolt</a> by iluxav, not affiliated with nvolt.io.
                 </p>
                 <div class="hero-cta">
-                    <a href="#get-started" class="btn btn-large btn-primary">Get Started Free</a>
-                    <a href="https://github.com/iluxav/nvolt" class="btn btn-large btn-secondary" target="_blank" rel="noopener">
+                    <a href="#get-started" class="btn btn-large btn-primary">Get Started</a>
+                    <a href="https://github.com/pqvolt/pqvolt" class="btn btn-large btn-secondary" target="_blank" rel="noopener">
                         <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
                             <path fill-rule="evenodd" d="M10 0C4.477 0 0 4.484 0 10.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0110 4.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.203 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.942.359.31.678.921.678 1.856 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0020 10.017C20 4.484 15.522 0 10 0z" clip-rule="evenodd"/>
                         </svg>
@@ -93,8 +100,8 @@
                             <i data-lucide="lock" class="icon"></i>
                         </div>
                         <div>
-                            <div class="stat-value">Zero-Trust</div>
-                            <div class="stat-label">Local Encryption</div>
+                            <div class="stat-value">Local</div>
+                            <div class="stat-label">Encryption on the machine</div>
                         </div>
                     </div>
                     <div class="stat">
@@ -103,22 +110,22 @@
                         </div>
                         <div>
                             <div class="stat-value">No Backend</div>
-                            <div class="stat-label">Git-Native Storage</div>
+                            <div class="stat-label">Vaults are Git repos</div>
                         </div>
                     </div>
                     <div class="stat">
                         <div class="stat-icon">
-                            <i data-lucide="dollar-sign" class="icon"></i>
+                            <i data-lucide="cpu" class="icon"></i>
                         </div>
                         <div>
-                            <div class="stat-value">$0/month</div>
-                            <div class="stat-label">Free Forever</div>
+                            <div class="stat-value">ML-KEM-768</div>
+                            <div class="stat-label">Hybrid wraps</div>
                         </div>
                     </div>
                 </div>
             </div>
             <div class="quick-install-card">
-                <code>curl -fsSL https://install.nvolt.io/latest/install.sh | bash</code>
+                <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
                 <button class="btn btn-small btn-secondary" onclick="copyCode(this)">Copy</button>
             </div>
             <div class="hero-terminal">
@@ -132,23 +139,19 @@
                     <div class="terminal-body">
                         <code style="text-align: center;">
                         <pre class="terminal-banner">
-   ███╗   ██╗██╗   ██╗ ██████╗ ██╗  ████████╗
-   ████╗  ██║██║   ██║██╔═══██╗██║  ╚══██╔══╝
-██╔██╗ ██║██║   ██║██║   ██║██║     ██║
-██║╚██╗██║╚██╗ ██╔╝██║   ██║██║     ██║
-██║ ╚████║ ╚████╔╝ ╚██████╔╝███████╗██║
-╚═╝  ╚═══╝  ╚═══╝   ╚═════╝ ╚══════╝╚═╝
+██████╗  ██████╗ ██╗   ██╗ ██████╗ ██╗  ████████╗
+██╔══██╗██╔═══██╗██║   ██║██╔═══██╗██║  ╚══██╔══╝
+██████╔╝██║   ██║██║   ██║██║   ██║██║     ██║
+██╔═══╝ ██║▄▄ ██║╚██╗ ██╔╝██║   ██║██║     ██║
+██║     ╚██████╔╝ ╚████╔╝ ╚██████╔╝███████╗██║
+╚═╝      ╚══▀▀═╝   ╚═══╝   ╚═════╝ ╚══════╝╚═╝
 </pre>
 </code>
-                        <div class="terminal-line"><span class="prompt">$</span> nvolt init</div>
-                        <div class="terminal-line output"> Machine keypair generated</div>
-                        <div class="terminal-line output"> Vault initialized at .nvolt/</div>
-                        <div class="terminal-line"><span class="prompt">$</span> nvolt push -f .env.production</div>
-                        <div class="terminal-line output"> Encrypted 12 secrets</div>
-                        <div class="terminal-line output"> Secrets pushed to vault</div>
-                        <div class="terminal-line"><span class="prompt">$</span> nvolt run npm start</div>
-                        <div class="terminal-line output"> Loaded 12 secrets</div>
-                        <div class="terminal-line output"🚀 Server running on port 3000</div>
+                        <div class="terminal-line"><span class="prompt">$</span> pqvolt init</div>
+                        <div class="terminal-line"><span class="prompt">$</span> pqvolt push -f .env.production -e production</div>
+                        <div class="terminal-line"><span class="prompt">$</span> pqvolt machine upgrade</div>
+                        <div class="terminal-line output"># this machine now gets hybrid (classical + ML-KEM-768) wraps</div>
+                        <div class="terminal-line"><span class="prompt">$</span> pqvolt run -e production npm start</div>
                     </div>
                 </div>
             </div>
@@ -158,35 +161,35 @@
     <!-- Problems Section -->
     <section class="problems">
         <div class="container">
-            <h2 class="section-title">Stop Managing Secrets the Hard Way</h2>
+            <h2 class="section-title">What pqvolt Is For</h2>
             <div class="problems-grid">
-                <div class="problem-card">
-                    <div class="problem-icon">
-                    <i data-lucide="credit-card" class="icon-lg"></i>
-                </div>
-                    <h3>Expensive Backends</h3>
-                    <p>Monthly fees for Vault, Doppler, or AWS Secrets Manager add up quickly. You're paying for infrastructure you shouldn't need.</p>
-                </div>
                 <div class="problem-card">
                     <div class="problem-icon">
                     <i data-lucide="file-lock" class="icon-lg"></i>
                 </div>
                     <h3>Plaintext .env Files</h3>
-                    <p>Storing secrets in .env files is risky. One accidental commit and your credentials are exposed forever.</p>
+                    <p>Secrets in .env files end up in backups, chats and commits. pqvolt keeps them encrypted in Git and decrypts them only on machines that have access.</p>
                 </div>
                 <div class="problem-card">
                     <div class="problem-icon">
-                    <i data-lucide="key-round" class="icon-lg"></i>
+                    <i data-lucide="hard-drive" class="icon-lg"></i>
                 </div>
-                    <h3>Complex Access Control</h3>
-                    <p>GPG-based tools like git-crypt require manual key management. Adding or removing team members is painful.</p>
+                    <h3>Keys in Files</h3>
+                    <p>A key file is only as safe as the disk it is on. pqvolt can keep a machine's key on a TPM, a YubiKey, the Secure Enclave or StrongBox instead.</p>
                 </div>
                 <div class="problem-card">
                     <div class="problem-icon">
-                    <i data-lucide="building" class="icon-lg"></i>
+                    <i data-lucide="hourglass" class="icon-lg"></i>
                 </div>
-                    <h3>Vendor Lock-in</h3>
-                    <p>Cloud secret managers lock you into their ecosystem. Migration is complex and risky.</p>
+                    <h3>Harvest Now, Decrypt Later</h3>
+                    <p>A vault in Git can be copied today and kept. Hybrid wraps add ML-KEM-768, so opening a wrap needs both the classical and the post-quantum secret.</p>
+                </div>
+                <div class="problem-card">
+                    <div class="problem-icon">
+                    <i data-lucide="user-x" class="icon-lg"></i>
+                </div>
+                    <h3>Revoking Access</h3>
+                    <p><code>pqvolt machine rm</code> removes a machine and rotates the key of every environment it could open, in one step.</p>
                 </div>
             </div>
         </div>
@@ -195,17 +198,17 @@
     <!-- How It Works -->
     <section id="how-it-works" class="how-it-works">
         <div class="container">
-            <h2 class="section-title">How nvolt Works</h2>
-            <p class="section-subtitle">Zero-Trust cryptography meets Git-native storage</p>
+            <h2 class="section-title">How pqvolt Works</h2>
+            <p class="section-subtitle">Per-machine keys, per-environment master keys, Git for storage</p>
 
             <div class="steps">
                 <div class="step">
                     <div class="step-number">1</div>
                     <div class="step-content">
-                        <h3>Generate Machine Keypairs</h3>
-                        <p>Each machine (laptop, CI server, production) gets a unique RSA-4096 keypair. Private keys never leave the machine.</p>
+                        <h3>One Key Pair per Machine</h3>
+                        <p>Each laptop, CI runner or phone has its own key: RSA, EC P-256/384/521 or X25519, in a file, an SSH key, a TPM, a YubiKey, the Secure Enclave or StrongBox. The private key stays there.</p>
                         <div class="code-block">
-                            <code>$ nvolt init</code>
+                            <code>$ pqvolt init --pkcs11</code>
                         </div>
                     </div>
                 </div>
@@ -213,10 +216,10 @@
                 <div class="step">
                     <div class="step-number">2</div>
                     <div class="step-content">
-                        <h3>Encrypt & Push Secrets</h3>
-                        <p>Secrets are encrypted with AES-256-GCM using a project master key. The master key is wrapped for each authorized machine.</p>
+                        <h3>Encrypt &amp; Wrap</h3>
+                        <p>Secrets are encrypted with AES-256-GCM under an environment master key. That key is wrapped for each machine with access: classical, or hybrid with ML-KEM-768 for machines that have an ML-KEM key.</p>
                         <div class="code-block">
-                            <code>$ nvolt push -f .env.production -e production</code>
+                            <code>$ pqvolt push -f .env.production -e production</code>
                         </div>
                     </div>
                 </div>
@@ -225,7 +228,7 @@
                     <div class="step-number">3</div>
                     <div class="step-content">
                         <h3>Store in Git</h3>
-                        <p>Encrypted secrets are committed to Git. Git controls who can access the ciphertext, nvolt controls who can decrypt it.</p>
+                        <p>The vault is files in Git: in your project (<code>.nvolt/</code>) or a dedicated repo. Git controls who can fetch the ciphertext; the wraps control who can decrypt it.</p>
                         <div class="code-block">
                             <code>$ git push origin main</code>
                         </div>
@@ -235,10 +238,10 @@
                 <div class="step">
                     <div class="step-number">4</div>
                     <div class="step-content">
-                        <h3>Pull & Decrypt on Any Machine</h3>
-                        <p>Authorized machines unwrap the master key with their private key, then decrypt secrets locally.</p>
+                        <h3>Decrypt Where It Runs</h3>
+                        <p>A machine with access opens its wrap with its own key (the TPM, YubiKey or phone does the private-key operation) and decrypts locally.</p>
                         <div class="code-block">
-                            <code>$ nvolt run npm start</code>
+                            <code>$ pqvolt run npm start</code>
                         </div>
                     </div>
                 </div>
@@ -249,15 +252,39 @@
     <!-- Features -->
     <section id="features" class="features">
         <div class="container">
-            <h2 class="section-title">Powerful Features, Zero Infrastructure</h2>
+            <h2 class="section-title">Features</h2>
 
             <div class="features-grid">
                 <div class="feature-card">
                     <div class="feature-icon">
                     <i data-lucide="shield-check" class="icon-lg"></i>
                 </div>
-                    <h3>Zero-Trust Architecture</h3>
-                    <p>All encryption happens locally on your machine. No backend servers, no API keys, no trust required.</p>
+                    <h3>Hybrid Post-Quantum Wraps</h3>
+                    <p>Classical key agreement plus ML-KEM-768; both are needed to open a wrap. The vault policy decides whether hybrid is required.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">
+                    <i data-lucide="cpu" class="icon-lg"></i>
+                </div>
+                    <h3>Hardware Keys</h3>
+                    <p>Built-in TPM module on Linux and Windows (PIN checked by the TPM), YubiKey PIV and other PKCS#11 tokens, the Mac's Secure Enclave.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">
+                    <i data-lucide="key" class="icon-lg"></i>
+                </div>
+                    <h3>All Common Key Types</h3>
+                    <p>RSA 2048-8192, EC P-256, P-384, P-521 and X25519, as far as the hardware allows. Existing SSH keys can be used in place.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">
+                    <i data-lucide="smartphone" class="icon-lg"></i>
+                </div>
+                    <h3>Android and iOS Apps</h3>
+                    <p>Read, add and grant secrets from a phone, with its key in StrongBox or the Secure Enclave. Add a vault by scanning <code>pqvolt mobile link</code>.</p>
                 </div>
 
                 <div class="feature-card">
@@ -265,55 +292,31 @@
                     <i data-lucide="git-branch" class="icon-lg"></i>
                 </div>
                     <h3>Git-Native Storage</h3>
-                    <p>Encrypted secrets live in Git alongside your code. Use your existing GitHub/GitLab infrastructure.</p>
-                </div>
-
-                <div class="feature-card">
-                    <div class="feature-icon">
-                    <i data-lucide="key" class="icon-lg"></i>
-                </div>
-                    <h3>Per-Machine Access Control</h3>
-                    <p>Grant or revoke access per machine and environment. CI gets staging, production servers get production.</p>
+                    <p>Vaults are files in Git, in the same layout as upstream nvolt. Every change is in Git history.</p>
                 </div>
 
                 <div class="feature-card">
                     <div class="feature-icon">
                     <i data-lucide="layers" class="icon-lg"></i>
                 </div>
-                    <h3>Multi-Environment Support</h3>
-                    <p>Separate secrets for dev, staging, and production. Each environment has its own access controls.</p>
+                    <h3>Per-Machine, Per-Environment Access</h3>
+                    <p>Grant each machine the environments it needs: CI gets <code>ci</code>, production servers get <code>production</code>.</p>
                 </div>
 
                 <div class="feature-card">
                     <div class="feature-icon">
                     <i data-lucide="refresh-cw" class="icon-lg"></i>
                 </div>
-                    <h3>Key Rotation</h3>
-                    <p>Rotate master keys without re-encrypting all secrets. Remove compromised machines instantly.</p>
+                    <h3>Rotation and Revocation</h3>
+                    <p><code>pqvolt rotate</code> re-encrypts an environment under a new key; <code>machine rm</code> removes a machine and rotates.</p>
                 </div>
 
                 <div class="feature-card">
                     <div class="feature-icon">
-                    <i data-lucide="file-text" class="icon-lg"></i>
+                    <i data-lucide="trash-2" class="icon-lg"></i>
                 </div>
-                    <h3>Audit Trail</h3>
-                    <p>Every secret change is tracked in Git history. See who added what, when, and why.</p>
-                </div>
-
-                <div class="feature-card">
-                    <div class="feature-icon">
-                    <i data-lucide="zap" class="icon-lg"></i>
-                </div>
-                    <h3>CLI-First Workflow</h3>
-                    <p>Beautiful terminal UI with color-coded output. Perfect for CI/CD pipelines and local development.</p>
-                </div>
-
-                <div class="feature-card">
-                    <div class="feature-icon">
-                    <i data-lucide="git-branch" class="icon-lg"></i>
-                </div>
-                    <h3>Free & Open Source</h3>
-                    <p>No monthly fees, no usage limits, no credit card required. Use it forever, for free.</p>
+                    <h3>Local Cleanup</h3>
+                    <p><code>pqvolt machine forget</code> deletes old key material from this computer after a rebind, rotation or removal.</p>
                 </div>
             </div>
         </div>
@@ -322,138 +325,85 @@
     <!-- Comparison -->
     <section id="comparison" class="comparison">
         <div class="container">
-            <h2 class="section-title">How nvolt Compares</h2>
-            <p class="section-subtitle">Choose the right tool for your needs</p>
+            <h2 class="section-title">pqvolt and nvolt</h2>
+            <p class="section-subtitle">pqvolt is based on <a href="https://github.com/iluxav/nvolt">nvolt</a> by iluxav and reads and writes the same vaults</p>
 
             <div class="comparison-table-wrapper feature-card" style="padding: 0;">
                 <table class="comparison-table ">
                     <thead>
                         <tr>
                             <th>Feature</th>
-                            <th class="highlight-col">nvolt</th>
-                            <th>HashiCorp Vault</th>
-                            <th>Doppler</th>
-                            <th>Akeyless</th>
-                            <th>git-crypt</th>
-                            <th>SOPS</th>
+                            <th class="highlight-col">pqvolt</th>
+                            <th>nvolt (upstream)</th>
                         </tr>
                     </thead>
                     <tbody>
-                         <tr>
-                            <td>Monthly Cost</td>
-                            <td class="highlight-col">
-                                Free
-                            </td>
-                            <td><i data-lucide="credit-card" class="table-icon-paid"></i> $$$</td>
-                            <td><i data-lucide="credit-card" class="table-icon-paid"></i> $$</td>
-                            <td><i data-lucide="credit-card" class="table-icon-paid"></i> $$</td>
-                            <td><i data-lucide="dollar-sign" class="table-icon-free"></i> $0</td>
-                            <td><i data-lucide="dollar-sign" class="table-icon-free"></i> $0</td>
-                                                <tr>
-                            <td>Zero-Knowledge</td>
-                            <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="minus" class="table-icon-partial"></i> Self-hosted only</td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                        </tr>
                         <tr>
-                            <td>No Backend</td>
-                            <td class="highlight-col">
-                                <i data-lucide="check" class="table-icon-yes"></i>
-                            </td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td> <i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td> <i data-lucide="check" class="table-icon-yes"></i></td>
-                        </tr>
-                       
-                        <tr>
-                            <td>No Login/Auth Required</td>
-                            <td class="highlight-col"> <i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td> <i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td> <i data-lucide="check" class="table-icon-yes"></i></td>
-                        </tr>
-                        <tr>
-                            <td>Per-Machine Access</td>
+                            <td>Git-native vaults, push / pull / run</td>
                             <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
                             <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="minus" class="table-icon-partial"></i> GPG only</td>
-                            <td><i data-lucide="minus" class="table-icon-partial"></i> GPG only</td>
                         </tr>
                         <tr>
-                            <td>Environment-Based Access</td>
+                            <td>RSA file keys, <code>v1</code> wraps</td>
                             <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                        </tr>
-                        <tr>
-                            <td>Git-Native Storage</td>
-                            <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
                             <td><i data-lucide="check" class="table-icon-yes"></i></td>
                         </tr>
                         <tr>
-                            <td>Multi-Project Support</td>
+                            <td>EC P-256/384/521, X25519, SSH keys</td>
                             <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="minus" class="table-icon-partial"></i> Limited</td>
-                            <td><i data-lucide="minus" class="table-icon-partial"></i> Limited</td>
+                            <td><i data-lucide="x" class="table-icon-no"></i></td>
                         </tr>
                         <tr>
-                            <td>Active Maintenance</td>
+                            <td>Hybrid ML-KEM-768 wraps, vault policy</td>
                             <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="alert-triangle" class="table-icon-warning"></i> BSL License</td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="check" class="table-icon-yes"></i></td>
-                            <td><i data-lucide="x" class="table-icon-no"></i> Unmaintained</td>
+                            <td><i data-lucide="x" class="table-icon-no"></i></td>
+                        </tr>
+                        <tr>
+                            <td>TPM, YubiKey / PKCS#11, Secure Enclave</td>
+                            <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
+                            <td><i data-lucide="x" class="table-icon-no"></i></td>
+                        </tr>
+                        <tr>
+                            <td>Android and iOS apps</td>
+                            <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
+                            <td><i data-lucide="x" class="table-icon-no"></i></td>
+                        </tr>
+                        <tr>
+                            <td>Revocation with rotation, <code>machine forget</code></td>
+                            <td class="highlight-col"><i data-lucide="check" class="table-icon-yes"></i></td>
+                            <td><i data-lucide="x" class="table-icon-no"></i></td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+            <p class="section-subtitle">A vault with only RSA machines and <code>v1</code> wraps stays usable by upstream nvolt. Once a hybrid or EC/X25519 machine is in it, older builds stop with an error instead of mis-reading it.</p>
         </div>
     </section>
 
     <!-- Use Cases -->
     <section class="use-cases">
         <div class="container">
-            <h2 class="section-title">Perfect For</h2>
+            <h2 class="section-title">Good Fit For</h2>
 
             <div class="use-cases-grid">
                 <div class="use-case-card">
-                    <h3><i data-lucide="rocket" class="use-case-icon"></i> Startups & Solo Developers</h3>
-                    <p>No monthly costs, no infrastructure to maintain. Get enterprise-grade security without the enterprise price tag.</p>
+                    <h3><i data-lucide="rocket" class="use-case-icon"></i> Solo Developers</h3>
+                    <p>No server to run: a Git repo and the CLI. Keep the key on your laptop's TPM or a YubiKey.</p>
                 </div>
 
                 <div class="use-case-card">
                     <h3><i data-lucide="users" class="use-case-icon"></i> Small Teams</h3>
-                    <p>Securely share secrets across laptops and CI/CD. Everyone uses the tools they already know: Git and CLI.</p>
+                    <p>Share secrets across laptops, CI and phones; grant and revoke per machine and environment.</p>
                 </div>
 
                 <div class="use-case-card">
-                    <h3><i data-lucide="shield" class="use-case-icon"></i> Security-Conscious Organizations</h3>
-                    <p>Zero-Trust architecture ensures no single point of failure. All cryptography happens on machines you control.</p>
+                    <h3><i data-lucide="shield" class="use-case-icon"></i> Long-Lived Secrets</h3>
+                    <p>Hybrid wraps for vaults whose ciphertext may be kept for years; a vault policy to require them.</p>
                 </div>
 
                 <div class="use-case-card">
                     <h3><i data-lucide="settings" class="use-case-icon"></i> CI/CD Pipelines</h3>
-                    <p>Grant CI servers access to specific environments. Secrets are loaded at runtime, never stored in CI config.</p>
+                    <p>Give a CI runner its own machine key and only the environments it needs; secrets are loaded at run time.</p>
                 </div>
             </div>
         </div>
@@ -462,31 +412,31 @@
     <!-- Get Started -->
     <section id="get-started" class="get-started">
         <div class="container">
-            <h2 class="section-title">Get Started in 60 Seconds</h2>
+            <h2 class="section-title">Get Started</h2>
 
             <div class="install-section">
-                <h3>Install nvolt</h3>
+                <h3>Install pqvolt</h3>
                 <div class="install-tabs">
-                    <button class="tab-btn active" data-tab="script">Quick Install (macOS/Linux/Windows)</button>
+                    <button class="tab-btn active" data-tab="script">Install Script (macOS/Linux/Git Bash)</button>
                     <button class="tab-btn" data-tab="source">From Source</button>
                 </div>
 
                 <div class="tab-content active" data-tab="script">
                     <div class="code-block large">
                         <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                        <code>curl -fsSL https://install.nvolt.io/latest/install.sh | bash</code>
+                        <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
                     </div>
                 </div>
 
                 <div class="tab-content" data-tab="source">
                     <div class="code-block large">
                         <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                        <code>git clone https://github.com/iluxav/nvolt.git
-cd nvolt
-go build -o nvolt ./cmd/nvolt
-sudo mv nvolt /usr/local/bin/</code>
+                        <code>git clone https://github.com/pqvolt/pqvolt.git
+cd pqvolt
+go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt</code>
                     </div>
                 </div>
+                <p>Release candidates and dev builds: see <a href="docs.html#installation">Installation</a>. Binaries and the apps are on <a href="https://github.com/pqvolt/pqvolt/releases">GitHub Releases</a>. <code>nvolt</code> is installed as an alias of <code>pqvolt</code>.</p>
             </div>
 
             <div class="quick-start">
@@ -495,9 +445,9 @@ sudo mv nvolt /usr/local/bin/</code>
                     <div class="quick-step">
                         <div class="step-num">1</div>
                         <div class="step-info">
-                            <h4>Initialize vault</h4>
+                            <h4>Initialize a vault</h4>
                             <div class="code-block">
-                                <code>nvolt init</code>
+                                <code>pqvolt init</code>
                             </div>
                         </div>
                     </div>
@@ -507,11 +457,11 @@ sudo mv nvolt /usr/local/bin/</code>
                         <div class="step-info">
                             <h4>Push your secrets</h4>
                             <div class="code-block">
-                                <code>nvolt push -f .env</code>
+                                <code>pqvolt push -f .env</code>
                             </div>
                             <span style="margin:6px 0; display:flex; opacity: 40%;">or</span>
                             <div class="code-block">
-                                <code>nvolt push -k ENV1=secret1  -k ENV2=secret2</code>
+                                <code>pqvolt push -k ENV1=secret1 -k ENV2=secret2</code>
                             </div>
                         </div>
                     </div>
@@ -521,15 +471,15 @@ sudo mv nvolt /usr/local/bin/</code>
                         <div class="step-info">
                             <h4>Run your app with secrets</h4>
                             <div class="code-block">
-                                <code>nvolt run npm start</code>
+                                <code>pqvolt run npm start</code>
                             </div>
                         </div>
                     </div>
                 </div>
 
                 <div class="cta-footer">
-                    <a href="docs.html" class="btn btn-large btn-primary">Read Full Documentation</a>
-                    <a href="https://github.com/iluxav/nvolt" class="btn btn-large btn-secondary" target="_blank" rel="noopener">Star on GitHub</a>
+                    <a href="docs.html" class="btn btn-large btn-primary">Read the Documentation</a>
+                    <a href="https://github.com/pqvolt/pqvolt" class="btn btn-large btn-secondary" target="_blank" rel="noopener">View on GitHub</a>
                 </div>
             </div>
         </div>
@@ -540,8 +490,8 @@ sudo mv nvolt /usr/local/bin/</code>
         <div class="container">
             <div class="footer-content">
                 <div class="footer-section">
-                    <img src="assets/logo.png" alt="nvolt" class="footer-logo" width="120">
-                    <p>Zero-Trust, Git-native secret manager built for developers.</p>
+                    <picture><source srcset="assets/pqvolt-icon.svg" type="image/svg+xml"><img src="assets/logo.png" alt="pqvolt logo" class="footer-logo" width="120" height="120"></picture>
+                    <p>pqvolt: Git-native secrets with hardware keys and hybrid post-quantum wraps. Based on nvolt by iluxav; not affiliated with nvolt.io.</p>
                 </div>
 
                 <div class="footer-section">
@@ -549,30 +499,32 @@ sudo mv nvolt /usr/local/bin/</code>
                     <ul>
                         <li><a href="#features">Features</a></li>
                         <li><a href="#how-it-works">How It Works</a></li>
-                        <li><a href="#comparison">Comparison</a></li>
+                        <li><a href="#comparison">pqvolt and nvolt</a></li>
                         <li><a href="docs.html">Documentation</a></li>
                     </ul>
                 </div>
 
                 <div class="footer-section">
-                    <h4>Resources</h4>
+                    <h4>pqvolt</h4>
                     <ul>
-                        <li><a href="https://github.com/iluxav/nvolt" target="_blank" rel="noopener">GitHub</a></li>
-                        <li><a href="https://github.com/iluxav/nvolt/issues" target="_blank" rel="noopener">Issues</a></li>
+                        <li><a href="https://github.com/pqvolt/pqvolt" target="_blank" rel="noopener">GitHub</a></li>
+                        <li><a href="https://github.com/pqvolt/pqvolt/issues" target="_blank" rel="noopener">Issues</a></li>
+                        <li><a href="https://github.com/pqvolt/pqvolt/releases" target="_blank" rel="noopener">Releases</a></li>
+                        <li><a href="https://github.com/pqvolt/pqvolt/security/advisories/new" target="_blank" rel="noopener">Report a vulnerability</a></li>
                     </ul>
                 </div>
 
                 <div class="footer-section">
-                    <h4>Community</h4>
+                    <h4>nvolt (upstream)</h4>
                     <ul>
-                        <li><a href="https://github.com/iluxav/nvolt/discussions" target="_blank" rel="noopener">Discussions</a></li>
-                        <li><a href="https://twitter.com/nvolt" target="_blank" rel="noopener">Twitter</a></li>
+                        <li><a href="https://github.com/iluxav/nvolt" target="_blank" rel="noopener">GitHub</a></li>
+                        <li><a href="https://nvolt.io" target="_blank" rel="noopener">nvolt.io</a></li>
                     </ul>
                 </div>
             </div>
 
             <div class="footer-bottom">
-                <p>&copy; 2025 nvolt. Open source under MIT License.</p>
+                <p>MIT License with Commons Clause. Copyright &copy; 2025 nvolt.io; pqvolt's changes under the same license.</p>
             </div>
         </div>
     </footer>

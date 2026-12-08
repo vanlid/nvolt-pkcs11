@@ -1,0 +1,116 @@
+# Allowlist of scripts/check-user-facing-names.sh (rc2 item 28 E).
+# Names that keep "nvolt" in user-facing files: the KEEP list of
+# docs/superpowers/notes/2026-12-rulings-and-ledger.md, "rc2 item 28 (KEEP list)".
+# Format: <path glob> :: <ERE, case-sensitive, removed from the line> :: <KEEP reason>
+# Keep entries specific (one file or one name); add a reason to every entry.
+
+# --- Everywhere ---------------------------------------------------------------
+** :: github\.com/iluxav/nvolt :: Go module path (kept for upstream merges)
+** :: iluxav/nvolt :: upstream repository (attribution; upstream release tracking)
+** :: pqvolt/pqvolt :: this fork's GitHub repository slug (the repo moved from vanlid/nvolt-pkcs11 to the pqvolt org, user ruling 2026-12-06)
+** :: vanlid/nvolt-pkcs11 :: former slug, kept in history and older release notes
+** :: \.nvolt :: vault dirs .nvolt/ and ~/.nvolt (format compatibility with upstream nvolt)
+** :: NVOLT_[A-Z0-9_]* :: NVOLT_* environment variables (PQVOLT_* is only an alias)
+** :: nvolt:// :: QR onboarding link scheme the apps register (pinned in internal/compat)
+** :: [Uu]pstream nvolt :: names the original project (attribution / compatibility notes)
+** :: nvolt by iluxav :: upstream attribution ("pqvolt, based on nvolt by iluxav")
+**.go :: Nvolt[A-Z][A-Za-z0-9]* :: Go identifiers (NvoltDir, NvoltError, ...): renaming is churn only
+
+# --- The nvolt alias binary -------------------------------------------------------
+internal/cli/root.go :: the nvolt command name is kept as an alias :: root help names the alias
+install.sh :: ALIAS_NAME="nvolt" :: installs the nvolt alias next to pqvolt
+install.sh :: no pqvolt or nvolt asset :: pre-rename releases ship nvolt-<os>-<arch> assets
+install.sh :: the nvolt alias :: alias creation error
+install.sh :: \(nvolt works too\) :: tells the user the alias exists
+Makefile :: bin/nvolt :: the nvolt alias symlink of make build
+Makefile :: nvolt-alias :: make target for the alias symlink
+Makefile :: nvolt-se :: old make target name of the SE helper (alias target)
+Makefile :: \./cmd/nvolt :: cmd/nvolt builds the alias binary (go install keeps working)
+SECURITY.md :: its `nvolt` alias :: scope covers the alias binary
+docs/pkcs11-yubikey-runbook.md :: command name `nvolt` is an alias :: runbook names the alias once
+.github/workflows/release.yml :: upload/nvolt- :: Windows nvolt-*.exe alias copies of the release assets
+
+# --- Names on disk, on tokens, in key stores (pinned by internal/compat) ---------------
+pkg/core/hybrid/hybrid.go :: "nvolt/wrap/v2" :: HKDF info label (crypto domain separator)
+pkg/core/hybrid/classical.go :: "nvolt/wrap/classical-v1" :: HKDF info label (crypto domain separator)
+pkg/core/seal/software.go :: "nvolt/seal/software[-a-z]*" :: HKDF info labels of the software sealer
+pkg/core/seal/bound.go :: "nvolt/seal/bind/v1" :: seal binding label (crypto domain separator)
+internal/keyprovider/seal_pkcs11_seam.go :: "nvolt-pq-seal-" :: PKCS#11 sealing-key label on existing tokens
+internal/keyprovider/seal_pkcs11_seam.go :: "nvolt/seal/tpm[|]" :: GCM AAD of the TPM sealer
+internal/keyprovider/seal_fido2.go :: "nvolt\.local" :: FIDO2 relying party ID of existing credentials
+internal/keyprovider/seal_fido2.go :: "nvolt/seal/fido2[|]" :: HKDF info of the FIDO2 sealer
+internal/keyprovider/seal_fido2_windows.go :: "nvolt/fido2/user[|]" :: FIDO2 user handle derivation
+internal/keyprovider/seal_fido2_windows.go :: StringToUTF16Ptr\("nvolt"\) :: FIDO2 user entity name of the credential (KEEP: stored with existing credentials/keychain items (changing would orphan or confuse existing ones))
+internal/keyprovider/keychain_darwin.go :: "nvolt-pq" :: macOS login-keychain service of the ML-KEM seed
+internal/keyprovider/keychain_darwin.go :: "nvolt ML-KEM-768 seed needed for v2 wraps" :: label stored on the keychain item (KEEP: stored with existing credentials/keychain items (changing would orphan or confuse existing ones))
+internal/keyprovider/se_darwin.go :: "nvolt-se" :: rc1 name of the SE helper, still looked up
+internal/cli/machine_setup.go :: an installed nvolt-se also works :: rc1 SE helper name, still looked up
+internal/cli/forget_plan.go :: keychain item nvolt-pq :: real keychain service name shown in the forget plan
+internal/cli/pkcs11.go :: label = "nvolt" :: default CKA_LABEL of new token keys (ledger: default key label nvolt)
+internal/cli/pkcs11.go :: "label", "nvolt" :: --label default (same CKA_LABEL)
+internal/pkcs11/embed.go :: filepath\.Join\(dir, "nvolt"\) :: cache dir of the extracted built-in module (~/.cache/nvolt)
+build/pkcs11/README.md :: ~/\.cache/nvolt/ :: real cache path of the extracted built-in module
+pkg/core/model/model.go :: "!requires-nvolt-hybrid(\.json)?" :: marker file name in vaults (pinned)
+pkg/core/model/model.go :: Upgrade nvolt \( :: marker text read by upstream nvolt users (ledger: marker message keeps nvolt)
+pkg/core/model/model.go :: NVOLT HYBRID KEYS REQUIRED - UPGRADE NVOLT :: marker PEM type read by upstream nvolt
+pkg/core/model/model.go :: UPGRADE-NVOLT-hybrid-keys-required :: marker machine name read by upstream nvolt
+pkg/mobile/mobile.go :: nvolt-vector/1 :: test-vector schema name (format)
+pkg/mobile/git.go :: "nvolt: update secrets" :: mobile commit message (ledger: mobile commit author/messages keep nvolt)
+pkg/mobile/git.go :: nvolt-mobile :: mobile commit author name/e-mail (ledger: kept)
+pkg/mobile/repo.go :: "nvolt: join machine " :: mobile commit message (ledger: kept)
+
+# --- Older binaries named nvolt --------------------------------------------------------
+internal/pkcs11/legacy.go :: older pqvolt/nvolt versions :: rc1 and older binaries were called nvolt
+internal/pkcs11/tokenstore.go :: pqvolt/nvolt rc1 :: rc1 and older binaries were called nvolt
+internal/vault/sshref.go :: pqvolt/nvolt builds :: README in the key-ref folder: older binaries were called nvolt
+
+# --- Deploy: Android signer (vault project, keystore alias, data path) -----------------
+deploy/signer/** :: nvolt-android-signing :: existing vault project that holds the release keystore
+deploy/signer/README.md :: default `nvolt` :: keystore key alias of the existing release key
+deploy/signer/bin/sign-apk.sh :: ANDROID_KEY_ALIAS:-nvolt :: keystore key alias of the existing release key
+deploy/signer/bin/signer.sh :: /data/nvolt :: the signer's config dir in its data volume
+deploy/signer/Dockerfile :: /data/nvolt :: the signer's config dir in its data volume
+
+# --- Workflows: build tags, Gradle properties, temp paths (not shown to users) ---------
+.github/workflows/*.yml :: nvolt_dev :: Go build tag of the developer-only commands
+.github/workflows/*.yml :: nvoltcore\.aar :: gomobile output file name read by Gradle
+.github/workflows/ci.yml :: NvoltCore\.xcframework :: gomobile output name the Xcode project links (scripts/ios-build.sh, mobile/ios/project.yml)
+.github/workflows/*.yml :: -Pnvolt\.[a-z]+ :: Gradle properties of mobile/android (nvolt.aar, nvolt.unsigned)
+.github/workflows/ci.yml :: RUNNER_TEMP/nvolt-(token|config)2? :: CI temp dirs
+.github/workflows/ci.yml :: ONLY_TESTING: NvoltU?I?Tests :: Xcode test target names (PRODUCT_MODULE_NAME Nvolt kept, ledger iOS identity)
+
+# --- Docs: links to design notes whose file names contain nvolt -----------------------
+docs/*.md :: superpowers/specs/[0-9-]+nvolt-[a-z0-9-]+\.md :: file name of a design spec (docs/superpowers is not renamed)
+
+# --- README.md and the docs site (item 28a) ----------------------------------------------
+README.md :: formerly nvolt-pkcs11 :: former name of this fork
+docs/docs.html :: formerly nvolt-pkcs11 :: former name of this fork
+README.md :: \[nvolt\]\( :: link to the upstream project (attribution)
+docs/README.md :: \[nvolt\]\( :: link to the upstream project (attribution)
+docs/*.html :: >nvolt</a> :: link to the upstream project (attribution)
+README.md :: nvolt itself :: upstream project (attribution)
+docs/docs.html :: nvolt itself :: upstream project (attribution)
+README.md :: nvolt\.io :: upstream site and LICENSE copyright holder (attribution, "not affiliated")
+docs/*.html :: nvolt\.io :: upstream site and LICENSE copyright holder (attribution, "not affiliated")
+docs/README.md :: nvolt\.io :: removed CNAME for upstream's domain (history)
+README.md :: `nvolt` :: the nvolt alias binary
+docs/*.html :: <code>nvolt</code> :: the nvolt alias binary
+README.md :: nvolt docs :: existing docs written for upstream nvolt keep working with the alias
+README.md :: nvolt-windows- :: Windows alias copies of the release assets
+docs/docs.html :: nvolt-windows- :: Windows alias copies of the release assets
+README.md :: bin/nvolt :: alias symlink of make build
+README.md :: cmd/nvolt :: cmd/nvolt builds the alias binary
+docs/*.html :: cmd/nvolt :: cmd/nvolt builds the alias binary
+README.md :: !requires-nvolt-hybrid :: marker file name in vaults (pinned)
+docs/docs.html :: !requires-nvolt-hybrid :: marker file name in vaults (pinned)
+README.md :: (nvolt/pqvolt|pqvolt/nvolt) :: older binaries were called nvolt
+docs/docs.html :: (nvolt/pqvolt|pqvolt/nvolt) :: older binaries were called nvolt
+README.md :: nvolt \(upstream, by iluxav\) :: upstream links section (attribution)
+docs/*.html :: pqvolt and nvolt :: comparison with the upstream project
+docs/*.html :: nvolt \(upstream\) :: comparison column / footer heading for upstream
+docs/docs.html :: Added on top of nvolt :: comparison with the upstream project
+docs/index.html :: unofficial fork of nvolt :: attribution
+deploy/signer/versions.env :: nvolt-linux-amd64-no-pkcs11-static :: KEEP: the pinned v1.0.25.1-p11 release asset is nvolt-named (rc2 and later assets are pqvolt-named)
+internal/keyprovider/seal_fido2_ctap.go :: nvolt/fido2/user\| :: KEEP: crypto label, byte-compatible with the Windows path (pinned)
+internal/keyprovider/seal_fido2_ctap.go :: MakeCredential\(rpID, "nvolt" :: KEEP: FIDO2 credential user name, stored with existing credentials (ruling 28)
+internal/testhome/testhome.go :: nvolt-testhome-guard- :: KEEP: test temp directory prefix, not user-facing

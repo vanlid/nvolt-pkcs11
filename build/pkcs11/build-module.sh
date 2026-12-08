@@ -27,9 +27,9 @@ set -euo pipefail
 # These are the fallback defaults used if build/pkcs11/versions.env is
 # missing; when present, versions.env is sourced below and its values win.
 # A version bump is then a one-line change to versions.env instead of here.
-WOLFSSL_TAG=v5.9.2-stable
-WOLFTPM_TAG=v4.1.0
-WOLFPKCS11_TAG=v2.1.0-stable
+WOLFSSL_TAG=v5.9.4-stable
+WOLFTPM_TAG=v4.2.0
+WOLFPKCS11_TAG=v2.2.0-stable
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 if [[ -f "$SCRIPT_DIR/versions.env" ]]; then
@@ -51,6 +51,22 @@ JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 # changes.
 WOLF_DEBUG_DEFS=""
 WOLF_DEBUG_STRIP=1
+# TPM_THREAD_DEFS: wolfTPM keeps its active TPM context in a thread-local
+# (`static THREAD_LS_T TPM2_CTX* gActiveTPM`, src/tpm2.c) whenever it is built
+# without a mutex, which is the case here (SINGLE_THREADED). A PKCS#11 call
+# that lands on a different OS thread than C_Initialize then finds no active
+# context: TPM2_Load fails with -173 (BAD_FUNC_ARG) and wolfPKCS11 reports
+# CKR_ENCRYPTED_DATA_INVALID / CKR_FUNCTION_FAILED / CKR_DEVICE_ERROR. This was
+# the intermittent "TPM flakiness" on Windows (rc2 item 16). The real fix is in
+# nvolt: internal/pkcs11 runs every call into the module on one OS-thread-locked
+# worker goroutine, so calls stay serialised and on one thread. Defining
+# WOLFTPM_NO_ACTIVE_THREAD_LS (a wolfTPM build option since 3.9.0) makes
+# gActiveTPM a plain process-wide static as a second line of defence, for any
+# host that calls the module from several threads (still one at a time: the
+# module is built single-threaded and has no locking of its own). Passed to
+# wolfTPM (where gActiveTPM lives) and to wolfPKCS11 (which includes the wolfTPM
+# headers), on both the CMake/Windows and the autotools path below.
+TPM_THREAD_DEFS="-DWOLFTPM_NO_ACTIVE_THREAD_LS"
 if [ "${WOLF_DEBUG:-0}" = "1" ]; then
   WOLF_DEBUG_DEFS="-DDEBUG_WOLFTPM"
   WOLF_DEBUG_STRIP=0
@@ -66,6 +82,23 @@ fi
 # its own config dir. (WOLFPKCS11_TPM and WOLFPKCS11_TPM_STORE are independent
 # #ifdefs in wolfPKCS11, so dropping the latter does not downgrade keys to
 # software.)
+
+# PIN / token-key KDF (rc2 item 24 A): PBKDF2-HMAC-SHA256, 600000 iterations,
+# salted with the per-token seed. wolfPKCS11's HashPIN (src/internal.c) derives
+# BOTH the stored PIN hash and the token storage key (which encrypts software
+# objects such as nvolt's AES seal key) from the PIN. Its KDF is chosen at
+# compile time: WOLFPKCS11_PBKDF2 > HAVE_SCRYPT > an unsalted single SHA-256
+# fallback (upstream warning F-6232). Before item 24 the Windows CMake build had
+# no scrypt and so used that SHA-256 fallback; Linux used scrypt N=2^10 (light).
+# Both build paths now pass wolfPKCS11's own PBKDF2 option (autotools:
+# --enable-pbkdf2 --with-pbkdf2-iterations=N; CMake: -DWOLFPKCS11_PBKDF2=yes
+# -DPBKDF2_ITERATIONS=N), so Windows and Linux derive identically.
+# patch_require_pbkdf2 turns "the option did not reach internal.c" into a build
+# failure, so the SHA-256 / scrypt derivations can never be compiled in silently.
+# NOTE: stores written by older modules (rc1/p11: Windows SHA-256, Linux scrypt)
+# carry no KDF marker and do not log in with this derivation; reading them for a
+# one-time migration is item 24 C (patched module, marker-gated).
+PBKDF2_ITERATIONS=600000
 
 # Resolve a relative STATIC_ARCHIVES against the repo root NOW, before we cd into
 # the temp build dir: the install step below runs from $WORK, so a relative path
@@ -126,15 +159,190 @@ log() { printf '\n\033[1;32m== %s ==\033[0m\n' "$1" >&2; }
 # dumps the TPM caps banner ("Mfg AMD (0), Vendor AMD, Fw 6.32 ..., FIPS ...,
 # CC-EAL4 ...") on EVERY C_Initialize. Embedded in nvolt that spams the banner
 # on every command that touches the TPM. Gate the printf behind the
-# NVOLT_TPM_CAPS env var so it is silent by default; nvolt sets NVOLT_TPM_CAPS=1
-# only for `pkcs11 list` and when -v/--debug is on. getenv is already declared
-# here: wolfpkcs11/pkcs11.h (included by internal.c) pulls in <stdlib.h> unless
-# WOLFPKCS11_USER_ENV/NO_ENV is set, which this build never sets. Called right
-# after each wolfPKCS11 clone, before it is configured/built (both the Windows
-# cmake path and the Linux autotools path below share $WORK/wolfPKCS11).
+# NVOLT_TPM_CAPS env var so it is silent by default; pqvolt sets NVOLT_TPM_CAPS=1
+# when -v/--debug is on. `pkcs11 list` instead sets NVOLT_TPM_CAPS_FILE to a
+# temp file: the same line is then written to that file (and not printed), and
+# pqvolt shows it under the "Module: built-in TPM" heading. NVOLT_TPM_CAPS_FILE
+# wins over NVOLT_TPM_CAPS. getenv/fopen are already declared here:
+# wolfpkcs11/pkcs11.h (included by internal.c) pulls in <stdlib.h> unless
+# WOLFPKCS11_USER_ENV/NO_ENV is set, which this build never sets, and the
+# printf itself needs <stdio.h>. Called right after each wolfPKCS11 clone,
+# before it is configured/built (both the Windows cmake path and the Linux
+# autotools path below share $WORK/wolfPKCS11). Fails the build if the printf
+# is not found (upstream changed it), rather than silently shipping the spam.
 patch_tpm_caps_banner() {
-  perl -0pi -e 's/(\bprintf\("Mfg %s.*?cc_eal4\);)/if (getenv("NVOLT_TPM_CAPS") != NULL) { $1 }/s' \
-    "$WORK/wolfPKCS11/src/internal.c"
+  perl -0pi -e '
+    s{(\bprintf\(("Mfg %s.*?cc_eal4)\);)}{{ const char* nvCapsPath = getenv("NVOLT_TPM_CAPS_FILE"); FILE* nvCapsFp = (nvCapsPath != NULL) ? fopen(nvCapsPath, "w") : NULL; if (nvCapsFp != NULL) { fprintf(nvCapsFp, $2); fclose(nvCapsFp); } else if (getenv("NVOLT_TPM_CAPS") != NULL) { $1 } }}s
+      or die "patch_tpm_caps_banner: Mfg printf not found\n";
+  ' "$WORK/wolfPKCS11/src/internal.c"
+}
+
+# Fail the wolfPKCS11 compile unless PBKDF2 with the expected iteration count is
+# in effect where HashPIN is compiled (item 24 A). Inserted right before
+# HashPIN's forward declaration in src/internal.c (after all includes, so
+# internal.h's PBKDF2_ITERATIONS default is visible). Fails the build if the
+# anchor is not found (upstream changed it).
+patch_require_pbkdf2() {
+  NVOLT_PBKDF2_ITER="$PBKDF2_ITERATIONS" perl -0pi -e '
+    my $n = $ENV{NVOLT_PBKDF2_ITER};
+    s{(/\* Forward declaration for HashPIN)}{#if !defined(WOLFPKCS11_PBKDF2) || (PBKDF2_ITERATIONS != $n)\n#error "nvolt: wolfPKCS11 must be built with WOLFPKCS11_PBKDF2 and PBKDF2_ITERATIONS=$n (item 24 A)"\n#endif\n$1}
+      or die "patch_require_pbkdf2: HashPIN forward declaration not found\n";
+  ' "$WORK/wolfPKCS11/src/internal.c"
+}
+
+# TPM-sealed token key (rc2 item 24 B), flag WOLFPKCS11_TPM_SEALED_KEY. The
+# token storage key becomes 32 random bytes sealed by the TPM under the user
+# PIN (TPM-enforced PIN check with dictionary-attack lockout); the SO PIN is
+# sealed the same way. The helper code lives in patches/tpm-sealed-key.c (read
+# its header); the hooks below are small and each fails the build if its
+# anchor moved upstream. Legacy (unmarked) stores keep a minimal read-only
+# check so they can be migrated with C_SetPIN; see the helper file. The flag
+# is passed on both build paths together with WP11_MIN_PIN_LEN=0, so a
+# pin_mode none token is initialized with an EMPTY user PIN (empty authValue:
+# still bound to this TPM).
+SEALED_DEFS="-DWOLFPKCS11_TPM_SEALED_KEY -DWP11_MIN_PIN_LEN=0"
+patch_tpm_sealed_key() {
+  local p="$WORK/wolfPKCS11"
+  perl -0pi -e '
+    s^(#define WOLFPKCS11_STORE_XMSSKEY_PUB\s+0x13\n)^$1#define WOLFPKCS11_STORE_SEALKEY       0x14 /* nvolt: TPM-sealed token key */\n^
+      or die "patch_tpm_sealed_key: store.h anchor\n";
+  ' "$p/wolfpkcs11/store.h"
+  perl -0pi -e '
+    s^(#define WP11_TOKEN_FLAG_SO_PIN_SET\s+0x00000002\n)^$1/* nvolt TPM-sealed token key: which scheme each PIN uses (correctness only,\n * not an anti-rollback boundary) */\n#define WP11_TOKEN_FLAG_USER_SEALED    0x00000004\n#define WP11_TOKEN_FLAG_USER_PIN_EMPTY 0x00000008\n#define WP11_TOKEN_FLAG_SO_SEALED      0x00000010\n^
+      or die "patch_tpm_sealed_key: internal.h flags anchor\n";
+    s^(#define WP11_CTR_OVERFLOW_E\s+-14\n)^$1#define WP11_PIN_LOCKED_E              -15\n^
+      or die "patch_tpm_sealed_key: internal.h error anchor\n";
+    s^(WP11_LOCAL int WP11_Library_Init\(void\);\n)^#ifdef WOLFPKCS11_TPM_SEALED_KEY\nWP11_LOCAL CK_FLAGS WP11_Slot_SealedPinFlags(WP11_Slot* slot);\n#endif\n$1^
+      or die "patch_tpm_sealed_key: internal.h decl anchor\n";
+  ' "$p/wolfpkcs11/internal.h"
+  perl -0pi -e '
+    s^(    WP11_BlankPad\(pInfo->model, sizeof\(pInfo->model\)\);\n)^#ifdef WOLFPKCS11_TPM_SEALED_KEY\n    XMEMSET(pInfo->model, 0, sizeof(pInfo->model));\n    XMEMCPY(pInfo->model, "wolfpkcs11-seal", 15);\n#endif\n$1^
+      or die "patch_tpm_sealed_key: slot.c model anchor\n";
+    s^(    if \(WP11_Slot_IsTokenUserPinInitialized\(slot\)\)\n        pInfo->flags \|= CKF_USER_PIN_INITIALIZED;\n)^$1#ifdef WOLFPKCS11_TPM_SEALED_KEY\n    pInfo->flags |= WP11_Slot_SealedPinFlags(slot);\n#endif\n^
+      or die "patch_tpm_sealed_key: slot.c token flags anchor\n";
+    s^(        /\* No better error matches for pin too short for PBKDF2 HMAC \*/\n)^        case WP11_PIN_LOCKED_E:\n            rv = CKR_PIN_LOCKED;\n            break;\n$1^
+      or die "patch_tpm_sealed_key: slot.c C_Login anchor\n";
+    s^(        if \(ret == PIN_INVALID_E\) \{\n            rv = CKR_PIN_INCORRECT;\n            WOLFPKCS11_LEAVE\("C_SetPIN", rv\);\n            return rv;\n        \}\n)^        if (ret == WP11_PIN_LOCKED_E) {\n            rv = CKR_PIN_LOCKED;\n            WOLFPKCS11_LEAVE("C_SetPIN", rv);\n            return rv;\n        }\n$1^
+      or die "patch_tpm_sealed_key: slot.c C_SetPIN anchor\n";
+  ' "$p/src/slot.c"
+  NVOLT_SEALED_SRC="$SCRIPT_DIR/patches/tpm-sealed-key.c" perl -0pi -e '
+    my $src = do { local $/; open(my $f, "<", $ENV{NVOLT_SEALED_SRC}) or die "patch_tpm_sealed_key: $ENV{NVOLT_SEALED_SRC}: $!\n"; <$f> };
+    my $S = "#ifdef WOLFPKCS11_TPM_SEALED_KEY\n";
+    # store record name
+    s^(        case WOLFPKCS11_STORE_DATA:\n            ret = XSNPRINTF\(name, nameLen, "%s/wp11_data_)^${S}        case WOLFPKCS11_STORE_SEALKEY:\n            ret = XSNPRINTF(name, nameLen, "%s/wp11_sealkey_%016lx_%016lx",\n                    str, id1, id2);\n            break;\n#endif\n$1^
+      or die "patch_tpm_sealed_key: store name anchor\n";
+    # token struct: the sealed blobs (0 user, 1 SO)
+    s^(    int nextObjId;                     /\* Id for the next token object        \*/\n)^$1${S}    WOLFTPM2_KEYBLOB seal[2];          /* nvolt: sealed token key / SO secret */\n#endif\n^
+      or die "patch_tpm_sealed_key: token struct anchor\n";
+    # helper code, after the HashPIN forward declaration
+    s^(static int HashPIN\(char\* pin, int pinLen, byte\* seed, int seedLen, byte\* hash,\n                   int hashLen, WP11_Slot\* slot\);\n)^$1\n$src\n^
+      or die "patch_tpm_sealed_key: helper anchor\n";
+    # C_Initialize: empty PIN from the flag, never a TPM probe
+    s^(static int wp11_Token_HasEmptyPin\(WP11_Slot\* slot, WP11_Token\* token\)\n\{\n    int ret = 0;\n    byte hash\[PIN_HASH_SZ\];\n\n)^$1${S}    /* Answered from the flags: a "" probe of a sealed key would be a failed\n     * TPM authorization. A legacy store never has an empty PIN (the minimum\n     * PIN length was 4). */\n    (void)slot;\n    (void)hash;\n    if ((token->tokenFlags & WP11_TOKEN_FLAG_USER_PIN_SET) != 0) {\n        ret = (token->tokenFlags & WP11_TOKEN_FLAG_USER_SEALED) != 0 &&\n              (token->tokenFlags & WP11_TOKEN_FLAG_USER_PIN_EMPTY) != 0;\n        token->userPinEmpty = ret ? 1 : 2;\n    }\n    return ret;\n#endif\n^
+      or die "patch_tpm_sealed_key: HasEmptyPin anchor\n";
+    # token load: read the sealed blobs with the token record
+    s^(        wp11_storage_close\(storage\);\n\n        object = token->object;\n        for \(i = token->objCnt - 1; \(ret == 0\) && \(i >= 0\); i--\) \{\n            /\* Load the objects\. \*/\n)^        wp11_storage_close(storage);\n${S}        if (ret == 0)\n            ret = wp11_Sealed_LoadBlobs(token, tokenId);\n#endif\n\n        object = token->object;\n        for (i = token->objCnt - 1; (ret == 0) && (i >= 0); i--) {\n            /* Load the objects. */\n^
+      or die "patch_tpm_sealed_key: token load anchor\n";
+    # token load: empty PIN decodes with the unsealed key
+    s^(            ret = HashPIN\(\(char\*\)"", 0, token->seed, sizeof\(token->seed\),\n                          token->key, sizeof\(token->key\), slot\);\n)^${S}            ret = wp11_Tpm_Unseal(slot, &token->seal[WP11_SEAL_USER], "", 0,\n                                  token->key, sizeof(token->key));\n#else\n$1#endif\n^
+      or die "patch_tpm_sealed_key: empty decode anchor\n";
+    # token store pass: write the sealed blobs in the same pass
+    s^(        ret = wp11_storage_close_write\(storage, ret\);\n    \}\n)(\n    return ret;\n\}\n\n/\*\*\n \* Store records of the token as one pass)^$1${S}    if (ret == 0)\n        ret = wp11_Sealed_StoreBlobs(token, tokenId);\n#endif\n$2^
+      or die "patch_tpm_sealed_key: store pass anchor\n";
+    # SO / user PIN checks and SO PIN set: sealed replacements
+    s^(int WP11_Slot_CheckSOPin\(WP11_Slot\* slot, char\* pin, int pinLen\)\n\{\n    int ret = 0;\n    WP11_Token\* token;\n    byte hash\[PIN_HASH_SZ\];\n\n)^$1${S}    (void)ret;\n    (void)token;\n    (void)hash;\n    return wp11_Sealed_CheckSOPin(slot, pin, pinLen);\n#else\n^
+      or die "patch_tpm_sealed_key: CheckSOPin anchor\n";
+    s^(    wc_ForceZero\(hash, sizeof\(hash\)\);\n\n    return ret;\n\}\n\n/\*\*\n \* Check the SO PIN with the failed-login lockout applied)^    wc_ForceZero(hash, sizeof(hash));\n\n    return ret;\n#endif\n}\n\n/**\n * Check the SO PIN with the failed-login lockout applied^
+      or die "patch_tpm_sealed_key: CheckSOPin end anchor\n";
+    s^(int WP11_Slot_CheckUserPin\(WP11_Slot\* slot, char\* pin, int pinLen\)\n\{\n    int ret = 0;\n    WP11_Token\* token;\n    byte hash\[PIN_HASH_SZ\];\n    byte seed\[PIN_SEED_SZ\];\n\n)^$1${S}    (void)ret;\n    (void)token;\n    (void)hash;\n    (void)seed;\n    return wp11_Sealed_CheckUserPin(slot, pin, pinLen);\n#else\n^
+      or die "patch_tpm_sealed_key: CheckUserPin anchor\n";
+    s^(    wc_ForceZero\(hash, sizeof\(hash\)\);\n\n    return ret;\n\}\n)(\n/\*\*\n \* Log the SO \(Security Officer\) into the token\.)^    wc_ForceZero(hash, sizeof(hash));\n\n    return ret;\n#endif\n}\n$2^
+      or die "patch_tpm_sealed_key: CheckUserPin end anchor\n";
+    s^(int WP11_Slot_SetSOPin\(WP11_Slot\* slot, char\* pin, int pinLen\)\n)\{\n^$1${S}{\n    return wp11_Sealed_SetSOPin(slot, pin, pinLen);\n}\n#else\n{\n^
+      or die "patch_tpm_sealed_key: SetSOPin anchor\n";
+    s^(    wc_ForceZero\(oldPinSeed, sizeof\(oldPinSeed\)\);\n#endif\n\n    return ret;\n\}\n)^$1#endif /* WOLFPKCS11_TPM_SEALED_KEY */\n^
+      or die "patch_tpm_sealed_key: SetSOPin end anchor\n";
+    # C_Login: unseal (sealed) or the legacy check
+    s^(    ret = HashPIN\(pin, pinLen, d->userPinSeed, sizeof\(d->userPinSeed\), d->hash,\n.*?sizeof\(d->key\), slot\);\n    \}\n#endif\n)^${S}    ret = wp11_Sealed_UserPinToKey(slot, pin, pinLen, d->userPinSeed,\n        d->userPin, userPinLen, d->seed, d->key);\n#else\n$1#endif\n^s
+      or die "patch_tpm_sealed_key: UserLogin anchor\n";
+    # C_InitPIN / C_SetPIN: old PIN by unseal or legacy check, new random key sealed
+    s^(    byte oldKey\[AES_256_KEY_SIZE\];     /\* Token key derived from old PIN      \*/\n#endif\n)^$1${S}    WOLFTPM2_KEYBLOB sealBlob;         /* nvolt: new sealed token key         */\n#endif\n^
+      or die "patch_tpm_sealed_key: SetUserPinData anchor\n";
+    s^(    byte key\[AES_256_KEY_SIZE\];\n#endif\n\} WP11_UserPinState;)^    byte key[AES_256_KEY_SIZE];\n#endif\n${S}    WOLFTPM2_KEYBLOB seal;\n#endif\n} WP11_UserPinState;^
+      or die "patch_tpm_sealed_key: UserPinState anchor\n";
+    s^(    XMEMCPY\(state->key, token->key, sizeof\(state->key\)\);\n)^$1${S}    XMEMCPY(&state->seal, &token->seal[WP11_SEAL_USER], sizeof(state->seal));\n#endif\n^
+      or die "patch_tpm_sealed_key: SaveUserPinState anchor\n";
+    s^(    XMEMCPY\(token->key, state->key, sizeof\(token->key\)\);\n)^$1${S}    XMEMCPY(&token->seal[WP11_SEAL_USER], &state->seal, sizeof(state->seal));\n#endif\n^
+      or die "patch_tpm_sealed_key: RestoreUserPinState anchor\n";
+    s^(    /\* Costly Operations done out of lock\. \*/\n    if \(ret == 0 && oldPin != NULL\) \{\n        ret = HashPIN\(oldPin, oldPinLen, d->prev\.userPinSeed,.*?d->oldKey, sizeof\(d->oldKey\), slot\);\n    \}\n#endif\n)^${S}    if (ret == 0 && oldPin != NULL) {\n        ret = wp11_Sealed_UserPinToKey(slot, oldPin, oldPinLen,\n            d->prev.userPinSeed, d->prev.userPin, d->prev.userPinLen,\n            d->prev.seed, d->oldKey);\n    #ifndef WOLFPKCS11_NO_TIME\n        oldPinRet = ret;\n    #endif\n    }\n    if (ret == 0) {\n        ret = wp11_Sealed_NewUserKey(slot, pin, pinLen, d->userPin, d->key,\n                                     &d->sealBlob);\n    }\n#else\n$1#endif\n^s
+      or die "patch_tpm_sealed_key: SetUserPin anchor\n";
+    s^(        token->tokenFlags \|= WP11_TOKEN_FLAG_USER_PIN_SET;\n)(    #ifndef WOLFPKCS11_NO_STORE\n        XMEMCPY\(token->seed, d->seed, sizeof\(token->seed\)\);\n)^$1${S}        XMEMCPY(&token->seal[WP11_SEAL_USER], &d->sealBlob,\n                sizeof(d->sealBlob));\n        token->tokenFlags |= WP11_TOKEN_FLAG_USER_SEALED;\n        if (pinLen == 0) {\n            token->tokenFlags |= WP11_TOKEN_FLAG_USER_PIN_EMPTY;\n            token->userPinEmpty = 1;\n        }\n        else {\n            token->tokenFlags &= ~WP11_TOKEN_FLAG_USER_PIN_EMPTY;\n            token->userPinEmpty = 2;\n        }\n#endif\n$2^
+      or die "patch_tpm_sealed_key: SetUserPin commit anchor\n";
+  ' "$p/src/internal.c"
+}
+
+# wolfTPM 4.2 computes the command HMAC of every session from its own nonces
+# only. TPM 2.0 Part 1 ("HMAC Computation") also puts into the HMAC of the
+# FIRST session, when it authorizes a handle, the nonceTPM of a later decrypt
+# session and of a later, different encrypt session (ComputeCommandHMAC in the
+# TCG reference code). Without that a command authorized by an HMAC/policy
+# session at index 0 with parameter encryption on a separate session at index
+# 1 fails with TPM_RC_AUTH_FAIL. patches/tpm-sealed-key.c needs exactly that
+# shape for TPM2_Unseal (policy session authorizes, a non-authorizing HMAC
+# session encrypts the unsealed token key; see wp11_Tpm_Unseal for why: the
+# rc2 blocker "Linux TPM sealer across processes"). Only commands with a
+# second decrypt/encrypt session change; every other HMAC is byte-identical.
+# The extra nonces are appended to nonceOlder, which TPM2_CalcHmac hashes
+# right before sessionAttributes, i.e. exactly where the spec puts them.
+# Fails the build if the anchor moved upstream.
+patch_wolftpm_hmac_nonces() {
+  perl -0pi -e '
+    s^(            /\* this is done after encryption \*/\n)            rc = TPM2_CalcHmac\(session->authHash, &session->auth, &hash,\n                &session->nonceCaller, &session->nonceTPM,\n                authCmd.sessionAttributes, &authCmd.hmac\);\n^$1            {
+                /* nvolt patch: nonceTPMdecrypt / nonceTPMencrypt of later
+                 * sessions in the HMAC of an authorizing first session. */
+                struct { UINT16 size; BYTE buffer[3 * sizeof(TPMU_HA)]; } nvOld;
+                int nvDec = -1, nvEnc = -1, nvJ;
+                nvOld.size = session->nonceTPM.size;
+                if (nvOld.size > sizeof(TPMU_HA))
+                    nvOld.size = sizeof(TPMU_HA);
+                XMEMCPY(nvOld.buffer, session->nonceTPM.buffer, nvOld.size);
+                if (i == 0 && (info->flags & (CMD_FLAG_AUTH_USER1 |
+                        CMD_FLAG_AUTH_ADMIN | CMD_FLAG_AUTH_DUP)) != 0) {
+                    for (nvJ = 1; nvJ < info->authCnt; nvJ++) {
+                        TPM2_AUTH_SESSION* nvS = &ctx->session[nvJ];
+                        TPMA_SESSION nvA = nvS->sessionAttributes;
+                        if (nvS->sessionHandle == TPM_RS_PW)
+                            continue;
+                        if ((info->flags & (CMD_FLAG_ENC2 | CMD_FLAG_ENC4)) == 0)
+                            nvA &= ~TPMA_SESSION_decrypt;
+                        if ((info->flags & (CMD_FLAG_DEC2 | CMD_FLAG_DEC4)) == 0)
+                            nvA &= ~TPMA_SESSION_encrypt;
+                        if (nvDec < 0 && (nvA & TPMA_SESSION_decrypt))
+                            nvDec = nvJ;
+                        if (nvEnc < 0 && (nvA & TPMA_SESSION_encrypt))
+                            nvEnc = nvJ;
+                    }
+                    if (nvEnc == nvDec)
+                        nvEnc = -1;
+                    for (nvJ = 0; nvJ < 2; nvJ++) {
+                        int nvIdx = (nvJ == 0) ? nvDec : nvEnc;
+                        UINT16 nvSz;
+                        if (nvIdx < 0)
+                            continue;
+                        nvSz = ctx->session[nvIdx].nonceTPM.size;
+                        if (nvSz > sizeof(TPMU_HA))
+                            nvSz = sizeof(TPMU_HA);
+                        XMEMCPY(&nvOld.buffer[nvOld.size],
+                            ctx->session[nvIdx].nonceTPM.buffer, nvSz);
+                        nvOld.size += nvSz;
+                    }
+                }
+                rc = TPM2_CalcHmac(session->authHash, &session->auth, &hash,
+                    &session->nonceCaller, (const TPM2B_NONCE*)&nvOld,
+                    authCmd.sessionAttributes, &authCmd.hmac);
+            }
+^ or die "patch_wolftpm_hmac_nonces: command HMAC anchor not found\n";
+  ' "$WORK/wolfTPM/src/tpm2.c"
 }
 
 # =============================================================================
@@ -188,7 +396,16 @@ EOF
 
   log "wolfSSL $WOLFSSL_TAG (static, cmake cross -> $TRIPLE)"
   git clone --depth 1 --branch "$WOLFSSL_TAG" https://github.com/wolfSSL/wolfssl.git "$WORK/wolfssl"
-  cmake_build "$WORK/wolfssl" -DBUILD_SHARED_LIBS=OFF \
+  # -DHAVE_GETPID=OFF pre-seeds the cache entry that wolfSSL >= 5.9.4's
+  # check_symbol_exists(getpid "unistd.h") would set (mingw's unistd.h declares
+  # it). With it ON, options.h gets HAVE_GETPID and random.c calls getpid() for
+  # its fork check, but a SINGLE_THREADED Windows build never includes
+  # <process.h>/<unistd.h> there: llvm-mingw (windows-arm64) fails with
+  # "call to undeclared function 'getpid'" (random.c:2961/3570); gcc < 14
+  # (windows-amd64) only warns. OFF goes into options.h, so wolfTPM/wolfPKCS11
+  # see the same WC_RNG layout (no pid field), exactly as with 5.9.2, which
+  # never exported HAVE_GETPID. Windows has no fork(), so nothing is lost.
+  cmake_build "$WORK/wolfssl" -DBUILD_SHARED_LIBS=OFF -DHAVE_GETPID=OFF \
     -DWOLFSSL_EXAMPLES=no -DWOLFSSL_CRYPT_TESTS=no -DWOLFSSL_SINGLE_THREADED=yes \
     -DWOLFSSL_AESCFB=yes -DWOLFSSL_KEYGEN=yes -DWOLFSSL_PWDBASED=yes \
     -DWOLFSSL_CRYPTOCB=yes -DWOLFSSL_PUBLIC_MP=yes -DWOLFSSL_WC_RSA_DIRECT=yes \
@@ -198,9 +415,11 @@ EOF
 
   log "wolfTPM $WOLFTPM_TAG (static, WINAPI/TBS interface)"
   git clone --depth 1 --branch "$WOLFTPM_TAG" https://github.com/wolfSSL/wolfTPM.git "$WORK/wolfTPM"
+  patch_wolftpm_hmac_nonces   # spec HMAC with a separate encrypt session (rc2 sealer blocker)
   cmake_build "$WORK/wolfTPM" -DBUILD_SHARED_LIBS=OFF \
     -DWOLFTPM_EXAMPLES=OFF -DWOLFTPM_INTERFACE=WINAPI -DWOLFTPM_SINGLE_THREADED=yes \
-    -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT $WOLF_DEBUG_DEFS"
+    -DWOLFTPM_NO_ACTIVE_THREAD_LS=yes \
+    -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS"
   cmake --install "$WORK/wolfTPM/build" >&2
   # wolfTPM's cmake install omits the example HAL header that wolfPKCS11's TPM
   # path #includes as <hal/tpm_io.h> (autotools installs it; cmake does not).
@@ -212,6 +431,8 @@ EOF
   log "wolfPKCS11 $WOLFPKCS11_TAG (shared DLL; wolfSSL+wolfTPM baked in, TBS-backed)"
   git clone --depth 1 --branch "$WOLFPKCS11_TAG" https://github.com/wolfSSL/wolfPKCS11.git "$WORK/wolfPKCS11"
   patch_tpm_caps_banner   # gate the TPM caps-banner printf behind NVOLT_TPM_CAPS
+  patch_require_pbkdf2    # build fails unless PBKDF2 (item 24 A) reaches HashPIN
+  patch_tpm_sealed_key    # TPM-sealed token key (item 24 B), enabled by SEALED_DEFS
   # Notes on the link flags:
   #  -ltbs (via CMAKE_C_STANDARD_LIBRARIES, so it lands LAST on the link line,
   #    after -lwolftpm): wolfPKCS11 links wolfTPM as a raw -lwolftpm rather than
@@ -230,7 +451,8 @@ EOF
     -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
     -DWOLFPKCS11_TPM=yes -DWOLFPKCS11_SINGLE_THREADED=yes \
-    -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT -DWP11_DLL $WOLF_DEBUG_DEFS" \
+    -DWOLFPKCS11_PBKDF2=yes -DPBKDF2_ITERATIONS="$PBKDF2_ITERATIONS" \
+    -DCMAKE_C_FLAGS="-D_WIN32_WINNT=$WINNT -DWP11_DLL $TPM_THREAD_DEFS $SEALED_DEFS $WOLF_DEBUG_DEFS" \
     -DCMAKE_SHARED_LINKER_FLAGS="-L$PREFIX/lib -static-libgcc" \
     -DCMAKE_C_STANDARD_LIBRARIES="-ltbs" >&2
   # Build only the library target: wolfPKCS11's examples #include <dlfcn.h>
@@ -310,21 +532,25 @@ make install
 
 log "wolfTPM $WOLFTPM_TAG (interface: $TPM_INTERFACE)"
 git clone --depth 1 --branch "$WOLFTPM_TAG" https://github.com/wolfSSL/wolfTPM.git "$WORK/wolfTPM"
+patch_wolftpm_hmac_nonces   # spec HMAC with a separate encrypt session (rc2 sealer blocker)
 cd "$WORK/wolfTPM"
 ./autogen.sh
 ./configure $HOST_FLAG --prefix="$PREFIX" --enable-static --disable-shared "$TPM_FLAG" \
-  --disable-examples --with-wolfcrypt="$PREFIX" CFLAGS="-fPIC $WOLF_DEBUG_DEFS"
+  --disable-examples --with-wolfcrypt="$PREFIX" CFLAGS="-fPIC $TPM_THREAD_DEFS $WOLF_DEBUG_DEFS"
 make -j"$JOBS"
 make install
 
 log "wolfPKCS11 $WOLFPKCS11_TAG (shared module; wolfSSL+wolfTPM baked in as static archives)"
 git clone --depth 1 --branch "$WOLFPKCS11_TAG" https://github.com/wolfSSL/wolfPKCS11.git "$WORK/wolfPKCS11"
 patch_tpm_caps_banner   # gate the TPM caps-banner printf behind NVOLT_TPM_CAPS
+patch_require_pbkdf2    # build fails unless PBKDF2 (item 24 A) reaches HashPIN
+patch_tpm_sealed_key    # TPM-sealed token key (item 24 B), enabled by SEALED_DEFS
 cd "$WORK/wolfPKCS11"
 ./autogen.sh
 ./configure $HOST_FLAG --prefix="$PREFIX" --enable-static --enable-singlethreaded --enable-wolftpm --disable-dh \
+  --enable-pbkdf2 --with-pbkdf2-iterations="$PBKDF2_ITERATIONS" \
   --disable-examples --with-wolfcrypt="$PREFIX" \
-  CPPFLAGS="-I$PREFIX/include" CFLAGS="-I$PREFIX/include $WOLF_DEBUG_DEFS" \
+  CPPFLAGS="-I$PREFIX/include $TPM_THREAD_DEFS $SEALED_DEFS" CFLAGS="-I$PREFIX/include $TPM_THREAD_DEFS $SEALED_DEFS $WOLF_DEBUG_DEFS" \
   LDFLAGS="-L$PREFIX/lib"
 # On Windows, wolfPKCS11's examples #include <dlfcn.h> (Unix dlopen, absent on
 # mingw), and --disable-examples doesn't stop `make all` building them — so build
@@ -335,7 +561,7 @@ cd "$WORK/wolfPKCS11"
 # wolfSSL fix. Other targets keep plain `make all` unchanged.
 if [[ "$HOST_TRIPLE" == *mingw* ]]; then
   make -j"$JOBS" src/libwolfpkcs11.la \
-    CFLAGS="-g -O2 -I$PREFIX/include -include unistd.h -Wno-error -Wno-attributes $WOLF_DEBUG_DEFS"
+    CFLAGS="-g -O2 -I$PREFIX/include -include unistd.h -Wno-error -Wno-attributes $TPM_THREAD_DEFS $SEALED_DEFS $WOLF_DEBUG_DEFS"
 else
   make -j"$JOBS"
 fi

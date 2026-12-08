@@ -1,10 +1,11 @@
-//go:build pkcs11 && !windows
+//go:build pkcs11
 
 package pkcs11
 
 import (
 	"bytes"
 	"encoding/binary"
+	"runtime"
 	"testing"
 	"unsafe"
 )
@@ -310,21 +311,28 @@ func TestPackMechWindowsNaturalLayout(t *testing.T) {
 }
 
 // TestCKULongRoundTrip checks the platform-width CK_ULONG encode/decode helpers
-// on the current (LP64) host: 8 bytes, little-endian, value preserved.
+// on the current host: 8 bytes on LP64 unix, 4 bytes on LLP64 Windows,
+// little-endian, value preserved.
 func TestCKULongRoundTrip(t *testing.T) {
-	if ckULongSize != 8 {
-		t.Fatalf("ckULongSize = %d on this LP64 host, want 8", ckULongSize)
+	want := 8
+	vals := []uintptr{0, 1, 0x1234, 0xDEADBEEF, uintptr(uint64(0x0102030405060708))}
+	if runtime.GOOS == "windows" {
+		want = 4
+		vals = vals[:4] // CK_ULONG is 32 bits on Windows
 	}
-	for _, v := range []uintptr{0, 1, 0x1234, 0xDEADBEEF, 0x0102030405060708} {
+	if ckULongSize != want {
+		t.Fatalf("ckULongSize = %d on %s, want %d", ckULongSize, runtime.GOOS, want)
+	}
+	for _, v := range vals {
 		b := encodeCKULong(v)
-		if len(b) != 8 {
-			t.Fatalf("encodeCKULong(%#x) len = %d, want 8", v, len(b))
+		if len(b) != want {
+			t.Fatalf("encodeCKULong(%#x) len = %d, want %d", v, len(b), want)
 		}
 		if got := getCKULong(b); got != v {
 			t.Errorf("getCKULong(encodeCKULong(%#x)) = %#x", v, got)
 		}
 	}
-	// rvOf is the identity on unix (no high-bit masking).
+	// rvOf leaves CKR_OK unchanged on every platform.
 	if got := rvOf(uintptr(CKR_OK)); got != CKR_OK {
 		t.Errorf("rvOf(CKR_OK) = %v, want CKR_OK", got)
 	}

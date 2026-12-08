@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/iluxav/nvolt/pkg/types"
 )
 
 const (
@@ -147,6 +149,62 @@ func GetLocalVaultPath() (string, error) {
 	return filepath.Join(cwd, NvoltDir), nil
 }
 
+// IsConfigHomeDir reports whether dir is a configuration home rather than a
+// project vault: the resolved config dir (NVOLT_CONFIG, else ~/.nvolt) or the
+// default ~/.nvolt (another config's home, e.g. the nvolt one while
+// NVOLT_CONFIG points elsewhere). Run from $HOME, ./.nvolt is that directory,
+// which must not be taken as the local vault "(local)" (rc2 home .nvolt
+// finding). Paths are compared after resolving symlinks (os.SameFile when
+// both exist), so a symlinked home is recognised too.
+func IsConfigHomeDir(dir string) bool {
+	var homes []string
+	if hp, err := GetHomePaths(); err == nil {
+		homes = append(homes, hp.Root)
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		homes = append(homes, filepath.Join(h, HomeNvoltDir))
+	}
+	for _, h := range homes {
+		if samePath(dir, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// samePath reports whether a and b name the same directory.
+func samePath(a, b string) bool {
+	if fa, err := os.Stat(a); err == nil {
+		if fb, err := os.Stat(b); err == nil {
+			return os.SameFile(fa, fb)
+		}
+	}
+	return canonPath(a) == canonPath(b)
+}
+
+// canonPath is p made absolute, cleaned and with symlinks resolved as far as
+// it exists.
+func canonPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
+// FindLocalVault returns the project vault in the current directory
+// (./.nvolt) and whether there is one: a directory that is not a config
+// home (IsConfigHomeDir).
+func FindLocalVault() (string, bool) {
+	p, err := GetLocalVaultPath()
+	if err != nil || !IsVaultInitialized(p) || IsConfigHomeDir(p) {
+		return p, false
+	}
+	return p, true
+}
+
 // GetGlobalVaultPath returns the vault path for a global repo
 // Returns the repo root path, not a .nvolt subdirectory
 func GetGlobalVaultPath(org, repo string) (string, error) {
@@ -222,7 +280,12 @@ func IsMachineInitialized() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to load machine info: %w", err)
 	}
-	if mi.KeySource != nil && mi.KeySource.Source == "pkcs11" {
+	if mi.KeySource != nil && (mi.KeySource.Source == "pkcs11" || mi.KeySource.Source == types.KeySourceSecureEnclave) {
+		return true, nil
+	}
+	// A referenced key file (an SSH key): its absence is reported when the
+	// key is loaded (naming the path), never treated as "no identity".
+	if IsKeyFileRef(mi.KeySource) {
 		return true, nil
 	}
 

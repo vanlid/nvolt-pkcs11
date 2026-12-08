@@ -7,12 +7,12 @@ import (
 )
 
 const logoPlain = `
-    ███╗   ██╗██╗   ██╗ ██████╗ ██╗  ████████╗
-    ████╗  ██║██║   ██║██╔═══██╗██║  ╚══██╔══╝
-    ██╔██╗ ██║██║   ██║██║   ██║██║     ██║
-    ██║╚██╗██║╚██╗ ██╔╝██║   ██║██║     ██║
-    ██║ ╚████║ ╚████╔╝ ╚██████╔╝███████╗██║
-    ╚═╝  ╚═══╝  ╚═══╝   ╚═════╝ ╚══════╝╚═╝
+    ██████╗  ██████╗ ██╗   ██╗ ██████╗ ██╗  ████████╗
+    ██╔══██╗██╔═══██╗██║   ██║██╔═══██╗██║  ╚══██╔══╝
+    ██████╔╝██║   ██║██║   ██║██║   ██║██║     ██║
+    ██╔═══╝ ██║▄▄ ██║╚██╗ ██╔╝██║   ██║██║     ██║
+    ██║     ╚██████╔╝ ╚████╔╝ ╚██████╔╝███████╗██║
+    ╚═╝      ╚══▀▀═╝   ╚═══╝   ╚═════╝ ╚══════╝╚═╝
 `
 
 // getLogo returns the logo with color if enabled
@@ -23,12 +23,12 @@ func getLogo() string {
 	return logoPlain
 }
 
-// PrintLogo prints the nvolt logo in yellow/gold
+// PrintLogo prints the pqvolt logo in yellow/gold
 func PrintLogo() {
 	PrintLogoTo(os.Stdout)
 }
 
-// PrintLogoTo prints the nvolt logo to a specific writer
+// PrintLogoTo prints the pqvolt logo to a specific writer
 func PrintLogoTo(w io.Writer) {
 	fmt.Fprint(w, getLogo())
 }

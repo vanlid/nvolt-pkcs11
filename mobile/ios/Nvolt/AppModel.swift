@@ -1,0 +1,710 @@
+import Foundation
+import Observation
+import SwiftUI
+
+/// One environment of a project in a repo.
+struct EnvRef: Hashable, Sendable {
+    let repo: String
+    let project: String
+    let env: String
+
+    var title: String { project.isEmpty ? env : "\(project)/\(env)" }
+}
+
+/// Navigation destinations (NavigationStack path).
+enum Route: Hashable {
+    case repo(String)
+    case envs(repo: String, project: String)
+    case keys(EnvRef)
+    /// `key` nil: add a new secret.
+    case secret(EnvRef, key: String?)
+    case join(String)
+    case grant(EnvRef)
+    case settings
+    case license
+}
+
+/// This iPhone vs one repo.
+enum JoinStatus: Equatable {
+    /// Machine list not loaded yet.
+    case unknown
+    case notJoined
+    case joined(machineID: String)
+    /// Identity stored here, but the machine is gone from the repo (removed
+    /// on another machine): only a re-join helps.
+    case missingRemote(machineID: String)
+}
+
+/// The banner at the bottom of every screen. Never carries secret values.
+struct UIMessage: Identifiable {
+    enum Kind: Equatable {
+        case info
+        case error
+        /// Token missing/invalid/without access: offer Settings (Review Focus 5).
+        case token
+        /// "sync conflict": offer Discard local changes + Retry.
+        case conflict(repo: String)
+        /// The device key is gone: offer re-join (Review Focus 1/2).
+        case keyGone(repo: String, machineID: String)
+        /// A local change waits for Push.
+        case pushHint(repo: String)
+    }
+
+    let id = UUID()
+    let text: String
+    let kind: Kind
+    /// For `.conflict`: re-runs the operation that failed.
+    var retry: (@MainActor () async -> Void)?
+}
+
+/// The one revealed secret value (cleared on background, navigation, 30 s).
+struct RevealedValue: Equatable {
+    let ref: EnvRef
+    let key: String
+    let value: String
+}
+
+/// All app state and flows. Lives on the main actor; every `VaultClient` call
+/// is awaited off it (see `GoVaultClient`).
+@MainActor
+@Observable
+final class AppModel {
+    var path: [Route] = [] {
+        didSet {
+            // Leaving a screen drops what it showed.
+            message = nil
+            revealed = nil
+        }
+    }
+    private(set) var busy = 0
+    var message: UIMessage?
+    private(set) var hasToken = false
+
+    private(set) var repos: [RepoInfo] = []
+    private(set) var projects: [String: [String]] = [:]
+    private(set) var envs: [String: [String]] = [:]
+    private(set) var keys: [EnvRef: [String]] = [:]
+    private(set) var machines: [String: [MachineInfo]] = [:]
+    /// Grant screen: every machine's access to the environment (Go's order).
+    private(set) var access: [EnvRef: [AccessInfo]] = [:]
+    /// Rotation-pending state per environment (shown as a banner).
+    private(set) var rotationPending: [EnvRef: RotationStatus] = [:]
+    private(set) var identities: [String: RepoIdentity]
+    /// Machine ID shown on the Join screen right after a join.
+    private(set) var justJoined: [String: String] = [:]
+    /// Environments unlocked in this session (the Go client holds the keys).
+    private(set) var unlocked: Set<EnvRef> = []
+    private(set) var revealed: RevealedValue?
+    /// Local changes per repo waiting for Push: the count from the last sync
+    /// summary (local_unpushed), `unpushedUnknown` after a local edit since
+    /// (Go has no cheap count); absent = nothing to push.
+    private(set) var unpushed: [String: Int] = [:]
+    static let unpushedUnknown = -1
+    /// Bumped whenever the app leaves the foreground: screens drop typed drafts.
+    private(set) var privacyEpoch = 0
+    /// Bumped when the app goes to the background. An unlock or reveal that
+    /// spans a bump is dropped. Not bumped for `.inactive`: the Face ID
+    /// prompt itself makes the app inactive, and its result may arrive
+    /// before the app is active again.
+    private var backgroundEpoch = 0
+
+    /// The QR scanner sheet is up.
+    var scanning = false
+    /// A scanned onboarding link waiting for the user's confirmation
+    /// (nothing is stored or cloned before `confirmLink`).
+    private(set) var pendingLink: OnboardingLink?
+    /// UI tests only: the text the fake scanner delivers instead of the camera.
+    private(set) var fakeScanResult: String?
+
+    /// This device (model -> name prefill and the hostname sent to Join).
+    let device: DeviceInfo
+    private let biometry: BiometryCheck
+    private var client: VaultClient
+    private let tokens: TokenStore
+    private let identityStore: IdentityStore
+    private let makeClient: (String) throws -> VaultClient
+
+    init(tokens: TokenStore, identityStore: IdentityStore, device: DeviceInfo, biometry: BiometryCheck,
+         makeClient: @escaping (String) throws -> VaultClient) {
+        self.device = device
+        self.biometry = biometry
+        self.tokens = tokens
+        self.identityStore = identityStore
+        self.makeClient = makeClient
+        identities = identityStore.all()
+        var startMessage: UIMessage?
+        let token: String
+        do {
+            token = try tokens.load() ?? ""
+        } catch {
+            token = ""
+            startMessage = UIMessage(text: "The stored GitHub token could not be read: set it again in Settings.",
+                                     kind: .token)
+        }
+        hasToken = !token.isEmpty
+        do {
+            client = try makeClient(token)
+        } catch {
+            client = UnavailableClient(reason: error.localizedDescription)
+            startMessage = UIMessage(text: error.localizedDescription, kind: .error)
+        }
+        message = startMessage
+    }
+
+    /// The real app: Go client, Keychain token, identities in Application Support.
+    static func live() -> AppModel {
+        let dir = dataDirectory()
+        return AppModel(tokens: KeychainTokenStore(), identityStore: FileIdentityStore(directory: dir),
+                        device: .current, biometry: LiveBiometryCheck()) { token in
+            try GoVaultClient(dataDir: dir, token: token)
+        }
+    }
+
+    /// UI tests (`-uiTestFakeClient`): fake client, nothing persisted.
+    /// `scanResult` replaces the camera (`-uiTestScanResult <text>`).
+    static func fake(scanResult: String? = nil) -> AppModel {
+        let fake = FakeVaultClient()
+        let model = AppModel(tokens: MemoryTokenStore(),
+                             identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+                             device: .current, biometry: AvailableBiometry()) { _ in
+            fake
+        }
+        model.fakeScanResult = scanResult
+        return model
+    }
+
+    /// Application Support/nvolt: app-internal, excluded from backup (the
+    /// clones are re-fetchable and the identities useless on another device).
+    static func dataDirectory() -> URL {
+        let fm = FileManager.default
+        var dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("nvolt", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dir.setResourceValues(values)
+        return dir
+    }
+
+    var isBusy: Bool { busy > 0 }
+
+    // MARK: - Plumbing
+
+    /// Runs `op`, turning failures into the banner. Conflicts get a Retry
+    /// that runs `op` again.
+    func perform(_ repo: String? = nil, _ op: @escaping @MainActor () async throws -> Void) async {
+        busy += 1
+        defer { busy -= 1 }
+        do {
+            try await op()
+        } catch {
+            var m = Self.classify(error, repo: repo)
+            if case .conflict = m.kind {
+                m.retry = { [weak self] in await self?.perform(repo, op) }
+            }
+            message = m
+        }
+    }
+
+    /// Maps an error to what the UI shows. Pure (no state).
+    nonisolated static func classify(_ error: Error, repo: String?) -> UIMessage {
+        if let hw = error as? HWError {
+            switch hw {
+            case .cancelled:
+                return UIMessage(text: "Face ID cancelled. Nothing was unlocked.", kind: .info)
+            case .keyGone(let id):
+                return UIMessage(text: (hw.errorDescription ?? "") + "\n\nAfterwards, on another machine: pqvolt machine rm \(id)",
+                                 kind: repo.map { .keyGone(repo: $0, machineID: id) } ?? .error)
+            default:
+                break
+            }
+        }
+        let text = error.localizedDescription
+        if VaultErrorText.isToken(text) {
+            return UIMessage(text: text + "\n\nCheck the GitHub token in Settings (fine-grained, contents: read/write on this repo).",
+                             kind: .token)
+        }
+        if VaultErrorText.isConflict(text), let repo {
+            return UIMessage(text: String(text[text.range(of: VaultErrorText.conflict)!.lowerBound...]),
+                             kind: .conflict(repo: repo))
+        }
+        return UIMessage(text: text, kind: .error)
+    }
+
+    // MARK: - Loading
+
+    func loadRepos() async {
+        await perform { self.repos = try await self.client.listRepos() }
+    }
+
+    /// Opening a repo syncs first (fresh machine list for the join check);
+    /// a failed sync still shows the local clone.
+    func openRepo(_ repo: String) async {
+        await perform(repo) {
+            let summary: String
+            do {
+                summary = try await self.client.sync(repo)
+            } catch {
+                self.unlocked = self.unlocked.filter { $0.repo != repo }
+                try? await self.loadRepo(repo)
+                throw error
+            }
+            self.noteSummary(repo, summary)
+            try await self.loadRepo(repo)
+            await self.refreshPending(repo: repo)
+            self.message = UIMessage(text: SyncText.message(summary), kind: .info)
+        }
+    }
+
+    // MARK: - Local changes (Push in the toolbar of the screens below the repo)
+
+    /// > 0: that many local changes; `unpushedUnknown`: some; 0: none known.
+    func unpushedCount(_ repo: String) -> Int { unpushed[repo] ?? 0 }
+
+    /// "1 local change(s) not pushed" / "Local changes not pushed"; nil when nothing waits.
+    func unpushedHint(_ repo: String) -> String? {
+        let n = unpushedCount(repo)
+        if n > 0 { return "\(n) local change(s) not pushed" }
+        return n == Self.unpushedUnknown ? "Local changes not pushed" : nil
+    }
+
+    private func noteSummary(_ repo: String, _ summary: String) {
+        guard let data = summary.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let n = obj["local_unpushed"] as? Int else { return }
+        unpushed[repo] = n > 0 ? n : nil
+    }
+
+    private func markUnpushed(_ repo: String) { unpushed[repo] = Self.unpushedUnknown }
+
+    /// After Sync/Push from a lower screen: re-read the list that screen shows.
+    private func refreshShown(_ repo: String) async {
+        switch path.last {
+        case .envs(let r, let project) where r == repo:
+            if let e = try? await client.listEnvs(repo, project: project) { envs[Self.envsKey(repo, project)] = e }
+        case .keys(let ref) where ref.repo == repo:
+            if let k = try? await client.listKeys(ref.repo, project: ref.project, environment: ref.env) { keys[ref] = k }
+        case .grant(let ref) where ref.repo == repo:
+            try? await refreshAccess(ref)
+        default:
+            break
+        }
+    }
+
+    private func loadRepo(_ repo: String) async throws {
+        projects[repo] = try await client.listProjects(repo)
+        machines[repo] = try await client.listMachines(repo)
+    }
+
+    func loadEnvs(_ repo: String, project: String) async {
+        await perform(repo) { self.envs[Self.envsKey(repo, project)] = try await self.client.listEnvs(repo, project: project) }
+    }
+
+    func loadKeys(_ ref: EnvRef) async {
+        await perform(ref.repo) {
+            self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            self.rotationPending[ref] = try? await self.client.rotationPending(ref.repo, project: ref.project,
+                                                                               environment: ref.env)
+        }
+    }
+
+    /// Re-reads the rotation-pending state of every environment of `repo`
+    /// the app has shown (after a sync it may have changed remotely).
+    private func refreshPending(repo: String) async {
+        let refs = Set(keys.keys).union(rotationPending.keys).union(access.keys).filter { $0.repo == repo }
+        for ref in refs {
+            rotationPending[ref] = try? await client.rotationPending(ref.repo, project: ref.project, environment: ref.env)
+        }
+    }
+
+    /// The Grant screen's list, without this device's own machine.
+    func loadAccess(_ ref: EnvRef) async {
+        await perform(ref.repo) { try await self.refreshAccess(ref) }
+    }
+
+    private func refreshAccess(_ ref: EnvRef) async throws {
+        let own = identities[ref.repo]?.machineID
+        access[ref] = try await client.listAccess(ref.repo, project: ref.project, environment: ref.env)
+            .filter { $0.id != own }
+        rotationPending[ref] = try? await client.rotationPending(ref.repo, project: ref.project, environment: ref.env)
+    }
+
+    func loadMachines(_ repo: String) async {
+        await perform(repo) { self.machines[repo] = try await self.client.listMachines(repo) }
+    }
+
+    static func envsKey(_ repo: String, _ project: String) -> String { repo + "\u{0}" + project }
+
+    func joinStatus(_ repo: String) -> JoinStatus {
+        guard let id = identities[repo] else { return .notJoined }
+        guard let ms = machines[repo] else { return .unknown }
+        return ms.contains { $0.id == id.machineID } ? .joined(machineID: id.machineID) : .missingRemote(machineID: id.machineID)
+    }
+
+    // MARK: - Repo actions
+
+    func addRepo(_ url: String) async {
+        await perform {
+            _ = try await self.client.addRepo(url.trimmingCharacters(in: .whitespacesAndNewlines))
+            self.repos = try await self.client.listRepos()
+        }
+    }
+
+    func sync(_ repo: String) async {
+        await perform(repo) {
+            let summary: String
+            do {
+                summary = try await self.client.sync(repo)
+            } catch {
+                self.unlocked = self.unlocked.filter { $0.repo != repo }
+                throw error
+            }
+            self.noteSummary(repo, summary)
+            try await self.loadRepo(repo)
+            await self.refreshPending(repo: repo)
+            await self.refreshShown(repo)
+            // Go's wording, verbatim: "Updated: N new change(s) …" / "Already up to date" [+ unpushed].
+            self.message = UIMessage(text: SyncText.message(summary), kind: .info)
+        }
+    }
+
+    func push(_ repo: String) async {
+        await perform(repo) {
+            try await self.client.push(repo, message: self.commitMessage(repo, "update"))
+            self.unpushed[repo] = nil
+            try await self.loadRepo(repo)
+            await self.refreshShown(repo)
+            self.message = UIMessage(text: "Pushed", kind: .info)
+        }
+    }
+
+    /// The conflict way out (confirmed in the UI): drop local edits, keep the remote.
+    func discardLocal(_ repo: String) async {
+        await perform(repo) {
+            try await self.client.discardLocal(repo)
+            self.unpushed[repo] = nil
+            self.unlocked = self.unlocked.filter { $0.repo != repo }
+            try await self.loadRepo(repo)
+            self.message = UIMessage(text: "Local changes discarded", kind: .info)
+        }
+    }
+
+    private func commitMessage(_ repo: String, _ what: String) -> String {
+        "pqvolt iOS: \(what) from \(identities[repo]?.machineID ?? device.label)"
+    }
+
+    // MARK: - Join
+
+    /// Prefill for the Join screen's name field (Go's rule): the repo's
+    /// shared machine-ID prefix + "iphone", else "m-iphone".
+    func suggestedMachineName(_ repo: String) -> String {
+        MachineNaming.suggest(existing: (machines[repo] ?? []).map(\.id), device: device.model)
+    }
+
+    /// Creates a fresh device identity for `repo` and joins with it as
+    /// `<name>-<key fingerprint suffix>`; the identity is stored before the
+    /// grant hint is shown.
+    func join(_ repo: String, name: String) async {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        await perform(repo) {
+            if let problem = MachineNaming.validationError(name) { throw VaultError(problem) }
+            // Prompt-free, before any key, Keychain item or push exists.
+            if let reason = self.biometry.unavailableReason() { throw VaultError(BiometryRefusal.text(reason)) }
+            let identity = try await self.client.join(repo, machineName: name, hostname: self.device.label)
+            try self.identityStore.set(identity, for: repo)
+            self.identities[repo] = identity
+            self.justJoined[repo] = identity.machineID
+            self.machines[repo] = try? await self.client.listMachines(repo)
+        }
+    }
+
+    /// The device key is gone (or the machine was removed): forget this
+    /// iPhone's identity for `repo` and go to the Join screen.
+    func rejoin(_ repo: String) async {
+        await perform(repo) {
+            if let old = self.identities[repo] {
+                try await self.client.forgetIdentity(machineID: old.machineID)
+            }
+            try self.identityStore.remove(repo)
+            self.identities[repo] = nil
+            self.unlocked = self.unlocked.filter { $0.repo != repo }
+            if self.path.last != .join(repo) { self.path.append(.join(repo)) }
+        }
+    }
+
+    // MARK: - Unlock and secrets
+
+    func isUnlocked(_ ref: EnvRef) -> Bool { unlocked.contains(ref) }
+
+    /// One Face ID, then the environment's master key is in memory.
+    func unlock(_ ref: EnvRef) async {
+        await perform(ref.repo) { try await self.unlockNow(ref) }
+    }
+
+    private func unlockNow(_ ref: EnvRef) async throws {
+        guard let identity = identities[ref.repo] else {
+            throw VaultError("This \(device.noun) has not joined this repo yet: open the repo and Join it first.")
+        }
+        let epoch = backgroundEpoch
+        try await client.unlock(ref.repo, project: ref.project, environment: ref.env, identity: identity,
+                                reason: "Unlock \(ref.title)")
+        // The app went to the background while the unlock ran. Its Lock may
+        // have come before Go stored the key, so lock again.
+        guard backgroundEpoch == epoch else {
+            client.lock()
+            throw VaultError("Locked because the app left the foreground: unlock again.")
+        }
+        unlocked.insert(ref)
+    }
+
+    /// Runs `op`; if the environment is locked, unlocks it (Face ID) and
+    /// runs it once more.
+    private func withUnlock<T: Sendable>(_ ref: EnvRef, _ op: (VaultClient) async throws -> T) async throws -> T {
+        do {
+            return try await op(client)
+        } catch where VaultErrorText.isLocked(error.localizedDescription) {
+            unlocked.remove(ref)
+            try await unlockNow(ref)
+            return try await op(client)
+        }
+    }
+
+    func lock() {
+        client.lock()
+        unlocked.removeAll()
+        revealed = nil
+    }
+
+    func reveal(_ ref: EnvRef, key: String) async {
+        await perform(ref.repo) {
+            let epoch = self.backgroundEpoch
+            let value = try await self.withUnlock(ref) {
+                try await $0.reveal(ref.repo, project: ref.project, environment: ref.env, key: key)
+            }
+            // Never show a value that arrives after the app went to the background.
+            guard self.backgroundEpoch == epoch else { return }
+            self.revealed = RevealedValue(ref: ref, key: key, value: value)
+        }
+    }
+
+    func hide() { revealed = nil }
+
+    /// Put in the local clone; Push publishes it.
+    func save(_ ref: EnvRef, key: String, value: String) async -> Bool {
+        var ok = false
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.put(ref.repo, project: ref.project, environment: ref.env, key: key, value: value)
+            }
+            self.revealed = nil
+            self.markUnpushed(ref.repo)
+            self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            // A new secret: back to the key list (before the message: navigation clears it).
+            if case .secret(let r, nil) = self.path.last, r == ref { self.path.removeLast() }
+            self.message = UIMessage(text: "Saved \(key) locally. Push to publish it.", kind: .pushHint(repo: ref.repo))
+            ok = true
+        }
+        return ok
+    }
+
+    func delete(_ ref: EnvRef, key: String) async {
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.delete(ref.repo, project: ref.project, environment: ref.env, key: key)
+            }
+            self.markUnpushed(ref.repo)
+            self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            if case .secret = self.path.last { self.path.removeLast() }
+            self.message = UIMessage(text: "Deleted \(key) locally. Push to publish it.", kind: .pushHint(repo: ref.repo))
+        }
+    }
+
+    /// Grants `machineID` on the environment locally (needs it unlocked: Face ID
+    /// the first time). Not pushed: several grants in a row go out with one Push,
+    /// as on Android (user ruling 2026-12-06).
+    func grant(_ ref: EnvRef, machineID: String) async {
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.grant(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
+            }
+            self.markUnpushed(ref.repo)
+            self.message = UIMessage(text: "Granted \(machineID) on \(ref.title) locally. Push to publish it.",
+                                     kind: .pushHint(repo: ref.repo))
+            try? await self.refreshAccess(ref)
+        }
+    }
+
+    /// Revokes `machineIDs` on one environment (one unlock if locked), then
+    /// pushes. Go's refusals (own machine, last holder, no access) come back
+    /// verbatim and nothing is pushed. A failed push leaves the change local
+    /// with "Push now".
+    func revoke(_ ref: EnvRef, machineIDs: [String], rotate: Bool) async {
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.revoke(ref.repo, project: ref.project, environment: ref.env, machineIDs: machineIDs,
+                                    rotate: rotate)
+            }
+            let ids = machineIDs.joined(separator: ", ")
+            let what = "Revoked \(ids) on \(ref.title)" + (rotate ? ", rotated its key" : " without rotating (rotation pending)")
+            try? await self.refreshAccess(ref)
+            do {
+                try await self.client.push(ref.repo, message: self.commitMessage(
+                    ref.repo, "revoke \(ids) on \(ref.title)" + (rotate ? " and rotate" : " (rotation pending)")))
+                self.unpushed[ref.repo] = nil
+                self.message = UIMessage(text: what + " and pushed", kind: .info)
+            } catch {
+                self.markUnpushed(ref.repo)
+                self.message = UIMessage(text: what + " locally, but the push failed: " + error.localizedDescription,
+                                         kind: .pushHint(repo: ref.repo))
+            }
+        }
+    }
+
+    /// Replaces `machineID`'s v1 wrap with a hybrid v2 one (needs the
+    /// environment unlocked, as grant) and pushes.
+    func rewrap(_ ref: EnvRef, machineID: String) async {
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.rewrap(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
+            }
+            do {
+                try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "re-wrap \(machineID) as v2 on \(ref.title)"))
+            } catch {
+                self.markUnpushed(ref.repo) // the change stays local: Push in the toolbar
+                throw error
+            }
+            self.unpushed[ref.repo] = nil
+            self.message = UIMessage(text: "Re-wrapped \(machineID) as v2 on \(ref.title) and pushed", kind: .info)
+            try? await self.refreshAccess(ref)
+        }
+    }
+
+    // MARK: - Settings and lifecycle
+
+    /// Stores (or with "" removes) the token and recreates the client with it.
+    func saveToken(_ raw: String) async {
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        await perform {
+            try self.applyToken(token)
+            self.message = UIMessage(text: token.isEmpty ? "Token removed" : "Token saved", kind: .info)
+        }
+    }
+
+    /// The one token path (Settings and QR): Keychain, then a new client.
+    private func applyToken(_ token: String) throws {
+        if token.isEmpty { try tokens.clear() } else { try tokens.save(token) }
+        client.lock()
+        unlocked.removeAll()
+        revealed = nil
+        client = try makeClient(token)
+        hasToken = !token.isEmpty
+    }
+
+    // MARK: - QR onboarding (`pqvolt mobile link`)
+
+    func startScan() {
+        pendingLink = nil
+        scanning = true
+    }
+
+    /// The scanner's result (camera or test seam). Parsed by Go only; a
+    /// valid link waits in `pendingLink` for confirmation, anything else is
+    /// an error and changes nothing.
+    func scanned(_ text: String) {
+        scanning = false
+        do {
+            pendingLink = try OnboardingLink.parse(text)
+        } catch {
+            pendingLink = nil
+            // Go's parse errors never contain the token.
+            message = UIMessage(text: "This is not a pqvolt QR code (from `pqvolt mobile link`): "
+                + error.localizedDescription, kind: .error)
+        }
+    }
+
+    func cancelOnboarding() {
+        scanning = false
+        pendingLink = nil
+    }
+
+    /// Confirmed: store the link's token (if any) through the Settings
+    /// token path, then add (clone) the repo.
+    func confirmLink() async {
+        guard let link = pendingLink else { return }
+        pendingLink = nil
+        await perform {
+            if let token = link.token { try self.applyToken(token) }
+            let id = try await self.client.addRepo(link.repo)
+            self.repos = try await self.client.listRepos()
+            self.message = UIMessage(text: "Added \(id)" + (link.hasToken ? " and saved the GitHub token" : ""),
+                                     kind: .info)
+        }
+    }
+
+    /// Not in the foreground (app switcher, background, locked screen):
+    /// zero the master keys and drop shown values and drafts (Review Focus 3).
+    ///
+    /// The Face ID prompt also makes the app inactive: that lock runs before
+    /// the authenticated unlock starts, so it does not undo it, but it does
+    /// re-lock every OTHER unlocked environment (by design: `.inactive` is
+    /// also the app switcher; LifecycleTests pins this, rc2 item 27 G).
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        let action = Self.lifecycleAction(for: phase)
+        guard action.lock else { return }
+        if action.dropInFlight { backgroundEpoch += 1 }
+        lock()
+        privacyEpoch += 1
+    }
+
+    /// What a scene phase does to the keys (the decision `scenePhaseChanged`
+    /// applies; unit-tested in LifecycleTests).
+    struct LifecycleAction: Equatable {
+        /// Zero every master key, drop the shown value and typed drafts.
+        let lock: Bool
+        /// Also drop an unlock/reveal still running (it must not land after).
+        let dropInFlight: Bool
+    }
+
+    nonisolated static func lifecycleAction(for phase: ScenePhase) -> LifecycleAction {
+        switch phase {
+        case .active: LifecycleAction(lock: false, dropInFlight: false)
+        // The app really left: nothing started before may complete.
+        case .background: LifecycleAction(lock: true, dropInFlight: true)
+        // .inactive: app switcher, Control Center, and our own Face ID
+        // prompt. The unlock that showed the prompt must survive it.
+        default: LifecycleAction(lock: true, dropInFlight: false)
+        }
+    }
+
+    func openSettings() {
+        path.append(.settings)
+    }
+}
+
+/// Stand-in when the Go client could not be created: every call explains why.
+private struct UnavailableClient: VaultClient {
+    let reason: String
+    private func fail() throws -> Never { throw VaultError("The vault client is not available: \(reason)") }
+    func addRepo(_ url: String) async throws -> String { try fail() }
+    func listRepos() async throws -> [RepoInfo] { try fail() }
+    func listProjects(_ repoID: String) async throws -> [String] { try fail() }
+    func listEnvs(_ repoID: String, project: String) async throws -> [String] { try fail() }
+    func listKeys(_ repoID: String, project: String, environment: String) async throws -> [String] { try fail() }
+    func listMachines(_ repoID: String) async throws -> [MachineInfo] { try fail() }
+    func reveal(_ repoID: String, project: String, environment: String, key: String) async throws -> String { try fail() }
+    func put(_ repoID: String, project: String, environment: String, key: String, value: String) async throws { try fail() }
+    func delete(_ repoID: String, project: String, environment: String, key: String) async throws { try fail() }
+    func grant(_ repoID: String, project: String, environment: String, machineID: String) async throws { try fail() }
+    func listAccess(_ repoID: String, project: String, environment: String) async throws -> [AccessInfo] { try fail() }
+    func rewrap(_ repoID: String, project: String, environment: String, machineID: String) async throws { try fail() }
+    func revoke(_ repoID: String, project: String, environment: String, machineIDs: [String], rotate: Bool) async throws { try fail() }
+    func rotationPending(_ repoID: String, project: String, environment: String) async throws -> RotationStatus { try fail() }
+    func sync(_ repoID: String) async throws -> String { try fail() }
+    func discardLocal(_ repoID: String) async throws { try fail() }
+    func push(_ repoID: String, message: String) async throws { try fail() }
+    func join(_ repoID: String, machineName: String, hostname: String) async throws -> RepoIdentity { try fail() }
+    func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
+                reason: String) async throws { try fail() }
+    func forgetIdentity(machineID: String) async throws { try fail() }
+    func lock() {}
+}

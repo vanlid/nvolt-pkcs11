@@ -1,22 +1,30 @@
 #!/bin/sh
 set -e
 
-# nvolt-pkcs11 installer — downloads the PKCS#11 build from GitHub Releases.
-# Usage: curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh
-#   NVOLT_TAG=dev  ->  install the rolling development build instead of the
-#                      latest stable (-p11) release.
+# pqvolt installer — downloads the PKCS#11 build from GitHub Releases.
+# pqvolt is based on nvolt by iluxav; the installer also creates an `nvolt`
+# alias (a symlink to pqvolt; a copy on Windows) so existing scripts and docs
+# that call `nvolt` keep working.
+#
+# Usage: curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
+#   PQVOLT_TAG=dev  ->  install the rolling development build instead of the
+#                       latest stable (-p11) release (NVOLT_TAG is accepted too).
+#   PQVOLT_INSTALL_DIR=<dir>  ->  install somewhere other than /usr/local/bin
+#                       (NVOLT_INSTALL_DIR is accepted too).
+# PQVOLT_* wins over NVOLT_* when both are set.
 
-REPO="vanlid/nvolt-pkcs11"
-NVOLT_TAG="${NVOLT_TAG:-latest}"
-if [ "$NVOLT_TAG" = "latest" ]; then
+REPO="pqvolt/pqvolt"
+TAG="${PQVOLT_TAG:-${NVOLT_TAG:-latest}}"
+if [ "$TAG" = "latest" ]; then
     # GitHub's /releases/latest/ resolves to the newest NON-prerelease release
     # (the -p11 stable builds; the rolling `dev` build is a prerelease).
     BASE_URL="https://github.com/${REPO}/releases/latest/download"
 else
-    BASE_URL="https://github.com/${REPO}/releases/download/${NVOLT_TAG}"
+    BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 fi
-INSTALL_DIR="/usr/local/bin"
-BINARY_NAME="nvolt"
+INSTALL_DIR="${PQVOLT_INSTALL_DIR:-${NVOLT_INSTALL_DIR:-/usr/local/bin}}"
+BINARY_NAME="pqvolt"
+ALIAS_NAME="nvolt"
 
 # Colors for output
 RED='\033[0;31m'
@@ -60,122 +68,170 @@ detect_arch() {
     echo "$ARCH"
 }
 
-# Download binary
-download_binary() {
-    local os="$1"
-    local arch="$2"
-    local binary_file="nvolt-${os}-${arch}"
-
-    if [ "$os" = "windows" ]; then
-        binary_file="${binary_file}.exe"
+# Release asset name: <base>-<os>-<arch>[.exe], base pqvolt or (older
+# releases, before the rename) nvolt.
+asset_name() {
+    local name="$1-$2-$3"
+    if [ "$2" = "windows" ]; then
+        name="${name}.exe"
     fi
+    echo "$name"
+}
 
-    local url="${BASE_URL}/${binary_file}"
-    local tmp_file="/tmp/${binary_file}"
-
-    info "Downloading nvolt from ${url}..."
-
+fetch() {
     if command -v curl > /dev/null 2>&1; then
-        curl -fsSL "$url" -o "$tmp_file" || error "Failed to download binary"
+        curl -fsSL "$1" -o "$2"
     elif command -v wget > /dev/null 2>&1; then
-        wget -q "$url" -O "$tmp_file" || error "Failed to download binary"
+        wget -q "$1" -O "$2"
     else
         error "Neither curl nor wget found. Please install one of them and try again."
     fi
+}
 
-    echo "$tmp_file"
+# http_get URL FILE: download URL to FILE and print the HTTP status code
+# ("000" when the request itself failed). wget cannot report the code, so
+# any server error is reported as 404 there (it only enables the fallback).
+http_get() {
+    if command -v curl > /dev/null 2>&1; then
+        curl -sSL -o "$2" -w '%{http_code}' "$1" || true
+    elif command -v wget > /dev/null 2>&1; then
+        if wget -q "$1" -O "$2"; then
+            echo "200"
+        elif [ $? -eq 8 ]; then
+            echo "404"
+        else
+            echo "000"
+        fi
+    else
+        error "Neither curl nor wget found. Please install one of them and try again."
+    fi
+}
+
+# download_binary OS ARCH: download the release binary into $TMP_DIR and set
+# ASSET to the name actually downloaded. Releases before the pqvolt rename
+# (including the current `latest` until the first pqvolt -p11 release, and
+# any older NVOLT_TAG) only ship nvolt-<os>-<arch>: on a 404 for the pqvolt
+# name, retry that.
+download_binary() {
+    local name url code
+    for name in "$(asset_name "$BINARY_NAME" "$1" "$2")" "$(asset_name "$ALIAS_NAME" "$1" "$2")"; do
+        url="${BASE_URL}/${name}"
+        info "Downloading ${url}..."
+        code=$(http_get "$url" "${TMP_DIR}/${name}")
+        case "$code" in
+            200)
+                ASSET="$name"
+                return 0
+                ;;
+            404)
+                rm -f "${TMP_DIR}/${name}"
+                warn "${name} not found in this release"
+                ;;
+            *)
+                error "Failed to download ${url} (HTTP ${code})"
+                ;;
+        esac
+    done
+    error "Failed to download binary: no pqvolt or nvolt asset for ${1}-${2} in this release"
 }
 
 # Verify checksum (optional, if SHA256SUMS is available)
 verify_checksum() {
     local binary_file="$1"
-    local os="$2"
-    local arch="$3"
 
-    local expected_file="nvolt-${os}-${arch}"
-    if [ "$os" = "windows" ]; then
-        expected_file="${expected_file}.exe"
-    fi
-
-    # Download checksums file
-    local checksums_url="${BASE_URL}/SHA256SUMS"
-    local checksums_file="/tmp/SHA256SUMS"
-
-    if command -v curl > /dev/null 2>&1; then
-        curl -fsSL "$checksums_url" -o "$checksums_file" 2>/dev/null || {
-            warn "Could not download checksums file, skipping verification"
-            return 0
-        }
-    else
+    fetch "${BASE_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS" 2>/dev/null || {
         warn "Could not download checksums file, skipping verification"
         return 0
+    }
+
+    # Exact file-name match: a prefix match would also pick up the
+    # -tpm-static / -no-pkcs11-static lines for the same os/arch.
+    local line
+    line=$(awk -v f="$binary_file" '$2 == f || $2 == "*" f' "${TMP_DIR}/SHA256SUMS")
+    if [ -z "$line" ]; then
+        error "No checksum for ${binary_file} in SHA256SUMS"
     fi
 
-    # Verify checksum
     if command -v sha256sum > /dev/null 2>&1; then
         info "Verifying checksum..."
-        cd /tmp
-        grep "$expected_file" "$checksums_file" | sha256sum -c - || error "Checksum verification failed"
-        cd - > /dev/null
+        (cd "$TMP_DIR" && echo "$line" | sha256sum -c - >&2) || error "Checksum verification failed"
     elif command -v shasum > /dev/null 2>&1; then
         info "Verifying checksum..."
-        cd /tmp
-        grep "$expected_file" "$checksums_file" | shasum -a 256 -c - || error "Checksum verification failed"
-        cd - > /dev/null
+        (cd "$TMP_DIR" && echo "$line" | shasum -a 256 -c - >&2) || error "Checksum verification failed"
     else
         warn "sha256sum/shasum not found, skipping checksum verification"
     fi
 }
 
-# Install binary
-install_binary() {
-    local tmp_file="$1"
-    local install_path="${INSTALL_DIR}/${BINARY_NAME}"
+# Run a command, with sudo when INSTALL_DIR is not writable.
+as_installer() {
+    if [ -w "$INSTALL_DIR" ]; then
+        "$@"
+    elif command -v sudo > /dev/null 2>&1; then
+        sudo "$@"
+    else
+        error "Cannot write to ${INSTALL_DIR} and sudo is not available"
+    fi
+}
 
-    # Check if we need sudo
+# Install binary + the nvolt alias
+install_binary() {
+    local src="$1"
+    local os="$2"
+    local name="$BINARY_NAME"
+    local alias="$ALIAS_NAME"
+    if [ "$os" = "windows" ]; then
+        name="${name}.exe"
+        alias="${alias}.exe"
+    fi
+    local install_path="${INSTALL_DIR}/${name}"
+
     if [ ! -w "$INSTALL_DIR" ]; then
-        if command -v sudo > /dev/null 2>&1; then
-            info "Installing to ${install_path} (requires sudo)..."
-            sudo mv "$tmp_file" "$install_path" || error "Failed to install binary"
-            sudo chmod +x "$install_path" || error "Failed to make binary executable"
-        else
-            error "Cannot write to ${INSTALL_DIR} and sudo is not available"
-        fi
+        info "Installing to ${install_path} (requires sudo)..."
     else
         info "Installing to ${install_path}..."
-        mv "$tmp_file" "$install_path" || error "Failed to install binary"
-        chmod +x "$install_path" || error "Failed to make binary executable"
     fi
+    as_installer mv "$src" "$install_path" || error "Failed to install binary"
+    as_installer chmod +x "$install_path" || error "Failed to make binary executable"
+
+    # `nvolt` alias. Replaces an older nvolt binary at the same place.
+    if [ "$os" = "windows" ]; then
+        # Symlinks need admin/developer mode on Windows: use a copy.
+        as_installer cp -f "$install_path" "${INSTALL_DIR}/${alias}" || error "Failed to create the nvolt alias"
+    else
+        as_installer rm -f "${INSTALL_DIR}/${alias}"
+        as_installer ln -s "$name" "${INSTALL_DIR}/${alias}" || error "Failed to create the nvolt alias"
+    fi
+    info "Created ${INSTALL_DIR}/${alias} (alias of pqvolt)"
 }
 
 # Main installation
 main() {
-    info "Installing nvolt..."
+    info "Installing pqvolt..."
 
-    # Detect system
     OS=$(detect_os)
     ARCH=$(detect_arch)
-
     info "Detected OS: ${OS}, Architecture: ${ARCH}"
 
-    # Download binary
-    TMP_FILE=$(download_binary "$OS" "$ARCH")
+    TMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t pqvolt)
+    trap 'rm -rf "$TMP_DIR"' EXIT
 
-    # Verify checksum
-    verify_checksum "$TMP_FILE" "$OS" "$ARCH"
-
-    # Install
-    install_binary "$TMP_FILE"
+    download_binary "$OS" "$ARCH"
+    verify_checksum "$ASSET"
+    install_binary "${TMP_DIR}/${ASSET}" "$OS"
 
     # Verify installation
-    if command -v nvolt > /dev/null 2>&1; then
-        info "nvolt installed successfully!"
-        info "Version: $(nvolt --version 2>&1 || echo 'unknown')"
+    if command -v pqvolt > /dev/null 2>&1; then
+        info "pqvolt installed successfully (nvolt works too)!"
+        info "Version: $(pqvolt --version 2>&1 || echo 'unknown')"
         info ""
-        info "Get started by running: nvolt --help"
+        info "Get started by running: pqvolt --help"
     else
-        warn "nvolt installed but not found in PATH. You may need to add ${INSTALL_DIR} to your PATH"
+        warn "pqvolt installed but not found in PATH. You may need to add ${INSTALL_DIR} to your PATH"
     fi
 }
 
-main
+# PQVOLT_INSTALL_SOURCED=1 lets scripts/test-install.sh source the functions.
+if [ "${PQVOLT_INSTALL_SOURCED:-}" != "1" ]; then
+    main
+fi

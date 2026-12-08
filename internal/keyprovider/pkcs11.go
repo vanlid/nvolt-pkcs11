@@ -5,17 +5,19 @@ package keyprovider
 import (
 	"bytes"
 	"crypto"
+	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
-	"strings"
 
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/pinentry"
 	"github.com/iluxav/nvolt/internal/pkcs11"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/keytype"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -47,6 +49,37 @@ const (
 //
 // On success it returns the KeySource to persist plus the card's public key.
 func Enroll(module, uri, pinMode string, pin func() (string, error)) (types.KeySource, *rsa.PublicKey, error) {
+	src, key, err := EnrollKey(module, uri, pinMode, pin)
+	if err != nil {
+		return types.KeySource{}, nil, err
+	}
+	if key.RSA == nil {
+		return types.KeySource{}, nil, fmt.Errorf("the token key is %s, not RSA; this command needs an RSA key", keyTypeName(key.KeyType))
+	}
+	return src, key.RSA, nil
+}
+
+// TokenKey is the machine key EnrollKey found (and self-tested) on a token.
+type TokenKey struct {
+	KeyType string // keytype name: rsa, p256, p384, p521
+	Bits    int
+	Scheme  string         // hybrid classical alg (keytype.SchemeFor)
+	SPKI    []byte         // SubjectPublicKeyInfo DER (the machine's public key)
+	RSA     *rsa.PublicKey // RSA keys only
+}
+
+// EnrollKey validates the key at uri on a PKCS#11 token as this machine's
+// key, whatever its type, and returns the KeySource to persist plus the key.
+// It uses the key that is already there (never generates or changes one),
+// picks the scheme from its type and refuses, with the reason, a type the
+// hardware cannot use (capabilities.go: CheckKey with the module's
+// mechanisms):
+//   - RSA: the Enroll checks (>= 2048 bits) and the OAEP self-test that pins
+//     oaep_mode native/raw;
+//   - EC P-256/P-384/P-521: the private key must be hardware-protected
+//     (CheckECKeyProtected: CKA_VALUE refused or empty), and an ECDH with an
+//     ephemeral software key must give the same Z on both sides.
+func EnrollKey(module, uri, pinMode string, pin func() (string, error)) (types.KeySource, *TokenKey, error) {
 	token, id, err := parsePKCS11URI(uri)
 	if err != nil {
 		return types.KeySource{}, nil, err
@@ -64,27 +97,39 @@ func Enroll(module, uri, pinMode string, pin func() (string, error)) (types.KeyS
 	}
 	defer func() { _ = sess.Close() }()
 
-	switch {
-	case sess.ProtectedAuthPath():
-		// Pinpad/reader token: the reader collects the PIN itself. Never
-		// prompt in the app and ignore pin()/pinMode entirely — the app has
-		// no PIN to supply.
-		if err := sess.LoginProtected(); err != nil {
-			return types.KeySource{}, nil, err
-		}
-	case !sess.LoginRequired():
-		// Token declares no login needed at all; skip login entirely.
-	default:
-		// Normal case (e.g. YubiKey PIV): existing --pin-mode logic.
+	obtainPIN := func() (string, error) {
 		p, err := pin()
 		if err != nil {
-			return types.KeySource{}, nil, fmt.Errorf("obtain PIN: %w", err)
+			return "", fmt.Errorf("obtain PIN: %w", err)
 		}
-		if p != "" {
-			if err := sess.Login(p); err != nil {
-				return types.KeySource{}, nil, err
-			}
+		return p, nil
+	}
+	setMigrationChooser(pinMode)
+	if err := loginSession(sess, obtainPIN); err != nil {
+		return types.KeySource{}, nil, err
+	}
+
+	// Classify the key at id from the token's own objects; an id with no key
+	// is ErrNoTokenKey with the ids the token has (never a guessed type).
+	kt, bits, err := classifyTokenKey(sess, module, token, id)
+	if err != nil {
+		return types.KeySource{}, nil, err
+	}
+	hw := HardwareForModule(module, token)
+	mechs, probed := sess.ProbeMechanisms()
+	scheme, err := CheckKey(hw, kt, bits, &TokenMechs{Probed: probed, Info: mechs})
+	if err != nil {
+		return types.KeySource{}, nil, fmt.Errorf("the token key %x is %s, which pqvolt cannot use here: %w", id, (pkcs11.KeyInfo{KeyType: kt, Bits: bits}).Describe(), err)
+	}
+
+	src := types.KeySource{Source: sourcePKCS11, Module: module, URI: uri, PinMode: pinMode}
+	if kt != keytype.RSA {
+		key, err := enrollEC(sess, id, kt)
+		if err != nil {
+			return types.KeySource{}, nil, err
 		}
+		key.Scheme = scheme
+		return src, key, nil
 	}
 
 	priv, err := sess.FindRSAPrivateKey(id)
@@ -104,15 +149,60 @@ func Enroll(module, uri, pinMode string, pin func() (string, error)) (types.KeyS
 	if err != nil {
 		return types.KeySource{}, nil, err
 	}
-
-	src := types.KeySource{
-		Source:   sourcePKCS11,
-		Module:   module,
-		URI:      uri,
-		PinMode:  pinMode,
-		OAEPMode: mode,
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return types.KeySource{}, nil, err
 	}
-	return src, pub, nil
+	src.OAEPMode = mode
+	return src, &TokenKey{KeyType: keytype.RSA, Bits: pub.N.BitLen(), Scheme: scheme, SPKI: der, RSA: pub}, nil
+}
+
+// enrollEC checks and self-tests the EC key with CKA_ID id.
+func enrollEC(sess *pkcs11.Session, id []byte, kt string) (*TokenKey, error) {
+	priv, err := sess.FindECPrivateKey(id)
+	if err != nil {
+		return nil, err
+	}
+	c, pt, der, err := sess.ECPublicKeyByID(id)
+	if err != nil {
+		return nil, fmt.Errorf("read EC public key from token: %w", err)
+	}
+	if c.KeyType != kt {
+		return nil, fmt.Errorf("token EC key %x: curve %s does not match its listing (%s)", id, c.Name, kt)
+	}
+	if err := sess.CheckECKeyProtected(priv); err != nil {
+		return nil, err
+	}
+	if err := selfTestECDH(sess, priv, c, pt); err != nil {
+		return nil, err
+	}
+	return &TokenKey{KeyType: c.KeyType, Bits: c.Bits, SPKI: der}, nil
+}
+
+// selfTestECDH proves the token key works before it becomes the identity:
+// an ECDH with an ephemeral software key must match on both sides.
+func selfTestECDH(sess *pkcs11.Session, priv pkcs11.Object, c pkcs11.Curve, point []byte) error {
+	pub, err := c.ECDH().NewPublicKey(point)
+	if err != nil {
+		return err
+	}
+	eph, err := c.ECDH().GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	want, err := eph.ECDH(pub)
+	if err != nil {
+		return err
+	}
+	got, err := sess.ECDH(priv, c, eph.PublicKey().Bytes())
+	if err != nil {
+		return fmt.Errorf("token ECDH self-test: %w", err)
+	}
+	defer clear(got)
+	if !bytes.Equal(got, want) {
+		return errors.New("token ECDH self-test: the token's shared secret differs from the public key's")
+	}
+	return nil
 }
 
 // ReadTokenPublicKey reads the RSA public key identified by uri's id from a
@@ -151,7 +241,13 @@ func ReadTokenPublicKey(module, uri string) (*rsa.PublicKey, error) {
 
 // selfTestOAEP wraps a random AES key to pub and unwraps it on the token to
 // determine which mechanism the token can perform, returning "native" or "raw".
-func selfTestOAEP(sess *pkcs11.Session, priv pkcs11.Object, pub *rsa.PublicKey) (string, error) {
+// oaepTokenOps is the part of *pkcs11.Session selfTestOAEP uses (a seam).
+type oaepTokenOps interface {
+	DecryptOAEPSHA256(priv pkcs11.Object, ct []byte) ([]byte, error)
+	DecryptRawRSA(priv pkcs11.Object, ct []byte) ([]byte, error)
+}
+
+func selfTestOAEP(sess oaepTokenOps, priv pkcs11.Object, pub *rsa.PublicKey) (string, error) {
 	aes, err := nvcrypto.GenerateAESKey()
 	if err != nil {
 		return "", fmt.Errorf("self-test: generate AES key: %w", err)
@@ -167,6 +263,13 @@ func selfTestOAEP(sess *pkcs11.Session, priv pkcs11.Object, pub *rsa.PublicKey) 
 	got, nativeErr := sess.DecryptOAEPSHA256(priv, ct)
 	if nativeErr == nil && bytes.Equal(got, aes) {
 		return oaepModeNative, nil
+	}
+
+	// A token/PIN state error (wrong per-use PIN for a CKA_ALWAYS_AUTHENTICATE
+	// key, token removed, no PIN) is not a mechanism problem: the raw path
+	// would only spend a second per-use login with the same PIN (review 8).
+	if nativeErr != nil && pkcs11.IsTokenStateError(nativeErr) {
+		return "", fmt.Errorf("token cannot perform OAEP-SHA256 unwrap: %w", nativeErr)
 	}
 
 	// Fall back to raw RSA + software OAEP unpad. Reached when the token lacks
@@ -186,50 +289,6 @@ func selfTestOAEP(sess *pkcs11.Session, priv pkcs11.Object, pub *rsa.PublicKey) 
 	return "", errors.New("token cannot perform OAEP-SHA256 unwrap")
 }
 
-// parsePKCS11URI is a minimal RFC7512 parser extracting the token label and the
-// percent-decoded key id. It intentionally supports only the attributes nvolt
-// needs (token, id) and adds no dependency.
-func parsePKCS11URI(uri string) (token string, id []byte, err error) {
-	rest, ok := strings.CutPrefix(uri, "pkcs11:")
-	if !ok {
-		return "", nil, fmt.Errorf("not a pkcs11 URI: %q", uri)
-	}
-	for _, part := range strings.Split(rest, ";") {
-		key, val, ok := strings.Cut(part, "=")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "token":
-			token, err = url.PathUnescape(val)
-			if err != nil {
-				return "", nil, fmt.Errorf("pkcs11 URI token=: %w", err)
-			}
-		case "id":
-			dec, derr := url.PathUnescape(val)
-			if derr != nil {
-				return "", nil, fmt.Errorf("pkcs11 URI id=: %w", derr)
-			}
-			id = []byte(dec)
-		}
-	}
-	if token == "" {
-		return "", nil, fmt.Errorf("pkcs11 URI missing token=: %q", uri)
-	}
-	if len(id) == 0 {
-		return "", nil, fmt.Errorf("pkcs11 URI missing id=: %q", uri)
-	}
-	return token, id, nil
-}
-
-// ParsePKCS11URI exports parsePKCS11URI's parsing (token=/id= extraction with
-// RFC7512 percent-decoding) so other packages can verify a URI they built
-// decodes back to the token/id they intended, without duplicating the parse
-// logic Enroll uses at runtime.
-func ParsePKCS11URI(uri string) (token string, id []byte, err error) {
-	return parsePKCS11URI(uri)
-}
-
 // pkcs11Decrypter is a crypto.Decrypter backed by an open, logged-in PKCS#11
 // session. Public() returns the machine's stored public key; Decrypt() unwraps
 // on the token per the enrolled oaep_mode.
@@ -246,17 +305,27 @@ func (d *pkcs11Decrypter) Public() crypto.PublicKey { return d.pub }
 // Decrypt unwraps a ciphertext on the token. All failures return the single
 // opaque errUnwrap so no padding-oracle signal leaks.
 func (d *pkcs11Decrypter) Decrypt(_ io.Reader, wrapped []byte, _ crypto.DecrypterOpts) ([]byte, error) {
+	// opaque keeps every ciphertext-dependent failure the single errUnwrap;
+	// token/PIN state errors (token removed, per-use PIN of a
+	// CKA_ALWAYS_AUTHENTICATE key) carry no padding signal and are shown
+	// (rc2 item 24 F).
+	opaque := func(err error) error {
+		if pkcs11.IsTokenStateError(err) {
+			return fmt.Errorf("pkcs11: unwrap failed: %w", err)
+		}
+		return errUnwrap
+	}
 	switch d.src.OAEPMode {
 	case oaepModeNative:
 		out, err := d.sess.DecryptOAEPSHA256(d.priv, wrapped)
 		if err != nil {
-			return nil, errUnwrap
+			return nil, opaque(err)
 		}
 		return out, nil
 	case oaepModeRaw:
 		raw, err := d.sess.DecryptRawRSA(d.priv, wrapped)
 		if err != nil {
-			return nil, errUnwrap
+			return nil, opaque(err)
 		}
 		out, err := nvcrypto.UnpadOAEPSHA256(raw, (d.pub.N.BitLen()+7)/8)
 		if err != nil {
@@ -268,76 +337,75 @@ func (d *pkcs11Decrypter) Decrypt(_ io.Reader, wrapped []byte, _ crypto.Decrypte
 	}
 }
 
-// loadPKCS11Decrypter opens the token, logs in, and returns a crypto.Decrypter
-// bound to the enrolled key plus a close func that finalizes the session and
-// module. The public key comes from the machine's stored PEM (not the token),
-// matching the software backend.
+// loadPKCS11Decrypter returns a crypto.Decrypter bound to the enrolled key on
+// the token's shared logged-in session (acquireToken: opened and logged in
+// here unless the tpm sealer already holds it) plus a close func that
+// releases it. The public key comes from the machine's stored PEM (not the
+// token), matching the software backend.
 func loadPKCS11Decrypter(src *types.KeySource) (crypto.Decrypter, func() error, error) {
 	pub, err := machinePublicKey()
 	if err != nil {
 		return nil, nil, err
 	}
-	token, id, err := parsePKCS11URI(src.URI)
+	_, id, err := parsePKCS11URI(src.URI)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	m, err := pkcs11.Open(src.Module)
+	sess, release, err := acquireToken(src)
 	if err != nil {
 		return nil, nil, err
-	}
-	sess, err := m.OpenSession(token)
-	if err != nil {
-		_ = m.Close()
-		return nil, nil, err
-	}
-
-	switch {
-	case sess.ProtectedAuthPath():
-		// Pinpad/reader token: the reader collects the PIN itself. Never
-		// prompt in the app and ignore src.PinMode entirely.
-		if err := sess.LoginProtected(); err != nil {
-			_ = sess.Close()
-			_ = m.Close()
-			return nil, nil, err
-		}
-	case !sess.LoginRequired():
-		// Token declares no login needed at all; skip login entirely.
-	default:
-		// Normal case (e.g. YubiKey PIV): existing --pin-mode logic.
-		pin, err := resolvePIN(src.PinMode)
-		if err != nil {
-			_ = sess.Close()
-			_ = m.Close()
-			return nil, nil, err
-		}
-		if pin != "" {
-			if err := sess.Login(pin); err != nil {
-				_ = sess.Close()
-				_ = m.Close()
-				return nil, nil, err
-			}
-		}
 	}
 
 	priv, err := sess.FindRSAPrivateKey(id)
 	if err != nil {
-		_ = sess.Close()
-		_ = m.Close()
+		_ = release()
 		return nil, nil, err
 	}
 
 	dec := &pkcs11Decrypter{src: *src, pub: pub, sess: sess, priv: priv}
-	closeFn := func() error {
-		_ = sess.Close()
-		return m.Close()
+	return dec, release, nil
+}
+
+// loginSession authenticates sess the way every PKCS#11 entry point does
+// (enroll, the RSA decrypt path, the tpm sealer):
+//   - CKF_PROTECTED_AUTHENTICATION_PATH: the reader/pinpad collects the PIN;
+//     never prompt in the app and never call pin().
+//   - !CKF_LOGIN_REQUIRED: no login at all.
+//   - otherwise (e.g. YubiKey PIV): pin() per the --pin-mode logic; an empty
+//     PIN (pin_mode=none) skips C_Login.
+//
+// A token another session of this process already logged in
+// (CKR_USER_ALREADY_LOGGED_IN) counts as success (Session.Login handles it).
+func loginSession(sess *pkcs11.Session, pin func() (string, error)) error {
+	switch {
+	case sess.ProtectedAuthPath():
+		return sess.LoginProtected()
+	case !sess.LoginRequired():
+		// The built-in sealed module's empty-PIN token (pin_mode none, rc2
+		// item 24 B) needs C_Login("") to show its private objects;
+		// Login("") is a no-op for every other token.
+		return sess.Login("")
+	default:
+		p, err := pin()
+		if err != nil {
+			return err
+		}
+		if err := sess.Login(p); err != nil { // "" (pin_mode none): see above
+			return err
+		}
+		if p != "" {
+			// Kept in memory for this command only, for the fido2 sealer's
+			// shared-PIN setting (rc2 UX3-a); wiped by ForgetFIDO2PIN.
+			processPKCS11PIN.set([]byte(p))
+		}
+		return nil
 	}
-	return dec, closeFn, nil
 }
 
 // resolvePIN returns the PIN for the given pin_mode. It delegates entirely to
 // internal/pinentry.Read, which implements the identical "env"/"prompt"/
-// "none" logic used at enroll time (init/join --pkcs11, `nvolt rebind
+// "none" logic used at enroll time (init/join --pkcs11, `pqvolt rebind
 // --pkcs11`); kept as its own function since internal/keyprovider call sites
 // reference resolvePIN by name.
 func resolvePIN(mode string) (string, error) {
@@ -354,4 +422,110 @@ func machinePublicKey() (*rsa.PublicKey, error) {
 		return nil, errors.New("machine info has no public key")
 	}
 	return nvcrypto.DecodePublicKeyPEM([]byte(mi.PublicKey))
+}
+
+// pkcs11ECKey is a hybrid.ClassicalKey backed by an EC private key on a
+// PKCS#11 token: Recover runs ECDH on the token (Session.ECDH: derive, read
+// Z, left-pad to the curve size, destroy the derived object).
+type pkcs11ECKey struct {
+	kt    string
+	curve pkcs11.Curve
+	sess  *pkcs11.Session
+	priv  pkcs11.Object
+}
+
+func (k *pkcs11ECKey) KeyType() string { return k.kt }
+
+// Recover returns Z = ECDH(token key, ephemeral peer point classicalCT).
+func (k *pkcs11ECKey) Recover(classicalCT []byte) ([]byte, error) {
+	if len(classicalCT) != k.curve.PointLen() {
+		return nil, fmt.Errorf("pkcs11: %s classical ciphertext is %d bytes, want %d", k.kt, len(classicalCT), k.curve.PointLen())
+	}
+	return k.sess.ECDH(k.priv, k.curve, classicalCT)
+}
+
+// loadPKCS11ClassicalKey returns the EC machine key on the token named by
+// src (shared logged-in session, acquireToken) for a machine of key_type kt
+// whose published public key is spkiPEM. The token key must still be that
+// key (same SPKI) and hardware-protected.
+func loadPKCS11ClassicalKey(src *types.KeySource, kt, spkiPEM string) (hybrid.ClassicalKey, func() error, error) {
+	c, ok := pkcs11.CurveByKeyType(kt)
+	if !ok {
+		return nil, nil, fmt.Errorf("pkcs11: key_type %q is not an EC token key type", kt)
+	}
+	want, err := spkiFromPEM(spkiPEM)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, id, err := parsePKCS11URI(src.URI)
+	if err != nil {
+		return nil, nil, err
+	}
+	sess, release, err := acquireToken(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	fail := func(err error) (hybrid.ClassicalKey, func() error, error) {
+		_ = release()
+		return nil, nil, err
+	}
+	priv, err := sess.FindECPrivateKey(id)
+	if err != nil {
+		return fail(err)
+	}
+	tc, _, der, err := sess.ECPublicKeyByID(id)
+	if err != nil {
+		return fail(fmt.Errorf("read EC public key from token: %w", err))
+	}
+	if tc.KeyType != kt || !bytes.Equal(der, want) {
+		return fail(errors.New("pkcs11: the token key does not match this machine's public key (machine-info.json); use 'pqvolt rebind --pkcs11' with the right token"))
+	}
+	if err := sess.CheckECKeyProtected(priv); err != nil {
+		return fail(err)
+	}
+	return &pkcs11ECKey{kt: kt, curve: c, sess: sess, priv: priv}, release, nil
+}
+
+// TokenAESGCMProbe returns the SealerCaps.TokenAESGCM probe for src's token
+// (rc2 item 24 E): a no-login listing of the module and the token's
+// AES-KEY-GEN / AES-GCM mechanism info. The built-in TPM module is not
+// probed (nil): the TPM sealer is its usual choice and opening it a second
+// time in the same process is avoided.
+func TokenAESGCMProbe(src *types.KeySource) func() Tri {
+	if src == nil || src.Source != sourcePKCS11 {
+		return nil
+	}
+	token, _, err := ParsePKCS11URI(src.URI)
+	if err != nil || HardwareForModule(src.Module, token) == HardwareTPM {
+		return nil
+	}
+	return func() Tri {
+		toks, err := pkcs11.ListTokensAndKeys(src.Module)
+		if err != nil {
+			return TriUnknown
+		}
+		for _, t := range toks {
+			if t.Label != token {
+				continue
+			}
+			switch ok, known := t.AESGCMSupport(); {
+			case !known:
+				return TriUnknown
+			case ok:
+				return TriYes
+			default:
+				return TriNo
+			}
+		}
+		return TriUnknown
+	}
+}
+
+// sealerTokenLabel is the token label in a PKCS#11 URI ("" if unparsable).
+func sealerTokenLabel(uri string) string {
+	tok, _, err := ParsePKCS11URI(uri)
+	if err != nil {
+		return ""
+	}
+	return tok
 }

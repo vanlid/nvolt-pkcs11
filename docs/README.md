@@ -1,83 +1,36 @@
-# nvolt Website
+# pqvolt docs site
 
-This directory contains the landing page and documentation for nvolt.
+This directory holds the landing page and the documentation of pqvolt (an unofficial fork of
+[nvolt](https://github.com/iluxav/nvolt) by iluxav). The site design comes from upstream nvolt; the logo is pqvolt's own icon.
 
 ## Files
 
-- `index.html` - Landing page
-- `docs.html` - Documentation
-- `styles.css` - Main stylesheet
-- `docs.css` - Documentation-specific styles
-- `script.js` - Interactive functionality
-- `assets/logo.png` - nvolt logo
+- `index.html` - landing page
+- `docs.html` - documentation
+- `styles.css` - main stylesheet
+- `docs.css` - documentation styles
+- `script.js` - copy buttons, tabs
+- `assets/pqvolt-icon.svg` - pqvolt icon (copy of `mobile/design/pqvolt-icon.svg`); `assets/logo.png` (256 px), favicons, `apple-touch-icon.png`, `og-image.png` rendered from it with rsvg-convert
+- `assets/lucide-1.77.0.min.js` - vendored Lucide icons (ISC, `assets/lucide.LICENSE`)
+- `pkcs11-yubikey-runbook.md` - YubiKey / PKCS#11 runbook
 
-## Icons
+Icons: [Lucide](https://lucide.dev), vendored (pinned version, see the ledger section "rc2 item 28 docs assets").
 
-The website uses [Lucide Icons](https://lucide.dev) - a free, open-source icon library loaded via CDN.
-
-## Development
-
-To preview the website locally:
+## Preview locally
 
 ```bash
-cd web
+cd docs
 python3 -m http.server 8000
 ```
 
-Then visit [http://localhost:8000](http://localhost:8000)
+Then open <http://localhost:8000>.
 
-## Deployment
+## Publishing
 
-### GitHub Pages
+GitHub Pages is not enabled for this fork, and there is no custom domain (the upstream `CNAME`
+for nvolt.io was removed). Whether and where the fork's docs are published is still open.
 
-1. Push the `web/` directory to your repository
-2. Go to Settings > Pages
-3. Set source to the branch with your web files
-4. Set folder to `/web`
+## Editing
 
-### Netlify
-
-```bash
-# Deploy directly
-cd web
-npx netlify-cli deploy --prod
-```
-
-### Vercel
-
-```bash
-cd web
-npx vercel --prod
-```
-
-## Customization
-
-### Colors
-
-The color scheme is defined in `styles.css` using CSS variables:
-
-```css
---primary-yellow: #FFC107;
---primary-black: #1a1a1a;
---dark-bg: #0a0a0a;
-```
-
-### Content
-
-- Landing page copy: Edit `index.html`
-- Documentation: Edit `docs.html`
-- Styles: Edit `styles.css` and `docs.css`
-
-## SEO
-
-The landing page includes:
-- Meta descriptions and keywords
-- Open Graph tags for social media
-- Schema.org structured data
-- Semantic HTML5 markup
-
-## Browser Support
-
-- Modern browsers (Chrome, Firefox, Safari, Edge)
-- Mobile responsive design
-- Progressive enhancement approach
+The text is derived from the CLI's `--help` output and the rulings in
+`docs/superpowers/notes/2026-12-rulings-and-ledger.md`; keep both in step with the README.

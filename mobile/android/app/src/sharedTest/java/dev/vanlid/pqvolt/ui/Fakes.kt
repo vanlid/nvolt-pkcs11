@@ -1,0 +1,251 @@
+package dev.vanlid.pqvolt.ui
+
+import dev.vanlid.pqvolt.AppState
+import dev.vanlid.pqvolt.vault.BlobStore
+import dev.vanlid.pqvolt.vault.Device
+import dev.vanlid.pqvolt.vault.MachineIdStore
+import dev.vanlid.pqvolt.vault.Naming
+import dev.vanlid.pqvolt.vault.OnboardingLink
+import dev.vanlid.pqvolt.vault.Rc1MachineId
+import dev.vanlid.pqvolt.vault.TokenStore
+import dev.vanlid.pqvolt.vault.VaultClient
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import mobile.ClassicalKey
+import mobile.Sealer
+
+/** A joined phone's stored machine ID (any name works: the stored ID is used unchanged). */
+const val MACHINE = "m-pixel-10-AbC+1x9"
+
+/** The fake device key's public DER and the IDs the Go rules derive from it. */
+val FAKE_DER = "fake-device-key".toByteArray()
+val FAKE_FP: String get() = FakeNaming().fingerprint(FAKE_DER)
+fun idFor(name: String) = FakeNaming().machineId(name, FAKE_FP)
+/** How rc1 named this phone (prefix was hard-coded then; any prefix is recognised). */
+val RC1_ID: String get() = "acme-pixel-" + Rc1MachineId.suffix(FAKE_DER)
+
+/** Scriptable in-memory stand-in for the gomobile Client. Messages mirror pkg/mobile. Shared by the Robolectric and instrumented tests. */
+class FakeVaultClient : VaultClient {
+    var repos = """[{"id":"acme_vault","url":"https://github.com/acme/vault","kind":"org"}]"""
+    var projects = """["web"]"""
+    var envs = """["prod"]"""
+    var keys = """["API_KEY","DB_URL"]"""
+    var machines = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false}]"""
+    val values = mutableMapOf("API_KEY" to "s3cret-value")
+    /** Per-repo machine lists (default: [machines]). */
+    val repoMachines = mutableMapOf<String, String>()
+    /** Runs inside reveal, before it returns (e.g. to simulate onStop mid-call). */
+    var onReveal: () -> Unit = {}
+
+    var syncError: String? = null
+    var pushError: String? = null
+    var unlockError: String? = null
+
+    private val unlocked = mutableSetOf<String>()
+    val calls = mutableListOf<String>()
+    var unlockBlob: ByteArray? = null
+    var unlockMachine: String? = null
+    var joinHostname: String? = null
+    var lockCount = 0
+
+    private fun envKey(r: String, p: String, e: String) = "$r/$p/$e"
+    private fun requireUnlocked(r: String, p: String, e: String) {
+        if (envKey(r, p, e) !in unlocked) throw Exception("environment is locked: unlock it first")
+    }
+
+    var joinError: String? = null
+    /** RotationPending JSON per "repo/project/env" (default: not pending). */
+    val pending = mutableMapOf<String, String>()
+    var revokeError: String? = null
+    /** SyncWithSummary JSON (pkg/mobile syncSummary). */
+    var syncSummary = """{"pulled":0,"head":"","local_unpushed":0}"""
+    /** ListAccess JSON (pkg/mobile accessJSON), in Go's order. */
+    var access = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
+        """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""}]"""
+
+    override fun addRepo(url: String): String { calls += "addRepo:$url"; return "x" }
+    override fun listRepos() = repos
+    override fun listProjects(repoId: String) = projects
+    override fun listEnvs(repoId: String, project: String) = envs
+    override fun listKeys(repoId: String, project: String, environment: String) = keys
+    override fun reveal(repoId: String, project: String, environment: String, key: String): String {
+        requireUnlocked(repoId, project, environment)
+        calls += "reveal"
+        onReveal()
+        return values.getValue(key)
+    }
+    override fun put(repoId: String, project: String, environment: String, key: String, value: String) {
+        requireUnlocked(repoId, project, environment); calls += "put"; values[key] = value
+    }
+    override fun delete(repoId: String, project: String, environment: String, key: String) {
+        requireUnlocked(repoId, project, environment); calls += "delete"
+    }
+    override fun listMachines(repoId: String) = repoMachines[repoId] ?: machines
+    override fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray {
+        calls += "join:$machineId"
+        joinHostname = hostname
+        joinError?.let { throw Exception(it) }
+        machines = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false},""" +
+            """{"id":"$machineId","hostname":"$hostname","key_type":"p256","has_pq":true}]"""
+        return byteArrayOf(1, 2, 3)
+    }
+    override fun unlock(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray) {
+        calls += "unlock"
+        unlockMachine = machineId
+        unlockError?.let { throw Exception(it) }
+        unlockBlob = sealedBlob
+        unlocked += envKey(repoId, project, environment)
+    }
+    override fun grant(repoId: String, project: String, environment: String, machineId: String) {
+        requireUnlocked(repoId, project, environment); calls += "grant:$machineId"
+    }
+    override fun syncWithSummary(repoId: String): String {
+        calls += "sync"
+        syncError?.let { throw Exception(it) }
+        return syncSummary
+    }
+    override fun listAccess(repoId: String, project: String, environment: String) = access
+    override fun revoke(repoId: String, project: String, environment: String, machineIdsJson: String, rotate: Boolean) {
+        requireUnlocked(repoId, project, environment)
+        revokeError?.let { throw Exception(it) }
+        val ids = Regex("\"([^\"]+)\"").findAll(machineIdsJson).map { it.groupValues[1] }.toList()
+        calls += "revoke:${ids.joinToString(",")}:rotate=$rotate"
+        val k = envKey(repoId, project, environment)
+        pending[k] = if (rotate) """{"pending":false,"removed":[]}""" else
+            """{"pending":true,"removed":[""" + ids.joinToString(",") {
+                """{"machine_id":"$it","removed_at":"2026-12-05T10:00:00Z","removed_by":"$MACHINE"}"""
+            } + "]}"
+    }
+    override fun rotationPending(repoId: String, project: String, environment: String) =
+        pending[envKey(repoId, project, environment)] ?: """{"pending":false,"removed":[]}"""
+    override fun rewrap(repoId: String, project: String, environment: String, machineId: String) {
+        requireUnlocked(repoId, project, environment); calls += "rewrap:$machineId"
+    }
+    override fun push(repoId: String, message: String) { calls += "push"; pushError?.let { throw Exception(it) } }
+    override fun discardLocal(repoId: String) { calls += "discardLocal"; syncError = null }
+    override fun lock() { lockCount++; unlocked.clear() }
+}
+
+class FakeDevice(private val error: Exception? = null) : Device {
+    /** Machine IDs whose sealing key exists on this "phone". */
+    val sealers = mutableSetOf<String>()
+    override val name = "Pixel 10"
+    override fun publicDer(): ByteArray { error?.let { throw it }; return FAKE_DER }
+    override fun hasSealer(machineId: String) = machineId in sealers
+    override fun classicalKey(): ClassicalKey = throw UnsupportedOperationException("fake")
+    override fun sealer(machineId: String): Sealer = throw UnsupportedOperationException("fake")
+}
+
+class MemMachineIdStore : MachineIdStore {
+    val ids = mutableMapOf<String, String>()
+    override fun load(repoId: String) = ids[repoId]
+    override fun save(repoId: String, machineId: String) { ids[repoId] = machineId }
+}
+
+class MemBlobStore(var failSave: Boolean = false) : BlobStore {
+    val blobs = mutableMapOf<String, ByteArray>()
+    override fun load(repoId: String) = blobs[repoId]
+    override fun save(repoId: String, blob: ByteArray) {
+        if (failSave) throw java.io.IOException("disk full")
+        blobs[repoId] = blob
+    }
+}
+
+class MemTokenStore(var token: String? = "github_pat_x") : TokenStore {
+    override fun load() = token
+    override fun save(token: String) { this.token = token }
+    override fun clear() { token = null }
+}
+
+class Harness(
+    val client: FakeVaultClient = FakeVaultClient(),
+    val device: Device = FakeDevice(),
+    val blobs: MemBlobStore = MemBlobStore(),
+    val tokens: MemTokenStore = MemTokenStore(),
+    io: CoroutineContext = Dispatchers.Unconfined,
+    val ids: MemMachineIdStore = MemMachineIdStore(),
+    naming: Naming = FakeNaming(),
+) {
+    val tokensSeen = mutableListOf<String>()
+    val state = AppState(
+        clientFactory = { t -> tokensSeen += t; client },
+        device = device,
+        blobs = blobs,
+        tokens = tokens,
+        ids = ids,
+        naming = naming,
+        main = Dispatchers.Unconfined,
+        io = io,
+    ).also { it.start() }
+}
+
+/** An io dispatcher the test drains by hand, one blocking call at a time. */
+class ManualDispatcher : CoroutineDispatcher() {
+    private val queue = ArrayDeque<Runnable>()
+    val pending: Int get() = queue.size
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        queue.addLast(block)
+    }
+    fun runOne() = queue.removeFirst().run()
+    fun runAll() {
+        while (queue.isNotEmpty()) runOne()
+    }
+}
+
+/** QR links the flow tests scan (FakeNamingContractTest checks Go agrees). */
+const val LINK = "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fnew-vault"
+const val TOKEN_LINK = "$LINK&token=github_pat_SECRET123"
+const val BAD_LINK = "nvolt://add?repo=http%3A%2F%2Fgithub.com%2Facme%2Fvault&token=github_pat_SECRET123"
+
+/**
+ * Stand-in for [dev.vanlid.pqvolt.vault.GoNaming] under Robolectric, where the
+ * gomobile library cannot load. It answers only what the flow tests ask, and
+ * FakeNamingContractTest (plain JVM, real Go) asserts it gives Go's answers
+ * for exactly those inputs; the app itself always uses GoNaming.
+ */
+class FakeNaming : Naming {
+    override fun fingerprint(spkiDer: ByteArray): String =
+        "SHA256:" + java.util.Base64.getEncoder()
+            .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(spkiDer))
+
+    override fun suggestName(machinesJson: String, deviceName: String): String {
+        val ids = Regex("\"id\":\"([^\"]*)\"").findAll(machinesJson).map { it.groupValues[1] }.toSet()
+        val segs = ids.map { if ('-' in it && !it.startsWith("-")) it.substringBefore('-') + "-" else "" }.toSet()
+        val prefix = segs.singleOrNull()?.takeIf { ids.size >= 2 && it.isNotEmpty() && it != "m-" } ?: "m-"
+        val label = deviceName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(32).trim('-').ifEmpty { "device" }
+        return prefix + label
+    }
+
+    override fun nameError(name: String): String? = when {
+        name.isBlank() -> "enter a machine name"
+        name.contains('/') || name.contains('\\') || name.contains("..") ->
+            "invalid machine name \"$name\": must not contain '/', '\\' or '..'"
+        else -> null
+    }
+
+    override fun machineId(name: String, fingerprint: String): String =
+        name + "-" + fingerprint.removePrefix("SHA256:").take(7).map { if (it in "/\\:") '_' else it }.joinToString("")
+
+    override fun syncMessage(summaryJson: String): String {
+        val n = { k: String -> Regex("\"$k\":(\\d+)").find(summaryJson)?.groupValues?.get(1)?.toInt() }
+        val pulled = n("pulled") ?: return "Synced"
+        val local = n("local_unpushed") ?: return "Synced"
+        val head = Regex("\"head\":\"([^\"]*)\"").find(summaryJson)?.groupValues?.get(1).orEmpty()
+        val base = if (pulled > 0) "Updated: $pulled new change(s)" + (if (head.isNotEmpty()) " (latest: $head)" else "") else "Already up to date"
+        return base + if (local > 0) " · $local local change(s) not pushed" else ""
+    }
+
+    override fun parseLink(uri: String): OnboardingLink = when (uri) {
+        LINK -> OnboardingLink("https://github.com/acme/new-vault", null)
+        TOKEN_LINK -> OnboardingLink("https://github.com/acme/new-vault", "github_pat_SECRET123")
+        else -> throw Exception("invalid nvolt link: repo must be an https://github.com/<owner>/<repo> URL")
+    }
+}
+
+/** SyncWithSummary results the flow tests use (FakeNamingContractTest checks Go's text for each). */
+val SYNC_SUMMARIES = listOf(
+    """{"pulled":0,"head":"","local_unpushed":0}""",
+    """{"pulled":2,"head":"add GREETING","local_unpushed":1}""",
+    """{"pulled":1,"head":"","local_unpushed":0}""",
+)

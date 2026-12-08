@@ -7,12 +7,34 @@ import (
 	"time"
 
 	"github.com/iluxav/nvolt/internal/crypto"
+	"github.com/iluxav/nvolt/pkg/core/machineid"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
 // InitializeMachine creates a new machine keypair and stores it in ~/.nvolt
 // customName is an optional custom name for the machine (empty string for auto-generated)
 func InitializeMachine(customName string) (*types.MachineInfo, error) {
+	return initializeMachine(customName, nil)
+}
+
+// InitializeMachineWithRSAKey creates this machine's identity from an
+// existing RSA private key (a PEM file given to `machine init --privkey`),
+// stored as ~/.nvolt/private_key.pem like a generated one.
+func InitializeMachineWithRSAKey(customName string, priv *crypto.RSAPrivateKey) (*types.MachineInfo, error) {
+	if priv == nil {
+		return nil, fmt.Errorf("no private key")
+	}
+	if err := crypto.ValidateRSAKey(priv); err != nil {
+		return nil, err
+	}
+	return initializeMachine(customName, priv)
+}
+
+func initializeMachine(customName string, privateKey *crypto.RSAPrivateKey) (*types.MachineInfo, error) {
+	if err := ValidateMachineName(customName); err != nil {
+		return nil, err
+	}
 	homePaths, err := GetHomePaths()
 	if err != nil {
 		return nil, err
@@ -29,9 +51,11 @@ func InitializeMachine(customName string) (*types.MachineInfo, error) {
 	}
 
 	// Generate keypair
-	privateKey, err := crypto.GenerateRSAKeypair()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate keypair: %w", err)
+	if privateKey == nil {
+		privateKey, err = crypto.GenerateRSAKeypair()
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate keypair: %w", err)
+		}
 	}
 
 	publicKey := &privateKey.PublicKey
@@ -115,6 +139,7 @@ func LoadMachineInfoFromFile(path string) (*types.MachineInfo, error) {
 
 // SaveMachineInfo saves machine info to a file
 func SaveMachineInfo(path string, machineInfo *types.MachineInfo) error {
+	machineInfo = withFIDO2PINDecision(path, machineInfo)
 	data, err := json.MarshalIndent(machineInfo, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal machine info: %w", err)
@@ -147,63 +172,43 @@ func LoadPrivateKey() (*crypto.RSAPrivateKey, error) {
 	return privateKey, nil
 }
 
-// GenerateMachineID generates a machine ID from custom name, hostname, and fingerprint
-// If customName is provided, it uses: customName-{6char-unique-id}
-// Otherwise falls back to: m-hostname-{6char-unique-id}
+// ValidateMachineName rejects a machine name that could escape the
+// directories its machine ID names files in (machines/<id>.json,
+// se/<id>.key, pq/<id>.sealed): path separators, "..", and control
+// characters. The empty name (auto-generated) is fine. The rule lives in
+// pkg/core/machineid, shared with the mobile apps.
+func ValidateMachineName(name string) error { return machineid.Validate(name) }
+
+// GenerateMachineID generates a machine ID from custom name, hostname and
+// fingerprint: customName-<7-char suffix>, else m-hostname-<suffix> (see
+// pkg/core/machineid.Generate, shared with the mobile apps).
 func GenerateMachineID(customName, hostname, fingerprint string) string {
-	// Generate unique suffix from fingerprint (6-7 characters)
-	uniqueSuffix := ""
-	if len(fingerprint) > 7 {
-		// Remove "SHA256:" prefix and get first 7 chars of the hash
-		fpHash := fingerprint[7:] // Skip "SHA256:"
-		if len(fpHash) >= 7 {
-			// Replace any characters that are invalid in filenames
-			safeFpHash := ""
-			for _, ch := range fpHash[:7] {
-				if ch == '/' || ch == '\\' || ch == ':' {
-					safeFpHash += "_"
-				} else {
-					safeFpHash += string(ch)
-				}
-			}
-			uniqueSuffix = safeFpHash
-		}
-	}
-
-	// If no unique suffix, use timestamp
-	if uniqueSuffix == "" {
-		uniqueSuffix = fmt.Sprintf("%d", time.Now().Unix()%1000000)
-	}
-
-	// If custom name provided, use it
-	if customName != "" {
-		return fmt.Sprintf("%s-%s", customName, uniqueSuffix)
-	}
-
-	// Otherwise use hostname-based default
-	if hostname == "" || hostname == "unknown" {
-		return fmt.Sprintf("m-%s", uniqueSuffix)
-	}
-
-	return fmt.Sprintf("m-%s-%s", hostname, uniqueSuffix)
+	return machineid.Generate(customName, hostname, fingerprint)
 }
 
 // AddMachineToVault adds a new machine's public key to the vault
 // Uses unified paths - works identically in both local and global modes
+// (refuses an existing machine).
 func AddMachineToVault(paths *Paths, machineInfo *types.MachineInfo) error {
 	// Ensure machines directory exists
 	if err := ensureDir(paths.Machines, DirPerm); err != nil {
 		return fmt.Errorf("failed to create machines directory: %w", err)
 	}
 
-	machinePath := paths.GetMachineInfoPath(machineInfo.ID)
-
-	// Check if machine already exists
-	if FileExists(machinePath) {
-		return fmt.Errorf("machine %s already exists in vault", machineInfo.ID)
+	// key_source.path is a local file path (this machine's SSH key) and
+	// key_source.fido2_pin a local PIN-entry preference: they mean nothing
+	// elsewhere and stay out of the shared vault.
+	if machineInfo != nil && machineInfo.KeySource != nil && (machineInfo.KeySource.Path != "" || machineInfo.KeySource.FIDO2PIN != "") {
+		m := *machineInfo
+		src := *machineInfo.KeySource
+		src.Path = ""
+		src.FIDO2PIN = ""
+		m.KeySource = &src
+		machineInfo = &m
 	}
-
-	return SaveMachineInfo(machinePath, machineInfo)
+	// The core writes machines/<id>.json and, for a P-256 or pq machine, the
+	// fail-closed hybrid marker first.
+	return coreVault(paths).AddMachine(machineInfo)
 }
 
 // RemoveMachineFromVault removes a machine from the vault
@@ -235,23 +240,14 @@ func RemoveMachineFromVault(paths *Paths, machineID string) error {
 }
 
 // ListMachines lists all machines in the vault
-// Uses unified paths - works identically in both local and global modes
+// Uses unified paths - works identically in both local and global modes.
+// The hybrid marker and files that are not machines are skipped; RSA and
+// P-256 machines are both listed (no public-key parsing here).
 func ListMachines(paths *Paths) ([]*types.MachineInfo, error) {
-	files, err := ListFiles(paths.Machines)
+	machines, err := coreVault(paths).ListMachines()
 	if err != nil {
 		return nil, fmt.Errorf("failed to list machines: %w", err)
 	}
-
-	var machines []*types.MachineInfo
-	for _, file := range files {
-		machineInfo, err := LoadMachineInfoFromFile(file)
-		if err != nil {
-			// Skip invalid files
-			continue
-		}
-		machines = append(machines, machineInfo)
-	}
-
 	return machines, nil
 }
 
@@ -262,4 +258,43 @@ func GetCurrentMachineID() (string, error) {
 		return "", err
 	}
 	return machineInfo.ID, nil
+}
+
+// PublishMachinePQ sets the pq block of machines/<machineID>.json (the
+// machine must already be in the vault). Other fields, including ones this
+// binary does not know, are kept as they are. The fail-closed hybrid marker
+// is written first, so old binaries never see a pq machine without it.
+func PublishMachinePQ(paths *Paths, machineID string, pq *types.PQInfo) error {
+	if pq == nil {
+		return fmt.Errorf("publish pq: no pq block")
+	}
+	p := paths.GetMachineInfoPath(machineID)
+	data, err := ReadFile(p)
+	if err != nil {
+		return fmt.Errorf("machine '%s' not found in vault: %w", machineID, err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("failed to parse %s: %w", p, err)
+	}
+	var id string
+	if err := json.Unmarshal(raw["id"], &id); err != nil || id != machineID {
+		return fmt.Errorf("%s does not describe machine '%s'", p, machineID)
+	}
+	pqJSON, err := json.Marshal(pq)
+	if err != nil {
+		return err
+	}
+	raw["pq"] = pqJSON
+	out, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := vaultops.EnsureMarker(paths.Machines); err != nil {
+		return fmt.Errorf("failed to write hybrid marker: %w", err)
+	}
+	if err := WriteFileAtomic(p, out, FilePerm); err != nil {
+		return fmt.Errorf("failed to write machine info: %w", err)
+	}
+	return nil
 }

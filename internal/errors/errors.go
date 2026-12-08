@@ -114,12 +114,12 @@ func (e *NvoltError) WithSuggestion(suggestion string) *NvoltError {
 
 func NewVaultNotInitialized() *NvoltError {
 	return New(ErrVaultNotInitialized, "vault not initialized").
-		WithSuggestion("Run 'nvolt init' to initialize the vault, or 'nvolt init --repo <org/repo>' for global mode")
+		WithSuggestion("Run 'pqvolt init' to initialize the vault, or 'pqvolt init --repo <org/repo>' for global mode")
 }
 
 func NewMachineNotInitialized() *NvoltError {
 	return New(ErrMachineNotInitialized, "machine not initialized").
-		WithSuggestion("Run 'nvolt init' to create machine keypair")
+		WithSuggestion("Run 'pqvolt init' to create machine keypair")
 }
 
 func NewAccessDenied(environment string) *NvoltError {
@@ -129,7 +129,7 @@ func NewAccessDenied(environment string) *NvoltError {
 
 func NewEnvironmentNotFound(environment string) *NvoltError {
 	return New(ErrEnvironmentNotFound, fmt.Sprintf("environment '%s' not found", environment)).
-		WithSuggestion("Use 'nvolt push' to create secrets for this environment first")
+		WithSuggestion("Use 'pqvolt push' to create secrets for this environment first")
 }
 
 func NewGitConflict() *NvoltError {

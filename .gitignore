@@ -1,9 +1,16 @@
 # Build artifacts
 bin/
+# ...except the signer container's scripts (deploy/signer/bin is source, not output)
+!deploy/signer/bin/
 *.exe
 *.dll
 *.so
 *.dylib
+
+# gomobile bind outputs (pkg/mobile)
+*.aar
+*-sources.jar
+*.xcframework/
 
 # Embedded wolfPKCS11 module (produced by build/pkcs11/build-module.sh,
 # consumed by //go:embed under the wolfpkcs11_embed build tag)

@@ -36,7 +36,16 @@ func FillHiddenKeyInfo(module, tokenLabel, pin string, keys []KeyInfo) ([]KeyInf
 		return out, err
 	}
 
+	var firstErr error
 	for i := range out {
+		if out[i].KeyType == KeyTypeECHidden {
+			if ki, err := sess.KeyByID(tokenLabel, out[i].ID); err == nil {
+				out[i] = ki
+			} else if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if out[i].Bits != 0 {
 			continue
 		}
@@ -51,5 +60,5 @@ func FillHiddenKeyInfo(module, tokenLabel, pin string, keys []KeyInfo) ([]KeyInf
 		out[i].Bits = pub.N.BitLen()
 		out[i].Fingerprint = pubFingerprint(pub)
 	}
-	return out, nil
+	return out, firstErr
 }

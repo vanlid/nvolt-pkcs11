@@ -1,0 +1,8 @@
+# local test binary (test.sh) and anything signed/downloaded by hand
+/local/
+*.apk
+!/tests/fixtures/fake-unsigned.apk
+!/tests/fixtures/fake-unsigned-old.apk
+*.p12
+*.jks
+.env

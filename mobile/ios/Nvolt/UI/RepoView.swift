@@ -1,0 +1,64 @@
+import SwiftUI
+
+/// One repo: this device's join status, Sync / Push, and its projects.
+/// Opening it syncs (a failed sync still shows the local clone).
+struct RepoView: View {
+    @Environment(AppModel.self) private var model
+    let repo: String
+    @State private var confirmRejoin = false
+
+    var body: some View {
+        List {
+            Section("This \(model.device.noun)") { joinSection }
+            Section {
+                HStack {
+                    Button("Sync") { Task { await model.sync(repo) } }
+                        .accessibilityIdentifier("syncButton")
+                    Spacer()
+                    Button("Push") { Task { await model.push(repo) } }
+                        .accessibilityIdentifier("pushButton")
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.isBusy)
+            } footer: {
+                Text("Edits, deletes and grants stay on this \(model.device.noun) until you Push.")
+            }
+            Section("Projects") {
+                let projects = model.projects[repo] ?? []
+                if projects.isEmpty {
+                    Text("No projects yet.").foregroundStyle(.secondary)
+                }
+                ForEach(projects, id: \.self) { p in
+                    NavigationLink(p.isEmpty ? "(project vault)" : p, value: Route.envs(repo: repo, project: p))
+                        .accessibilityIdentifier("project-\(p)")
+                }
+            }
+        }
+        .navigationTitle(repo)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await model.openRepo(repo) }
+    }
+
+    @ViewBuilder
+    private var joinSection: some View {
+        switch model.joinStatus(repo) {
+        case .unknown:
+            Text("Checking…").foregroundStyle(.secondary)
+        case .notJoined:
+            Text("Not joined: this \(model.device.noun) has no identity in this repo yet.")
+            NavigationLink("Join this \(model.device.noun)", value: Route.join(repo))
+                .accessibilityIdentifier("joinButton")
+        case .joined(let id):
+            Text("Joined as \(id)").textSelection(.enabled).accessibilityIdentifier("joinedAs")
+            NavigationLink("Show grant instructions", value: Route.join(repo))
+        case .missingRemote(let id):
+            Text("\(id) is no longer in this repo (it was removed on another machine). Join again to get a new identity.")
+            Button("Re-join this \(model.device.noun)", role: .destructive) { confirmRejoin = true }
+                .accessibilityIdentifier("rejoinButton")
+                .confirmationDialog("Delete this \(model.device.noun)'s key for \(id) (Secure Enclave key and sealed seed) and join again "
+                                    + "with a new identity?", isPresented: $confirmRejoin, titleVisibility: .visible) {
+                    Button("Delete key and re-join", role: .destructive) { Task { await model.rejoin(repo) } }
+                }
+        }
+    }
+}

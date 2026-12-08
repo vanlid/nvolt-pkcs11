@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"errors"
 
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -14,7 +15,7 @@ import (
 // without a PKCS#11 loader (the default fully-static binary). Use the
 // `-tags pkcs11` (dynamic) or `-tags tpm_static` (static) build for
 // hardware-backed keys.
-var errNoPKCS11 = errors.New("this nvolt was not built with PKCS#11 support; use rebind to switch config to using a software key or use a build with PKCS#11 support")
+var errNoPKCS11 = errors.New("this pqvolt was not built with PKCS#11 support; use rebind to switch config to using a software key or use a build with PKCS#11 support")
 
 // loadPKCS11Decrypter is the default build's stub for the real pkcs11.go
 // function of the same name: provider.go's LoadDecrypter (always compiled)
@@ -35,3 +36,28 @@ func loadPKCS11Decrypter(_ *types.KeySource) (crypto.Decrypter, func() error, er
 func Enroll(_, _, _ string, _ func() (string, error)) (types.KeySource, *rsa.PublicKey, error) {
 	return types.KeySource{}, nil, errNoPKCS11
 }
+
+// EnrollKey is the default build's stub for the real pkcs11.go function.
+func EnrollKey(_, _, _ string, _ func() (string, error)) (types.KeySource, *TokenKey, error) {
+	return types.KeySource{}, nil, errNoPKCS11
+}
+
+// TokenKey mirrors the real pkcs11.go type so callers compile in every build.
+type TokenKey struct {
+	KeyType string
+	Bits    int
+	Scheme  string
+	SPKI    []byte
+	RSA     *rsa.PublicKey
+}
+
+// loadPKCS11ClassicalKey is the default build's stub: no PKCS#11 loader.
+func loadPKCS11ClassicalKey(_ *types.KeySource, _, _ string) (hybrid.ClassicalKey, func() error, error) {
+	return nil, nil, errNoPKCS11
+}
+
+// TokenAESGCMProbe is the stub for builds without PKCS#11: nothing to probe.
+func TokenAESGCMProbe(*types.KeySource) func() Tri { return nil }
+
+// sealerTokenLabel is the stub: no PKCS#11 URIs in this build.
+func sealerTokenLabel(string) string { return "" }

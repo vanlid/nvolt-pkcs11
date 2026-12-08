@@ -1,20 +1,273 @@
 name: CI
 
+# Trigger matrix (rc2 items 27 E + 27 H; the full table is in
+# docs/superpowers/notes/2026-12-rulings-and-ledger.md, "rc2 item 27"):
+#   push            main, dist and v* tags only (feature branches run through
+#                   their pull request, never twice)
+#   pull_request    every PR; ready_for_review re-runs a PR that left draft
+#   workflow_dispatch  manual run of everything by default (how the heavy jobs
+#                   are validated while PR #5 is a draft), or of selected job
+#                   groups: input `only`, see "Manual runs" below
+# Docs-only changes (docs/**, **/*.md) start no run. No job here is a
+# required check (dist's ruleset only blocks deletion and force pushes), so a
+# skipped job never blocks a merge.
+#
+# Job picking (rc2 items 27 H + 27 I), all decided by the `gate` job:
+#   heavy   other OS/arch runners, Windows TPM probe, swtpm on arm64: only
+#           non-draft PRs, tags and workflow_dispatch.
+#   go      Go jobs (checks, go-test incl. SoftHSM2, build-tags, test-native,
+#           tpm-swtpm, tpm2-pkcs11, windows-tpm-probe): *.go, go.mod, go.sum, build/pkcs11/**,
+#           testdata/**, .gitattributes (and any file no rule knows).
+#   mobile  android, ios, android-emulator, ios-ui: mobile/**, pkg/mobile/**,
+#           iosfixture, the iOS/emulator scripts, go.mod/go.sum and the Go
+#           packages pkg/mobile imports.
+#   ci      .github/** or scripts/** changed: fail open, go and mobile are
+#           true too (every job runs).
+# Everything is true for non-draft PRs, tags, workflow_dispatch, a first push
+# or an unknown diff range (.github/scripts/ci-changed.sh, tested by
+# scripts/test-ci-changed.sh). A push to a PR compares only that push
+# (synchronize: before..after), not the whole PR, so a docs-only push to a PR
+# with code changes runs just the gate (paths-ignore cannot do that: GitHub
+# applies it to the whole PR diff). Docs-only push events start no run.
+# To gate a job the same way:
+#     needs: gate
+#     if: needs.gate.outputs.go == 'true'      # or mobile; plus heavy for
+#                                              # heavy jobs (&& heavy == 'true')
+#
+# Manual runs: workflow_dispatch input `only` (default all) is a comma separated
+# list of job groups; all keeps the full matrix. Validated against an allowlist
+# by .github/scripts/ci-only.sh (an unknown name fails the gate); other events
+# ignore it.
+#   fast              checks, unit, softhsm (what the single `test` job was)
+#   checks            checks (fixture tests, cgo-free builds, vet)
+#   unit              go-test, software build (5 jobs: rest + internal/cli 1/4..4/4)
+#   softhsm           go-test, -tags pkcs11 build + SoftHSM2 (5 jobs, same split)
+#   build-tags        build-tags
+#   native            Go tests on windows-latest, windows-11-arm, macos-latest,
+#                     ubuntu-24.04-arm; or one family: native-windows,
+#                     native-macos, native-linux-arm
+#   swtpm  tpm2  tpm-probe   tpm-swtpm, tpm2-pkcs11, windows-tpm-probe
+#   android  android-emulator  ios  ios-ui   the job of that name
+#   go                fast (checks unit softhsm), build-tags, native, swtpm,
+#                     tpm2, tpm-probe
+#   mobile            android, android-emulator, ios, ios-ui
+# Examples:
+#     gh workflow run ci.yml --ref <branch> -f only=native-windows
+#     gh workflow run ci.yml --ref <branch> -f only=fast,build-tags
+#     gh workflow run ci.yml --ref <branch> -f only=softhsm
+# A skipped job is neutral for `needs`: only `gate` (always runs) is ever
+# needed, and no job needs another job.
+#
+# Speed (rc2 "CI speed", goal ~1 min of real work per job; numbers in
+# docs/superpowers/notes/2026-12-rulings-and-ledger.md):
+#   - The Go tests run as parallel jobs: go-test = {software, pkcs11 build} x
+#     {rest = every package but internal/cli, internal/cli shard 1/4..4/4};
+#     test-native = OS x {rest, internal/cli 1/3..3/3}. scripts/go-test-shard.sh
+#     splits internal/cli by test name and proves on every run that the shards
+#     together run every `go test -list` test exactly once; the checks job
+#     verifies that each `part:` matrix below is rest + 1/N..N/N.
+#   - Every Go job uses ./.github/actions/go-setup (setup-go + a shared module
+#     cache + a per-job GOCACHE restored from that job's newest entry +
+#     content-derived mtimes, so unchanged packages compile from cache and
+#     their tests report "(cached)") and ends with ./.github/actions/go-cache-save.
+#   - The gomobile bind outputs (.aar, .xcframework) are cached by a hash of
+#     exactly what they are built from (.github/scripts/mobile-bind-key.sh);
+#     the simulator boots in the background while the iOS jobs build.
 on:
   push:
-    branches: [main]
-  pull_request: {}
+    # develop is not here (user 2026-12-06): code reaches develop through a PR,
+    # which runs CI; the push after the merge only builds the dev release.
+    branches: [main, dist]
+    tags: ["v*"]
+    paths-ignore: ["docs/**", "**/*.md"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Job groups to run, comma separated (default all); see the header comment of ci.yml"
+        type: string
+        default: all
+
+# One run per PR (or ref): a newer push cancels the older run. Tag runs are
+# never cancelled.
+concurrency:
+  # One group per branch, and manual (workflow_dispatch) runs in a group of their
+  # own (user decision 2026-12-06, replaces the shared group of 2026-12-05): a
+  # newer push/PR run cancels an older push/PR run, a newer manual run an older
+  # manual run, but a push never cancels a running manual full run. Tags have
+  # their own group (head_ref is empty, ref_name is the tag) and are never cancelled.
+  group: ci-${{ github.event_name == 'workflow_dispatch' && 'manual-' || '' }}${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+# Read-only token for every job (fork PRs get read-only tokens and no secrets
+# anyway; same-repo pushes should not get more). No job here signs anything.
+permissions:
+  contents: read
+
+# The Go version of every job here: ./.github/actions/go-setup reads it (and
+# .github/scripts/eol-watch.sh finds it on this line).
+env:
+  GO_VERSION: "1.27.4"
 
 jobs:
-  test:
-    name: Build, vet, and test (incl. SoftHSM2 PKCS#11 integration)
+  # The single heavy/light decision (rc2 item 27 H). Seconds on ubuntu.
+  gate:
+    name: Heavy jobs gate
     runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.decide.outputs.heavy }}
+      go: ${{ steps.changed.outputs.go }}
+      mobile: ${{ steps.changed.outputs.mobile }}
+      ci: ${{ steps.changed.outputs.ci }}
+      run_checks: ${{ steps.pick.outputs.run_checks }}
+      run_unit: ${{ steps.pick.outputs.run_unit }}
+      run_softhsm: ${{ steps.pick.outputs.run_softhsm }}
+      test_variants: ${{ steps.pick.outputs.test_variants }}
+      run_build_tags: ${{ steps.pick.outputs.run_build_tags }}
+      run_native: ${{ steps.pick.outputs.run_native }}
+      run_swtpm: ${{ steps.pick.outputs.run_swtpm }}
+      run_tpm2: ${{ steps.pick.outputs.run_tpm2 }}
+      run_probe: ${{ steps.pick.outputs.run_probe }}
+      run_android: ${{ steps.pick.outputs.run_android }}
+      run_ios: ${{ steps.pick.outputs.run_ios }}
+      run_emulator: ${{ steps.pick.outputs.run_emulator }}
+      run_ios_ui: ${{ steps.pick.outputs.run_ios_ui }}
+      native_os: ${{ steps.pick.outputs.native_os }}
+      probe_os: ${{ steps.pick.outputs.probe_os }}
+      swtpm_runners: ${{ steps.pick.outputs.swtpm_runners }}
+      linux_runner: ${{ steps.pick.outputs.linux_runner }}
+      mac_runner: ${{ steps.pick.outputs.mac_runner }}
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          go-version: "1.24.3"
+          fetch-depth: 0
+
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          heavy=false
+          case "$EVENT" in
+            workflow_dispatch) heavy=true ;;
+            pull_request) [ "$DRAFT" = "false" ] && heavy=true ;;
+            push) case "$REF" in refs/tags/*) heavy=true ;; esac ;;
+          esac
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT ref=$REF draft=${DRAFT:-n/a} -> heavy=$heavy" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Changed paths (go, mobile, ci)
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          HEAVY: ${{ steps.decide.outputs.heavy }}
+          ACTION: ${{ github.event.action }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.pull_request.head.sha }}
+        run: |
+          .github/scripts/ci-changed.sh | tee -a "$GITHUB_STEP_SUMMARY"
+          # tee hides the script's exit status; it only fails open, never fails.
+
+      # Per-job selection (go/mobile/heavy as above; on workflow_dispatch also
+      # the `only` input). ONLY goes through the environment, never into the
+      # script text; ci-only.sh validates it against an allowlist and fails the
+      # gate on an unknown group. It writes $GITHUB_OUTPUT itself.
+      # PC runner (vanlid/github-runners pc/): repo variables PC_RUNNER (on/off,
+      # the user's switch), PC_RUNNER_SEEN and PC_RUNNER_OS (written by the PC's
+      # dispatcher) move the ubuntu-latest / windows-latest jobs to the PC's
+      # throwaway VMs; never for a fork PR, and GitHub-hosted whenever the PC has
+      # not checked in for 15 min (ci-only.sh header). Mac runner (mac/): MAC_RUNNER
+      # and MAC_RUNNER_SEEN likewise move the macOS jobs (test-native macOS, ios,
+      # ios-ui) to vanlid-mac, an on-demand Tart VM on the Mac mini.
+      - name: Pick jobs
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          ONLY: ${{ github.event.inputs.only }}
+          GO: ${{ steps.changed.outputs.go }}
+          MOBILE: ${{ steps.changed.outputs.mobile }}
+          HEAVY: ${{ steps.decide.outputs.heavy }}
+          PC_RUNNER: ${{ vars.PC_RUNNER }}
+          PC_RUNNER_SEEN: ${{ vars.PC_RUNNER_SEEN }}
+          PC_RUNNER_OS: ${{ vars.PC_RUNNER_OS }}
+          MAC_RUNNER: ${{ vars.MAC_RUNNER }}
+          MAC_RUNNER_SEEN: ${{ vars.MAC_RUNNER_SEEN }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: .github/scripts/ci-only.sh
+
+  # The former single `test` job ("Build, vet, and test (incl. SoftHSM2 PKCS#11
+  # integration)", ~7.5 min), split for speed (rc2 CI speed): `checks` below
+  # (fixture tests, cgo-free builds, vet) and `go-test` (the two test passes,
+  # each split into 5 parallel jobs). Every step of the former job is in one of
+  # the two, unchanged.
+  checks:
+    name: Checks (fixture tests, cgo-free builds, vet)
+    needs: gate
+    if: needs.gate.outputs.run_checks == 'true'
+    runs-on: ${{ needs.gate.outputs.linux_runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: ./.github/actions/go-setup
+        with:
+          id: checks
+
+      # release.yml's fail-closed asset gate (rc2 item 25 A), on fixture dirs.
+      - name: Release asset gate (fixture test)
+        run: scripts/test-check-release-assets.sh
+
+      # release.yml's artifact smoke tests and their gate (rc2 item 27 B), on
+      # fake binaries.
+      - name: Release smoke scripts (fixture test)
+        run: scripts/test-smoke.sh
+
+      # Fixture tests of the workflow helper scripts (rc2 item 25 F: eol-watch's
+      # only ran inside its weekly workflow; no network needed).
+      - name: Workflow script tests (eol-watch, wolf-vulns)
+        run: |
+          .github/scripts/test-eol-watch.sh
+          build/pkcs11/test-wolf-vulns.sh
+
+      # User-facing text says pqvolt (rc2 item 28 E): fixture test of the
+      # check, then the check itself on this tree. Fails only on nvolt
+      # mentions outside scripts/user-facing-names.allow (the KEEP list).
+      - name: User-facing names say pqvolt
+        run: |
+          scripts/test-check-user-facing-names.sh
+          scripts/check-user-facing-names.sh
+
+      # Secret text fields in the apps keep the keyboard/autofill protections
+      # (rc2 fix "secret fields vs keyboard suggestions"): fixture test of the
+      # source guard, then the guard on this tree. Also in the android job,
+      # which is the one a mobile-only change runs.
+      - name: App secret fields keep keyboard protections
+        run: |
+          scripts/test-check-secret-fields.sh
+          scripts/check-secret-fields.sh
+
+      # scripts/check-build-tags.sh (rc2 item 27 I follow-up): fixture test.
+      - name: Build-tags check (fixture test)
+        run: scripts/test-check-build-tags.sh
+
+      # Job picker of this workflow's gate job (rc2 item 27 I): temp git repo.
+      - name: CI job picker (fixture test)
+        run: scripts/test-ci-changed.sh
+
+      # scripts/go-test-shard.sh (rc2 CI speed): fixture test on a temp module
+      # (the shards together run every test exactly once, from -v output),
+      # then: every `part:` matrix of this workflow is rest + 1/N..N/N, so no
+      # shard (and none of its tests) can be left out of a matrix.
+      - name: Go test sharding (fixture test + matrix check)
+        run: |
+          scripts/test-go-test-shard.sh
+          scripts/go-test-shard.sh check-matrix .github/workflows/ci.yml
 
       # Proves the static, cgo-free build actually works: this is the whole
       # point of the purego-based PKCS#11 client (no C toolchain required).
@@ -36,38 +289,909 @@ jobs:
       - name: Vet feature packages
         run: go vet ./internal/pkcs11/... ./internal/keyprovider/... ./internal/pinentry/... ./internal/crypto/...
 
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+
+  # The two `go test` passes of the former `test` job, as a matrix:
+  # variant (software | pkcs11, from the gate: `only=unit` / `only=softhsm`)
+  # x part (rest = every package except internal/cli; 1/4..4/4 = internal/cli
+  # split by test name, scripts/go-test-shard.sh, which first proves that the
+  # 4 shards together hold every `go test -list` test exactly once). Same
+  # tests, same flags, same environment as before; 10 jobs of ~1 min instead
+  # of two ~3 min steps in one job.
+  #
+  # Two passes, because the PKCS#11 tests have TWO gates that must agree:
+  # a compile-time gate (//go:build pkcs11 selects the real purego loader over
+  # the stub) and a runtime gate (they t.Skip unless NVOLT_TEST_PKCS11_MODULE
+  # is set). A single no-tag pass that set the module env satisfied only the
+  # runtime gate, so the integration tests ran against the STUB and failed
+  # with "not built with PKCS#11 support". Each pass now satisfies both gates
+  # consistently.
+  #
+  # -vet=off: internal/cli has pre-existing non-constant-format vet findings
+  # (machine.go/pull.go/push.go/run.go/sync.go/vault.go, ~24) unrelated to this
+  # feature; new packages are vet-checked strictly in the checks job.
+  # -race is omitted: it needs CGO_ENABLED=1 + a C toolchain, which this
+  # project deliberately avoids (purego, no cgo).
+  go-test:
+    name: Go tests (${{ matrix.variant }} build, ${{ matrix.part }})
+    needs: gate
+    if: needs.gate.outputs.run_unit == 'true' || needs.gate.outputs.run_softhsm == 'true'
+    runs-on: ${{ needs.gate.outputs.linux_runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.gate.outputs.test_variants) }}
+        part: [rest, 1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
       # softhsm2 provides the test token; opensc provides pkcs11-tool. The
       # integration tests provision their own isolated SoftHSM token in-code
       # (internal/hsmtest) using these binaries — no fixture script needed.
+      # Their versions partition the Go test cache (go-setup key-extra): a new
+      # SoftHSM2/OpenSC starts from an empty test cache, so the integration
+      # tests really run against it.
       - name: Install SoftHSM2 + OpenSC (pkcs11-tool)
-        run: sudo apt-get update && sudo apt-get install -y softhsm2 opensc
+        id: softhsm
+        if: matrix.variant == 'pkcs11'
+        run: |
+          sudo apt-get update && sudo apt-get install -y softhsm2 opensc
+          v="softhsm2-$(dpkg-query -W -f='${Version}' softhsm2)-opensc-$(dpkg-query -W -f='${Version}' opensc)"
+          echo "version=$(printf '%s' "$v" | tr -c 'A-Za-z0-9._+-' '_')" >> "$GITHUB_OUTPUT"
 
-      # Two passes, because the PKCS#11 tests have TWO gates that must agree:
-      # a compile-time gate (//go:build pkcs11 selects the real purego loader over
-      # the stub) and a runtime gate (they t.Skip unless NVOLT_TEST_PKCS11_MODULE
-      # is set). A single no-tag pass that set the module env satisfied only the
-      # runtime gate, so the integration tests ran against the STUB and failed
-      # with "not built with PKCS#11 support". Each pass now satisfies both gates
-      # consistently.
-      #
-      # -vet=off: internal/cli has pre-existing non-constant-format vet findings
-      # (machine.go/pull.go/push.go/run.go/sync.go/vault.go, ~24) unrelated to this
-      # feature; new packages are vet-checked strictly in the vet step above.
-      # -race is omitted: it needs CGO_ENABLED=1 + a C toolchain, which this
-      # project deliberately avoids (purego, no cgo).
+      - uses: ./.github/actions/go-setup
+        with:
+          id: test-${{ matrix.variant }}-${{ matrix.part }}
+          key-extra: ${{ steps.softhsm.outputs.version }}
 
       # Pass 1 — software / no-pkcs11 build. NVOLT_TEST_PKCS11_MODULE is unset, so
       # the PKCS#11 integration tests self-skip; this exercises the stub path
       # (pkcs11_stub_test.go and the rest of the default build).
       - name: Unit tests (software build)
-        run: CGO_ENABLED=0 go test -vet=off ./...
+        if: matrix.variant == 'software'
+        env:
+          PART: ${{ matrix.part }}
+        run: CGO_ENABLED=0 scripts/go-test-shard.sh "$PART" -vet=off
 
       # Pass 2 — pkcs11 build with the SoftHSM module. This is the ONLY pass that
       # compiles the real loader, so it's where every //go:build pkcs11 test
       # (loader/session/discover + the keyprovider/cli PKCS#11 integration tests)
       # actually runs.
       - name: PKCS#11 integration tests (pkcs11 build + SoftHSM)
+        if: matrix.variant == 'pkcs11'
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          MODULE=$(ls /usr/lib/softhsm/libsofthsm2.so /usr/lib/*/softhsm/libsofthsm2.so 2>/dev/null | head -1)
+          MODULE=
+          for m in /usr/lib/softhsm/libsofthsm2.so /usr/lib/*/softhsm/libsofthsm2.so; do
+            if [ -e "$m" ]; then MODULE=$m; break; fi
+          done
           export NVOLT_TEST_PKCS11_MODULE="$MODULE" NVOLT_PKCS11_PIN=1234
-          CGO_ENABLED=0 go test -tags pkcs11 -vet=off ./...
+          CGO_ENABLED=0 GO_TEST_TAGS=pkcs11 scripts/go-test-shard.sh "$PART" -vet=off
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+
+  # gofmt + go vet for every tag set the releases build (none, pkcs11,
+  # pkcs11 tpm_embed, nvolt_dev combos; linux/darwin/windows, cgo-free). Light:
+  # no wolf build, so the tpm_static sets are skipped here (they compile in the
+  # tpm-swtpm job). Same script as the pre-commit hook (.githooks/pre-commit).
+  # go vet caches its result per package in GOCACHE (go-setup), so only
+  # changed packages are vetted again.
+  build-tags:
+    name: Build tags (gofmt + vet per tag set)
+    needs: gate
+    if: needs.gate.outputs.run_build_tags == 'true'
+    runs-on: ${{ needs.gate.outputs.linux_runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: ./.github/actions/go-setup
+        with:
+          id: build-tags
+
+      - name: Check build tags
+        run: scripts/check-build-tags.sh --all
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+
+  # rc2 item 27 A: native `go test` on the other shipped OS/arch pairs (the
+  # `go-test` jobs above are linux/amd64). Both passes of `go-test`: the
+  # software build, then -tags pkcs11 — against SoftHSM2 where it installs
+  # (macOS: brew, Linux arm64: apt), else without a module (Windows: the
+  # PKCS#11 integration tests skip, the rest of the pkcs11 build runs,
+  # including the Windows LLP64 pack(1)/natural struct marshaling tests
+  # abipack*_test.go on the real Windows ABI). Then a release-flag build of
+  # pqvolt is smoke-tested with the same script release.yml runs per artifact
+  # (version, module-load error path, software + hybrid round trip), so
+  # the smoke script itself is proven on every OS before a release needs it.
+  # Split per OS into `part` jobs (rc2 CI speed; scripts/go-test-shard.sh):
+  # rest (every package except internal/cli, plus the Windows packing test and
+  # the smoke test) and internal/cli 1/3..3/3, each running both passes.
+  # Heavy (see `gate`).
+  test-native:
+    name: Go tests on ${{ matrix.os }} (${{ matrix.part }})
+    needs: gate
+    if: needs.gate.outputs.run_native == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.gate.outputs.native_os) }}
+        part: [rest, 1/3, 2/3, 3/3]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # The module and the package versions (go-setup key-extra: a new
+      # SoftHSM2/OpenSC starts from an empty Go test cache).
+      - name: Install SoftHSM2 + OpenSC (pkcs11-tool)
+        id: softhsm
+        run: |
+          v=
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get update && sudo apt-get install -y softhsm2 opensc
+              for m in /usr/lib/softhsm/libsofthsm2.so /usr/lib/*/softhsm/libsofthsm2.so; do
+                if [ -e "$m" ]; then echo "module=$m" >> "$GITHUB_OUTPUT"; break; fi
+              done
+              v="softhsm2-$(dpkg-query -W -f='${Version}' softhsm2)-opensc-$(dpkg-query -W -f='${Version}' opensc)" ;;
+            macOS)
+              brew install softhsm opensc
+              echo "module=$(brew --prefix softhsm)/lib/softhsm/libsofthsm2.so" >> "$GITHUB_OUTPUT"
+              v="$(brew list --versions softhsm opensc | tr '\n' ' ')" ;;
+            *) echo "no SoftHSM2 package for $RUNNER_OS/$RUNNER_ARCH: the PKCS#11 integration tests skip" ;;
+          esac
+          echo "version=$(printf '%s' "$v" | tr -c 'A-Za-z0-9._+-' '_')" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/go-setup
+        with:
+          id: native-${{ matrix.part }}
+          key-extra: ${{ steps.softhsm.outputs.version }}
+
+      - name: Unit tests (software build)
+        env:
+          PART: ${{ matrix.part }}
+        run: CGO_ENABLED=0 scripts/go-test-shard.sh "$PART" -vet=off
+
+      - name: PKCS#11 build tests (SoftHSM where available)
+        env:
+          MODULE: ${{ steps.softhsm.outputs.module }}
+          PART: ${{ matrix.part }}
+        run: |
+          if [ -n "$MODULE" ]; then
+            export NVOLT_TEST_PKCS11_MODULE="$MODULE" NVOLT_PKCS11_PIN=1234
+          fi
+          CGO_ENABLED=0 GO_TEST_TAGS=pkcs11 scripts/go-test-shard.sh "$PART" -vet=off
+
+      - name: Windows struct packing (pack(1) / natural) on the native ABI
+        if: runner.os == 'Windows' && matrix.part == 'rest'
+        run: CGO_ENABLED=0 go test -count=1 -tags pkcs11 -run 'Pack|MechPacked|CKULong|DetectHeaderOffset' -v ./internal/pkcs11/
+
+      - name: Smoke test of a release-flag build
+        if: matrix.part == 'rest'
+        run: |
+          set -euo pipefail
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          out="$RUNNER_TEMP/pqvolt-ci$exe"
+          CGO_ENABLED=0 go build -trimpath -tags pkcs11 \
+            -ldflags="-s -w -X github.com/iluxav/nvolt/internal/cli.version=v0.0.0-ci" -o "$out" ./cmd/pqvolt
+          # No tpm_embed here (the module is built in release.yml), so the
+          # load step expects the "no embedded module" error on every OS.
+          SMOKE_REAL_BIN="$out" SMOKE_REAL_LOAD=no-embedded scripts/test-smoke.sh
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+
+  # Linux TPM tests against a software TPM (swtpm/libtpms) and the wolfPKCS11
+  # module built for it. rc2 item 27 C: the module is built exactly as
+  # release.yml builds wolfpkcs11-tpm-linux-<arch>.so (same build-module.sh,
+  # same TARGET, so the same patches, KDF/sealed-key flags and cross path);
+  # only TPM_INTERFACE=swtpm (wolfTPM's TCG simulator socket instead of
+  # /dev/tpmrm0) differs, plus STATIC_ARCHIVES, which only installs the
+  # static archives for the tpm_static loader pass. linux/amd64 always;
+  # linux/arm64 (ubuntu-24.04-arm) when the `gate` allows heavy jobs. The same
+  # steps run locally in Docker via
+  #   [NVOLT_SWTPM_TARGET=linux-arm64] scripts/swtpm-test.sh scripts/swtpm-ci-tests.sh
+  # Not a required check; nothing depends on it. Never touches a real TPM.
+  tpm-swtpm:
+    name: TPM tests on swtpm (${{ matrix.runner }})
+    needs: gate
+    if: needs.gate.outputs.run_swtpm == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.gate.outputs.swtpm_runners) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # The swtpm tests run with -count=1 (never from the test cache); the
+      # cache still saves compiling the test binaries and the smoke build.
+      - uses: ./.github/actions/go-setup
+        with:
+          id: swtpm
+
+      # swtpm-tools pulls in swtpm_setup (unused here, but it is the supported
+      # package set); tpm2-tools lets scripts/swtpm-ci-tests.sh report and flush
+      # handles a test process leaked (the socket interface has no resource
+      # manager). autoconf/automake/libtool build the wolf stack.
+      - name: Install swtpm + build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y swtpm swtpm-tools tpm2-tools autoconf automake libtool file perl
+
+      # Keyed on exactly what determines the module: the pins and the build
+      # script. The shared module and the static archives (for -tags
+      # tpm_static) come out of one build-module.sh run.
+      - name: Cache wolfPKCS11 swtpm module
+        id: module-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/swtpm-module
+          key: swtpm-module-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pkcs11/versions.env', 'build/pkcs11/build-module.sh', 'build/pkcs11/patches/**') }}
+
+      # TARGET as in release.yml's build matrix (pkcs11_target): on the arm64
+      # runner the release recipe's linux-arm64 path (--host
+      # aarch64-linux-gnu, the target's own strip) runs with the runner's
+      # native aarch64-linux-gnu-gcc instead of the cross gcc.
+      - name: Build wolfPKCS11 module (release recipe, TPM_INTERFACE=swtpm)
+        if: steps.module-cache.outputs.cache-hit != 'true'
+        run: |
+          case "$RUNNER_ARCH" in ARM64) target=linux-arm64 ;; *) target=linux-amd64 ;; esac
+          TARGET=$target TPM_INTERFACE=swtpm STATIC_ARCHIVES="$RUNNER_TEMP/swtpm-module/static" \
+            build/pkcs11/build-module.sh "$RUNNER_TEMP/swtpm-module/libwolfpkcs11.so"
+
+      - name: Install module into the tree
+        run: |
+          mkdir -p internal/pkcs11/dist
+          cp "$RUNNER_TEMP/swtpm-module/libwolfpkcs11.so" internal/pkcs11/dist/module.bin
+          rm -rf internal/pkcs11/dist/static
+          cp -R "$RUNNER_TEMP/swtpm-module/static" internal/pkcs11/dist/static
+
+      - name: Start swtpm
+        run: |
+          mkdir -p "$RUNNER_TEMP/tpm"
+          swtpm socket --tpm2 --tpmstate dir="$RUNNER_TEMP/tpm" \
+            --server type=tcp,port=2321 --ctrl type=tcp,port=2322 \
+            --flags not-need-init,startup-clear \
+            --log file="$RUNNER_TEMP/swtpm.log" --daemon
+          for _ in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/2321) 2>/dev/null && exit 0; sleep 0.1; done
+          echo "swtpm did not start"; cat "$RUNNER_TEMP/swtpm.log"; exit 1
+
+      # Purego pass (module dlopened, -tags pkcs11) and cgo static pass
+      # (-tags tpm_static, archives linked in), then the item-16 concurrency
+      # test per loader. Includes the items 19-20 EC tests (TestSwtpmECDH,
+      # TestSwtpmCLIECEndToEnd: TPM P-256/P-384 end to end, token stores
+      # under /tmp) and the item 20G sealed-seed tests (TestPKCS11SealerSwtpmBound,
+      # TestSwtpmCLISealedSeedVaultCopy). See the script header for the test list.
+      - name: swtpm TPM tests
+        env:
+          NVOLT_TEST_SWTPM: "1"
+          NVOLT_TEST_TPM: "1"
+          NVOLT_SWTPM_PIN: "1234"
+          NVOLT_PKCS11_PIN: "1234"
+        run: |
+          mkdir -p "$RUNNER_TEMP/nvolt-token" "$RUNNER_TEMP/nvolt-config"
+          export WOLFPKCS11_TOKEN_PATH="$RUNNER_TEMP/nvolt-token" NVOLT_CONFIG="$RUNNER_TEMP/nvolt-config"
+          export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
+          scripts/swtpm-ci-tests.sh all
+
+      # The release smoke test's TPM round trip (scripts/smoke-artifact.sh
+      # --tpm-if-present, which release.yml runs on any runner that exposes a
+      # TPM) against swtpm, with the module embedded as in a release binary:
+      # TPM P-256 key, machine init --pkcs11, push/pull, machine upgrade
+      # --sealer tpm, push/pull, in a temp token store.
+      - name: Smoke test with the embedded module on swtpm
+        env:
+          NVOLT_PKCS11_PIN: "1234"
+        run: |
+          CGO_ENABLED=0 go build -trimpath -tags "pkcs11 tpm_embed" -o "$RUNNER_TEMP/pqvolt-swtpm" ./cmd/pqvolt
+          scripts/smoke-artifact.sh --load embedded --tpm-if-present embedded "$RUNNER_TEMP/pqvolt-swtpm" | tee "$RUNNER_TEMP/smoke.log"
+          grep -q '^SMOKE-TPM: TPM key + tpm sealer round trip ok' "$RUNNER_TEMP/smoke.log"
+
+      # rc2 item 24 C: a token store made by the REAL released rc1 module
+      # (read-only download of a release asset, pinned by its SHA-256) is
+      # migrated by this build; scripts/testdata/devtpm-shim.c connects that
+      # /dev/tpmrm0 module to swtpm. Includes the hybrid machine's pq key
+      # rotation end to end (TestSwtpmCLILegacyHybridMigration).
+      # (SHA-256 of each arch's rc1 asset as published.)
+      - name: Fetch the released rc1 TPM module
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$RUNNER_ARCH" in
+            ARM64) arch=arm64; sum=975d17f8786a018a93b73f3278515d04a0592fd520e9f7a037c98b21bec15962 ;;
+            *) arch=amd64; sum=c709509c116f48297a61daf7245ab12239423e019debb5386dfa583ce25b98f9 ;;
+          esac
+          gh release download v1.0.25.2-rc1 -R "$GITHUB_REPOSITORY" -p "wolfpkcs11-tpm-linux-$arch.so" -D "$RUNNER_TEMP/rc1"
+          mv "$RUNNER_TEMP/rc1/wolfpkcs11-tpm-linux-$arch.so" "$RUNNER_TEMP/rc1/rc1-module.so"
+          echo "$sum  $RUNNER_TEMP/rc1/rc1-module.so" | sha256sum -c
+
+      - name: swtpm legacy token store migration
+        env:
+          NVOLT_TEST_SWTPM: "1"
+          NVOLT_TEST_TPM: "1"
+          NVOLT_SWTPM_PIN: "1234"
+          NVOLT_PKCS11_PIN: "1234"
+        run: |
+          mkdir -p "$RUNNER_TEMP/nvolt-token2" "$RUNNER_TEMP/nvolt-config2"
+          export WOLFPKCS11_TOKEN_PATH="$RUNNER_TEMP/nvolt-token2" NVOLT_CONFIG="$RUNNER_TEMP/nvolt-config2"
+          export NVOLT_SWTPM_MODULE="$PWD/internal/pkcs11/dist/module.bin"
+          export NVOLT_RC1_MODULE="$RUNNER_TEMP/rc1/rc1-module.so"
+          scripts/swtpm-ci-tests.sh legacy
+
+      - name: swtpm log
+        if: failure()
+        run: cat "$RUNNER_TEMP/swtpm.log" || true
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+
+  # rc2 item 27 D: do the hosted Windows runners expose a TPM through TBS?
+  # scripts/windows-tpm-probe.ps1 records Get-Tpm / Win32_Tpm / tbs /
+  # tpmtool and a load of our own module (the newest dev release's
+  # wolfpkcs11-tpm-windows-<arch>.dll, read-only download; skipped if there
+  # is none) by a pqvolt built from this commit, into the job summary and the
+  # tpm-probe-<arch> artifact. "No TPM" never fails the job. If the module
+  # does reach a TPM, the TPM round trip (scripts/smoke-artifact.sh --tpm:
+  # TPM key, machine init --pkcs11, push/pull, machine upgrade --sealer tpm)
+  # runs against it in a temp token store (never a real store). release.yml's
+  # smoke job does the same with this release's own embedded module.
+  # Heavy (see `gate`).
+  windows-tpm-probe:
+    name: Windows TPM probe (${{ matrix.os }})
+    needs: gate
+    if: needs.gate.outputs.run_probe == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.gate.outputs.probe_os) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: ./.github/actions/go-setup
+        with:
+          id: tpm-probe
+
+      - name: Build pqvolt + fetch the dev release's TPM module
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          case "$RUNNER_ARCH" in ARM64) arch=arm64 ;; *) arch=amd64 ;; esac
+          mkdir -p "$RUNNER_TEMP/probe"
+          CGO_ENABLED=0 go build -trimpath -tags pkcs11 -o "$RUNNER_TEMP/probe/pqvolt.exe" ./cmd/pqvolt
+          if gh release download dev -R "$GITHUB_REPOSITORY" -p "wolfpkcs11-tpm-windows-$arch.dll" -D "$RUNNER_TEMP/probe"; then
+            echo "MODULE=$RUNNER_TEMP/probe/wolfpkcs11-tpm-windows-$arch.dll" >> "$GITHUB_ENV"
+          else
+            echo "::notice::no wolfpkcs11-tpm-windows-$arch.dll in the dev release; probing the OS only"
+            echo "MODULE=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Probe
+        id: probe
+        shell: pwsh
+        run: ./scripts/windows-tpm-probe.ps1 -Pqvolt "$env:RUNNER_TEMP\probe\pqvolt.exe" -Module "$env:MODULE" -Report "$env:RUNNER_TEMP\tpm-probe.txt"
+
+      - name: Keep the probe output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tpm-probe-${{ runner.arch }}
+          path: ${{ runner.temp }}/tpm-probe.txt
+          retention-days: 30
+
+      - name: TPM round trip (only when the probe found a TPM)
+        if: steps.probe.outputs.tpm == 'true'
+        shell: bash
+        env:
+          NVOLT_PKCS11_PIN: "1234"
+        run: scripts/smoke-artifact.sh --no-roundtrip --load "module:$MODULE" --tpm "$MODULE" "$RUNNER_TEMP/probe/pqvolt.exe"
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+
+  # rc2 item 24 G: tpm2-pkcs11 (tpm2-software) as a tested alternative TPM
+  # module, on its own swtpm behind tpm2-abrmd (private D-Bus session bus):
+  # protection level, an RSA machine key end to end, the no-AES-GCM sealer
+  # path (item 24 E) and a wrong PIN. Same as scripts/tpm2pkcs11-test.sh.
+  # Not a required check.
+  tpm2-pkcs11:
+    name: tpm2-pkcs11 module on swtpm
+    needs: gate
+    if: needs.gate.outputs.run_tpm2 == 'true'
+    runs-on: ${{ needs.gate.outputs.linux_runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: ./.github/actions/go-setup
+        with:
+          id: tpm2
+
+      # policy-rc.d (exit 101 = "do not start services") for the install only:
+      # tpm2-abrmd's postinst otherwise starts tpm2-abrmd.service, which waits
+      # for a TPM the runner does not have until systemd's 90 s job timeout
+      # (CI run 47569780552: 90 s of this step's 102 s). The tests start their
+      # own tpm2-abrmd on a private D-Bus session bus, never the system service.
+      - name: Install swtpm, tpm2-abrmd, tpm2-pkcs11
+        run: |
+          if [ ! -e /usr/sbin/policy-rc.d ]; then
+            printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null
+            sudo chmod 755 /usr/sbin/policy-rc.d
+            trap 'sudo rm -f /usr/sbin/policy-rc.d' EXIT
+          fi
+          sudo apt-get update
+          sudo apt-get install -y swtpm swtpm-tools tpm2-tools tpm2-abrmd libtpm2-pkcs11-1 libtpm2-pkcs11-tools \
+            libtss2-tcti-swtpm0t64 libtss2-tcti-tabrmd0 dbus
+
+      - name: tpm2-pkcs11 tests
+        env:
+          TPM2_PKCS11_LOG_LEVEL: "0"
+        run: scripts/tpm2pkcs11-ci-tests.sh
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+
+  # rc2 item 23 A: the Android app, built + unit-tested on every push/PR.
+  # gomobile bind (androidapi 33, the app's minSdk) -> assembleDebug +
+  # testDebugUnitTest (Robolectric; VectorsTest loads a host libgojni.so that
+  # the gradle hostJni task builds with mobile/android/scripts/host-jni.sh).
+  # No signing, no secrets. Not a required check; nothing depends on it.
+  android:
+    name: Android app (gomobile bind, assembleDebug, unit tests)
+    needs: gate
+    if: needs.gate.outputs.run_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The runner image also sets ANDROID_NDK_HOME (to its default NDK):
+      # pin the NDK the app and scripts/android-env.sh use.
+      NDK_VERSION: "28.2.13676358"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Source guard of the secret text fields, Android and iOS (seconds; the
+      # checks job runs it too, but not on a mobile-only change).
+      - name: App secret fields keep keyboard protections
+        run: scripts/check-secret-fields.sh
+
+      # GOCACHE shared with android-emulator (same bind, same host-jni build).
+      - uses: ./.github/actions/go-setup
+        with:
+          id: android-bind
+
+      # JDK 21: gradle's jvmToolchain(21); gomobile needs javac too. The
+      # gradle cache is keyed on the *.gradle* files + wrapper properties.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Android SDK location
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # The preinstalled SDK has most packages (the image lacks NDK
+      # 28.2.13676358): the cache holds exactly the packages missing from the
+      # image, and is only restored when something is missing (the former
+      # cache of platform + build-tools + NDK, 764 MB, was downloaded on every
+      # run and then failed to extract over the preinstalled directories).
+      - name: Android SDK packages missing from the image
+        id: sdk-check
+        run: scripts/android-env.sh --check
+
+      - name: Restore missing Android SDK packages
+        id: sdk-cache
+        if: steps.sdk-check.outputs.key != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.sdk-check.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-check.outputs.key }}-${{ hashFiles('scripts/android-env.sh') }}
+
+      # Same package list as the local flow (platform 36, build-tools 36.0.0,
+      # platform-tools, NDK 28.2.13676358).
+      - name: Android SDK packages
+        id: sdk-install
+        run: scripts/android-env.sh
+
+      - name: Save Android SDK packages
+        if: steps.sdk-install.outputs.installed == 'true' && steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.sdk-check.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-check.outputs.key }}-${{ hashFiles('scripts/android-env.sh') }}
+
+      # Robolectric downloads its android-all runtime jars into ~/.m2 at test
+      # time (not covered by the gradle cache).
+      - name: Cache Robolectric runtime jars
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('mobile/android/app/build.gradle.kts') }}
+
+      # The .aar is a pure function of what it is built from: the Go sources
+      # pkg/mobile imports, go.mod/go.sum (gomobile itself), Go, the NDK, the
+      # JDK and the bind flags (.github/scripts/mobile-bind-key.sh). Shared
+      # with android-emulator (identical bind). No signing material in it.
+      - name: gomobile bind cache key
+        id: bind-key
+        run: |
+          label="android androidapi=33 ndk=$NDK_VERSION java=$(java -version 2>&1 | tr '\n' ' ')"
+          echo "key=mobile-aar-v1-$(.github/scripts/mobile-bind-key.sh "$label")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the gomobile .aar
+        id: aar
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/nvoltcore.aar
+          key: ${{ steps.bind-key.outputs.key }}
+
+      # Version from go.mod (golang.org/x/mobile, kept there by
+      # pkg/mobile/tools.go): no @version, so CI cannot drift from the module.
+      # gobind is also what the hostJni task runs.
+      - name: Install gomobile + gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+
+      - name: gomobile bind (android, API 33)
+        if: steps.aar.outputs.cache-hit != 'true'
+        run: gomobile bind -target android -androidapi 33 -o "$RUNNER_TEMP/nvoltcore.aar" ./pkg/mobile
+
+      - name: assembleDebug + unit tests
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" assembleDebug testDebugUnitTest
+
+      - name: Upload unit test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-unit-test-reports
+          path: mobile/android/app/build/reports/tests/
+          retention-days: 7
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+
+  # rc2 item 23 A: the iOS app, built + unit-tested on the simulator on every
+  # push/PR. xcodegen -> gomobile bind ios,iossimulator -> build-for-testing ->
+  # NvoltTests (hosted unit tests incl. the golden vectors). Unit tests only:
+  # the NvoltUITests XCUITests drive the app UI and need the app launched
+  # twice back to back, which hits the simulator's "Application failed
+  # preflight checks" busy race (scripts/ios-build.sh retries it locally);
+  # they stay in the local `scripts/ios-build.sh test` run. Secure Enclave /
+  # Face ID stay in the manual device test. The runner path has no spaces,
+  # so scripts/ios-build.sh skips its xcrun shim. Not a required check.
+  # Speed (rc2 CI speed): the simulator boots in the background from the first
+  # step on (its boot was 106-185 s of the old single step), and the
+  # xcframework comes from a cache keyed on its inputs when the Go side is
+  # unchanged.
+  ios:
+    name: iOS app (gomobile bind, simulator unit tests)
+    needs: gate
+    if: needs.gate.outputs.run_ios == 'true'
+    runs-on: ${{ needs.gate.outputs.mac_runner }}
+    timeout-minutes: 60
+    env:
+      # "iPhone 17" is preinstalled on the macOS 26 image (Xcode 26.6, iOS 26.x
+      # runtimes); the script creates it on the newest runtime if missing,
+      # else takes the first iPhone.
+      SIM_NAME: iPhone 17
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # scripts/ios-build.sh test boots it again (no-op) and waits for
+      # `simctl bootstatus` before it builds; SIM_UDID makes it use this one.
+      - name: Boot the simulator (background)
+        # Only this job's simulator: any other booted one is shut down first.
+        run: |
+          udid=$(SIM_BOOT_LOG="$RUNNER_TEMP/sim-boot.log" scripts/ios-build.sh sim-boot)
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          echo "booting $SIM_NAME ($udid) in the background"
+
+      # GOCACHE shared with ios-ui (same bind, same fixture tool).
+      - uses: ./.github/actions/go-setup
+        with:
+          id: ios-bind
+
+      # vanlid-mac warm VM layer (go-setup found it): versions, the baked
+      # xcframework if its key fits, the layer's DerivedData; replaces the
+      # steps below that have `env.CI_GO_LAYER != 'true'`.
+      - name: Warm VM layer (versions, xcframework, DerivedData)
+        id: layer
+        if: env.CI_GO_LAYER == 'true'
+        run: .github/scripts/mac-layer.sh use
+
+      - name: Toolchain versions
+        if: env.CI_GO_LAYER != 'true'
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun simctl list runtimes
+
+      - name: Install xcodegen
+        if: env.CI_GO_LAYER != 'true'
+        run: brew install xcodegen
+
+      # The xcframework is a pure function of the Go sources pkg/mobile
+      # imports, go.mod/go.sum (gomobile itself), Go, Xcode + its SDKs and the
+      # bind command (scripts/ios-build.sh: targets, -iosversion). Shared with
+      # ios-ui. Unsigned static frameworks: no signing material in it.
+      - name: gomobile bind cache key
+        id: bind-key
+        if: env.CI_GO_LAYER != 'true'
+        run: echo "key=$(.github/scripts/ios-bind-key.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the gomobile xcframework
+        id: xcfw
+        if: env.CI_GO_LAYER != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: mobile/ios/build/NvoltCore.xcframework
+          key: ${{ steps.bind-key.outputs.key }}
+
+      - name: Install gomobile + gobind
+        if: env.CI_GO_LAYER != 'true' && steps.xcfw.outputs.cache-hit != 'true'
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+
+      # Its own step, to see bind vs xcodebuild time. A restored xcframework is
+      # touched, so scripts/ios-build.sh finds it newer than every Go source
+      # and does not bind again.
+      - name: gomobile bind (ios, iossimulator)
+        if: steps.layer.outputs.bind-hit != 'true'
+        env:
+          HIT: ${{ steps.xcfw.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = true ]; then touch mobile/ios/build/NvoltCore.xcframework; fi
+          scripts/ios-build.sh bind
+
+      # xcodegen + vault fixture + (wait for the simulator) + build-for-testing
+      # + NvoltTests.
+      - name: Build + unit tests (simulator)
+        env:
+          ONLY_TESTING: NvoltTests
+          DERIVED_DATA: ${{ env.CI_DERIVED_DATA || format('{0}/DerivedData', runner.temp) }}
+          FIXTURE_DIR: ${{ runner.temp }}/ios-fixture
+        run: scripts/ios-build.sh test
+
+      - name: Simulator boot log
+        if: failure()
+        run: cat "$RUNNER_TEMP/sim-boot.log" || true
+
+      - if: ${{ !cancelled() && env.CI_GO_LAYER != 'true' }}
+        uses: ./.github/actions/go-cache-save
+
+  # ===== rc2 item 27 G: Android emulator tests (begin) =====
+  # connectedDebugAndroidTest on a hosted x86_64 emulator (KVM): AppFlowsTest
+  # (the real MainActivity, shared fake client, real Go naming: list, join,
+  # reveal/copy, clipboard expiry, lock on background) and RealCoreTest (the
+  # REAL gomobile Client on the iosfixture vault, software key; the fixture is
+  # zipped into the test APK by the androidFixtureZip gradle task). HwTest is
+  # @RequiresDevice (StrongBox, fingerprint): filtered out on the emulator.
+  # Heavy job (item 27 H): non-draft PRs, pushes, tags and workflow_dispatch;
+  # mobile paths picked by the gate (.github/scripts/ci-changed.sh). Not a
+  # required check. Self-hosted runners are out (public repo, fork PRs).
+  android-emulator:
+    name: Android emulator tests (connectedAndroidTest)
+    needs: gate
+    if: needs.gate.outputs.run_emulator == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: "28.2.13676358"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: ./.github/actions/go-setup
+        with:
+          id: android-bind
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      # As in the android job: restore only the packages the image lacks.
+      - name: Android SDK packages missing from the image
+        id: sdk-check
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          scripts/android-env.sh --check
+
+      - name: Restore missing Android SDK packages
+        id: sdk-cache
+        if: steps.sdk-check.outputs.key != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.sdk-check.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-check.outputs.key }}-${{ hashFiles('scripts/android-env.sh') }}
+
+      - name: Android SDK packages
+        id: sdk-install
+        run: scripts/android-env.sh
+
+      - name: Save Android SDK packages
+        if: steps.sdk-install.outputs.installed == 'true' && steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.sdk-check.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-check.outputs.key }}-${{ hashFiles('scripts/android-env.sh') }}
+
+      # As android-emulator-runner documents for ubuntu runners: let the
+      # runner user open /dev/kvm (hardware acceleration).
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Same key as the android job's (identical bind): usually its .aar.
+      - name: gomobile bind cache key
+        id: bind-key
+        run: |
+          label="android androidapi=33 ndk=$NDK_VERSION java=$(java -version 2>&1 | tr '\n' ' ')"
+          echo "key=mobile-aar-v1-$(.github/scripts/mobile-bind-key.sh "$label")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the gomobile .aar
+        id: aar
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/nvoltcore.aar
+          key: ${{ steps.bind-key.outputs.key }}
+
+      # All ABIs (gomobile's default): the emulator is x86_64.
+      - name: gomobile bind (android, API 33)
+        if: steps.aar.outputs.cache-hit != 'true'
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+          gomobile bind -target android -androidapi 33 -o "$RUNNER_TEMP/nvoltcore.aar" ./pkg/mobile
+
+      # Build the APKs before the emulator boots (shorter emulator time).
+      - name: Build app + test APKs
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" assembleDebug assembleDebugAndroidTest
+
+      # scripts/android-emulator-tests.sh: waits for the emulator's window
+      # focus to settle and probes that a started activity gets INPUT focus
+      # (repairs the launcher/SystemUI if not), then runs the tests; a failed
+      # first attempt is retried once with a ::warning:: and its reports and
+      # device focus state kept (uploaded below).
+      - name: connectedDebugAndroidTest (emulator API 34, x86_64)
+        id: emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          force-avd-creation: true
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: mobile/android
+          script: ../../scripts/android-emulator-tests.sh --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar"
+
+      - name: Upload instrumented test reports
+        if: (failure() || steps.emulator.outputs.retried == 'true')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-emulator-test-reports
+          path: |
+            mobile/android/app/build/reports/androidTests/
+            mobile/android/app/build/outputs/androidTest-results/
+            mobile/android/app/build/first-attempt/
+            mobile/android/app/build/device-after-retry/
+          retention-days: 7
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache-save
+  # ===== rc2 item 27 G: Android emulator tests (end) =====
+
+  # ===== rc2 item 27 G: iOS UI tests (begin) =====
+  # The NvoltUITests XCUITests on an iPhone and an iPad simulator: the
+  # screens on the in-app fake client (incl. clipboard expiry and
+  # background -> locked) and RealCoreUITests (the REAL gomobile core on the
+  # iosfixture vault, software key; scripts/ios-build.sh generates the
+  # fixture). Unit tests stay in the `ios` job above. The simulator's
+  # "Application failed preflight checks" busy race is retried once by
+  # scripts/ios-build.sh. Secure Enclave / Face ID stay in the device test.
+  # Heavy job (item 27 H): non-draft PRs, pushes, tags and workflow_dispatch;
+  # mobile paths as android-emulator. Not a required check. Simulator boot in
+  # the background and the xcframework cache as in the `ios` job.
+  ios-ui:
+    name: iOS UI tests (${{ matrix.sim }})
+    needs: gate
+    if: needs.gate.outputs.run_ios_ui == 'true'
+    runs-on: ${{ needs.gate.outputs.mac_runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Preinstalled on the macOS 26 image; scripts/ios-build.sh creates a
+        # missing one or takes the first simulator of the same family.
+        sim: ["iPhone 17", "iPad Air 11-inch (M3)"]
+    env:
+      SIM_NAME: ${{ matrix.sim }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Boot the simulator (background)
+        # Only this job's simulator: any other booted one is shut down first.
+        run: |
+          udid=$(SIM_BOOT_LOG="$RUNNER_TEMP/sim-boot.log" scripts/ios-build.sh sim-boot)
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          echo "booting $SIM_NAME ($udid) in the background"
+
+      - uses: ./.github/actions/go-setup
+        with:
+          id: ios-bind
+
+      # vanlid-mac warm VM layer (go-setup found it): versions, the baked
+      # xcframework if its key fits, the layer's DerivedData; replaces the
+      # steps below that have `env.CI_GO_LAYER != 'true'`.
+      - name: Warm VM layer (versions, xcframework, DerivedData)
+        id: layer
+        if: env.CI_GO_LAYER == 'true'
+        run: .github/scripts/mac-layer.sh use
+
+      - name: Install xcodegen
+        if: env.CI_GO_LAYER != 'true'
+        run: brew install xcodegen
+
+      - name: gomobile bind cache key
+        id: bind-key
+        if: env.CI_GO_LAYER != 'true'
+        run: echo "key=$(.github/scripts/ios-bind-key.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the gomobile xcframework
+        id: xcfw
+        if: env.CI_GO_LAYER != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: mobile/ios/build/NvoltCore.xcframework
+          key: ${{ steps.bind-key.outputs.key }}
+
+      - name: Install gomobile + gobind
+        if: env.CI_GO_LAYER != 'true' && steps.xcfw.outputs.cache-hit != 'true'
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          gomobile init
+
+      - name: gomobile bind (ios, iossimulator)
+        if: steps.layer.outputs.bind-hit != 'true'
+        env:
+          HIT: ${{ steps.xcfw.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = true ]; then touch mobile/ios/build/NvoltCore.xcframework; fi
+          scripts/ios-build.sh bind
+
+      - name: Build + UI tests (simulator)
+        env:
+          ONLY_TESTING: NvoltUITests
+          # vanlid-mac (a 6-8 GB VM): fewer cloned simulators, so the VM never
+          # swaps; GitHub-hosted keeps 3 (scripts/ios-build.sh default).
+          UI_TEST_WORKERS: ${{ runner.environment == 'self-hosted' && '1' || '3' }}
+          DERIVED_DATA: ${{ env.CI_DERIVED_DATA || format('{0}/DerivedData', runner.temp) }}
+          FIXTURE_DIR: ${{ runner.temp }}/ios-fixture
+        run: scripts/ios-build.sh test
+
+      - name: Simulator boot log
+        if: failure()
+        run: cat "$RUNNER_TEMP/sim-boot.log" || true
+
+      - if: ${{ !cancelled() && env.CI_GO_LAYER != 'true' }}
+        uses: ./.github/actions/go-cache-save
+  # ===== rc2 item 27 G: iOS UI tests (end) =====
