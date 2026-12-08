@@ -6,14 +6,14 @@ set -e
 # alias (a symlink to pqvolt; a copy on Windows) so existing scripts and docs
 # that call `nvolt` keep working.
 #
-# Usage: curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 #   PQVOLT_TAG=dev  ->  install the rolling development build instead of the
 #                       latest stable (-p11) release (NVOLT_TAG is accepted too).
 #   PQVOLT_INSTALL_DIR=<dir>  ->  install somewhere other than /usr/local/bin
 #                       (NVOLT_INSTALL_DIR is accepted too).
 # PQVOLT_* wins over NVOLT_* when both are set.
 
-REPO="vanlid/nvolt-pkcs11"
+REPO="pqvolt/pqvolt"
 TAG="${PQVOLT_TAG:-${NVOLT_TAG:-latest}}"
 if [ "$TAG" = "latest" ]; then
     # GitHub's /releases/latest/ resolves to the newest NON-prerelease release

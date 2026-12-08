@@ -15,10 +15,10 @@
 
 **Git-native CLI for encrypted environment variables, with hardware keys and hybrid post-quantum key wrapping**
 
-[![Release](https://img.shields.io/github/v/release/vanlid/nvolt-pkcs11?include_prereleases)](https://github.com/vanlid/nvolt-pkcs11/releases)
+[![Release](https://img.shields.io/github/v/release/pqvolt/pqvolt?include_prereleases)](https://github.com/pqvolt/pqvolt/releases)
 [![License](https://img.shields.io/badge/license-MIT%20%2B%20Commons%20Clause-blue)](LICENSE)
 
-[Documentation](docs/docs.html) • [Releases](https://github.com/vanlid/nvolt-pkcs11/releases) • [Quick Start](#quick-start) • [Security](SECURITY.md)
+[Documentation](docs/docs.html) • [Releases](https://github.com/pqvolt/pqvolt/releases) • [Quick Start](#quick-start) • [Security](SECURITY.md)
 
 </div>
 
@@ -27,7 +27,7 @@
 > hybrid post-quantum key wrapping (classical + ML-KEM-768) and Android/iOS apps.
 > nvolt itself is created by [iluxav](https://github.com/iluxav) ([nvolt.io](https://nvolt.io)).
 > This fork is not affiliated with nvolt.io: please report problems with it
-> [here](https://github.com/vanlid/nvolt-pkcs11/issues), not upstream.
+> [here](https://github.com/pqvolt/pqvolt/issues), not upstream.
 >
 > The command is `pqvolt`; every install also provides `nvolt` as an alias, so existing
 > scripts and nvolt docs keep working. Vaults (`.nvolt/`, `~/.nvolt`) and `NVOLT_*`
@@ -76,7 +76,7 @@ Added by pqvolt:
 ## Status
 
 pqvolt is a small, volunteer-run fork in active development. Releases are on
-[GitHub Releases](https://github.com/vanlid/nvolt-pkcs11/releases), built by the release workflow in three channels:
+[GitHub Releases](https://github.com/pqvolt/pqvolt/releases), built by the release workflow in three channels:
 
 | Channel | Tag | GitHub release | How to install |
 |---|---|---|---|
@@ -96,7 +96,7 @@ Upstream nvolt continues at [iluxav/nvolt](https://github.com/iluxav/nvolt/relea
 
 ```bash
 # macOS and Linux (also Git Bash on Windows): latest stable (-p11) release
-curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 ```
 
 The script picks the release asset for your OS and architecture, checks it against the release's `SHA256SUMS`,
@@ -110,12 +110,12 @@ Every release also carries its own `install.sh`. To install a release candidate 
 release:
 
 ```bash
-curl -fsSL https://github.com/vanlid/nvolt-pkcs11/releases/download/dev/install.sh | PQVOLT_TAG=dev sh
+curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh
 ```
 
 ### Release assets
 
-Download from the [Releases](https://github.com/vanlid/nvolt-pkcs11/releases) page if you prefer:
+Download from the [Releases](https://github.com/pqvolt/pqvolt/releases) page if you prefer:
 
 | Asset | What it is |
 |---|---|
@@ -134,8 +134,8 @@ The fork's features are not in the upstream module path, so `go install github.c
 plain upstream nvolt. Build from a clone instead:
 
 ```bash
-git clone https://github.com/vanlid/nvolt-pkcs11.git
-cd nvolt-pkcs11
+git clone https://github.com/pqvolt/pqvolt.git
+cd pqvolt
 
 # PKCS#11 for external tokens/modules (YubiKey/OpenSC, tpm2-pkcs11, SoftHSM); cgo-free:
 go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt
@@ -306,7 +306,7 @@ These are by design (also listed in [SECURITY.md](SECURITY.md)):
 ### Reporting vulnerabilities
 
 For this fork (pqvolt), report vulnerabilities privately through
-[GitHub's private vulnerability reporting](https://github.com/vanlid/nvolt-pkcs11/security/advisories/new),
+[GitHub's private vulnerability reporting](https://github.com/pqvolt/pqvolt/security/advisories/new),
 not upstream. See [SECURITY.md](SECURITY.md) for what to include, supported versions and scope.
 
 ## Commands
@@ -536,7 +536,7 @@ Face ID/Touch ID unlocks it.
 - Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation).
 
 Install: `pqvolt-android.apk` (needs a phone with StrongBox) and `pqvolt-ios.ipa` (sideload; needs Face ID or Touch ID)
-from the [Releases](https://github.com/vanlid/nvolt-pkcs11/releases) page.
+from the [Releases](https://github.com/pqvolt/pqvolt/releases) page.
 
 ## Migration notes (from p11/rc1)
 
@@ -653,9 +653,9 @@ nvolt (upstream, by iluxav):
 This fork (pqvolt, by vanlid):
 
 - 📖 [Documentation](docs/docs.html)
-- 🐛 [Issue Tracker](https://github.com/vanlid/nvolt-pkcs11/issues): problems with PKCS#11, hybrid keys or the apps go here
+- 🐛 [Issue Tracker](https://github.com/pqvolt/pqvolt/issues): problems with PKCS#11, hybrid keys or the apps go here
 - 🔒 [Security policy](SECURITY.md)
-- 📦 [Releases](https://github.com/vanlid/nvolt-pkcs11/releases)
+- 📦 [Releases](https://github.com/pqvolt/pqvolt/releases)
 
 ## License
 

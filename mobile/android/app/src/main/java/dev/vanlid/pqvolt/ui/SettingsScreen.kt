@@ -23,7 +23,7 @@ import dev.vanlid.pqvolt.BuildConfig
 import dev.vanlid.pqvolt.Screen
 
 const val ABOUT_TEXT = "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io."
-const val REPO_URL = "https://github.com/vanlid/nvolt-pkcs11"
+const val REPO_URL = "https://github.com/pqvolt/pqvolt"
 
 /** GitHub fine-grained token (contents read/write on the vault repos), stored StrongBox-encrypted. */
 @Composable

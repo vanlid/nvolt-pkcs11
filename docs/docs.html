@@ -32,7 +32,7 @@
                     <a href="index.html#how-it-works">How It Works</a>
                     <a href="index.html#comparison">pqvolt and nvolt</a>
                     <a href="docs.html" class="active">Docs</a>
-                    <a href="https://github.com/vanlid/nvolt-pkcs11" target="_blank" rel="noopener">GitHub</a>
+                    <a href="https://github.com/pqvolt/pqvolt" target="_blank" rel="noopener">GitHub</a>
                 </div>
             </div>
         </div>
@@ -113,14 +113,14 @@
 
             <section id="about">
                 <h2>About pqvolt</h2>
-                <p><strong>pqvolt</strong> (formerly nvolt-pkcs11) is an unofficial fork of <a href="https://github.com/iluxav/nvolt">nvolt</a>, maintained by <a href="https://github.com/vanlid">vanlid</a>. nvolt itself is created by <a href="https://github.com/iluxav">iluxav</a> (<a href="https://nvolt.io">nvolt.io</a>). This fork is not affiliated with nvolt.io: please report problems with it <a href="https://github.com/vanlid/nvolt-pkcs11/issues">in this fork's issue tracker</a>, not upstream.</p>
+                <p><strong>pqvolt</strong> (formerly nvolt-pkcs11) is an unofficial fork of <a href="https://github.com/iluxav/nvolt">nvolt</a>, maintained by <a href="https://github.com/vanlid">vanlid</a>. nvolt itself is created by <a href="https://github.com/iluxav">iluxav</a> (<a href="https://nvolt.io">nvolt.io</a>). This fork is not affiliated with nvolt.io: please report problems with it <a href="https://github.com/pqvolt/pqvolt/issues">in this fork's issue tracker</a>, not upstream.</p>
                 <p>The command is <code>pqvolt</code>; every install also provides <code>nvolt</code> as an alias. Vaults (<code>.nvolt/</code>, <code>~/.nvolt</code>) and <code>NVOLT_*</code> environment variables are unchanged (<code>PQVOLT_*</code> is accepted as an alias and wins).</p>
                 <p>Added on top of nvolt: PKCS#11 hardware keys (TPM, YubiKey), EC (P-256/384/521), X25519 and SSH machine keys, the Mac's Secure Enclave, hybrid post-quantum wraps (classical + ML-KEM-768), a vault policy, revocation that rotates, <code>machine forget</code>, and Android/iOS apps.</p>
             </section>
 
             <section id="status">
                 <h2>Status</h2>
-                <p>pqvolt is a small, volunteer-run fork in active development. The release workflow publishes three channels on <a href="https://github.com/vanlid/nvolt-pkcs11/releases">GitHub Releases</a>:</p>
+                <p>pqvolt is a small, volunteer-run fork in active development. The release workflow publishes three channels on <a href="https://github.com/pqvolt/pqvolt/releases">GitHub Releases</a>:</p>
                 <table>
                     <thead><tr><th>Channel</th><th>Tag</th><th>Release</th><th>Install</th></tr></thead>
                     <tbody>
@@ -141,7 +141,7 @@
                 <h3>Install script (macOS, Linux, Git Bash on Windows)</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh</code>
+                    <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
                 </div>
                 <p>It downloads the release asset for your OS and architecture from GitHub Releases, checks it against the release's <code>SHA256SUMS</code>, installs <code>pqvolt</code> in <code>/usr/local/bin</code> and adds <code>nvolt</code> as an alias (a symlink; a copy on Windows). <code>PQVOLT_TAG=dev</code> or <code>PQVOLT_TAG=&lt;tag&gt;</code> picks another release, <code>PQVOLT_INSTALL_DIR</code> another directory (<code>NVOLT_TAG</code>/<code>NVOLT_INSTALL_DIR</code> work too).</p>
 
@@ -149,7 +149,7 @@
                 <p>Every release carries its own <code>install.sh</code>:</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>curl -fsSL https://github.com/vanlid/nvolt-pkcs11/releases/download/dev/install.sh | PQVOLT_TAG=dev sh</code>
+                    <code>curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh</code>
                 </div>
 
                 <h3>Which binary</h3>
@@ -163,8 +163,8 @@
                 <h3>From source</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>git clone https://github.com/vanlid/nvolt-pkcs11.git
-cd nvolt-pkcs11
+                    <code>git clone https://github.com/pqvolt/pqvolt.git
+cd pqvolt
 go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt   # PKCS#11 for external modules
 # CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt   # software keys only, static
 # make install-embedded                             # PKCS#11 + built-in TPM module (Linux/Windows)
@@ -516,7 +516,7 @@ pqvolt join org/secrets-repo</code>
                     <li>Join, then grant the phone from a machine with access: <code>pqvolt machine grant &lt;phone-id&gt; -e &lt;env&gt;</code>.</li>
                     <li>Reveal, copy (cleared after 60 s), add, edit and delete secrets; push and sync; grant, re-wrap as hybrid, revoke.</li>
                 </ul>
-                <p>Install <code>pqvolt-android.apk</code> (needs StrongBox) or <code>pqvolt-ios.ipa</code> (sideload; needs Face ID or Touch ID) from <a href="https://github.com/vanlid/nvolt-pkcs11/releases">Releases</a>.</p>
+                <p>Install <code>pqvolt-android.apk</code> (needs StrongBox) or <code>pqvolt-ios.ipa</code> (sideload; needs Face ID or Touch ID) from <a href="https://github.com/pqvolt/pqvolt/releases">Releases</a>.</p>
             </section>
 
             <!-- Security -->
@@ -589,7 +589,7 @@ pqvolt vault policy --min-scheme v1</code>
                     <li><strong>Git history keeps old wraps</strong>: secrets that existed before a key change stay readable to whoever could read them before. Only <code>pqvolt rotate</code> protects future values.</li>
                     <li>The <strong>TPM lockout</strong> counter is TPM-wide: many wrong pqvolt PINs can also delay other TPM users such as Windows Hello.</li>
                 </ul>
-                <p>Report vulnerabilities privately through <a href="https://github.com/vanlid/nvolt-pkcs11/security/advisories/new">GitHub's private vulnerability reporting</a>.</p>
+                <p>Report vulnerabilities privately through <a href="https://github.com/pqvolt/pqvolt/security/advisories/new">GitHub's private vulnerability reporting</a>.</p>
             </section>
 
             <section id="best-practices">
@@ -701,7 +701,7 @@ pqvolt machine grant &lt;ci-machine-id&gt; -e ci</code>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>      - name: Install pqvolt
-        run: curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh
+        run: curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 
       - name: Set up the machine key
         run: |
@@ -725,7 +725,7 @@ pqvolt machine grant &lt;ci-machine-id&gt; -e ci</code>
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>test:
   before_script:
-    - curl -fsSL https://raw.githubusercontent.com/vanlid/nvolt-pkcs11/dist/install.sh | sh
+    - curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
     - mkdir -p ~/.nvolt/machines
     - cp $NVOLT_PRIVATE_KEY ~/.nvolt/private_key.pem
     - chmod 600 ~/.nvolt/private_key.pem
@@ -737,7 +737,7 @@ pqvolt machine grant &lt;ci-machine-id&gt; -e ci</code>
 
             <!-- Footer -->
             <div class="docs-footer">
-                <p>Need help? <a href="https://github.com/vanlid/nvolt-pkcs11/issues">Report an issue with pqvolt</a>. pqvolt is based on <a href="https://github.com/iluxav/nvolt">nvolt</a> by iluxav and is not affiliated with nvolt.io.</p>
+                <p>Need help? <a href="https://github.com/pqvolt/pqvolt/issues">Report an issue with pqvolt</a>. pqvolt is based on <a href="https://github.com/iluxav/nvolt">nvolt</a> by iluxav and is not affiliated with nvolt.io.</p>
             </div>
         </main>
     </div>

@@ -291,7 +291,7 @@ class FlowsTest {
         click("Settings")
         rule.onNodeWithText("License").performScrollTo()
         seen("pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io.")
-        seen("https://github.com/vanlid/nvolt-pkcs11", substring = true)
+        seen("https://github.com/pqvolt/pqvolt", substring = true)
         seen("Version 1.0.25.2", substring = true)
         absent("fork of nvolt", substring = true)
         click("License")

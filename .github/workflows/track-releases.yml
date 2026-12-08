@@ -312,7 +312,7 @@ jobs:
 
           body_file=$(mktemp)
           {
-            echo "iluxav/nvolt published release \`$UPSTREAM_TAG\`, which this fork (vanlid/nvolt-pkcs11) has not yet merged or rebased onto."
+            echo "iluxav/nvolt published release \`$UPSTREAM_TAG\`, which this fork (pqvolt/pqvolt) has not yet merged or rebased onto."
             echo
             echo "Auto-merging is not attempted here — this fork carries fork-only PKCS#11/TPM changes that a blind merge/rebase could silently conflict with. Please review and merge manually:"
             echo

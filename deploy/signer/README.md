@@ -182,8 +182,8 @@ one-off container with the same volume. It does not start the service.
 1. **Pin the pqvolt binary.** Once the rc2 release exists, check the asset and
    fill in both `PQVOLT_*` lines in `versions.env`:
    ```
-   gh release download v1.0.25.2-rc2 -R vanlid/nvolt-pkcs11 -p pqvolt-linux-amd64-no-pkcs11-static -p SHA256SUMS -D /tmp/pq
-   gh attestation verify /tmp/pq/pqvolt-linux-amd64-no-pkcs11-static -R vanlid/nvolt-pkcs11
+   gh release download v1.0.25.2-p11 -R pqvolt/pqvolt -p pqvolt-linux-amd64-no-pkcs11-static -p SHA256SUMS -D /tmp/pq
+   gh attestation verify /tmp/pq/pqvolt-linux-amd64-no-pkcs11-static -R pqvolt/pqvolt
    grep pqvolt-linux-amd64-no-pkcs11-static /tmp/pq/SHA256SUMS     # -> PQVOLT_SHA256
    ```
    The build fails with a clear message until you do this.
@@ -249,14 +249,14 @@ one-off container with the same volume. It does not start the service.
    `signer.conf` (container) and the repo variable `PQVOLT_NTFY_SERVER` (CI);
    both default to `https://ntfy.sh`, so with ntfy.sh you set neither:
    ```
-   gh variable set PQVOLT_NTFY_SERVER -R vanlid/nvolt-pkcs11 --body https://ntfy.example.org   # only when self-hosting
+   gh variable set PQVOLT_NTFY_SERVER -R pqvolt/pqvolt --body https://ntfy.example.org   # only when self-hosting
    ```
 
 7. **Give CI the trigger topic** (GitHub secret, read from a prompt so it is not
    in your shell history):
    ```
-   gh secret set PQVOLT_SIGNER_TOPIC -R vanlid/nvolt-pkcs11      # paste the trigger topic when asked
-   gh secret set PQVOLT_NTFY_TOKEN -R vanlid/nvolt-pkcs11        # only with a self-hosted ntfy with auth
+   gh secret set PQVOLT_SIGNER_TOPIC -R pqvolt/pqvolt      # paste the trigger topic when asked
+   gh secret set PQVOLT_NTFY_TOKEN -R pqvolt/pqvolt        # only with a self-hosted ntfy with auth
    ```
    Without the secret the release still works: the trigger job prints a notice
    and the signer finds the release at its next daily check.
@@ -266,7 +266,7 @@ one-off container with the same volume. It does not start the service.
    fine-grained personal access token: GitHub -> Settings -> Developer settings ->
    Fine-grained tokens. Settings:
    - Resource owner: `vanlid`. Repository access: **Only select repositories ->
-     `vanlid/nvolt-pkcs11`**.
+     `pqvolt/pqvolt`**.
    - Repository permissions: **Contents: Read and write** (list releases,
      download and upload release assets), **Attestations: Read-only** (for
      `gh attestation verify`), Metadata: Read-only (added automatically).
