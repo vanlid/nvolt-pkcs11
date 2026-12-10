@@ -11,7 +11,7 @@ final class AccessSyncTests: XCTestCase {
 
     private func makeModel() -> AppModel {
         let fake = self.fake
-        return AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+        return AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                         device: DeviceInfo(model: "iPhone"), biometry: AvailableBiometry()) { _ in fake }
     }
 

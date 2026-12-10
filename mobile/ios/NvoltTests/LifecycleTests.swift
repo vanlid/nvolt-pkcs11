@@ -46,7 +46,7 @@ final class LifecycleTests: XCTestCase {
     private var envB: EnvRef { EnvRef(repo: repo, project: "demo", env: "prod") }
 
     private func makeModel(_ fake: FakeVaultClient) -> AppModel {
-        AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+        AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                  device: .current, biometry: AvailableBiometry()) { _ in fake }
     }
 

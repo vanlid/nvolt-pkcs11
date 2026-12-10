@@ -59,6 +59,13 @@ struct UIMessage: Identifiable {
     var retry: (@MainActor () async -> Void)?
 }
 
+/// A git host with a stored token, as Settings lists it (never the token).
+struct HostTokenEntry: Identifiable, Equatable, Sendable {
+    let host: String
+    let username: String
+    var id: String { host }
+}
+
 /// The one revealed secret value (cleared on background, navigation, 30 s).
 struct RevealedValue: Equatable {
     let ref: EnvRef
@@ -81,6 +88,12 @@ final class AppModel {
     private(set) var busy = 0
     var message: UIMessage?
     private(set) var hasToken = false
+    /// Hosts with a stored token (Settings list), sorted; never the token.
+    private(set) var hostTokens: [HostTokenEntry] = []
+    /// A typed repo URL on a git host without a stored token: the repo list
+    /// asks for that host's token (or adds without one) before anything is
+    /// cloned or stored.
+    private(set) var pendingHost: RepoURLInfo?
     /// The rewrite review sheet: shown while set.
     var pendingRewrite: (repo: String, info: RewriteInfo)?
 
@@ -125,14 +138,16 @@ final class AppModel {
     private let biometry: BiometryCheck
     private var client: VaultClient
     private let tokens: TokenStore
+    private let hostTokenStore: HostTokenStore
     private let identityStore: IdentityStore
     private let makeClient: (String) throws -> VaultClient
 
-    init(tokens: TokenStore, identityStore: IdentityStore, device: DeviceInfo, biometry: BiometryCheck,
-         makeClient: @escaping (String) throws -> VaultClient) {
+    init(tokens: TokenStore, hostTokens: HostTokenStore, identityStore: IdentityStore, device: DeviceInfo,
+         biometry: BiometryCheck, makeClient: @escaping (String) throws -> VaultClient) {
         self.device = device
         self.biometry = biometry
         self.tokens = tokens
+        self.hostTokenStore = hostTokens
         self.identityStore = identityStore
         self.makeClient = makeClient
         identities = identityStore.all()
@@ -148,6 +163,7 @@ final class AppModel {
         hasToken = !token.isEmpty
         do {
             client = try makeClient(token)
+            if let problem = applyHostTokens(to: client) { startMessage = startMessage ?? problem }
         } catch {
             client = UnavailableClient(reason: error.localizedDescription)
             startMessage = UIMessage(text: error.localizedDescription, kind: .error)
@@ -155,10 +171,37 @@ final class AppModel {
         message = startMessage
     }
 
+    /// Sets every stored host token on a new client and refreshes
+    /// `hostTokens`. A token Go refuses (or a Keychain failure) is skipped
+    /// and reported; the GitHub token never depends on them.
+    private func applyHostTokens(to client: VaultClient) -> UIMessage? {
+        let stored: [HostToken]
+        do {
+            stored = try hostTokenStore.all()
+        } catch {
+            hostTokens = []
+            return UIMessage(text: "The stored tokens for other git hosts could not be read: add them again.", kind: .error)
+        }
+        var problem: UIMessage?
+        var applied: [HostTokenEntry] = []
+        for t in stored {
+            do {
+                try client.setHostToken(host: t.host, username: t.username, token: t.token)
+                applied.append(HostTokenEntry(host: t.host, username: t.username))
+            } catch {
+                problem = UIMessage(text: "The stored token for \(t.host) was not used: \(error.localizedDescription)",
+                                    kind: .error)
+            }
+        }
+        hostTokens = applied
+        return problem
+    }
+
     /// The real app: Go client, Keychain token, identities in Application Support.
     static func live() -> AppModel {
         let dir = dataDirectory()
-        return AppModel(tokens: KeychainTokenStore(), identityStore: FileIdentityStore(directory: dir),
+        return AppModel(tokens: KeychainTokenStore(), hostTokens: KeychainHostTokenStore(),
+                        identityStore: FileIdentityStore(directory: dir),
                         device: .current, biometry: LiveBiometryCheck()) { token in
             try GoVaultClient(dataDir: dir, token: token)
         }
@@ -171,7 +214,7 @@ final class AppModel {
     static func fake(scanResult: String? = nil, rewrittenRepo: String? = nil) -> AppModel {
         let fake = FakeVaultClient()
         if let rewrittenRepo { fake.rewrite(repoID: rewrittenRepo, dropped: FakeVaultClient.uiTestRewriteDropped, localChanges: 2) }
-        let model = AppModel(tokens: MemoryTokenStore(),
+        let model = AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(),
                              identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                              device: .current, biometry: AvailableBiometry()) { _ in
             fake
@@ -227,6 +270,10 @@ final class AppModel {
             }
         }
         let text = error.localizedDescription
+        if VaultErrorText.isHostToken(text) {
+            return UIMessage(text: text + "\n\nCheck this host's token: remove it in Settings, then add the repo again to enter a new one.",
+                             kind: .token)
+        }
         if VaultErrorText.isToken(text) {
             return UIMessage(text: text + "\n\nCheck the GitHub token in Settings (fine-grained, contents: read/write on this repo).",
                              kind: .token)
@@ -355,10 +402,64 @@ final class AppModel {
 
     // MARK: - Repo actions
 
+    /// Manual add. GitHub URLs (and hosts with a stored token) are added at
+    /// once; a URL on another git host without a token becomes
+    /// `pendingHost` first, so the host is shown before a token is asked for
+    /// or used.
     func addRepo(_ url: String) async {
+        pendingHost = nil
         await perform {
-            _ = try await self.client.addRepo(url.trimmingCharacters(in: .whitespacesAndNewlines))
+            let info = try RepoURLInfo.check(url.trimmingCharacters(in: .whitespacesAndNewlines))
+            if !info.github, !self.hostTokens.contains(where: { $0.host == info.host }) {
+                self.pendingHost = info
+                return
+            }
+            _ = try await self.client.addRepo(info.url)
             self.repos = try await self.client.listRepos()
+        }
+    }
+
+    /// The user gave `pendingHost`'s token: Go checks it, it is stored in
+    /// the Keychain for that host only, then the repo is added. `username`
+    /// "" = the host's default.
+    func saveHostTokenAndAdd(username: String, token: String) async {
+        guard let info = pendingHost else { return }
+        pendingHost = nil
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = HostToken(host: info.host, username: user.isEmpty ? info.username : user,
+                          token: token.trimmingCharacters(in: .whitespacesAndNewlines))
+        await perform {
+            try self.client.setHostToken(host: t.host, username: t.username, token: t.token)
+            try self.hostTokenStore.save(t)
+            self.hostTokens = try self.hostTokenStore.all().map { HostTokenEntry(host: $0.host, username: $0.username) }
+            let id = try await self.client.addRepo(info.url)
+            self.repos = try await self.client.listRepos()
+            self.message = UIMessage(text: "Added \(id) and saved the token for \(info.host)", kind: .info)
+        }
+    }
+
+    /// Adds `pendingHost`'s repo without a token (public repos only).
+    func addPendingWithoutToken() async {
+        guard let info = pendingHost else { return }
+        pendingHost = nil
+        await perform {
+            _ = try await self.client.addRepo(info.url)
+            self.repos = try await self.client.listRepos()
+        }
+    }
+
+    func cancelHostToken() {
+        pendingHost = nil
+    }
+
+    /// Settings: forget `host`'s token (Keychain and the running client).
+    /// Its repos stay (public repos still sync).
+    func removeHostToken(_ host: String) async {
+        await perform {
+            try self.hostTokenStore.delete(host: host)
+            try self.client.setHostToken(host: host, username: "", token: "")
+            self.hostTokens.removeAll { $0.host == host }
+            self.message = UIMessage(text: "Token for \(host) removed", kind: .info)
         }
     }
 
@@ -639,6 +740,7 @@ final class AppModel {
         revealed = nil
         client = try makeClient(token)
         hasToken = !token.isEmpty
+        if let problem = applyHostTokens(to: client) { message = problem }
     }
 
     // MARK: - QR onboarding (`pqvolt mobile link`)
@@ -727,6 +829,7 @@ private struct UnavailableClient: VaultClient {
     let reason: String
     private func fail() throws -> Never { throw VaultError("The vault client is not available: \(reason)") }
     func addRepo(_ url: String) async throws -> String { try fail() }
+    func setHostToken(host: String, username: String, token: String) throws { try fail() }
     func listRepos() async throws -> [RepoInfo] { try fail() }
     func listProjects(_ repoID: String) async throws -> [String] { try fail() }
     func listEnvs(_ repoID: String, project: String) async throws -> [String] { try fail() }

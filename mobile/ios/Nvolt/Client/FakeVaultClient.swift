@@ -128,6 +128,25 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         guard unlocked.contains(k) else { throw VaultError("environment is locked: unlock it first") }
     }
 
+    /// SetHostToken calls ("host|user|token"); a token equal to
+    /// `refusedHostToken` is refused like Go refuses a bad one.
+    private var hostTokenLog: [String] = []
+    private var refusedToken: String?
+    var hostTokenCalls: [String] { mu.withLock { hostTokenLog } }
+    var refusedHostToken: String? {
+        get { mu.withLock { refusedToken } }
+        set { mu.withLock { refusedToken = newValue } }
+    }
+
+    func setHostToken(host: String, username: String, token: String) throws {
+        try mu.withLock {
+            if !token.isEmpty, token == refusedToken {
+                throw VaultError("invalid token (no spaces or control characters)")
+            }
+            hostTokenLog.append("\(host)|\(username)|\(token)")
+        }
+    }
+
     func addRepo(_ url: String) async throws -> String {
         try await locked {
             let parts = url.split(separator: "/").suffix(2).map(String.init)

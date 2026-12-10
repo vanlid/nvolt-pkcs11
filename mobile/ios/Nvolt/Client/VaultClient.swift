@@ -220,6 +220,11 @@ struct RepoIdentity: Codable, Hashable, Sendable {
 /// tests (`-uiTestFakeClient`, ruling R5).
 protocol VaultClient: Sendable {
     func addRepo(_ url: String) async throws -> String
+    /// The token Go sends to the git host `host` (never github.com: that is
+    /// the client's GitHub token); `username` "" = the host's default,
+    /// `token` "" removes it. In memory only: set again for every new client.
+    /// Quick (no network, no repo lock).
+    func setHostToken(host: String, username: String, token: String) throws
     func listRepos() async throws -> [RepoInfo]
     func listProjects(_ repoID: String) async throws -> [String]
     func listEnvs(_ repoID: String, project: String) async throws -> [String]
@@ -286,6 +291,8 @@ enum VaultErrorText {
     static func isConflict(_ text: String) -> Bool { text.contains(conflict) }
     static func isRewritten(_ text: String) -> Bool { text.contains(rewritten) }
     static func isToken(_ text: String) -> Bool { token.contains { text.contains($0) } }
+    /// gitErr messages about another git host's token ("token for <host> ...", 25.3).
+    static func isHostToken(_ text: String) -> Bool { text.contains("token for ") && !text.contains("GitHub token") }
 }
 
 /// An error carrying only a message (Go errors, fake client errors).

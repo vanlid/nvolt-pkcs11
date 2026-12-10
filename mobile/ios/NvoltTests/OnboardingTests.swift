@@ -30,7 +30,7 @@ final class OnboardingTests: XCTestCase {
         clientTokens = []
         let fake = FakeVaultClient()
         self.fake = fake
-        return AppModel(tokens: tokens, identityStore: MemoryIdentityStore(identities),
+        return AppModel(tokens: tokens, hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(identities),
                         device: DeviceInfo(model: deviceModel),
                         biometry: StubBiometry(problem: biometryProblem)) { [weak self] t in
             self?.clientTokens.append(t)

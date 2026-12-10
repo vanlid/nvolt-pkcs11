@@ -9,7 +9,7 @@ final class RewriteTests: XCTestCase {
     private let repo = "vanlid_nvolt-test-vault"
 
     private func makeModel(_ fake: FakeVaultClient) -> AppModel {
-        AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+        AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                  device: .current, biometry: AvailableBiometry()) { _ in fake }
     }
 

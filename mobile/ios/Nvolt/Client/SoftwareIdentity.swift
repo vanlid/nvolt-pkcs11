@@ -102,7 +102,7 @@ extension AppModel {
             identities[id] = RepoIdentity(machineID: fx.laptop_machine_id, sealedBlob: blob)
             return try SoftwareClassicalKey(rawScalar: scalar)
         }
-        return AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore(identities),
+        return AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(identities),
                         device: .current, biometry: AvailableBiometry()) { token in
             try GoVaultClient(dataDir: data, token: token, testKey: setup.get())
         }

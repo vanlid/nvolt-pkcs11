@@ -72,6 +72,10 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
         try await run { c in try Self.string { c.addRepo(url, error: $0) } }
     }
 
+    func setHostToken(host: String, username: String, token: String) throws {
+        try client.setHostToken(host, username: username, token: token)
+    }
+
     func listRepos() async throws -> [RepoInfo] {
         try await run { c in try Self.decode([RepoInfo].self, Self.string { c.listRepos($0) }) }
     }

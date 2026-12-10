@@ -41,6 +41,29 @@ struct SettingsView: View {
                     .accessibilityIdentifier("tokenStatus")
             }
             Section {
+                if model.hostTokens.isEmpty {
+                    Text("No tokens for other git hosts. Adding a repo on another host asks for its token.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.hostTokens) { entry in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(entry.host)
+                            Text("user \(entry.username)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Remove", role: .destructive) { Task { await model.removeHostToken(entry.host) } }
+                            .disabled(model.isBusy)
+                            .accessibilityIdentifier("removeHostToken-\(entry.host)")
+                    }
+                }
+            } header: {
+                Text("Other git hosts")
+            } footer: {
+                Text("Each token is sent only to its own host over https. Removing a token keeps the repos "
+                    + "(public repos still sync).")
+            }
+            Section {
                 Button {
                     model.startScan()
                 } label: {
