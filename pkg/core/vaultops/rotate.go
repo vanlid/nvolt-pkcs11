@@ -78,6 +78,14 @@ type RotatePlan struct {
 	stale     []string
 	revoked   []string
 	removes   []fileWrite // wrap files of revoked machines
+	signed    *signedPlan // signed vault: keyinfo/<env>.json and rotation-pending/<env>.json
+}
+
+// signedPlan holds a signed-vault rotation's environment files: Apply writes
+// them instead of the project's keyinfo.json and .rotation-pending.json.
+type signedPlan struct {
+	keyinfo fileWrite
+	pending *fileWrite // removal of rotation-pending/<env>.json
 }
 
 // Env is the plan's environment.
@@ -342,6 +350,9 @@ func Apply(c Changes) error {
 			return fmt.Errorf("rotate: environment %s planned twice", p.env)
 		}
 		rotated[k] = true
+		if p.signed != nil {
+			continue // its keyinfo/pending writes are part of the plan
+		}
 		envsOf[p.v] = append(envsOf[p.v], p.env)
 		if _, ok := grantedBy[p.v]; !ok {
 			grantedBy[p.v] = p.grantedBy
@@ -411,6 +422,14 @@ func Apply(c Changes) error {
 				return err
 			}
 			writes = append(writes, ki)
+		}
+	}
+	for _, p := range c.Rotations {
+		if p.signed != nil {
+			writes = append(writes, p.signed.keyinfo)
+			if p.signed.pending != nil {
+				addRemove(*p.signed.pending)
+			}
 		}
 	}
 	for _, v := range vaults {
