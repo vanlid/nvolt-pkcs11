@@ -28,7 +28,7 @@ import (
 // Repo kinds reported by ListRepos.
 const (
 	kindOrg     = "org"     // machines/ at the root, one dir per project
-	kindProject = "project" // everything under .nvolt/ at the root
+	kindProject = "project" // .nvolt/ at the root: content in .nvolt/.nvolt/ (CLI) or .nvolt/ (see projectRoot)
 )
 
 const reposFile = "repos.json"
@@ -110,6 +110,22 @@ func sameURL(a, b string) bool {
 		return strings.TrimSuffix(strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), "/"), ".git")
 	}
 	return n(a) == n(b)
+}
+
+// projectRoot is the directory holding machines/, secrets/ and wrapped_keys/
+// of the project vault cloned at dir. The CLI (like upstream nvolt) writes a
+// project vault to <repo>/.nvolt/.nvolt/: GetLocalVaultPath is <cwd>/.nvolt
+// and GetVaultPaths adds .nvolt again in local mode. That layout is used
+// whenever <repo>/.nvolt/.nvolt is a directory. Otherwise the content sits
+// directly in <repo>/.nvolt/ (what the apps read before 25.3, e.g.
+// vanlid/github-runners, written by the CLI through a vault-cwd symlink) and is
+// read and written there, in place. Nothing is ever moved between the two.
+func projectRoot(dir string) string {
+	nv := filepath.Join(dir, vault.NvoltDir)
+	if nested := filepath.Join(nv, vault.NvoltDir); isDir(nested) {
+		return nested
+	}
+	return nv
 }
 
 // detectKind: a .nvolt/ dir at the root is a project vault; anything else
@@ -249,7 +265,7 @@ func (c *Client) vaultFor(repoID, project string) (vaultops.Vault, string, error
 		if project != "" {
 			return vaultops.Vault{}, "", fmt.Errorf("project vault %s has no project %q (use \"\")", repoID, project)
 		}
-		root := filepath.Join(dir, vault.NvoltDir)
+		root := projectRoot(dir)
 		return vaultops.Vault{
 			MachinesDir:    filepath.Join(root, vault.MachinesDir),
 			WrappedKeysDir: filepath.Join(root, vault.WrappedKeysDir),

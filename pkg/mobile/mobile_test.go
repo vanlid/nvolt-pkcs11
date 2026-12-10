@@ -110,15 +110,19 @@ func laptop(t *testing.T) (*identity, *types.MachineInfo) {
 }
 
 // seedVault writes a vault with the laptop machine and secret API_KEY=v1 in
-// env "default" into dir. projectVault picks the .nvolt layout, else an org
-// vault with project "demo".
+// env "default" into dir. projectVault picks a project vault laid out exactly
+// as the CLI writes one (pqvolt init/push in dir, through the CLI's own path
+// code: <dir>/.nvolt/.nvolt/, as upstream nvolt), else an org vault with
+// project "demo".
 func seedVault(t *testing.T, dir string, projectVault bool, m *types.MachineInfo) {
 	t.Helper()
 	var v vaultops.Vault
 	if projectVault {
-		root := filepath.Join(dir, ".nvolt")
-		v = vaultops.Vault{MachinesDir: filepath.Join(root, "machines"),
-			WrappedKeysDir: filepath.Join(root, "wrapped_keys"), SecretsDir: filepath.Join(root, "secrets")}
+		local := filepath.Join(dir, vault.NvoltDir) // vault.GetLocalVaultPath() with cwd dir
+		if err := vault.InitializeVaultDirectory(local); err != nil {
+			t.Fatal(err)
+		}
+		v = vault.CoreVault(vault.GetVaultPaths(local, ""))
 	} else {
 		v = vaultops.Vault{MachinesDir: filepath.Join(dir, "machines"),
 			WrappedKeysDir: filepath.Join(dir, "demo", "wrapped_keys"),
@@ -137,6 +141,28 @@ func seedVault(t *testing.T, dir string, projectVault bool, m *types.MachineInfo
 		t.Fatal(err)
 	}
 	if err := vault.SaveEncryptedSecret(&vault.Paths{Secrets: v.SecretsDir}, "default", "API_KEY", es); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedFlatProjectVault is seedVault's project vault moved one level up, to
+// <dir>/.nvolt/{machines,secrets,wrapped_keys}: the layout the apps used
+// before 25.3 (vanlid/github-runners has it, written by the CLI through its
+// vault-cwd symlink .nvolt -> ../..).
+func seedFlatProjectVault(t *testing.T, dir string, m *types.MachineInfo) {
+	t.Helper()
+	seedVault(t, dir, true, m)
+	nested := filepath.Join(dir, ".nvolt", ".nvolt")
+	es, err := os.ReadDir(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		if err := os.Rename(filepath.Join(nested, e.Name()), filepath.Join(dir, ".nvolt", e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(nested); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -454,7 +480,7 @@ func TestJoinProjectVault(t *testing.T) {
 	}
 	obs := fresh(t, url)
 	for _, f := range []string{"phone.json", model.MarkerFileName} {
-		if _, err := os.Stat(filepath.Join(obs, ".nvolt", "machines", f)); err != nil {
+		if _, err := os.Stat(filepath.Join(obs, ".nvolt", ".nvolt", "machines", f)); err != nil {
 			t.Fatalf("%s not pushed: %v", f, err)
 		}
 	}

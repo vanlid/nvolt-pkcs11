@@ -246,9 +246,13 @@ func sameAsCommit(dir, p string, c *object.Commit) (bool, error) {
 
 // vaultPath splits a repo-relative path inside a vault into project, area
 // ("secrets" or "wrapped_keys") and environment. Project vault paths
-// (".nvolt/...") have project "".
+// (".nvolt/.nvolt/..." as the CLI writes them, or ".nvolt/...") have
+// project "".
 func vaultPath(p string) (project, area, env string, ok bool) {
 	s := strings.Split(p, "/")
+	if len(s) > 1 && s[0] == ".nvolt" && s[1] == ".nvolt" {
+		s = s[1:]
+	}
 	if len(s) < 4 {
 		return "", "", "", false
 	}
