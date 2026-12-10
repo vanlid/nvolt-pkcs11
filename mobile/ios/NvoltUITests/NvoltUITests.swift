@@ -137,7 +137,12 @@ final class NvoltUITests: XCTestCase {
         XCTAssertFalse(app.buttons["machine-acme-mac-AbC12_x"].exists, "granted machines are not selectable")
         XCTAssertFalse(app.buttons["grantButton"].exists, "a tap on the machine grants it, no extra button")
 
+        // The machine code is on every row; a tap opens the approval, it does not grant yet.
+        XCTAssertEqual(app.staticTexts["machineCode-acme-laptop-Lp0p+x1"].label, "code PX2W-YMBW-CDFX-KMH8-YBF0")
         laptop.tap()
+        XCTAssertEqual(app.staticTexts["approveCode"].waitForExistence(timeout: timeout) ? app.staticTexts["approveCode"].label : "",
+                       "PX2W-YMBW-CDFX-KMH8-YBF0")
+        tap(app.buttons["approveByEyeButton"])
         let message = app.staticTexts["messageText"]
         XCTAssertTrue(message.waitForExistence(timeout: timeout))
         XCTAssertTrue(message.label.hasPrefix("Granted acme-laptop-Lp0p+x1"), "message was \(message.label)")
@@ -160,6 +165,7 @@ final class NvoltUITests: XCTestCase {
     func testRevokeWithRotation() {
         openKeys()
         tap(app.buttons["grantLink"])
+        scrollTo(app.buttons["revokeButton"]) // machine codes make the rows taller
         XCTAssertFalse(app.buttons["revokeButton"].isEnabled, "nothing selected yet")
         XCTAssertFalse(app.buttons["Revoke without rotating"].exists, "one button; the sheet's switch chooses")
         let select = app.buttons["select-acme-mac-AbC12_x"]
@@ -477,5 +483,59 @@ final class NvoltUITests: XCTestCase {
         XCTAssertTrue(message.waitForExistence(timeout: timeout))
         XCTAssertTrue(message.label.contains("No GitHub token"), "message was \(message.label)")
         XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    // MARK: - 25.3 machine QR for approving
+
+    private static let laptopQR = "nvolt://machine?id=acme-laptop-Lp0p%2Bx1&fp=PX2W-YMBW-CDFX-KMH8-YBF0"
+
+    private func openGrant(scan: String) {
+        launch(scan: scan)
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["project-demo"])
+        tap(app.buttons["env-default"])
+        tap(app.buttons["grantLink"])
+    }
+
+    /// Approve by scan (the fake scanner delivers the laptop's machine QR):
+    /// the codes match, Grant is offered and grants.
+    func testApproveByScanMatchGrants() {
+        openGrant(scan: Self.laptopQR)
+        tap(app.buttons["approveByScanButton"])
+        tap(app.buttons["fakeMachineScanDeliver"])
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "approveMatch").firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["approveByEyeButton"].exists)
+        tap(app.buttons["approveGrantButton"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.hasPrefix("Granted acme-laptop-Lp0p+x1"), "message was \(message.label)")
+    }
+
+    /// A QR with another code than the record: no Grant, only Close; nothing granted.
+    func testApproveByScanMismatchRefuses() {
+        openGrant(scan: "nvolt://machine?id=acme-laptop-Lp0p%2Bx1&fp=7151-T4PN-RHHE-HTWG-N2VY")
+        tap(app.buttons["machine-acme-laptop-Lp0p+x1"])
+        tap(app.buttons["approveScanButton"])
+        tap(app.buttons["fakeMachineScanDeliver"])
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "approveMismatch").firstMatch
+            .waitForExistence(timeout: timeout))
+        let why = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "The codes differ")).firstMatch
+        XCTAssertTrue(why.waitForExistence(timeout: timeout), "mismatch reason shown")
+        XCTAssertFalse(app.buttons["approveGrantButton"].exists)
+        XCTAssertFalse(app.buttons["approveByEyeButton"].exists)
+        tap(app.buttons["approveCloseButton"])
+        XCTAssertTrue(app.buttons["machine-acme-laptop-Lp0p+x1"].waitForExistence(timeout: timeout), "still not granted")
+    }
+
+    /// This device's code: QR and code from its own keys (fake: one "Face ID").
+    func testMachineQRShowsOwnCode() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["machineQRButton"])
+        let code = app.staticTexts["ownMachineCode"]
+        XCTAssertTrue(code.waitForExistence(timeout: timeout))
+        XCTAssertEqual(code.label, "S3TT-JA99-0ZVC-ZBZF-X15A")
+        XCTAssertTrue(app.descendants(matching: .any)["machineQRCode"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["ownMachineWarning"].exists)
     }
 }

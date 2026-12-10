@@ -207,6 +207,33 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
         }
     }
 
+    func ownMachine(_ repoID: String, identity: RepoIdentity, reason: String) async throws -> OwnMachine {
+        #if DEBUG
+        if let key = testKey {
+            return try await run { c in
+                try Self.decode(OwnMachine.self, Self.string {
+                    c.ownMachine(repoID, machineID: identity.machineID, ck: key, s: FakeSealer(),
+                                 sealedBlob: identity.sealedBlob, error: $0)
+                })
+            }
+        }
+        #endif
+        // One Face ID, as for Unlock: the sealed seed is read to compute the
+        // ML-KEM half of the code.
+        let ctx = UncheckedSendable(try await HWIdentity.authenticatedContext(reason: reason))
+        return try await run { c in
+            let (key, sealer) = try HWIdentity.loadForUnlock(machineID: identity.machineID, context: ctx.value)
+            do {
+                return try Self.decode(OwnMachine.self, Self.string {
+                    c.ownMachine(repoID, machineID: identity.machineID, ck: key, s: sealer,
+                                 sealedBlob: identity.sealedBlob, error: $0)
+                })
+            } catch {
+                throw HWIdentity.diagnose(error, key: key, sealer: sealer)
+            }
+        }
+    }
+
     func forgetIdentity(machineID: String) async throws {
         try await run { _ in try HWIdentity.deleteIdentity(machineID: machineID) }
     }

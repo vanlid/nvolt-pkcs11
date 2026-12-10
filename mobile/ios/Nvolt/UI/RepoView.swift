@@ -61,6 +61,10 @@ struct RepoView: View {
         case .joined(let id):
             Text("Joined as \(id)").textSelection(.enabled).accessibilityIdentifier("joinedAs")
             NavigationLink("Show grant instructions", value: Route.join(repo))
+            NavigationLink(value: Route.machineQR(repo)) {
+                Label("This \(model.device.noun)'s code", systemImage: "qrcode")
+            }
+            .accessibilityIdentifier("machineQRButton")
         case .missingRemote(let id):
             Text("\(id) is no longer in this repo (it was removed on another machine). Join again to get a new identity.")
             Button("Re-join this \(model.device.noun)", role: .destructive) { confirmRejoin = true }

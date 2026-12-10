@@ -15,18 +15,23 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
     let hostname: String
     let keyType: String
     let hasPQ: Bool
+    /// The machine code of the record (combined fingerprint of its classical
+    /// and ML-KEM public keys, "XXXX-XXXX-XXXX-XXXX-XXXX"); "" when its keys
+    /// do not decode (25.3).
+    let code: String
 
     enum CodingKeys: String, CodingKey {
-        case id, hostname
+        case id, hostname, code
         case keyType = "key_type"
         case hasPQ = "has_pq"
     }
 
-    init(id: String, hostname: String, keyType: String, hasPQ: Bool) {
+    init(id: String, hostname: String, keyType: String, hasPQ: Bool, code: String = "") {
         self.id = id
         self.hostname = hostname
         self.keyType = keyType
         self.hasPQ = hasPQ
+        self.code = code
     }
 
     init(from decoder: Decoder) throws {
@@ -35,6 +40,7 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
         keyType = try c.decodeIfPresent(String.self, forKey: .keyType) ?? ""
         hasPQ = try c.decodeIfPresent(Bool.self, forKey: .hasPQ) ?? false
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
     }
 }
 
@@ -58,9 +64,11 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
     let canGrant: Bool
     let canRewrap: Bool
     let reason: String
+    /// The record's machine code (as `MachineInfo.code`); "" when its keys do not decode.
+    let code: String
 
     enum CodingKeys: String, CodingKey {
-        case id, hostname, reason
+        case id, hostname, reason, code
         case keyType = "key_type"
         case hasPQ = "has_pq"
         case hasAccess = "has_access"
@@ -71,7 +79,7 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
     }
 
     init(id: String, hostname: String, keyType: String, hasPQ: Bool, hasAccess: Bool, wrapScheme: String,
-         classicalAlg: String = "", canGrant: Bool, canRewrap: Bool, reason: String) {
+         classicalAlg: String = "", canGrant: Bool, canRewrap: Bool, reason: String, code: String = "") {
         self.id = id
         self.hostname = hostname
         self.keyType = keyType
@@ -82,6 +90,7 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
         self.canGrant = canGrant
         self.canRewrap = canRewrap
         self.reason = reason
+        self.code = code
     }
 
     init(from decoder: Decoder) throws {
@@ -97,6 +106,8 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
         canGrant = try c.decodeIfPresent(Bool.self, forKey: .canGrant) ?? false
         canRewrap = try c.decodeIfPresent(Bool.self, forKey: .canRewrap) ?? false
         reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        // Added in 25.3: absent from older cores.
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
     }
 
     /// The wrap scheme in words: "v1", "hybrid v2", "classical-v1"; "" for none.
@@ -120,6 +131,34 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
         if wrapLabel.isEmpty { return reason.isEmpty ? "has access" : reason }
         return "has access (\(parts.joined(separator: ", ")))"
     }
+}
+
+/// pkg/mobile OwnMachine: this device's machine QR in one repo. `code` comes
+/// from the device's own keys; `vaultCode` is the code of the repo's record
+/// for `id` ("" when not listed). They differ when someone changed the record.
+struct OwnMachine: Decodable, Equatable, Sendable {
+    let id: String
+    let code: String
+    /// The machine QR payload (`nvolt://machine?id=..&fp=..`), built by Go.
+    let link: String
+    let inVault: Bool
+    let vaultCode: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, code, link
+        case inVault = "in_vault"
+        case vaultCode = "vault_code"
+    }
+
+    init(id: String, code: String, link: String, inVault: Bool, vaultCode: String) {
+        self.id = id
+        self.code = code
+        self.link = link
+        self.inVault = inVault
+        self.vaultCode = vaultCode
+    }
+
+    var recordMatches: Bool { inVault && vaultCode == code }
 }
 
 /// pkg/mobile RotationPending: machines removed without rotating the key.
@@ -262,6 +301,11 @@ protocol VaultClient: Sendable {
     /// Hardware failures come back as `HWError` (keyGone -> offer re-join).
     func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
                 reason: String) async throws
+
+    /// This device's machine QR for `repoID` (Go OwnMachine): one Face ID to
+    /// read the ML-KEM key of `identity`, then the code from the device's
+    /// own keys and whether the repo's record matches it.
+    func ownMachine(_ repoID: String, identity: RepoIdentity, reason: String) async throws -> OwnMachine
 
     /// Removes the device key items of `machineID` (before a re-join).
     func forgetIdentity(machineID: String) async throws

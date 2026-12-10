@@ -19,6 +19,24 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         "vanlid_nvolt-test-vault": RepoIdentity(machineID: seededMachineID, sealedBlob: Data("NVPQ1fake".utf8)),
     ]
 
+    /// Machine codes of the fake records (any canonical codes; the fake never
+    /// computes one). The seeded iPhone's record has `ownCode`, which its own
+    /// keys give too (`ownMachine`), unless a test changes the record.
+    static let codes = [
+        "acme-mac-AbC12_x": "RGZY-NPAS-78VV-K32A-P17D",
+        "acme-laptop-Lp0p+x1": "PX2W-YMBW-CDFX-KMH8-YBF0",
+        "acme-pc-NoPQ123": "4XB7-C2HA-3CTJ-TCEK-32J3",
+        seededMachineID: ownCode,
+        // acme-srv-X25k9q1: none (its record's keys "do not decode").
+        "acme-pc-9zY+1Qa": "HXHP-H8SP-9P1S-2RX5-1VPR",
+    ]
+    static let ownCode = "S3TT-JA99-0ZVC-ZBZF-X15A"
+    /// A code no fake record has (a scanned QR of another device).
+    static let otherCode = "7151-T4PN-RHHE-HTWG-N2VY"
+    /// The machine QR the laptop shows, and one with another code (planted record).
+    static let laptopQR = "nvolt://machine?id=acme-laptop-Lp0p%2Bx1&fp=PX2W-YMBW-CDFX-KMH8-YBF0"
+    static let laptopOtherCodeQR = "nvolt://machine?id=acme-laptop-Lp0p%2Bx1&fp=7151-T4PN-RHHE-HTWG-N2VY"
+
     private struct EnvKey: Hashable { let repo, project, env: String }
 
     // @unchecked Sendable: every field below is guarded by `mu`.
@@ -113,6 +131,13 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         get { mu.withLock { gate } }
         set { mu.withLock { gate = newValue } }
     }
+    private var recordCodes = codes
+    /// Tests: the code of `id`'s record in the repo (nil = keys that do not decode).
+    func setRecordCode(_ id: String, _ code: String?) { mu.withLock { recordCodes[id] = code } }
+    private var ownMachineCalls = 0
+    /// Tests: OwnMachine calls so far (each one is a Face ID in the real app).
+    var ownMachineCount: Int { mu.withLock { ownMachineCalls } }
+
     private var joins = 0
     private var hostnames: [String] = []
     /// Hostnames of the Join calls so far (tests: was Join called, with what).
@@ -168,7 +193,13 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         try await locked { (secrets[EnvKey(repo: repoID, project: project, env: environment)] ?? [:]).keys.sorted() }
     }
 
-    func listMachines(_ repoID: String) async throws -> [MachineInfo] { try await locked { machines[repoID] ?? [] } }
+    func listMachines(_ repoID: String) async throws -> [MachineInfo] {
+        try await locked {
+            (machines[repoID] ?? []).map {
+                MachineInfo(id: $0.id, hostname: $0.hostname, keyType: $0.keyType, hasPQ: $0.hasPQ, code: recordCodes[$0.id] ?? "")
+            }
+        }
+    }
 
     func reveal(_ repoID: String, project: String, environment: String, key: String) async throws -> String {
         try await locked {
@@ -216,12 +247,13 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
                     return AccessInfo(id: m.id, hostname: m.hostname, keyType: m.keyType, hasPQ: m.hasPQ, hasAccess: true,
                                       wrapScheme: scheme, classicalAlg: Self.classicalAlg(m.keyType), canGrant: false,
                                       canRewrap: (scheme == "v1" || scheme == "classical") && m.hasPQ,
-                                      reason: "has access")
+                                      reason: "has access", code: recordCodes[m.id] ?? "")
                 }
                 return AccessInfo(id: m.id, hostname: m.hostname, keyType: m.keyType, hasPQ: m.hasPQ, hasAccess: false,
                                   wrapScheme: "", classicalAlg: Self.classicalAlg(m.keyType), canGrant: m.hasPQ,
                                   canRewrap: false,
-                                  reason: m.hasPQ ? "" : "machine \(m.id) needs `pqvolt machine upgrade` (vault policy: hybrid)")
+                                  reason: m.hasPQ ? "" : "machine \(m.id) needs `pqvolt machine upgrade` (vault policy: hybrid)",
+                                  code: recordCodes[m.id] ?? "")
             }
             // Go's order: grantable, refused, granted; by id within.
             func group(_ a: AccessInfo) -> Int { a.canGrant ? 0 : (a.hasAccess ? 2 : 1) }
@@ -353,6 +385,18 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
                     + "ask another machine to grant it")
             }
             unlocked.insert(EnvKey(repo: repoID, project: project, env: environment))
+        }
+    }
+
+    func ownMachine(_ repoID: String, identity: RepoIdentity, reason: String) async throws -> OwnMachine {
+        await unlockGate?()
+        return try await locked {
+            ownMachineCalls += 1
+            let listed = (machines[repoID] ?? []).contains { $0.id == identity.machineID }
+            let id = identity.machineID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._"))) ?? ""
+            return OwnMachine(id: identity.machineID, code: Self.ownCode,
+                              link: "nvolt://machine?id=\(id)&fp=\(Self.ownCode)", inVault: listed,
+                              vaultCode: listed ? recordCodes[identity.machineID] ?? "" : "")
         }
     }
 

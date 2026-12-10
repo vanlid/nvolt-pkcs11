@@ -1,9 +1,12 @@
 import SwiftUI
 
 /// Grant: the repo's machines with their access to this environment (Go's
-/// ListAccess). Machines without access that can be granted come first: a tap
-/// grants that machine locally (Face ID the first time, to unlock the
-/// environment), so several are granted in a row and published with one Push,
+/// ListAccess), each with its machine code. Machines without access that can
+/// be granted come first: a tap opens the approval (25.3): the record's code,
+/// then Scan device QR (Grant only on a match) or Codes match (compared by
+/// eye); "Approve by scan" scans first and looks the machine up. Granting
+/// happens locally (Face ID the first time, to unlock the environment), so
+/// several are granted in a row and published with one Push,
 /// as on Android (user ruling 2026-12-06). Refused ones show why; granted ones
 /// are greyed with their wrap scheme, plus an explicit "Re-wrap as v2" for a v1 wrap.
 struct GrantView: View {
@@ -28,7 +31,7 @@ struct GrantView: View {
                 }
                 ForEach(grantable) { m in
                     Button {
-                        Task { await model.grant(ref, machineID: m.id) }
+                        model.startApprove(ref, machineID: m.id)
                     } label: {
                         HStack {
                             MachineLabel(m: m)
@@ -41,10 +44,20 @@ struct GrantView: View {
                     .accessibilityLabel("Grant \(m.id)")
                     .accessibilityIdentifier("machine-\(m.id)")
                 }
+                if !grantable.isEmpty {
+                    Button {
+                        model.approveByScan(ref)
+                    } label: {
+                        Label("Approve by scan", systemImage: "qrcode.viewfinder")
+                    }
+                    .disabled(model.isBusy)
+                    .accessibilityIdentifier("approveByScanButton")
+                }
             } header: {
                 Text("Can be granted")
             } footer: {
-                Text("Tap a machine to grant it access to \(ref.title). Face ID the first time; Push publishes the grants.")
+                Text("Tap a machine to grant it access to \(ref.title): compare its machine code with the device first. "
+                     + "Face ID the first time; Push publishes the grants.")
             }
             if !refused.isEmpty {
                 Section("Cannot be granted") {
@@ -111,6 +124,10 @@ struct GrantView: View {
         .navigationTitle("Grant")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.loadAccess(ref) }
+        .sheet(isPresented: Binding(get: { model.approval != nil || model.machineScanning },
+                                    set: { if !$0 { model.cancelApprove() } })) {
+            ApproveSheet().environment(model)
+        }
         .sheet(isPresented: $confirming) {
             RevokeSheet(ids: selectedHolders(granted), env: ref.title, rotate: $rotate) {
                 let ids = selectedHolders(granted)
@@ -205,6 +222,10 @@ private struct MachineLabel: View {
             Text(m.id).font(.body.monospaced())
             Text(caption).font(.caption)
                 .accessibilityIdentifier("machineInfo-\(m.id)")
+            Text(m.code.isEmpty ? "no machine code (its keys do not decode)" : "code \(m.code)")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("machineCode-\(m.id)")
         }
     }
 }

@@ -22,6 +22,9 @@ enum Route: Hashable {
     case grant(EnvRef)
     /// Show QR: the repo's onboarding link (`pqvolt mobile link`) as a QR code.
     case repoQR(String)
+    /// This device's machine QR and code in a repo, for another device's
+    /// "Approve by scan" (25.3).
+    case machineQR(String)
     case settings
     case license
 }
@@ -68,6 +71,24 @@ struct HostTokenEntry: Identifiable, Equatable, Sendable {
     var id: String { host }
 }
 
+/// Approving one machine on the Grant screen (25.3, machine QR for
+/// approving): the vault record's `code` is compared with the device, by
+/// scanning its machine QR or by eye. Grant is offered while `result` is
+/// `.unchecked` (by-eye "Codes match") or `.match`, never after `.mismatch`.
+struct Approval: Equatable {
+    enum Result: Equatable {
+        case unchecked
+        case match
+        /// Why the scan does not fit this machine.
+        case mismatch(String)
+    }
+
+    let ref: EnvRef
+    let machineID: String
+    let code: String
+    var result: Result = .unchecked
+}
+
 /// The one revealed secret value (cleared on background, navigation, 30 s).
 struct RevealedValue: Equatable {
     let ref: EnvRef
@@ -97,6 +118,8 @@ final class AppModel {
             revealed = nil
             // Show QR opens repo-only every time (like `--with-token`).
             qrIncludeToken = false
+            approval = nil
+            machineScanning = false
         }
     }
     private(set) var busy = 0
@@ -149,6 +172,16 @@ final class AppModel {
     /// prompt itself makes the app inactive, and its result may arrive
     /// before the app is active again.
     private var backgroundEpoch = 0
+
+    /// The approval sheet of the Grant screen (nil = closed, unless scanning).
+    private(set) var approval: Approval?
+    /// The approval sheet shows the camera (Approve by scan).
+    private(set) var machineScanning = false
+    /// What the running machine scan is for: the environment and, from the
+    /// approval sheet, the machine it must be (nil = any).
+    private var approveScope: (ref: EnvRef, target: String?)?
+    /// This device's machine QR per repo (machine QR screen), loaded with one Face ID.
+    private(set) var ownMachines: [String: OwnMachine] = [:]
 
     /// The QR scanner sheet is up.
     var scanning = false
@@ -717,6 +750,109 @@ final class AppModel {
         }
     }
 
+    // MARK: - Approving a machine (25.3: machine QR / machine code)
+
+    /// Tap on a grantable machine: opens its approval (the code is compared before Grant).
+    func startApprove(_ ref: EnvRef, machineID: String) {
+        guard let row = access[ref]?.first(where: { $0.id == machineID && $0.canGrant }) else { return }
+        message = nil
+        approval = Approval(ref: ref, machineID: row.id, code: row.code)
+    }
+
+    /// Closes the approval sheet (and a running scan).
+    func cancelApprove() {
+        approval = nil
+        machineScanning = false
+        approveScope = nil
+    }
+
+    /// "Approve by scan": the camera reads the device's machine QR. From the
+    /// approval sheet it must be that machine; from the screen any pending one.
+    func approveByScan(_ ref: EnvRef, machineID: String? = nil) {
+        message = nil
+        approveScope = (ref, machineID)
+        machineScanning = true
+    }
+
+    /// Back from the camera to the approval (or closed, when there is none).
+    func cancelMachineScan() {
+        machineScanning = false
+        approveScope = nil
+    }
+
+    /// A decoded machine QR (camera or test seam). Parsed by Go only; the
+    /// scanned ID is looked up in the pulled access list and the codes
+    /// compared. A match offers Grant; a different code, or another machine
+    /// than the one being approved, is a mismatch that never offers Grant.
+    /// Nothing is granted here.
+    func machineScanned(_ text: String) {
+        machineScanning = false
+        guard let scope = approveScope else { return }
+        approveScope = nil
+        let ref = scope.ref
+        let scanned: MachineLink
+        do {
+            scanned = try MachineLink.parse(text)
+        } catch {
+            approval = nil
+            message = UIMessage(text: "Not a pqvolt machine QR: " + error.localizedDescription, kind: .error)
+            return
+        }
+        let rows = access[ref] ?? []
+        if let target = scope.target, scanned.id != target {
+            approval = Approval(ref: ref, machineID: target, code: rows.first { $0.id == target }?.code ?? "",
+                                result: .mismatch("The scanned QR is machine \(scanned.id), not \(target). "
+                                    + "Do not grant \(target) on the strength of this scan."))
+            return
+        }
+        guard let row = rows.first(where: { $0.id == scanned.id }) else {
+            approval = nil
+            let own = identities[ref.repo]?.machineID == scanned.id
+            message = UIMessage(text: own ? "That is this \(device.noun)'s own machine QR."
+                                    : "Machine \(scanned.id) is not in this repo's machine list. Sync, or let that device join first.",
+                                kind: .error)
+            return
+        }
+        if row.hasAccess {
+            approval = nil
+            message = UIMessage(text: "\(row.id) already has access to \(ref.title).", kind: .info)
+        } else if !row.canGrant {
+            approval = nil
+            message = UIMessage(text: "\(row.id) cannot be granted: \(row.reason.isEmpty ? "refused" : row.reason)", kind: .error)
+        } else if row.code.isEmpty || row.code != scanned.code {
+            approval = Approval(ref: ref, machineID: row.id, code: row.code,
+                                result: .mismatch("The codes differ: the vault's record for \(row.id) is not the device "
+                                    + "you scanned. Do not grant it; someone may have changed the record. Ask that "
+                                    + "device to join again, or remove the record."))
+        } else {
+            approval = Approval(ref: ref, machineID: row.id, code: row.code, result: .match)
+        }
+    }
+
+    /// Grant from the approval sheet: after a matching scan, or the by-eye
+    /// "Codes match". Never after a mismatch, never without a code.
+    func confirmApprove() async {
+        guard let a = approval, !a.code.isEmpty else { return }
+        if case .mismatch = a.result { return }
+        approval = nil
+        await grant(a.ref, machineID: a.machineID)
+    }
+
+    /// This device's machine QR for `repo` (Go OwnMachine): the code from
+    /// its own keys, which needs one Face ID to read the ML-KEM key.
+    func loadOwnMachine(_ repo: String) async {
+        await perform(repo) {
+            guard let identity = self.identities[repo] else {
+                throw VaultError("This \(self.device.noun) has not joined this repo yet: Join it first.")
+            }
+            let epoch = self.backgroundEpoch
+            let own = try await self.client.ownMachine(repo, identity: identity,
+                                                       reason: "Show this \(self.device.noun)'s machine code")
+            guard self.backgroundEpoch == epoch else { return }
+            self.ownMachines[repo] = own
+        }
+    }
+
     /// Revokes `machineIDs` on one environment (one unlock if locked), then
     /// pushes. Go's refusals (own machine, last holder, no access) come back
     /// verbatim and nothing is pushed. A failed push leaves the change local
@@ -950,5 +1086,6 @@ private struct UnavailableClient: VaultClient {
     func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
                 reason: String) async throws { try fail() }
     func forgetIdentity(machineID: String) async throws { try fail() }
+    func ownMachine(_ repoID: String, identity: RepoIdentity, reason: String) async throws -> OwnMachine { try fail() }
     func lock() {}
 }

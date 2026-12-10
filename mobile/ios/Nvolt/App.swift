@@ -64,6 +64,7 @@ struct RootView: View {
                         case .join(let repo): JoinView(repo: repo)
                         case .grant(let ref): GrantView(ref: ref).repoActionsToolbar(ref.repo)
                         case .repoQR(let repo): RepoQRView(repo: repo)
+                        case .machineQR(let repo): MachineQRView(repo: repo)
                         case .settings: SettingsView()
                         case .license: LicenseView()
                         }
