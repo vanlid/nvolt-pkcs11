@@ -556,6 +556,11 @@ func newMachineJSON(m *types.MachineInfo) machineJSON {
 // replaces its pq block with a fresh seed, as long as no wrap was made for the
 // old one yet. Any other existing machine with that ID is an error, so a
 // device never silently gets a second identity.
+//
+// Signed vault (release 1.0.25.4): the vault ID must be pinned first
+// (AddRepoWithVault or TrustVault; else "signed vault: confirm the vault ID
+// first" before anything is created), and the machine file is self-signed
+// with a fresh signing key (see joinSigned). The return value is unchanged.
 func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sealer) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -574,6 +579,13 @@ func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sea
 	}
 	if err := c.sync(repoID); err != nil {
 		return nil, err
+	}
+	sr, err := c.signedFor(repoID, "")
+	if err != nil {
+		return nil, err
+	}
+	if sr != nil {
+		return c.joinSigned(sr, machineID, hostname, ck, s)
 	}
 	der, err := ck.PublicDER()
 	if err != nil {
@@ -664,6 +676,126 @@ func (c *Client) Join(repoID, machineID, hostname string, ck ClassicalKey, s Sea
 		rel = append(rel, relPath(dir, markerPath))
 	}
 	if err := c.push(repoID, "nvolt: join machine "+machineID, rel); err != nil {
+		undo()
+		return nil, err
+	}
+	return blob, nil
+}
+
+// joinSigned is Join in a signed vault (pinned): besides the ML-KEM seed it
+// creates the device's signing seed, wraps it to the device's own classical
+// and pq public keys (members.NewSigningInfo), self-signs the machine file
+// with the fresh signing key (nothing is unsealed: no extra prompt), keeps a
+// copy of the wrapped seed in <dataDir>/sig/<repoID>/<machineID>.json and
+// pushes the machine file. The machine is not a member yet: a member's
+// first grant vouches for it. Half-join recovery replaces both the pq and
+// the signing block, and only for a machine that is not a member, pending
+// member or removed machine of the vault yet and has no wrap.
+func (c *Client) joinSigned(sr *signedRepo, machineID, hostname string, ck ClassicalKey, s Sealer) ([]byte, error) {
+	repoID := sr.entry.ID
+	dir := c.repoDir(repoID)
+	der, err := ck.PublicDER()
+	if err != nil {
+		return nil, fmt.Errorf("join: public key: %w", err)
+	}
+	ms, err := sr.sv.ListMachines()
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ms {
+		if m.ID != machineID {
+			continue
+		}
+		if m.Fingerprint != hybrid.Fingerprint(der) {
+			return nil, fmt.Errorf("machine %s already exists in vault with another key", machineID)
+		}
+		wraps, err := wrapsFor(dir, machineID)
+		if err != nil {
+			return nil, err
+		}
+		if len(wraps) > 0 {
+			return nil, fmt.Errorf("machine %s already joined and was granted (%s); its sealed seed is not on this device: remove the machine from the vault first, then join again",
+				machineID, strings.Join(wraps, ", "))
+		}
+		if st := memberStatus(sr.sv.State.StatusOf(machineID)); st != statusNotMember {
+			return nil, fmt.Errorf("signed vault: machine %s is already %s in this vault and its sealed seed is not on this device: remove the machine from the vault first, then join again",
+				machineID, map[string]string{statusMember: "a member", statusPending: "a pending member", statusRemoved: "removed"}[st])
+		}
+	}
+	seed, err := hybrid.GenerateMLKEMSeed()
+	if err != nil {
+		return nil, err
+	}
+	defer clear(seed)
+	_, ek, err := hybrid.NewMLKEMKeyFromSeed(seed)
+	if err != nil {
+		return nil, err
+	}
+	m := &types.MachineInfo{
+		ID:          machineID,
+		PublicKey:   string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+		Fingerprint: hybrid.Fingerprint(der),
+		Hostname:    hostname,
+		Description: "Machine: " + hostname,
+		CreatedAt:   time.Now().UTC(),
+		KeyType:     ck.KeyType(),
+		PQ: &types.PQInfo{
+			Alg:         model.AlgMLKEM,
+			PublicKey:   base64.StdEncoding.EncodeToString(ek),
+			Fingerprint: hybrid.Fingerprint(ek),
+			Sealer:      s.Name(),
+		},
+	}
+	if err := sr.sv.CheckWrappable(m); err != nil {
+		return nil, fmt.Errorf("join: %w", err)
+	}
+	m, key, err := newSigningFor(m)
+	if err != nil {
+		return nil, err
+	}
+	defer key.Wipe()
+	blob, err := seal.SealSeed(s, seed)
+	if err != nil {
+		return nil, fmt.Errorf("join: seal: %w", err)
+	}
+	p := &vault.Paths{Machines: sr.sv.MachinesDir}
+	machinePath := p.GetMachineInfoPath(machineID)
+	original, rerr := os.ReadFile(machinePath)
+	hadFile := rerr == nil
+	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return nil, rerr
+	}
+	oldSeed, err := c.readLocalSeed(repoID, machineID)
+	if err != nil {
+		return nil, err
+	}
+	undo := func() {
+		if hadFile {
+			writeFileAtomic(machinePath, original, 0o644)
+		} else {
+			os.Remove(machinePath)
+		}
+		if oldSeed != nil {
+			c.writeLocalSeed(repoID, machineID, oldSeed)
+		} else {
+			os.Remove(c.sigPath(repoID, machineID))
+		}
+	}
+	if hadFile {
+		// the half-joined file is replaced, not merged
+		if err := os.Remove(machinePath); err != nil {
+			return nil, err
+		}
+	}
+	if err := vault.PublishMachineSigned(p, m, key, sr.sv.VaultID); err != nil {
+		undo()
+		return nil, err
+	}
+	if err := c.writeLocalSeed(repoID, machineID, m.Signing.WrappedSeed); err != nil {
+		undo()
+		return nil, err
+	}
+	if err := c.push(repoID, "nvolt: join machine "+machineID, []string{relPath(dir, machinePath)}); err != nil {
 		undo()
 		return nil, err
 	}
