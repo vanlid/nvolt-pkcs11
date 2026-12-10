@@ -12,7 +12,10 @@ struct RepoView: View {
     var body: some View {
         List {
             Section("This \(model.device.noun)") { joinSection }
-            Section { vaultLine }
+            // Only a vault ID that no longer matches takes a row (Forget trust).
+            if model.vaultStatuses[repo] == nil, model.vaultStatusErrors[repo] != nil {
+                Section { vaultLine }
+            }
             Section {
                 HStack {
                     Button("Sync") { Task { await model.sync(repo) } }
@@ -59,6 +62,15 @@ struct RepoView: View {
         }
         .navigationTitle(repo)
         .navigationBarTitleDisplayMode(.inline)
+        // The vault line sits under the title: the list keeps its 25.3 layout.
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(repo).font(.headline).lineLimit(1)
+                    if model.vaultStatuses[repo] != nil { vaultLine }
+                }
+            }
+        }
         .task { await model.openRepo(repo) }
         .sheet(isPresented: $newProject) {
             NewEnvironmentSheet(repo: repo, project: nil).environment(model)
@@ -74,17 +86,15 @@ struct RepoView: View {
                 Button {
                     Task { await model.reviewVaultID(repo) }
                 } label: {
-                    HStack {
-                        Label("Signed vault \(status.short)", systemImage: status.pinned ? "checkmark.shield" : "shield")
-                            .font(.callout.monospaced())
-                        Spacer()
-                        if !status.pinned { Text("not trusted yet").font(.caption).foregroundStyle(.orange) }
-                    }
+                    Label("Signed vault \(status.short)" + (status.pinned ? "" : " (not trusted yet)"),
+                          systemImage: status.pinned ? "checkmark.shield" : "shield")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(status.pinned ? Color.accentColor : Color.orange)
+                        .lineLimit(1)
                 }
-                .foregroundStyle(.primary)
                 .accessibilityIdentifier("vaultLine")
             } else {
-                Text("Unsigned vault").foregroundStyle(.secondary).accessibilityIdentifier("vaultLine")
+                Text("Unsigned vault").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("vaultLine")
             }
         } else if let problem = model.vaultStatusErrors[repo] {
             VStack(alignment: .leading, spacing: 6) {
