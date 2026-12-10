@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -416,7 +417,12 @@ type projectWraps struct {
 func loadProjectWraps(paths *vault.Paths, envs []string) projectWraps {
 	pw := projectWraps{paths: paths, versions: map[string]map[string]string{}, unreadable: map[string]bool{}}
 	cv := vault.CoreVault(paths)
+	signed := vaultops.IsSigned(cv)
 	for _, env := range envs {
+		if signed {
+			pw.versions[env] = signedWrapCells(paths, env)
+			continue
+		}
 		vers, err := cv.WrapSchemes(env)
 		if err != nil {
 			pw.unreadable[env] = true
@@ -444,8 +450,42 @@ func (pw projectWraps) cell(env, machineID string) string {
 		return "v2"
 	case vaultops.WrapSchemeClassical:
 		return "classical"
+	case wrapSchemeSigned:
+		return "v3"
+	case wrapSchemeOther:
+		return "?"
 	}
 	return "-"
+}
+
+// Signed vaults (release 1.0.25.4): their wraps are version 3, shown as
+// "v3" (signatures are checked by pull and vault verify, not here).
+const (
+	wrapSchemeSigned = "signed-v3"
+	wrapSchemeOther  = "other"
+)
+
+// signedWrapCells maps each wrap file of env to wrapSchemeSigned (version 3)
+// or wrapSchemeOther.
+func signedWrapCells(paths *vault.Paths, env string) map[string]string {
+	out := map[string]string{}
+	ents, _ := os.ReadDir(paths.GetWrappedKeysEnvPath(env))
+	for _, e := range ents {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if e.IsDir() || !ok || id == "" {
+			continue
+		}
+		var head struct {
+			Version int `json:"version"`
+		}
+		b, err := os.ReadFile(filepath.Join(paths.GetWrappedKeysEnvPath(env), e.Name()))
+		if err == nil && json.Unmarshal(b, &head) == nil && head.Version == 3 {
+			out[id] = wrapSchemeSigned
+		} else {
+			out[id] = wrapSchemeOther
+		}
+	}
+	return out
 }
 
 // accessRow is machineID's row (machine, project, one cell per env); ok is
@@ -483,6 +523,12 @@ func printPolicyStatus(vaultPath string, isGlobal bool) {
 	pol, err := model.LoadPolicy(filepath.Dir(machines))
 	if err != nil {
 		fmt.Printf("%s %s\n", labelStyle.Render("Policy:"), ui.Red(err.Error()))
+		return
+	}
+	if isSignedVault(vaultPath) {
+		// Signed vaults keep min_scheme hybrid; their version-3 wraps are
+		// all hybrid (checked by pull and vault verify).
+		fmt.Printf("%s %s\n", labelStyle.Render("Policy:"), valueStyle.Render("min_scheme "+pol.MinScheme+", signed"))
 		return
 	}
 	fmt.Printf("%s %s\n", labelStyle.Render("Policy:"), valueStyle.Render("min_scheme "+pol.MinScheme))
@@ -531,6 +577,10 @@ func printRotationPending(vaultPath string, isGlobal bool) {
 	if isGlobal {
 		projects = orgProjects(vaultPath)
 	}
+	if isSignedVault(vaultPath) {
+		printSignedRotationPending(vaultPath, projects)
+		return
+	}
 	for _, project := range projects {
 		pend, err := vault.CoreVault(vault.GetVaultPaths(vaultPath, project)).RotationPending()
 		if err != nil {
@@ -554,6 +604,46 @@ func printRotationPending(vaultPath string, isGlobal bool) {
 			fmt.Println(ui.Yellow(fmt.Sprintf("⚠ Rotation pending: %s: removed %s can still decrypt with the old key; run `pqvolt rotate %s`",
 				label, strings.Join(who, ", "), flag)))
 		}
+	}
+}
+
+// printSignedRotationPending is printRotationPending for a signed vault:
+// the verified rotation-pending/<env>.json of every environment.
+func printSignedRotationPending(vaultPath string, projects []string) {
+	for _, project := range projects {
+		sc, err := openSigned(vaultPath, project)
+		if err != nil || sc == nil {
+			if err != nil {
+				fmt.Printf("%s %s\n", labelStyle.Render("Rotation pending:"), ui.Red(err.Error()))
+			}
+			continue
+		}
+		dir := filepath.Join(filepath.Dir(sc.sv.SecretsDir), model.PendingDir)
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			env, ok := strings.CutSuffix(e.Name(), ".json")
+			if !ok || e.IsDir() {
+				continue
+			}
+			pend, err := sc.sv.RotationPending(env)
+			label, flag := env, "-e "+env
+			if project != "" {
+				label, flag = project+"/"+env, "-p "+project+" -e "+env
+			}
+			if err != nil {
+				fmt.Printf("%s %s: %s\n", labelStyle.Render("Rotation pending:"), label, ui.Red(err.Error()))
+				continue
+			}
+			var who []string
+			for _, r := range pend {
+				who = append(who, fmt.Sprintf("%s (%s by %s)", r.MachineID, r.RemovedAt.Format("2006-01-02"), r.RemovedBy))
+			}
+			if len(who) > 0 {
+				fmt.Println(ui.Yellow(fmt.Sprintf("⚠ Rotation pending: %s: removed %s can still decrypt with the old key; run `pqvolt rotate %s`",
+					label, strings.Join(who, ", "), flag)))
+			}
+		}
+		sc.close()
 	}
 }
 
