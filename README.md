@@ -161,12 +161,15 @@ that only says "this pqvolt was not built with PKCS#11 support"; `init/join/mach
 ### A vault in your project (local mode)
 
 ```bash
-pqvolt init                        # creates this machine's key (if none) and ./.nvolt/
+pqvolt init                        # creates this machine's key (if none) and a signed vault in ./.nvolt/
 pqvolt push -f .env                # encrypt the .env file into the vault
 pqvolt pull                        # print the secrets as .env
 pqvolt run npm start               # run a command with the secrets in its environment
 git add .nvolt && git commit -m "secrets" && git push
 ```
+
+New vaults are [signed](#signed-vaults) (release 1.0.25.4): `init` prints the vault ID, and a machine without an
+ML-KEM key gets one first. `pqvolt init --unsigned` creates an unsigned, upstream-compatible vault instead.
 
 In local mode you commit and push `.nvolt/` yourself. The vault files are in `.nvolt/.nvolt/` (`machines/`,
 `secrets/`, `wrapped_keys/`), the layout upstream nvolt uses; the apps read and write it as is. A project vault
@@ -186,9 +189,9 @@ Org vaults are committed and pushed by pqvolt.
 
 ```bash
 # on the new machine
-pqvolt join org/secrets-repo
+pqvolt join org/secrets-repo                  # signed vault: shows the vault ID and asks
 # on a machine that already has access
-pqvolt machine grant <new-machine-id> -e production
+pqvolt machine grant <new-machine-id> -e production   # signed vault: shows its fingerprints, vouches for it
 ```
 
 `machine grant` prints the new machine's **machine code** (e.g. `RVYK-WSBT-DU02-5QDS-7K3M`) and asks
@@ -243,6 +246,53 @@ The key type never forces ML-KEM; the vault policy decides (`pqvolt vault policy
 
 - **`v1`** (default): machines with an ML-KEM key get hybrid wraps, machines without one get `v1` (RSA) or `classical-v1` (EC/X25519) wraps.
 - **`hybrid`**: every wrap must be hybrid. Granting, pushing or syncing for a machine without an ML-KEM key is refused, and so is reading a `v1` or classical-only wrap. Setting it is refused while a machine with access has no ML-KEM key: run `pqvolt machine upgrade` on it first (or remove its access).
+
+### Signed vaults
+
+Release 1.0.25.4. In an unsigned vault anyone with git write access (a leaked token) can forge an environment or swap a
+machine's public key and receive the next wrap. In a signed vault a machine uses a file only if it is signed by a machine
+that may write it, so such edits are refused.
+
+- **What is signed.** Every machine file (by the machine itself), every membership record in `members/`, every wrap,
+  secret, `keyinfo/<env>.json` and `rotation-pending/<env>.json` (by a member **and** by the environment's own key,
+  derived from its master key, so only machines with access to that environment can change it), and `policy.json`. Each
+  signature is Ed25519 **and** ML-DSA-65; both must verify. A machine's signing key is a random seed wrapped to its own
+  classical and ML-KEM keys (the same hybrid wrap as a master key), opened in the same unlock as the wraps: one prompt per
+  command where the sealer asks for one. Secrets also bind project, environment, key name and master-key ID.
+- **Vault ID and first contact.** `init` makes a throwaway root key, signs the genesis record (the first member) with it
+  and deletes it; the vault ID is the root key's fingerprint (`pqv1-...`, shown shortened). Each machine pins the ID per
+  vault location in `~/.nvolt/trust/` the first time it sees the vault (`join`, a first clone, or after an opt-in) and
+  then refuses any other genesis there, and a location pinned as signed that shows no genesis (no silent downgrade). On
+  first contact pqvolt shows the vault ID and the member list and asks; compare the ID with `pqvolt vault show` on a
+  machine you trust. Scripts pass `--vault-id <id>` (`init`/`join`) or set `PQVOLT_VAULT_ID`; without a terminal and
+  without either, the command stops. The trust store also remembers every member's keys (a key change needs a change
+  signed by the previous key), the removals it saw and each environment's key chain (a rotation needs a handover signed
+  by the previous environment key; a fork is refused).
+- **Members.** The first grant to a machine that joined writes a vouch record after showing its fingerprints
+  (`--yes` for scripts); `pqvolt machine vouch <id>` vouches without granting. `machine rm` writes a removal record that
+  keeps the removed machine's earlier signatures valid (listed by path and hash) and refuses anything it signs later;
+  re-admitting it needs `pqvolt machine grant <id> --readmit` (asks). `machine add` (registering someone else's public
+  key) is refused: that machine has no ML-KEM or signing key; run `pqvolt join` on it. `sync --auto-grant` grants
+  members and pending members only, never a machine that is not a member (that needs `machine grant`, which asks).
+- **Switching an existing vault.** `pqvolt vault policy --signed` (one way; asks, `--yes` for scripts) needs an ML-KEM
+  key on every machine and access to every environment on this one, else nothing changes. It creates the genesis with
+  this machine as member and every other machine as a pending member (it can read and receive wraps, and signs only
+  after a member vouches with `pqvolt machine vouch <id>`), and re-signs every file. The other machines show the new
+  vault ID and member list on their next command and ask once; a pending machine then publishes its signing key.
+- **Verify and repair.** `pqvolt vault verify` checks every signature and lists every file that does not verify (exit
+  status non-zero), pending members, and secrets encrypted with an older master key: a branch that added a secret
+  merged after another branch rotated. `pqvolt vault verify --fix` repairs those from this machine's own wrap history in
+  git (only versions whose signatures verify), and warns when the rotation followed a removal (the removed machine
+  could read that value). Only a machine that held the old key can repair; verify names the machines that did.
+- **A re-created vault.** A vault deliberately deleted and created again at the same remote has a new ID that pinned
+  machines refuse. `pqvolt vault forget-trust` shows the pinned and the current ID, asks, and forgets; the next command
+  is a first contact again.
+- **Compatibility.** Unsigned vaults (`init --unsigned`, existing vaults that never switch, upstream vaults) are not
+  changed. A signed vault carries a second marker, `machines/!requires-pqvolt-signed.json`, and version-3 wraps and
+  secrets: upstream nvolt and pqvolt before 1.0.25.4 cannot write to it (they stop with an error). The mobile apps open
+  signed vaults from a later 25.4 step; `pqvolt mobile link` already puts the vault ID in the QR code. Known limits: a
+  machine that never saw a removal record that was deleted before its first clone cannot know it; deleting a file is not
+  detected (git history keeps it).
 
 ### Sealers (where the ML-KEM secret lives)
 
@@ -345,24 +395,27 @@ Every command accepts the global flags `-v/--verbose`, `--debug`, `-q/--quiet`, 
 
 | Command | What it does |
 |---|---|
-| `pqvolt init [--repo org/repo]` | create this machine's identity (if none) and a vault: `./.nvolt` or a cloned org repo in `~/.nvolt/orgs/` |
-| `pqvolt join [org/repo]` | register this machine in an existing vault; then someone with access runs `machine grant` |
+| `pqvolt init [--repo org/repo]` | create this machine's identity (if none) and a vault: `./.nvolt` or a cloned org repo in `~/.nvolt/orgs/`; [signed](#signed-vaults) unless `--unsigned` |
+| `pqvolt join [org/repo]` | register this machine in an existing vault; then someone with access runs `machine grant`; a signed vault's ID is shown and confirmed (`--vault-id` for scripts) |
 | `pqvolt push` | encrypt secrets into the vault: `-f .env` (`#` comments, a leading `export `, quotes removed), `-k KEY=value` (repeatable), `-e`, `-p`, `--dry-run` |
 | `pqvolt pull` | decrypt and print as `.env` (sorted by key): `-e`, `-p` (repeatable, composes projects), `-w/--write` writes `.env` |
 | `pqvolt run [command]` | run a command with the secrets as environment variables: `-e`, `-p` (repeatable), `-c "cmd"` |
-| `pqvolt sync` | re-wrap keys for all machines in an environment: `-e`, `--rotate`, `--auto-grant` |
+| `pqvolt sync` | re-wrap keys for all machines in an environment: `-e`, `--rotate`, `--auto-grant` (signed vaults: members only) |
 | `pqvolt rotate` | new master key for an environment, re-encrypts its secrets, wraps for every machine with access: `-e`, `-p`, `--all-envs` |
 | `pqvolt status` | tree of vaults, projects, environments, machines with [protection tags](#protection-levels); this machine's protection; pending rotations: `-p`, `-e` |
-| `pqvolt vault show` | machines, fingerprints, access, environments |
-| `pqvolt vault verify` | check encrypted files, wraps, machine fingerprints, `keyinfo.json` |
+| `pqvolt vault show` | signed or unsigned (with the vault ID), machines with their protection tags, machine codes and status, fingerprints, access, environments |
+| `pqvolt vault verify [--fix] [--yes]` | check encrypted files, wraps, machine fingerprints, `keyinfo.json`; signed vaults: every signature, `--fix` repairs secrets encrypted with an older key from git history |
 | `pqvolt vault accept-rewrite [--yes]` | accept a rewritten remote history of the shared vault repo after reviewing it (see below) |
 | `pqvolt vault policy [--min-scheme v1\|hybrid]` | show or set the [vault policy](#vault-policy) |
+| `pqvolt vault policy --signed [--yes]` | switch an existing vault to [signed changes](#signed-vaults) (one way) |
+| `pqvolt vault forget-trust [--yes]` | forget the vault ID this machine pinned for a vault that was deliberately re-created |
 | `pqvolt version` | print the version (also `pqvolt --version`) |
 
 **Rewritten history.** pqvolt's own clones of the shared vault repo (the CLI in global mode, and the apps) remember the last remote commit they accepted. If the remote branch later no longer contains it (a force push, reset or rewind), `pqvolt sync`/`pull` and the apps refuse with `history rewritten` and pull nothing. If the rewrite was intended, `pqvolt vault accept-rewrite` checks every org vault under `~/.nvolt/orgs/`, shows for each rewritten one the commits that disappeared and the local unpushed changes that will be discarded, asks, and then follows the new history; the apps offer the same as **Review rewrite** on the error banner. Project vaults follow your own git and are not affected.
 
 `init`, `join` and `machine init` take `--pkcs11 [--pkcs11-module M] [--pkcs11-uri U] [--pkcs11-pin-mode prompt|env|none]`
-to use a key on a token. `init`/`join` take `--adopt-identity` to take over, without asking, the identity the local vault
+to use a key on a token. `init`/`join` take `--unsigned` (a new vault without signatures, upstream-compatible) and
+`--vault-id <id>` (the signed vault ID a script expects; refused for a new or unsigned vault). `init`/`join` take `--adopt-identity` to take over, without asking, the identity the local vault
 lists for this machine's key (the same hardware key on a new computer; only for a vault you trust).
 
 ```bash
@@ -379,10 +432,11 @@ pqvolt vault policy --min-scheme hybrid
 | Command | What it does |
 |---|---|
 | `pqvolt machine init` | create this machine's identity without touching a vault |
-| `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA) |
-| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p`; asks whether the device shows the printed machine code, `--fingerprint <code>` compares instead (scripts) |
+| `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA); refused in signed vaults (use `join` there) |
+| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p`; asks whether the device shows the printed machine code, `--fingerprint <code>` compares instead (scripts); signed vaults: the first grant vouches (asks, `--yes`), `--readmit` re-admits a removed machine |
 | `pqvolt machine show` | this machine's ID and machine code; `--qr` also prints its machine QR for the apps' "Approve by scan" |
-| `pqvolt machine list` | list machines with access, with their machine codes and [protection tags](#protection-levels) |
+| `pqvolt machine vouch <machine-id>` | signed vaults: vouch for a machine's signing key after checking its fingerprints (pending machines after `vault policy --signed`): `--yes` |
+| `pqvolt machine list` | list machines with access, with their machine codes and [protection tags](#protection-levels) (signed vaults: also their status) |
 | `pqvolt machine rm <name>...` | remove machines and their wraps everywhere, then rotate each affected environment's master key: `--no-rotate`, `--force` |
 | `pqvolt machine upgrade` | give this machine an ML-KEM-768 key and rewrap its own wraps as hybrid: `--sealer`, `--publish-sealed`, `--rotate-pq`, `--republish-pq`, `--force` |
 | `pqvolt machine forget [<id>]` | delete what this computer holds of a machine identity's keys: `--retired`, `--force`, `--yes` |
@@ -466,7 +520,7 @@ pqvolt pkcs11 set-pin
 
 | Command | What it does |
 |---|---|
-| `pqvolt mobile link --repo <org/repo>` | print a QR code (and the link) for the apps' "Scan QR" button; `--with-token` also puts a GitHub token in it |
+| `pqvolt mobile link --repo <org/repo>` | print a QR code (and the link) for the apps' "Scan QR" button; `--with-token` also puts a GitHub token in it; a signed vault's pinned ID goes in as `&vault=` (`--vault-id` to set it) |
 
 ```bash
 pqvolt mobile link --repo myorg/vault
@@ -654,6 +708,7 @@ occurs is a real TPM or token error.
 | `NVOLT_ROTATE_PQ=1` | rotate the ML-KEM key during the TPM migration without asking |
 | `NVOLT_SSH_KEY_PASSPHRASE` | SSH key passphrase, CI only (ignored on a terminal) |
 | `NVOLT_GITHUB_TOKEN` | GitHub token for `mobile link --with-token` |
+| `PQVOLT_VAULT_ID` | the signed vault ID a script expects on first contact (any command) |
 | `NVOLT_SE_HELPER` | path to the `pqvolt-se` helper |
 | `WOLFPKCS11_TOKEN_PATH` | built-in TPM module token store (default `<config>/pkcs11`) |
 
