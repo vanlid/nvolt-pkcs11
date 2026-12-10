@@ -109,11 +109,14 @@ func TestResolveVouchChain(t *testing.T) {
 	f := newResFix(t, a)
 	nb := f.add(&Vouch{Member: b.member()}, a)
 	nc := f.add(&Vouch{Member: c.member()}, b)
-	// Make sure the chain works whatever the hash order (retry with another
-	// timestamp until c's vouch sorts first, at most a few tries).
-	for i := 0; f.hash(nc) > f.hash(nb) && i < 20; i++ {
+	// Make sure c's vouch (signed by b) sorts before b's vouch: re-roll
+	// both records' timestamps until it does (each try is a coin flip).
+	for i := 0; f.hash(nc) > f.hash(nb) && i < 200; i++ {
 		delete(f.files, nc)
-		nc = f.add(&Vouch{Member: c.member(), CreatedAt: time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC)}, b)
+		delete(f.files, nb)
+		ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Second)
+		nb = f.add(&Vouch{Member: b.member(), CreatedAt: ts}, a)
+		nc = f.add(&Vouch{Member: c.member(), CreatedAt: ts.Add(time.Hour)}, b)
 	}
 	if f.hash(nc) > f.hash(nb) {
 		t.Fatal("could not build the reverse order")
