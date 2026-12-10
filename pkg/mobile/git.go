@@ -3,7 +3,6 @@ package mobile
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,7 +14,6 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 )
 
 const remoteName = "origin"
@@ -25,23 +23,10 @@ const remoteName = "origin"
 // nothing is force-pushed.
 var errSyncConflict = errors.New("sync conflict")
 
-// auth sends the token only to https://github.com: never in cleartext, never
-// to another host.
-func (c *Client) auth(raw string) transport.AuthMethod {
-	if c.token == "" {
-		return nil
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "github.com") {
-		return nil
-	}
-	return &githttp.BasicAuth{Username: "x-access-token", Password: c.token}
-}
-
 func (c *Client) clone(repoURL, dir string) error {
 	_, err := git.PlainClone(dir, false, &git.CloneOptions{URL: repoURL, Auth: c.auth(repoURL)})
 	if err != nil {
-		return fmt.Errorf("clone %s: %w", repoURL, gitErr(err, false))
+		return fmt.Errorf("clone %s: %w", repoURL, gitErr(err, false, c.tokenLabel(repoURL)))
 	}
 	return nil
 }
@@ -153,7 +138,7 @@ func (g *gitRepo) remoteRef() plumbing.ReferenceName {
 func (c *Client) fetch(g *gitRepo) error {
 	err := g.r.Fetch(&git.FetchOptions{RemoteName: remoteName, Auth: c.auth(g.url)})
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
-		return fmt.Errorf("fetch: %w", gitErr(err, false))
+		return fmt.Errorf("fetch: %w", gitErr(err, false, c.tokenLabel(g.url)))
 	}
 	return nil
 }
@@ -502,24 +487,32 @@ func (c *Client) push(repoID, message string, paths []string) error {
 		return nil
 	}
 	if rerr := g.wt.Reset(&git.ResetOptions{Commit: headRef.Hash(), Mode: git.MixedReset}); rerr != nil {
-		return fmt.Errorf("push: %w (and undoing the local commit failed: %v)", gitErr(err, true), rerr)
+		return fmt.Errorf("push: %w (and undoing the local commit failed: %v)", gitErr(err, true, c.tokenLabel(g.url)), rerr)
 	}
-	return fmt.Errorf("push: %w", gitErr(err, true))
+	return fmt.Errorf("push: %w", gitErr(err, true, c.tokenLabel(g.url)))
 }
 
-// gitErr turns transport errors into messages the app can show.
-func gitErr(err error, writing bool) error {
+// gitErr turns transport errors into messages the app can show. label names
+// the token used ("GitHub token" or "token for <host>", Client.tokenLabel);
+// the GitHub texts are the ones the apps match (VaultErrorText.token).
+func gitErr(err error, writing bool, label string) error {
 	msg := err.Error()
+	github := label == "GitHub token"
 	switch {
 	case errors.Is(err, transport.ErrAuthenticationRequired) && !writing:
-		return fmt.Errorf("GitHub token missing or invalid: %w", err)
+		return fmt.Errorf("%s missing or invalid: %w", label, err)
 	case errors.Is(err, transport.ErrAuthenticationRequired), errors.Is(err, transport.ErrAuthorizationFailed),
 		strings.Contains(msg, "403"):
 		// writing: the fetch in the same Push already worked with this token
-		if writing {
+		switch {
+		case writing && github:
 			return fmt.Errorf("the GitHub token needs contents: write on this repo: %w", err)
+		case writing:
+			return fmt.Errorf("the %s needs write access to this repo: %w", label, err)
+		case github:
+			return fmt.Errorf("the GitHub token has no access to this repo (needs contents: read/write): %w", err)
 		}
-		return fmt.Errorf("the GitHub token has no access to this repo (needs contents: read/write): %w", err)
+		return fmt.Errorf("the %s has no access to this repo (needs read/write access): %w", label, err)
 	case errors.Is(err, transport.ErrRepositoryNotFound):
 		return fmt.Errorf("repository not found or the token cannot see it: %w", err)
 	case errors.Is(err, git.ErrNonFastForwardUpdate), errors.Is(err, git.ErrForceNeeded),

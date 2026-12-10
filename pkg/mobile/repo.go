@@ -14,11 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/iluxav/nvolt/internal/mobiletest"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
-	"github.com/iluxav/nvolt/pkg/core/link"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
@@ -137,40 +135,14 @@ func detectKind(dir string) string {
 	return kindOrg
 }
 
-// errGitHubOnlyText is AddRepo's error for any URL that is not a GitHub repo.
-// Both apps show it as is.
-const errGitHubOnlyText = "Only github.com repositories can be added in this release (other git hosts come later). Use https://github.com/<owner>/<repo>."
-
-// checkRepoURL accepts only GitHub repos, in the forms the onboarding link
-// package accepts (link.NormalizeRepo: https://github.com/<owner>/<repo>
-// with an optional ".git" or trailing "/", or "<owner>/<repo>"), with the
-// scheme and host matched case-insensitively, and returns the canonical
-// https://github.com/<owner>/<repo>. Everything else is refused: other hosts
-// (the apps' single token is only ever sent to github.com, so a private repo
-// elsewhere could never authenticate; per-host tokens come after rc2),
-// look-alike hosts, userinfo, ports, http://, ssh:// and git@ forms, file://.
-// The one exception is file:// for host-side tests and fixture tools that
-// called mobiletest.AllowLocalRepos (unreachable from the apps).
-func checkRepoURL(raw string) (string, error) {
-	if mobiletest.LocalReposAllowed() && strings.HasPrefix(raw, "file://") {
-		return raw, nil
-	}
-	const prefix = "https://github.com/"
-	s := raw
-	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
-		s = prefix + s[len(prefix):]
-	}
-	canon, err := link.NormalizeRepo(s)
-	if err != nil {
-		return "", errors.New(errGitHubOnlyText)
-	}
-	return canon, nil
-}
-
-// AddRepo clones url into app storage and registers it. Only GitHub repos are
-// accepted (see checkRepoURL); the URL is stored canonical. The vault kind
-// (org or project) is detected from the clone. Adding an already registered
-// URL returns its existing ID.
+// AddRepo clones url into app storage and registers it. GitHub repos
+// (https://github.com/<owner>/<repo> or <owner>/<repo>) and https repos on
+// other git hosts are accepted (see parseRepoURL); the URL is stored
+// canonical. The ID is "<owner>_<repo>" for GitHub and
+// "<host>_<owner>_<repo>" for other hosts (no clash with a GitHub repo of the
+// same name). Credentials: see Client.auth (a host's own token only). The
+// vault kind (org or project) is detected from the clone. Adding an already
+// registered URL returns its existing ID.
 func (c *Client) AddRepo(url string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -189,6 +161,9 @@ func (c *Client) AddRepo(url string) (string, error) {
 	id, err := repoIDFromURL(url)
 	if err != nil {
 		return "", err
+	}
+	if h := urlHost(url); h != "" && h != githubHost {
+		id = idUnsafe.ReplaceAllString(h, "-") + "_" + id
 	}
 	for _, r := range rs {
 		if sameURL(r.URL, url) {

@@ -4,7 +4,7 @@
 // Kotlin/Swift). Lists cross as JSON strings; errors become exceptions.
 //
 // The apps clone vault repos into app-private storage (dataDir) with go-git
-// and a GitHub fine-grained token. Unwrapped master keys live only in the
+// and a GitHub fine-grained token (other git hosts: SetHostToken). Unwrapped master keys live only in the
 // Client's memory and are zeroed by Lock.
 package mobile
 
@@ -74,7 +74,10 @@ type unlocked struct {
 type Client struct {
 	mu      sync.Mutex
 	dataDir string
-	token   string
+	token   string // GitHub token: only https://github.com
+
+	credMu    sync.Mutex
+	hostCreds map[string]hostCred // other git hosts (NormalizeHost form): SetHostToken
 
 	keysMu sync.Mutex
 	epoch  uint64               // bumped by Lock; an Unlock that began before it stores nothing
@@ -84,9 +87,10 @@ type Client struct {
 // NewClient returns a client storing clones and its repo list under dataDir
 // (app-private storage). githubToken is a GitHub fine-grained token
 // (contents: read/write on the vault repos), sent only to https://github.com;
-// "" means no authentication.
+// "" means no authentication. Tokens for other git hosts are added with
+// SetHostToken.
 func NewClient(dataDir, githubToken string) *Client {
-	return &Client{dataDir: dataDir, token: githubToken, keys: map[string]*unlocked{}}
+	return &Client{dataDir: dataDir, token: githubToken, keys: map[string]*unlocked{}, hostCreds: map[string]hostCred{}}
 }
 
 func unlockKey(repoID, project, env string) string {

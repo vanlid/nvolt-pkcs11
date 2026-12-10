@@ -645,13 +645,13 @@ func TestRunVectors(t *testing.T) {
 }
 
 func TestGitErrMessages(t *testing.T) {
-	if err := gitErr(transport.ErrAuthorizationFailed, true); !strings.Contains(err.Error(), "contents: write") {
+	if err := gitErr(transport.ErrAuthorizationFailed, true, "GitHub token"); !strings.Contains(err.Error(), "contents: write") {
 		t.Fatal(err)
 	}
-	if err := gitErr(errors.New("unexpected client error: 403 Forbidden"), true); !strings.Contains(err.Error(), "contents: write") {
+	if err := gitErr(errors.New("unexpected client error: 403 Forbidden"), true, "GitHub token"); !strings.Contains(err.Error(), "contents: write") {
 		t.Fatal(err)
 	}
-	if err := gitErr(git.ErrNonFastForwardUpdate, true); !errors.Is(err, errSyncConflict) {
+	if err := gitErr(git.ErrNonFastForwardUpdate, true, "GitHub token"); !errors.Is(err, errSyncConflict) {
 		t.Fatal(err)
 	}
 }
