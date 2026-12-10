@@ -75,9 +75,21 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     /// Rotation-pending removals per environment.
     private var pendingRemovals: [EnvKey: [RotationStatus.Removal]] = [:]
     private var revokes: [(ids: [String], rotate: Bool)] = []
+    private var rewrites: [String: RewriteInfo] = [:]
+    private var accepted: [(repo: String, expectRemote: String)] = []
     private var pushes = 0
     private var nextPushError: String?
 
+    /// Tests: the repo's remote history was rewritten: Sync refuses and
+    /// RewriteStatus reports `dropped` / `localChanges` until it is accepted.
+    func rewrite(repoID: String, dropped: [String], localChanges: Int) {
+        mu.withLock {
+            rewrites[repoID] = RewriteInfo(rewritten: true, branch: "main", seen: "1111111aaaa", remote: "2222222bbbb",
+                                           dropped: dropped, localChanges: localChanges)
+        }
+    }
+    /// Tests: AcceptRewrite calls so far.
+    var acceptedRewrites: [(repo: String, expectRemote: String)] { mu.withLock { accepted } }
     /// Tests: Revoke calls so far.
     var revokeCalls: [(ids: [String], rotate: Bool)] { mu.withLock { revokes } }
     /// Tests: successful pushes so far.
@@ -256,6 +268,11 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     func sync(_ repoID: String) async throws -> String {
         try await locked {
             if let e = syncErrors[repoID] { throw VaultError(e) }
+            if let r = rewrites[repoID] {
+                throw VaultError("history rewritten: the remote branch \(r.branch) no longer contains commit "
+                    + "\(r.seen.prefix(7)) that this device already pulled (force push or reset); nothing was pulled. "
+                    + "If the rewrite was intended, tap Review rewrite.")
+            }
             let (pulled, head) = remote[repoID] ?? (0, "")
             remote[repoID] = nil
             let summary: [String: Any] = ["pulled": pulled, "head": head, "local_unpushed": local[repoID] ?? 0]
@@ -264,6 +281,23 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     }
 
     func discardLocal(_ repoID: String) async throws { try await locked { local[repoID] = nil } }
+
+    func rewriteStatus(_ repoID: String) async throws -> RewriteInfo {
+        try await locked {
+            rewrites[repoID] ?? RewriteInfo(rewritten: false, branch: "main", seen: "", remote: "", dropped: [], localChanges: 0)
+        }
+    }
+
+    func acceptRewrite(_ repoID: String, expectRemote: String) async throws {
+        try await locked {
+            guard let r = rewrites[repoID], r.remote == expectRemote else {
+                throw VaultError("the remote moved again since the status was shown; review it again")
+            }
+            rewrites[repoID] = nil
+            local[repoID] = nil
+            accepted.append((repoID, expectRemote))
+        }
+    }
 
     func push(_ repoID: String, message: String) async throws {
         try await locked {

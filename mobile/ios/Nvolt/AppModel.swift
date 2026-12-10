@@ -44,6 +44,8 @@ struct UIMessage: Identifiable {
         case token
         /// "sync conflict": offer Discard local changes + Retry.
         case conflict(repo: String)
+        /// "history rewritten": offer Review rewrite (never Discard local changes).
+        case rewritten(repo: String)
         /// The device key is gone: offer re-join (Review Focus 1/2).
         case keyGone(repo: String, machineID: String)
         /// A local change waits for Push.
@@ -79,6 +81,8 @@ final class AppModel {
     private(set) var busy = 0
     var message: UIMessage?
     private(set) var hasToken = false
+    /// The rewrite review sheet: shown while set.
+    var pendingRewrite: (repo: String, info: RewriteInfo)?
 
     private(set) var repos: [RepoInfo] = []
     private(set) var projects: [String: [String]] = [:]
@@ -223,6 +227,11 @@ final class AppModel {
         if VaultErrorText.isToken(text) {
             return UIMessage(text: text + "\n\nCheck the GitHub token in Settings (fine-grained, contents: read/write on this repo).",
                              kind: .token)
+        }
+        // Before the conflict check: a rewrite must never offer Discard local changes.
+        if VaultErrorText.isRewritten(text), let repo {
+            return UIMessage(text: String(text[text.range(of: VaultErrorText.rewritten)!.lowerBound...]),
+                             kind: .rewritten(repo: repo))
         }
         if VaultErrorText.isConflict(text), let repo {
             return UIMessage(text: String(text[text.range(of: VaultErrorText.conflict)!.lowerBound...]),
@@ -387,6 +396,35 @@ final class AppModel {
             try await self.loadRepo(repo)
             self.message = UIMessage(text: "Local changes discarded", kind: .info)
         }
+    }
+
+    /// Loads what the rewrite would drop and opens the review sheet.
+    func reviewRewrite(_ repo: String) async {
+        await perform(repo) {
+            let info = try await self.client.rewriteStatus(repo)
+            if info.rewritten {
+                self.pendingRewrite = (repo, info)
+            } else {
+                self.message = UIMessage(text: "The remote history is no longer rewritten. Sync again.", kind: .info)
+            }
+        }
+    }
+
+    /// Confirmed in the sheet: follow the rewritten history (local changes not pushed are discarded).
+    func acceptRewrite() async {
+        guard let (repo, info) = pendingRewrite else { return }
+        pendingRewrite = nil
+        await perform(repo) {
+            try await self.client.acceptRewrite(repo, expectRemote: info.remote)
+            self.unpushed[repo] = nil
+            self.unlocked = self.unlocked.filter { $0.repo != repo }
+            try await self.loadRepo(repo)
+            self.message = UIMessage(text: "Now following the rewritten history of \(info.branch)", kind: .info)
+        }
+    }
+
+    func cancelRewrite() {
+        pendingRewrite = nil
     }
 
     private func commitMessage(_ repo: String, _ what: String) -> String {
@@ -701,6 +739,8 @@ private struct UnavailableClient: VaultClient {
     func rotationPending(_ repoID: String, project: String, environment: String) async throws -> RotationStatus { try fail() }
     func sync(_ repoID: String) async throws -> String { try fail() }
     func discardLocal(_ repoID: String) async throws { try fail() }
+    func rewriteStatus(_ repoID: String) async throws -> RewriteInfo { try fail() }
+    func acceptRewrite(_ repoID: String, expectRemote: String) async throws { try fail() }
     func push(_ repoID: String, message: String) async throws { try fail() }
     func join(_ repoID: String, machineName: String, hostname: String) async throws -> RepoIdentity { try fail() }
     func unlock(_ repoID: String, project: String, environment: String, identity: RepoIdentity,

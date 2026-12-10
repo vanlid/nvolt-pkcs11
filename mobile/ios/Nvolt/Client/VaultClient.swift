@@ -156,6 +156,49 @@ struct RotationStatus: Codable, Hashable, Sendable {
     }
 }
 
+/// pkg/mobile RewriteStatus: whether the remote history was rewritten (force
+/// push, reset) and what accepting it would drop.
+struct RewriteInfo: Decodable, Equatable, Sendable {
+    let rewritten: Bool
+    let branch: String
+    let seen: String
+    /// Remote head hash; AcceptRewrite refuses when it moved since.
+    let remote: String
+    /// "<7 hex> <subject>" of the commits this device had and the remote lost.
+    let dropped: [String]
+    let localChanges: Int
+
+    enum CodingKeys: String, CodingKey {
+        case rewritten, branch, seen, remote, dropped
+        case localChanges = "local_changes"
+    }
+
+    init(rewritten: Bool, branch: String, seen: String, remote: String, dropped: [String], localChanges: Int) {
+        self.rewritten = rewritten
+        self.branch = branch
+        self.seen = seen
+        self.remote = remote
+        self.dropped = dropped
+        self.localChanges = localChanges
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rewritten = try c.decodeIfPresent(Bool.self, forKey: .rewritten) ?? false
+        branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? ""
+        seen = try c.decodeIfPresent(String.self, forKey: .seen) ?? ""
+        remote = try c.decodeIfPresent(String.self, forKey: .remote) ?? ""
+        dropped = try c.decodeIfPresent([String].self, forKey: .dropped) ?? []
+        localChanges = try c.decodeIfPresent(Int.self, forKey: .localChanges) ?? 0
+    }
+
+    /// "N local changes not pushed will be discarded"; nil when N is 0.
+    var discardText: String? {
+        localChanges > 0
+            ? "\(localChanges) local \(localChanges == 1 ? "change" : "changes") not pushed will be discarded" : nil
+    }
+}
+
 /// Sync feedback text: Go's SyncMessage of a SyncWithSummary JSON, shown
 /// verbatim (same wording as Android).
 enum SyncText {
@@ -198,6 +241,11 @@ protocol VaultClient: Sendable {
     /// Pulls; returns the SyncWithSummary JSON (`SyncText.message` shows it).
     func sync(_ repoID: String) async throws -> String
     func discardLocal(_ repoID: String) async throws
+    /// Fetches and reports whether the remote history was rewritten.
+    func rewriteStatus(_ repoID: String) async throws -> RewriteInfo
+    /// Follows the rewritten history (discards local changes not pushed);
+    /// refuses when the remote head is no longer `expectRemote`.
+    func acceptRewrite(_ repoID: String, expectRemote: String) async throws
     func push(_ repoID: String, message: String) async throws
 
     /// Creates a fresh device identity (Secure Enclave key + Keychain sealer)
@@ -224,6 +272,8 @@ enum VaultErrorText {
     static let locked = "environment is locked"
     /// errSyncConflict prefix.
     static let conflict = "sync conflict"
+    /// errHistoryRewritten prefix.
+    static let rewritten = "history rewritten"
     /// gitErr messages about the GitHub token (ruling R13).
     static let token = [
         "GitHub token missing or invalid",
@@ -234,6 +284,7 @@ enum VaultErrorText {
 
     static func isLocked(_ text: String) -> Bool { text.contains(locked) }
     static func isConflict(_ text: String) -> Bool { text.contains(conflict) }
+    static func isRewritten(_ text: String) -> Bool { text.contains(rewritten) }
     static func isToken(_ text: String) -> Bool { token.contains { text.contains($0) } }
 }
 

@@ -151,6 +151,14 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
         try await run { c in try c.discardLocal(repoID) }
     }
 
+    func rewriteStatus(_ repoID: String) async throws -> RewriteInfo {
+        try await run { c in try Self.decode(RewriteInfo.self, Self.string { c.rewriteStatus(repoID, error: $0) }) }
+    }
+
+    func acceptRewrite(_ repoID: String, expectRemote: String) async throws {
+        try await run { c in try c.acceptRewrite(repoID, expectRemote: expectRemote) }
+    }
+
     func push(_ repoID: String, message: String) async throws {
         try await run { c in try c.push(repoID, message: message) }
     }
