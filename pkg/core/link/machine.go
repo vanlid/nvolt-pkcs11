@@ -24,8 +24,9 @@ import (
 // up in its pulled copy of the vault and offers Grant only when the record's
 // code equals the scanned one.
 //
-// vault is reserved for the signed-vault ID of 1.0.25.4, as in the repo
-// link: parsed (strict, at most once) and returned, not acted on yet.
+// vault is a signed vault's ID (sign.CheckVaultID), as in the repo link:
+// parsed (strict, at most once) and returned; nothing emits or acts on it in
+// the machine QR yet.
 
 // MachinePrefix is the fixed start of every machine QR payload.
 const MachinePrefix = "nvolt://machine?"
@@ -38,11 +39,11 @@ const maxMachineLen = 640
 const maxMachineID = 128
 
 // Machine is a parsed machine QR payload. Code is canonical
-// ("XXXX-XXXX-XXXX-XXXX-XXXX"); Vault is "" when absent.
+// ("XXXX-XXXX-XXXX-XXXX-XXXX"); VaultID is a signed vault's ID ("" when absent).
 type Machine struct {
-	ID    string `json:"id"`
-	Code  string `json:"code"`
-	Vault string `json:"vault,omitempty"`
+	ID      string `json:"id"`
+	Code    string `json:"code"`
+	VaultID string `json:"vault_id,omitempty"`
 }
 
 // CheckMachineID validates a machine ID for a payload: 1-128 bytes of valid
@@ -76,11 +77,11 @@ func EncodeMachine(m Machine) (string, error) {
 		return "", err
 	}
 	s := MachinePrefix + "id=" + url.QueryEscape(m.ID) + "&fp=" + c
-	if m.Vault != "" {
-		if err := CheckVault(m.Vault); err != nil {
+	if m.VaultID != "" {
+		if err := CheckVault(m.VaultID); err != nil {
 			return "", err
 		}
-		s += "&vault=" + url.QueryEscape(m.Vault)
+		s += "&vault=" + url.QueryEscape(m.VaultID)
 	}
 	return s, nil
 }
@@ -88,7 +89,7 @@ func EncodeMachine(m Machine) (string, error) {
 // ParseMachine strictly parses a machine QR payload. Rules: surrounding
 // whitespace is trimmed; at most 640 printable ASCII characters; it must
 // start with exactly "nvolt://machine?"; the query holds exactly one id, one
-// fp and at most one vault (reserved, CheckVault) and nothing else; id must
+// fp and at most one vault (CheckVault: a signed vault ID) and nothing else; id must
 // pass CheckMachineID and fp must be a canonical machine code (a QR is made
 // by EncodeMachine, so nothing else is accepted). A repo link
 // ("nvolt://add?...") is refused with an error saying so.
@@ -146,7 +147,7 @@ func ParseMachine(uri string) (Machine, error) {
 		if err := CheckVault(vv[0]); err != nil {
 			return Machine{}, err
 		}
-		m.Vault = vv[0]
+		m.VaultID = vv[0]
 	}
 	return m, nil
 }

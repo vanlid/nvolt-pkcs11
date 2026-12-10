@@ -7,7 +7,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/link"
+	"github.com/iluxav/nvolt/pkg/core/members"
+	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 	"rsc.io/qr"
@@ -15,6 +19,7 @@ import (
 
 var mobileLinkRepo string
 var mobileLinkWithToken bool
+var mobileLinkVaultID string
 
 var mobileCmd = &cobra.Command{
 	Use:   "mobile",
@@ -30,6 +35,12 @@ var mobileLinkCmd = &cobra.Command{
   nvolt://add?repo=https://github.com/<org>/<repo>[&token=...]
 
 Only https://github.com repositories are accepted.
+
+A signed vault's ID goes into the link as &vault=<ID> (release 1.0.25.4):
+the app pins it from the QR code instead of trusting the repo. Default: the
+ID this machine pinned for that repo's org vault (~/.nvolt/orgs), if any;
+--vault-id sets it (it must match a pinned one). Without it the app shows
+the vault ID and asks.
 
 --with-token also puts a GitHub fine-grained token in the QR code, read from
 NVOLT_GITHUB_TOKEN or a hidden prompt (never from the command line). The QR
@@ -48,7 +59,7 @@ Examples:
 		if !plain {
 			enableVT()
 		}
-		return runMobileLink(os.Stdout, mobileLinkRepo, mobileLinkWithToken, plain, readGitHubToken)
+		return runMobileLink(os.Stdout, mobileLinkRepo, mobileLinkVaultID, mobileLinkWithToken, plain, readGitHubToken)
 	},
 }
 
@@ -75,8 +86,15 @@ func readGitHubToken() (string, error) {
 
 // runMobileLink validates everything first, then prints the QR code of the
 // link (with the token when withToken) and the token-free link as text.
-func runMobileLink(w io.Writer, repo string, withToken, plain bool, readToken func() (string, error)) error {
-	public, err := link.Build(repo, "")
+func runMobileLink(w io.Writer, repo, vaultID string, withToken, plain bool, readToken func() (string, error)) error {
+	if _, err := link.NormalizeRepo(repo); err != nil {
+		return err
+	}
+	vaultID, err := linkVaultID(repo, vaultID)
+	if err != nil {
+		return err
+	}
+	public, err := link.BuildWith(repo, vaultID, "")
 	if err != nil {
 		return err
 	}
@@ -89,7 +107,7 @@ func runMobileLink(w io.Writer, repo string, withToken, plain bool, readToken fu
 		if tok == "" {
 			return errors.New("--with-token: empty token")
 		}
-		if full, err = link.Build(repo, tok); err != nil {
+		if full, err = link.BuildWith(repo, vaultID, tok); err != nil {
 			return err
 		}
 	}
@@ -102,6 +120,11 @@ func runMobileLink(w io.Writer, repo string, withToken, plain bool, readToken fu
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "Repo: %s\n", l.Repo)
+	if vaultID != "" {
+		fmt.Fprintf(w, "Vault ID: %s (%s)\n", sign.ShortVaultID(vaultID), vaultID)
+	} else {
+		fmt.Fprintln(w, "Vault ID not included (vault unknown here or unsigned): the app will show the vault ID and ask.")
+	}
 	if withToken {
 		fmt.Fprintln(w, "Link (token not shown):")
 	} else {
@@ -118,6 +141,34 @@ func runMobileLink(w io.Writer, repo string, withToken, plain bool, readToken fu
 		fmt.Fprintln(w, "revoke the token on GitHub and link again with a new one.")
 	}
 	return nil
+}
+
+// linkVaultID is the vault ID for the link of repo: the one this machine
+// pinned for that repo (its trust store, location from the repo URL, as
+// for an org vault cloned from it), or flagID (checked, and equal to a
+// pinned one). "" when neither.
+func linkVaultID(repo, flagID string) (string, error) {
+	r, err := link.NormalizeRepo(repo)
+	if err != nil {
+		return "", err
+	}
+	pinned := ""
+	if tp, err := vault.TrustPath(trust.LocationKey(r, "", "")); err == nil {
+		if tr, err := trust.Load(tp); err == nil {
+			pinned = tr.Pinned()
+		}
+	}
+	flagID = strings.TrimSpace(flagID)
+	if flagID == "" {
+		return pinned, nil
+	}
+	if err := sign.CheckVaultID(flagID); err != nil {
+		return "", fmt.Errorf("--vault-id: %w", err)
+	}
+	if pinned != "" && pinned != flagID {
+		return "", members.VaultIDMismatch(pinned, flagID)
+	}
+	return flagID, nil
 }
 
 // qrQuiet is the quiet-zone width in modules around the QR code.
@@ -177,6 +228,7 @@ func init() {
 	mobileLinkCmd.Flags().StringVar(&mobileLinkRepo, "repo", "", "vault repo: org/repo or https://github.com/org/repo")
 	mobileLinkCmd.Flags().BoolVar(&mobileLinkWithToken, "with-token", false,
 		"include a GitHub token (from NVOLT_GITHUB_TOKEN or a hidden prompt) in the QR code")
+	mobileLinkCmd.Flags().StringVar(&mobileLinkVaultID, "vault-id", "", "signed vault ID to put in the link (default: the ID pinned for that repo here)")
 	_ = mobileLinkCmd.MarkFlagRequired("repo")
 	mobileCmd.AddCommand(mobileLinkCmd)
 	rootCmd.AddCommand(mobileCmd)

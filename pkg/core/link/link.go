@@ -7,14 +7,16 @@
 // through pkg/mobile.BuildLink), the apps parse it with Parse (through
 // pkg/mobile.ParseLink), so building and parsing are identical everywhere.
 //
-// vault is reserved for the signed-vault ID of 1.0.25.4 (the app will pin it
-// from the QR). Today nothing emits it and nothing acts on it: Parse accepts
-// it (strict charset, at most once) and returns it in Link.Vault, so links
-// made by a newer CLI still scan.
+// The vault parameter (release 1.0.25.4) carries a signed vault's ID
+// (sign.VaultID, checked with sign.CheckVaultID), which the app pins from the
+// QR code, never from the repo. App builds before 1.0.25.3 refuse a link
+// with it (unknown parameter: fail closed); 1.0.25.3 builds parse it (it was
+// reserved there) without acting on it. BuildWith is Encode with a vault ID.
 //
 // The machine QR (nvolt://machine?..., machine.go) lives here too, so the CLI
 // and the apps share one builder and one parser for both payloads. Stdlib
-// and pkg/core only (hybrid for the machine code, machineid for the ID rule).
+// and pkg/core only (hybrid for the machine code, machineid for the ID rule,
+// sign for the vault ID).
 package link
 
 import (
@@ -22,6 +24,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
 // Prefix is the fixed start of every link: scheme "nvolt", host "add".
@@ -32,11 +36,11 @@ const maxLen = 2048
 
 // Link is a parsed onboarding link. Repo is canonical
 // ("https://github.com/<owner>/<repo>", no ".git"); Token is "" when absent.
-// Vault is the reserved vault ID ("" when absent; parsed, not acted on yet).
+// VaultID is a signed vault's ID ("" when absent).
 type Link struct {
-	Repo  string `json:"repo"`
-	Token string `json:"token"`
-	Vault string `json:"vault,omitempty"`
+	Repo    string `json:"repo"`
+	Token   string `json:"token"`
+	VaultID string `json:"vault_id"`
 }
 
 var (
@@ -47,9 +51,6 @@ var (
 	shortRepo = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$`)
 	// GitHub tokens (ghp_..., github_pat_...): [A-Za-z0-9_].
 	tokenRE = regexp.MustCompile(`^[A-Za-z0-9_]{1,255}$`)
-	// Vault IDs (reserved, format fixed in 1.0.25.4): a fingerprint-like
-	// string, hex/base32/base64url with an optional "<scheme>:" prefix.
-	vaultRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 )
 
 // canonical returns "https://github.com/owner/repo" for owner and name
@@ -95,10 +96,11 @@ func NormalizeRepo(s string) (string, error) {
 	return CheckRepo(s)
 }
 
-// CheckVault validates a reserved vault ID's charset and length.
+// CheckVault validates a signed vault ID (exactly the form sign.VaultID
+// produces) for the repo link and the machine QR. It never echoes the ID.
 func CheckVault(v string) error {
-	if !vaultRE.MatchString(v) {
-		return errors.New("invalid vault ID in link")
+	if sign.CheckVaultID(v) != nil {
+		return errors.New("invalid vault ID")
 	}
 	return nil
 }
@@ -108,6 +110,12 @@ func CheckVault(v string) error {
 // Encode(Link{Repo: repo, Token: token}).
 func Build(repo, token string) (string, error) {
 	return Encode(Link{Repo: repo, Token: token})
+}
+
+// BuildWith is Build with an optional signed vault ID (CheckVault), in the
+// order repo, vault, token: Encode(Link{Repo: repo, VaultID: vaultID, Token: token}).
+func BuildWith(repo, vaultID, token string) (string, error) {
+	return Encode(Link{Repo: repo, VaultID: vaultID, Token: token})
 }
 
 // Encode returns the link for l: repo (normalized with NormalizeRepo) first,
@@ -120,11 +128,11 @@ func Encode(l Link) (string, error) {
 		return "", err
 	}
 	s := Prefix + "repo=" + url.QueryEscape(r)
-	if l.Vault != "" {
-		if err := CheckVault(l.Vault); err != nil {
+	if l.VaultID != "" {
+		if err := CheckVault(l.VaultID); err != nil {
 			return "", err
 		}
-		s += "&vault=" + url.QueryEscape(l.Vault)
+		s += "&vault=" + url.QueryEscape(l.VaultID)
 	}
 	if l.Token != "" {
 		if err := CheckToken(l.Token); err != nil {
@@ -139,8 +147,9 @@ func Encode(l Link) (string, error) {
 // trimmed; at most 2048 printable ASCII characters; it must start with
 // exactly "nvolt://add?" (lowercase scheme and host, no userinfo, port, path
 // or fragment); the query holds exactly one repo, at most one token and
-// at most one vault (reserved, CheckVault) and nothing else; repo
-// (URL-encoded or not) must pass CheckRepo and token CheckToken. Errors never echo the token or the repo value.
+// at most one vault and nothing else; repo (URL-encoded or not) must pass
+// CheckRepo, vault CheckVault (sign.CheckVaultID) and token CheckToken.
+// Errors never echo the token or the repo value.
 func Parse(uri string) (Link, error) {
 	uri = strings.TrimSpace(uri)
 	if uri == "" {
@@ -193,9 +202,9 @@ func Parse(uri string) (Link, error) {
 	}
 	if vv, ok := vals["vault"]; ok {
 		if err := CheckVault(vv[0]); err != nil {
-			return Link{}, err
+			return Link{}, errors.New("link has an invalid vault ID")
 		}
-		l.Vault = vv[0]
+		l.VaultID = vv[0]
 	}
 	return l, nil
 }

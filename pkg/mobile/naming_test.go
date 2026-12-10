@@ -8,7 +8,23 @@ import (
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/link"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 )
+
+// testVaultID is a valid signed vault ID (sign.VaultID of a fresh key).
+func testVaultID(t *testing.T) string {
+	t.Helper()
+	seed, err := sign.GenerateSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Wipe()
+	return sign.VaultID(k.Public())
+}
 
 func TestMachineIDMatchesCLI(t *testing.T) {
 	der, _ := newP256(t).PublicDER()
@@ -78,11 +94,11 @@ func TestParseLink(t *testing.T) {
 	if err := json.Unmarshal([]byte(s), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["repo"] != "https://github.com/org/repo" || got["token"] != "ghp_abc" || len(got) != 2 {
+	if got["repo"] != "https://github.com/org/repo" || got["token"] != "ghp_abc" || got["vault_id"] != "" || len(got) != 3 {
 		t.Fatalf("ParseLink = %s", s)
 	}
 	s, err = ParseLink("nvolt://add?repo=https://github.com/org/repo")
-	if err != nil || s != `{"repo":"https://github.com/org/repo","token":""}` {
+	if err != nil || s != `{"repo":"https://github.com/org/repo","token":"","vault_id":""}` {
 		t.Fatalf("ParseLink without token = %s, %v", s, err)
 	}
 	for _, bad := range []string{"", "http://github.com/org/repo", "javascript:alert(1)",
@@ -129,7 +145,7 @@ func TestBuildLink(t *testing.T) {
 		if err != nil || uri != "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo" {
 			t.Fatalf("BuildLink(%q) = %q, %v", repo, uri, err)
 		}
-		if s, err := ParseLink(uri); err != nil || s != `{"repo":"https://github.com/org/repo","token":""}` {
+		if s, err := ParseLink(uri); err != nil || s != `{"repo":"https://github.com/org/repo","token":"","vault_id":""}` {
 			t.Fatalf("round trip = %s, %v", s, err)
 		}
 		// The token only when asked, and the same bytes as the CLI's builder.
@@ -142,13 +158,14 @@ func TestBuildLink(t *testing.T) {
 			t.Fatalf("BuildLink = %q, CLI link.Build = %q", uri, cli)
 		}
 		s, err := ParseLink(uri)
-		if err != nil || s != `{"repo":"https://github.com/org/repo","token":"`+tok+`"}` {
+		if err != nil || s != `{"repo":"https://github.com/org/repo","token":"`+tok+`","vault_id":""}` {
 			t.Fatalf("round trip with token = %s, %v", s, err)
 		}
 	}
-	// A link carrying the reserved vault field still parses.
-	if s, err := ParseLink("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&vault=sha256%3Aabc"); err != nil ||
-		s != `{"repo":"https://github.com/org/repo","token":"","vault":"sha256:abc"}` {
+	// A link carrying a signed vault's ID parses (vault_id).
+	vid := testVaultID(t)
+	if s, err := ParseLink("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&vault=" + vid); err != nil ||
+		s != `{"repo":"https://github.com/org/repo","token":"","vault_id":"`+vid+`"}` {
 		t.Fatalf("ParseLink with vault = %s, %v", s, err)
 	}
 	// Never a QR for another git host (no host tokens in a QR), never a bad

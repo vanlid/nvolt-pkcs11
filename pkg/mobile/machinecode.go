@@ -35,7 +35,7 @@ func NormalizeMachineCode(code string) (string, error) {
 
 // ParseMachineLink strictly parses a scanned machine QR
 // (nvolt://machine?id=<id>&fp=<code>[&vault=<vault ID>]) and returns JSON
-// {"id","code"} plus "vault" when present (reserved for signed vaults, not
+// {"id","code"} plus "vault_id" when present (a signed vault ID, not
 // acted on). A repo link or anything else is an error.
 func ParseMachineLink(uri string) (string, error) {
 	m, err := link.ParseMachine(uri)

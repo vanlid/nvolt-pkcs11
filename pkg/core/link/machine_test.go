@@ -13,7 +13,7 @@ func TestMachineRoundTrip(t *testing.T) {
 		{ID: "wvanl-pixel-10-Ab+_9xZ", Code: code},
 		{ID: "m-Willys Mac mini-abc", Code: code}, // spaces are URL-encoded
 		{ID: "m-café-abcdefg", Code: code},        // UTF-8 names
-		{ID: "ci-server-x", Code: code, Vault: "sha256:AbC-12_x.y"},
+		{ID: "ci-server-x", Code: code, VaultID: testVaultID(t)},
 	} {
 		uri, err := EncodeMachine(in)
 		if err != nil {
@@ -49,7 +49,7 @@ func TestEncodeMachineNormalizesCode(t *testing.T) {
 		{ID: "a\nb", Code: code},
 		{ID: "a-b", Code: ""},
 		{ID: "a-b", Code: "XXXX"},
-		{ID: "a-b", Code: code, Vault: "bad vault"},
+		{ID: "a-b", Code: code, VaultID: "bad vault"},
 		{ID: strings.Repeat("a", 129), Code: code},
 	} {
 		if s, err := EncodeMachine(bad); err == nil {
@@ -70,8 +70,9 @@ func TestParseMachineValid(t *testing.T) {
 			t.Errorf("ParseMachine(%q) = %+v, %v", uri, m, err)
 		}
 	}
-	m, err := ParseMachine("nvolt://machine?id=x-y&fp=" + code + "&vault=sha256%3Aabc")
-	if err != nil || m.Vault != "sha256:abc" {
+	vid := testVaultID(t)
+	m, err := ParseMachine("nvolt://machine?id=x-y&fp=" + code + "&vault=" + vid)
+	if err != nil || m.VaultID != vid {
 		t.Errorf("vault: %+v, %v", m, err)
 	}
 }
