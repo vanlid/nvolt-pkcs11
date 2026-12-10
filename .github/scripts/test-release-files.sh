@@ -67,5 +67,27 @@ check "non-empty upload dir is refused" bash -c "! '$script' '$tmp/bin' '$tmp/up
 rc=0; "$script" "$tmp/bin" >/dev/null 2>&1 || rc=$?
 check "usage error exits 2" test "$rc" -eq 2
 
+# release.yml: the attest and github-release jobs download the same artifact
+# patterns (smoke records aside), so both build the same SHA256SUMS. A drift
+# would only show at tag time, as a refused publish.
+patterns_of() { # JOB WORKFLOW
+  awk -v job="$1" '
+    /^  [A-Za-z0-9_-]+:$/ { injob = ($1 == job ":") }
+    injob && $1 == "pattern:" && $2 !~ /^smoke-/ { print $2 }' "$2" | LC_ALL=C sort
+}
+same_patterns() { # WORKFLOW
+  local pa pg
+  pa=$(patterns_of attest "$1") pg=$(patterns_of github-release "$1")
+  [ -n "$pa" ] && [ "$pa" = "$pg" ]
+}
+check "attest and github-release download the same patterns" same_patterns .github/workflows/release.yml
+sed '/^  attest:$/,/^  upload-to-r2:$/ s/pattern: wolfpkcs11-\*$/pattern: wolfpkcs11-tpm-*/' \
+  .github/workflows/release.yml >"$tmp/drift.yml"
+if grep -q 'pattern: wolfpkcs11-tpm-\*$' "$tmp/drift.yml" && ! same_patterns "$tmp/drift.yml"; then
+  ok "a pattern drift is detected"
+else
+  bad "a pattern drift is not detected"
+fi
+
 echo "release-files tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
