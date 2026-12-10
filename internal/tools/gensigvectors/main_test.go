@@ -48,7 +48,7 @@ func TestGenMarksTestOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, _ := filepath.Glob(filepath.Join(out, "*.json"))
-	if len(files) != 7 {
+	if len(files) != 8 {
 		t.Fatalf("files %v", files)
 	}
 	for _, f := range files {

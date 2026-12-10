@@ -1,9 +1,10 @@
 // Package sigvectors checks the signed-vault test vectors
 // (testdata/vectors/signed, schema "pqvolt-signed-vector/1"): hybrid signing
 // keys and signatures, the environment key and master-key ID, the vault ID,
-// canonical JSON, signed files and the self-wrapped signing seed. The Go tests
-// run it on the committed files and the apps run it through pkg/mobile, so
-// every platform checks the same bytes.
+// canonical JSON, signed files, the self-wrapped signing seed and a small
+// signed vault (plan S2; its check writes the files to a temporary
+// directory). The Go tests run it on the committed files and the apps run it
+// through pkg/mobile, so every platform checks the same bytes.
 //
 // TEST ONLY: every private key, seed and master key in the vectors is public.
 // The formats they pin are frozen at the 1.0.25.4 release.
@@ -205,6 +206,9 @@ func Check(raw []byte) error {
 	case KindSigningSeedWrap:
 		x := &SigningSeedWrapVector{}
 		v, check = x, func() error { return checkSeedWrap(x) }
+	case KindSignedVault:
+		x := &SignedVaultVector{}
+		v, check = x, func() error { return checkSignedVault(x) }
 	}
 	if h.Schema != Schema || check == nil {
 		return fmt.Errorf("sigvectors: %s: unsupported", h.Name)

@@ -3,9 +3,10 @@
 // there). Like genvectors it writes missing files only; -force overwrites,
 // which breaks every implementation that pinned them. All kinds are
 // deterministic except the signing-seed wraps (ML-KEM encapsulation and the
-// classical half are randomized; those vectors are decrypt-only). The wraps
-// reuse the published TEST-ONLY keys of testdata/vectors/p256-default.json
-// and rsa-default.json.
+// classical half are randomized; those vectors are decrypt-only) and the
+// small signed vault (random root key, wraps and nonces; check-only). The
+// wraps and the vault reuse the published TEST-ONLY keys of
+// testdata/vectors/p256-default.json and rsa-default.json.
 package main
 
 import (
@@ -45,6 +46,7 @@ var jobs = []job{
 	{"signing-seed-wrap-rsa.json", sv.KindSigningSeedWrap, func(in string) (any, error) {
 		return genSeedWrap(in, "rsa-default.json", "signing-seed-wrap-rsa", seedFrom(0x60))
 	}},
+	{"vault-small.json", sv.KindSignedVault, genSignedVault},
 }
 
 func header(name, kind, desc string) sv.Header {

@@ -18,8 +18,8 @@ func TestCommittedSignedVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 7 {
-		t.Fatalf("checked %d files, want 7", n)
+	if n != 8 {
+		t.Fatalf("checked %d files, want 8", n)
 	}
 }
 
@@ -33,6 +33,7 @@ var tamperPaths = map[string][]string{
 	KindCanon:           {"accept.0.out", "accept.3.in", "accept.12.out"},
 	KindSignedFile:      {"vault_id", "path", "signer", "public.ed25519", "public.mldsa65", "file.sig.ed25519", "file.sig.mldsa65", "file.version", "hash", "file_hash"},
 	KindSigningSeedWrap: {"machine_id", "expected_seed_b64", "expected_public.ed25519", "expected_public.mldsa65", "wrapped.classical.ct", "wrapped.pq.ct", "wrapped.nonce", "wrapped.wrapped_seed", "pq.encapsulation_key_b64"},
+	KindSignedVault:     {"layout", "pinned_vault_id", "machine.id", "machine.pq.encapsulation_key_b64", "expect.secret.value", "expect.members.1.status"},
 }
 
 // tamper changes the value at path (dot-separated; numbers index arrays):
@@ -111,7 +112,7 @@ func child(t *testing.T, v any, key, path string) any {
 
 func TestCheckRejectsTampered(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
-	if err != nil || len(files) != 7 {
+	if err != nil || len(files) != 8 {
 		t.Fatalf("files %v %v", files, err)
 	}
 	seen := map[string]bool{}
@@ -169,5 +170,42 @@ func TestCheckRejectsUnsupported(t *testing.T) {
 	}
 	if err := Check(unknown); err == nil {
 		t.Fatal("unknown field accepted")
+	}
+}
+
+func TestSignedVaultVectorNegatives(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(dir, "vault-small.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v SignedVaultVector
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Negatives) != 4 {
+		t.Fatalf("negatives %d", len(v.Negatives))
+	}
+	if err := checkVaultFiles(&v, v.Files, v.PinnedVaultID); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range v.Negatives {
+		files, pinned, err := applyNegative(&v, n)
+		if err != nil {
+			t.Fatalf("%s: %v", n.Why, err)
+		}
+		if err := checkVaultFiles(&v, files, pinned); err == nil {
+			t.Fatalf("%s: accepted", n.Why)
+		} else {
+			t.Logf("%s: %v", n.Why, err)
+		}
+	}
+	// A negative that changes nothing is a broken vector.
+	if _, _, err := applyNegative(&v, VaultNegative{Why: "nothing"}); err == nil {
+		t.Fatal("empty negative accepted")
+	}
+	// Dropping a file the check needs fails too.
+	delete(v.Files, "members/genesis.json")
+	if err := checkVaultFiles(&v, v.Files, v.PinnedVaultID); err == nil {
+		t.Fatal("vault without genesis accepted")
 	}
 }
