@@ -40,6 +40,8 @@ sealed interface Screen {
     data class Secret(val repoId: String, val project: String, val env: String, val key: String?) : Screen
     data class Join(val repoId: String) : Screen
     data class Grant(val repoId: String, val project: String, val env: String) : Screen
+    /** Show QR: the repo's onboarding link (`pqvolt mobile link`) as a QR code. */
+    data class RepoQr(val repoId: String) : Screen
     data object License : Screen
 }
 
@@ -216,6 +218,10 @@ class AppState(
     /** Bumped whenever an Edit-filled draft is dropped; the Secret screen keys its draft on it. */
     var editDrops by mutableStateOf(0); private set
 
+    /** Show QR: the link drawn (repo only unless [qrIncludeToken]); null when there is none. */
+    var qrLink by mutableStateOf<String?>(null); private set
+    /** Show QR: "Include this device's token". Off whenever a screen opens and on every stop. */
+    var qrIncludeToken by mutableStateOf(false); private set
 
     fun start() = launchOp {
         val (der, name) = withContext(io) { device.publicDer() to device.name }
@@ -255,6 +261,8 @@ class AppState(
     /** Screen change: drop values and per-repo status so no screen shows another repo's state. */
     private fun leave() {
         dropSecrets()
+        qrIncludeToken = false
+        qrLink = null
         pendingHost = null
         message = null
         grantHint = null
@@ -302,6 +310,7 @@ class AppState(
                 machineId = id
                 suggestedName = naming.suggestName(json, deviceName)
             }
+            is Screen.RepoQr -> qrLink = repoLinkFor(s.repoId, null)
             is Screen.Secret, Screen.Settings, Screen.License -> Unit
         }
     }
@@ -715,6 +724,55 @@ class AppState(
         hasToken = t.isNotEmpty()
     }
 
+    // --- Show QR (the same link as `pqvolt mobile link`) --------------------------
+
+    /** Whether [repoId] has a QR: GitHub repos only (the link format is GitHub-only). */
+    fun canShowQr(repoId: String): Boolean {
+        val url = repos.firstOrNull { it.id == repoId }?.url ?: return false
+        return runCatching { naming.repoLink(url, null) }.isSuccess
+    }
+
+    private fun repoLinkFor(repoId: String, token: String?): String {
+        val url = repos.firstOrNull { it.id == repoId }?.url
+            ?: throw IllegalStateException("unknown repo $repoId")
+        return naming.repoLink(url, token)
+    }
+
+    /**
+     * The "Include this device's token" switch. On: the GitHub token stored on
+     * this phone goes into the QR (Go BuildLink checks it); without a stored
+     * token the switch stays off and says why. Off: repo only again.
+     */
+    fun includeTokenInQr(on: Boolean) {
+        val s = screen as? Screen.RepoQr ?: return
+        if (!on) {
+            qrIncludeToken = false
+            qrLink = runCatching { repoLinkFor(s.repoId, null) }.getOrNull()
+            return
+        }
+        launchOp(s.repoId) {
+            val gen = stops
+            val token = withContext(io) { tokens.load() }
+            if (token.isNullOrEmpty()) {
+                message = UiMessage("No GitHub token is stored on this phone: set one in Settings first", UiMessage.Kind.ERROR)
+                return@launchOp
+            }
+            val link = repoLinkFor(s.repoId, token)
+            // Stopped or navigated away meanwhile: never show the token later.
+            if (stops != gen || screen != s) return@launchOp
+            qrLink = link
+            qrIncludeToken = true
+        }
+    }
+
+    /** Back to the repo-only QR (stop): the token never stays on screen in the background. */
+    private fun dropQrToken() {
+        if (!qrIncludeToken) return
+        qrIncludeToken = false
+        val s = screen as? Screen.RepoQr
+        qrLink = s?.let { runCatching { repoLinkFor(it.repoId, null) }.getOrNull() }
+    }
+
     // --- QR onboarding ------------------------------------------------------------
 
     fun startScan() {
@@ -765,6 +823,7 @@ class AppState(
     /** Activity stopped (background, screen off): zero master keys, drop shown values. */
     fun onStop() {
         dropSecrets()
+        dropQrToken()
         unlocked = emptySet()
         stops++
         val c = client ?: return
@@ -801,6 +860,7 @@ class AppState(
         is Screen.Secret -> s.repoId
         is Screen.Join -> s.repoId
         is Screen.Grant -> s.repoId
+        is Screen.RepoQr -> s.repoId
         Screen.Repos, Screen.Settings, Screen.License -> null
     }
 

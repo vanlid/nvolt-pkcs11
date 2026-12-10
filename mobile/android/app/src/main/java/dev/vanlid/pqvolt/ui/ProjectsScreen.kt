@@ -58,6 +58,12 @@ fun ProjectsScreen(state: AppState, s: Screen.Repo) {
             OutlinedButton(onClick = { state.sync(s.repoId) }, enabled = !state.busy) { Text("Sync") }
             OutlinedButton(onClick = { state.push(s.repoId) }, enabled = !state.busy) { Text("Push") }
         }
+        // GitHub repos only: the link format (and so the QR) is GitHub-only.
+        if (state.canShowQr(s.repoId)) {
+            ActionRow {
+                OutlinedButton(onClick = { state.open(Screen.RepoQr(s.repoId)) }) { Text("Show QR") }
+            }
+        }
         Text("Projects", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
         ItemList(state.projects, label = { it.ifEmpty { "(project vault)" } }) { state.open(Screen.Envs(s.repoId, it)) }
     }

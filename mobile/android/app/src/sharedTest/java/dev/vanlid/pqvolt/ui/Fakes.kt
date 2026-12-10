@@ -274,6 +274,13 @@ class FakeNaming : Naming {
 
     override fun repoUrlInfo(url: String): RepoUrlInfo = REPO_URLS[url] ?: throw Exception(BAD_REPO_URL_ERROR)
 
+    override fun repoLink(repo: String, token: String?): String {
+        if (!Regex("^https://github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$").matches(repo)) {
+            throw Exception("repo must be https://github.com/<owner>/<repo>")
+        }
+        return "nvolt://add?repo=" + java.net.URLEncoder.encode(repo, "UTF-8") + (token?.let { "&token=$it" } ?: "")
+    }
+
     override fun parseLink(uri: String): OnboardingLink = when (uri) {
         LINK -> OnboardingLink("https://github.com/acme/new-vault", null)
         TOKEN_LINK -> OnboardingLink("https://github.com/acme/new-vault", "github_pat_SECRET123")

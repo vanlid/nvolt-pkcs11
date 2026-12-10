@@ -30,6 +30,14 @@ interface Naming {
 
     /** Checks a typed repo URL as AddRepo does (Go RepoURLInfo); throws with Go's error text otherwise. */
     fun repoUrlInfo(url: String): RepoUrlInfo
+
+    /**
+     * Show QR: the onboarding link for a GitHub [repo] URL, with [token] (the
+     * GitHub token) only when non-null. Go BuildLink, the same builder as
+     * `pqvolt mobile link`; throws for other git hosts (no host token ever
+     * goes into a QR). Errors never contain the token.
+     */
+    fun repoLink(repo: String, token: String?): String
 }
 
 /**
@@ -69,6 +77,8 @@ object GoNaming : Naming {
         val o = JSONObject(Mobile.repoURLInfo(url))
         return RepoUrlInfo(o.getString("url"), o.getString("host"), o.getBoolean("github"), o.getString("username"))
     }
+
+    override fun repoLink(repo: String, token: String?): String = Mobile.buildLink(repo, token.orEmpty())
 }
 
 /**

@@ -280,5 +280,23 @@ class AppFlowsTest {
         rule.waitGone("s3cret-value")
     }
 
-
+    /** Show QR draws Go BuildLink's link: repo only, the token only when switched on, off again on reopen. */
+    @Test
+    fun showQrUsesGoLinkAndTokenResets() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("Show QR")
+        rule.waitUntil(WAIT_MS) { state.qrLink != null }
+        assertEquals(GoNaming.repoLink("https://github.com/acme/vault", null), state.qrLink)
+        rule.onNodeWithTag(INCLUDE_TOKEN_TAG).performScrollTo().performClick()
+        rule.waitUntil(WAIT_MS) { state.qrIncludeToken }
+        assertEquals(GoNaming.repoLink("https://github.com/acme/vault", "github_pat_x"), state.qrLink)
+        rule.clickText("Back")
+        rule.clickText("Show QR")
+        rule.waitUntil(WAIT_MS) { state.qrLink != null }
+        assertTrue("off again on reopen", !state.qrIncludeToken)
+        assertEquals(GoNaming.repoLink("https://github.com/acme/vault", null), state.qrLink)
+    }
 }

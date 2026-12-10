@@ -1209,5 +1209,58 @@ class FlowsTest {
         assertEquals(2, draftLength())
     }
 
+    // --- 25.3: Show QR -------------------------------------------------------------
 
+    private fun includeToken() = rule.onNodeWithTag(INCLUDE_TOKEN_TAG).performScrollTo()
+
+    @Test
+    fun showQrIsRepoOnlyByDefaultAndTokenResetsOnReopen() {
+        val h = show(joined())
+        click("acme_vault")
+        click("Show QR")
+        rule.onNodeWithTag(REPO_QR_TAG).assertIsDisplayed()
+        includeToken().assertIsOff()
+        assertEquals("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fvault", h.state.qrLink)
+        absent(QR_TOKEN_WARNING)
+
+        includeToken().performClick()
+        includeToken().assertIsOn()
+        assertEquals("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fvault&token=github_pat_x", h.state.qrLink)
+        rule.onNodeWithText(QR_TOKEN_WARNING).assertExists()
+        absent("github_pat_x", substring = true) // never shown as text
+
+        click("Back")
+        click("Show QR")
+        includeToken().assertIsOff()
+        assertTrue("off again on reopen", h.state.qrLink?.contains("token") == false)
+
+        includeToken().performClick()
+        includeToken().assertIsOn()
+        rule.runOnIdle { h.state.onStop() }
+        includeToken().assertIsOff()
+        assertTrue("a stop drops the token", h.state.qrLink?.contains("token") == false)
+    }
+
+    @Test
+    fun showQrWithoutTokenStaysRepoOnly() {
+        val h = show(Harness(tokens = MemTokenStore(null)))
+        click("acme_vault")
+        click("Show QR")
+        includeToken().performClick()
+        seen("No GitHub token is stored on this phone", substring = true)
+        includeToken().assertIsOff()
+        assertTrue(h.state.qrLink?.contains("token") == false)
+    }
+
+    /** Other git hosts have no QR: the link format is GitHub-only, so no host token goes into one. */
+    @Test
+    fun noShowQrForOtherHosts() {
+        val client = FakeVaultClient().apply {
+            repos = """[{"id":"gitlab.com_acme_vault","url":"https://gitlab.com/acme/vault.git","kind":"org"}]"""
+        }
+        show(Harness(client = client))
+        click("gitlab.com_acme_vault")
+        seen("Sync")
+        absent("Show QR")
+    }
 }

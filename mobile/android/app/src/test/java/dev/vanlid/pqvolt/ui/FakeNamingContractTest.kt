@@ -53,6 +53,23 @@ class FakeNamingContractTest {
     }
 
     @Test
+    fun repoLinks() {
+        for (token in listOf(null, "github_pat_x", "github_pat_SECRET123")) {
+            assertEquals(GoNaming.repoLink("https://github.com/acme/vault", token), fake.repoLink("https://github.com/acme/vault", token))
+        }
+        for (url in listOf("https://gitlab.com/acme/vault.git", "https://git.example.com:8443/team/vault")) {
+            assertTrue(url, runCatching { GoNaming.repoLink(url, null) }.isFailure)
+            assertTrue(url, runCatching { fake.repoLink(url, null) }.isFailure)
+            val err = runCatching { GoNaming.repoLink(url, "glpat-SECRET123") }.exceptionOrNull()
+            assertTrue("Go's error never contains the token", err != null && !err.message.orEmpty().contains("SECRET123"))
+        }
+        // The link Show QR draws parses back to the same repo and token.
+        val link = GoNaming.parseLink(GoNaming.repoLink("https://github.com/acme/vault", "github_pat_x"))
+        assertEquals("https://github.com/acme/vault", link.repo)
+        assertEquals("github_pat_x", link.token)
+    }
+
+    @Test
     fun links() {
         for (uri in listOf(LINK, TOKEN_LINK)) {
             val go = GoNaming.parseLink(uri)
