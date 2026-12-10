@@ -152,3 +152,56 @@ func TestBuildRoundTrip(t *testing.T) {
 		t.Error("Build must refuse a bad token")
 	}
 }
+
+// vault is reserved for 1.0.25.4: parsed and returned, strict, at most once.
+func TestParseVaultReserved(t *testing.T) {
+	for _, uri := range []string{
+		"nvolt://add?repo=https://github.com/org/repo&vault=sha256:AbC-12_x.y",
+		"nvolt://add?vault=sha256%3AAbC-12_x.y&repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&token=ghp_abc",
+	} {
+		l, err := Parse(uri)
+		if err != nil || l.Repo != "https://github.com/org/repo" || l.Vault != "sha256:AbC-12_x.y" {
+			t.Errorf("Parse(%q) = %+v, %v", uri, l, err)
+		}
+	}
+	if l, err := Parse("nvolt://add?repo=https://github.com/org/repo"); err != nil || l.Vault != "" {
+		t.Errorf("no vault: %+v, %v", l, err)
+	}
+	for _, uri := range []string{
+		"nvolt://add?repo=https://github.com/org/repo&vault=",
+		"nvolt://add?repo=https://github.com/org/repo&vault=a&vault=b",
+		"nvolt://add?repo=https://github.com/org/repo&vault=a%2Fb",
+		"nvolt://add?repo=https://github.com/org/repo&vault=a%20b",
+		"nvolt://add?repo=https://github.com/org/repo&vault=-abc",
+		"nvolt://add?repo=https://github.com/org/repo&vault=" + strings.Repeat("a", 129),
+		"nvolt://add?vault=abc",
+	} {
+		if l, err := Parse(uri); err == nil {
+			t.Errorf("Parse(%q) = %+v, want an error", uri, l)
+		}
+	}
+}
+
+func TestEncodeVaultRoundTrip(t *testing.T) {
+	in := Link{Repo: "org/repo", Token: tok, Vault: "sha256:abcDEF012"}
+	uri, err := Encode(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&vault=sha256%3AabcDEF012&token=" + tok
+	if uri != want {
+		t.Fatalf("Encode = %q, want %q", uri, want)
+	}
+	l, err := Parse(uri)
+	if err != nil || l != (Link{Repo: "https://github.com/org/repo", Token: tok, Vault: in.Vault}) {
+		t.Fatalf("round trip: %+v, %v", l, err)
+	}
+	if _, err := Encode(Link{Repo: "org/repo", Vault: "bad vault"}); err == nil {
+		t.Fatal("Encode must refuse a bad vault ID")
+	}
+	// Build is Encode without a vault: no vault parameter appears.
+	b, err := Build("org/repo", "")
+	if err != nil || strings.Contains(b, "vault") {
+		t.Fatalf("Build = %q, %v", b, err)
+	}
+}

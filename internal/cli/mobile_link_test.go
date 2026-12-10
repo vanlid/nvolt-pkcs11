@@ -189,3 +189,24 @@ func TestMobileLinkWarningKeepsToken(t *testing.T) {
 		t.Fatalf("help text still says to delete the token afterwards")
 	}
 }
+
+// The CLI and the apps' "Show QR" encode the same link: runMobileLink's QR is
+// exactly mobile.BuildLink's output, with and without the token.
+func TestMobileLinkMatchesAppBuilder(t *testing.T) {
+	for _, withToken := range []bool{false, true} {
+		var buf bytes.Buffer
+		read := func() (string, error) { return linkTestToken, nil }
+		if err := runMobileLink(&buf, "https://github.com/org/repo.git", withToken, true, read); err != nil {
+			t.Fatal(err)
+		}
+		tok := ""
+		if withToken {
+			tok = linkTestToken
+		}
+		app, err := mobile.BuildLink("https://github.com/org/repo", tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkQR(t, buf.String(), app, true)
+	}
+}

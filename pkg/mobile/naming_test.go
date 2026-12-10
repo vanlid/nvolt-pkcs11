@@ -7,6 +7,7 @@ import (
 
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/link"
 )
 
 func TestMachineIDMatchesCLI(t *testing.T) {
@@ -117,5 +118,50 @@ func TestJoinValidatesMachineName(t *testing.T) {
 	ms, err := c.ListMachines(id)
 	if err != nil || !strings.Contains(ms, `"id":"`+mid+`"`) {
 		t.Fatalf("machine %s not listed: %s, %v", mid, ms, err)
+	}
+}
+
+func TestBuildLink(t *testing.T) {
+	const tok = "github_pat_11ABCDEFG0123456789_abcdefXYZ"
+	for _, repo := range []string{"https://github.com/org/repo", "https://github.com/org/repo.git", " org/repo "} {
+		// Repo only by default: no token parameter.
+		uri, err := BuildLink(repo, "")
+		if err != nil || uri != "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo" {
+			t.Fatalf("BuildLink(%q) = %q, %v", repo, uri, err)
+		}
+		if s, err := ParseLink(uri); err != nil || s != `{"repo":"https://github.com/org/repo","token":""}` {
+			t.Fatalf("round trip = %s, %v", s, err)
+		}
+		// The token only when asked, and the same bytes as the CLI's builder.
+		uri, err = BuildLink(repo, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cli, _ := link.Build(repo, tok)
+		if uri != cli {
+			t.Fatalf("BuildLink = %q, CLI link.Build = %q", uri, cli)
+		}
+		s, err := ParseLink(uri)
+		if err != nil || s != `{"repo":"https://github.com/org/repo","token":"`+tok+`"}` {
+			t.Fatalf("round trip with token = %s, %v", s, err)
+		}
+	}
+	// A link carrying the reserved vault field still parses.
+	if s, err := ParseLink("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&vault=sha256%3Aabc"); err != nil ||
+		s != `{"repo":"https://github.com/org/repo","token":"","vault":"sha256:abc"}` {
+		t.Fatalf("ParseLink with vault = %s, %v", s, err)
+	}
+	// Never a QR for another git host (no host tokens in a QR), never a bad
+	// token, and the error never echoes the token.
+	for _, repo := range []string{"https://gitlab.com/org/repo", "https://git.example.com/a/b", "http://github.com/org/repo", ""} {
+		if uri, err := BuildLink(repo, ""); err == nil {
+			t.Errorf("BuildLink(%q) = %q, want an error", repo, uri)
+		}
+		if _, err := BuildLink(repo, tok); err == nil || strings.Contains(err.Error(), tok) {
+			t.Errorf("BuildLink(%q, token): %v", repo, err)
+		}
+	}
+	if _, err := BuildLink("org/repo", "glpat-secret value"); err == nil || strings.Contains(err.Error(), "glpat") {
+		t.Errorf("bad token: %v", err)
 	}
 }
