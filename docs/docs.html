@@ -380,9 +380,9 @@ pqvolt rebind --software --privkey ~/.ssh/id_ed25519   # also: re-point a moved 
                 <h2>pqvolt vault / status</h2>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>pqvolt status                    # vaults, projects, environments, machines, protection, pending rotations
+                    <code>pqvolt status                    # vaults, projects, environments, machines with protection tags, pending rotations
 pqvolt status -p myproject -e staging
-pqvolt vault show                # machines, fingerprints, access, environments
+pqvolt vault show                # machines, protection tags, fingerprints, access, environments
 pqvolt vault verify              # encrypted files, wraps, fingerprints, keyinfo.json
 pqvolt vault policy              # show the policy
 pqvolt vault policy --min-scheme hybrid</code>
@@ -589,6 +589,20 @@ pqvolt vault policy --min-scheme v1</code>
                     </tbody>
                 </table>
                 <p>A file key (<code>~/.nvolt/private_key.pem</code>) is protected by file permissions and disk encryption only. With <code>pin_mode none</code> pqvolt prints one line saying what that means for the token in use.</p>
+                <h3>Protection tags</h3>
+                <p><code>pqvolt status</code> (this machine and the Registered Machines table), <code>machine list</code>, <code>vault show</code> and <code>pkcs11 list</code> (per token) also show short tags, e.g. <code>[hw, pq:fido2]</code> for a YubiKey machine with a FIDO2-sealed ML-KEM key:</p>
+                <table>
+                    <thead><tr><th>Tag</th><th>Meaning</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>sw</code></td><td>software key: a file key (<code>private_key.pem</code>, an SSH key file) or a software token</td></tr>
+                        <tr><td><code>tpm</code></td><td>TPM-bound key, PIN checked by the TPM</td></tr>
+                        <tr><td><code>tpm, sw-pin</code></td><td>TPM-bound key, PIN checked in software (a p11/rc1 store not yet migrated)</td></tr>
+                        <tr><td><code>hw</code></td><td>PIN in hardware: YubiKey/PIV, Secure Enclave, an HSM slot</td></tr>
+                        <tr><td><code>p11</code></td><td>another machine's PKCS#11 token whose kind its vault record does not tell</td></tr>
+                        <tr><td><code>pq:&lt;sealer&gt;</code></td><td>hybrid machine (ML-KEM key), seed sealed by <code>sw</code>, <code>keychain</code>, <code>tpm</code> or <code>fido2</code>; no <code>pq</code> tag: classical only</td></tr>
+                    </tbody>
+                </table>
+                <p>This machine's tags in <code>status</code> come from its token. Other machines' tags come from their vault record (the module name), so there <code>tpm</code> only says "TPM-bound": where the PIN is checked shows on that machine's own <code>status</code>.</p>
             </section>
 
             <section id="known-limits">

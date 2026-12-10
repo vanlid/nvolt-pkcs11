@@ -295,6 +295,21 @@ X25519 on a TPM). EC keys need a module that offers ECDH.
 
 A file key (`~/.nvolt/private_key.pem`) is protected by file permissions and disk encryption only.
 
+**Protection tags.** `pqvolt status` (this machine and the Registered Machines table), `machine list`, `vault show` and
+`pkcs11 list` (per token) also show short tags, e.g. `[hw, pq:fido2]` for a YubiKey machine with a FIDO2-sealed ML-KEM key:
+
+| Tag | Meaning |
+|---|---|
+| `sw` | software key: a file key (`private_key.pem`, an SSH key file) or a software token (`software token`) |
+| `tpm` | TPM-bound key, PIN checked by the TPM (`TPM-bound, PIN checked by TPM`) |
+| `tpm, sw-pin` | TPM-bound key, PIN checked in software (`TPM-bound key, PIN in software`) |
+| `hw` | PIN in hardware: YubiKey/PIV, Secure Enclave, an HSM slot (`PIN in hardware`) |
+| `p11` | another machine's PKCS#11 token whose kind its vault record does not tell |
+| `pq:<sealer>` | hybrid machine (ML-KEM key), seed sealed by `sw`, `keychain`, `tpm` or `fido2`; no `pq` tag: classical only |
+
+This machine's tags in `status` come from its token. Other machines' tags come from their vault record (the module name),
+so there `tpm` only says "TPM-bound": where the PIN is checked shows on that machine's own `status`.
+
 **PIN modes** (`--pkcs11-pin-mode`): `prompt` (default, hidden input), `env` (`NVOLT_PKCS11_PIN`), `none`. With `none`, a
 TPM key is still bound to the machine, but anyone using the unlocked machine can use it; pqvolt prints one line saying so.
 
@@ -337,7 +352,7 @@ Every command accepts the global flags `-v/--verbose`, `--debug`, `-q/--quiet`, 
 | `pqvolt run [command]` | run a command with the secrets as environment variables: `-e`, `-p` (repeatable), `-c "cmd"` |
 | `pqvolt sync` | re-wrap keys for all machines in an environment: `-e`, `--rotate`, `--auto-grant` |
 | `pqvolt rotate` | new master key for an environment, re-encrypts its secrets, wraps for every machine with access: `-e`, `-p`, `--all-envs` |
-| `pqvolt status` | tree of vaults, projects, environments, machines; this machine's protection; pending rotations: `-p`, `-e` |
+| `pqvolt status` | tree of vaults, projects, environments, machines with [protection tags](#protection-levels); this machine's protection; pending rotations: `-p`, `-e` |
 | `pqvolt vault show` | machines, fingerprints, access, environments |
 | `pqvolt vault verify` | check encrypted files, wraps, machine fingerprints, `keyinfo.json` |
 | `pqvolt vault accept-rewrite [--yes]` | accept a rewritten remote history of the shared vault repo after reviewing it (see below) |
@@ -367,7 +382,7 @@ pqvolt vault policy --min-scheme hybrid
 | `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA) |
 | `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p`; asks whether the device shows the printed machine code, `--fingerprint <code>` compares instead (scripts) |
 | `pqvolt machine show` | this machine's ID and machine code; `--qr` also prints its machine QR for the apps' "Approve by scan" |
-| `pqvolt machine list` | list machines with access, with their machine codes |
+| `pqvolt machine list` | list machines with access, with their machine codes and [protection tags](#protection-levels) |
 | `pqvolt machine rm <name>...` | remove machines and their wraps everywhere, then rotate each affected environment's master key: `--no-rotate`, `--force` |
 | `pqvolt machine upgrade` | give this machine an ML-KEM-768 key and rewrap its own wraps as hybrid: `--sealer`, `--publish-sealed`, `--rotate-pq`, `--republish-pq`, `--force` |
 | `pqvolt machine forget [<id>]` | delete what this computer holds of a machine identity's keys: `--retired`, `--force`, `--yes` |
