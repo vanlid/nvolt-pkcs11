@@ -144,7 +144,7 @@
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
                 </div>
-                <p>It downloads the release asset for your OS and architecture from GitHub Releases, checks it against the release's <code>SHA256SUMS</code>, installs <code>pqvolt</code> in <code>/usr/local/bin</code> and adds <code>nvolt</code> as an alias (a symlink; a copy on Windows). <code>PQVOLT_TAG=dev</code> or <code>PQVOLT_TAG=&lt;tag&gt;</code> picks another release, <code>PQVOLT_INSTALL_DIR</code> another directory (<code>NVOLT_TAG</code>/<code>NVOLT_INSTALL_DIR</code> work too).</p>
+                <p>It downloads the release asset for your OS and architecture from GitHub Releases, checks it against the release's <code>SHA256SUMS</code>, installs <code>pqvolt</code> in <code>/usr/local/bin</code> and adds <code>nvolt</code> as an alias (a symlink; a copy on Windows), then prints the installed binary's version and warns when another <code>pqvolt</code> comes first in your <code>PATH</code>. Release assets carry GitHub build attestations (<a href="https://github.com/pqvolt/pqvolt/blob/dist/SECURITY.md#verifying-a-release">verifying a release</a>). <code>PQVOLT_TAG=dev</code> or <code>PQVOLT_TAG=&lt;tag&gt;</code> picks another release, <code>PQVOLT_INSTALL_DIR</code> another directory (<code>NVOLT_TAG</code>/<code>NVOLT_INSTALL_DIR</code> work too).</p>
 
                 <h3>Release candidates and dev builds</h3>
                 <p>Every release carries its own <code>install.sh</code>:</p>

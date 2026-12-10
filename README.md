@@ -100,7 +100,9 @@ curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 ```
 
 The script picks the release asset for your OS and architecture, checks it against the release's `SHA256SUMS`,
-installs it as `pqvolt` in `/usr/local/bin` and adds `nvolt` as an alias (a symlink; a copy on Windows).
+installs it as `pqvolt` in `/usr/local/bin` and adds `nvolt` as an alias (a symlink; a copy on Windows). It prints
+the version of the binary it just installed, and warns when another `pqvolt` comes first in your `PATH`. Release assets
+carry GitHub build attestations; see [Verifying a release](SECURITY.md#verifying-a-release).
 
 - `PQVOLT_TAG=dev` installs the rolling dev build, `PQVOLT_TAG=<tag>` a specific release (e.g. a release candidate).
 - `PQVOLT_INSTALL_DIR=<dir>` installs somewhere else.

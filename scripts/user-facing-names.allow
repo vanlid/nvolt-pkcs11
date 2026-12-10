@@ -27,6 +27,7 @@ Makefile :: nvolt-alias :: make target for the alias symlink
 Makefile :: nvolt-se :: old make target name of the SE helper (alias target)
 Makefile :: \./cmd/nvolt :: cmd/nvolt builds the alias binary (go install keeps working)
 SECURITY.md :: its `nvolt` alias :: scope covers the alias binary
+SECURITY.md :: alias copies `nvolt-windows- :: the Windows nvolt-*.exe release asset copies verify with the pqvolt-* attestation
 docs/pkcs11-yubikey-runbook.md :: command name `nvolt` is an alias :: runbook names the alias once
 
 # --- Names on disk, on tokens, in key stores (pinned by internal/compat) ---------------

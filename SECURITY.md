@@ -32,6 +32,35 @@ applies, a CVE. Reporters are credited in the advisory unless they prefer not to
 Only the **latest release** gets security fixes. Release candidates and `dev` builds are for testing
 and are fixed by the next build.
 
+## Verifying a release
+
+Release assets are built by `.github/workflows/release.yml` and carry a GitHub artifact attestation
+(SLSA build provenance, signed through Sigstore): the CLI binaries, the standalone TPM modules
+(`wolfpkcs11-tpm-*`), `pqvolt-android-unsigned.apk`, `pqvolt-ios.ipa` and `SHA256SUMS`. All of them are
+built on GitHub-hosted runners except `pqvolt-ios.ipa`, which is built on the project's own Mac runner
+when it is up (verify that one without `--deny-self-hosted-runners`). `SHA256SUMS` lists every asset (also `install.sh` and the NOTICE), so a checksum match
+against an attested `SHA256SUMS` covers the files that have no attestation of their own. Check a
+download with the GitHub CLI:
+
+```bash
+gh attestation verify pqvolt-linux-amd64 --repo pqvolt/pqvolt \
+  --signer-workflow pqvolt/pqvolt/.github/workflows/release.yml \
+  --source-ref refs/tags/<tag> --deny-self-hosted-runners
+```
+
+The signed `pqvolt-android.apk` is signed with our release key on our own machine (`deploy/signer`),
+not on GitHub. After the signer has uploaded it, a release.yml job without any key checks that it holds
+exactly the attested unsigned APK's files and carries our certificate
+(`c5b2c963c131ca64970578faa16302b930cd10a95d91ce0910fb88aa2b9ff65a`), then attests it and the final
+`SHA256SUMS` (which now lists the signed APK). That attestation says GitHub's release workflow checked
+it, not that GitHub signed it. `SHA256SUMS` therefore has two attested versions per release: the one
+published first and the one with the signed APK's line.
+
+The Windows alias copies `nvolt-windows-*.exe` are byte-identical to `pqvolt-windows-*.exe` and verify
+with that attestation (verification is by digest). Releases before 1.0.25.3 attest only the
+CLI binaries and the app files, and rc2 and older are attested to `vanlid/nvolt-pkcs11`, the
+repository's old name.
+
 ## Scope
 
 In scope: this repository: the `pqvolt` CLI (and its `nvolt` alias), the vault format and hybrid
