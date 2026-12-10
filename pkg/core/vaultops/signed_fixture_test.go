@@ -112,7 +112,8 @@ func newSignedBase(t *testing.T, layout string) *signedFix {
 	return f
 }
 
-// newSignedFixture: base + B vouched + keyinfo for prod.
+// newSignedFixture: base + B vouched + keyinfo for prod + secret API_KEY
+// ("s3cret", written by A).
 func newSignedFixture(t *testing.T, layout string) *signedFix {
 	t.Helper()
 	f := newSignedBase(t, layout)
@@ -125,6 +126,11 @@ func newSignedFixture(t *testing.T, layout string) *signedFix {
 		t.Fatal(err)
 	}
 	f.write(lp, ki)
+	w, err := f.open().PutSecret(f.env, "API_KEY", "s3cret", f.mk, f.a.signer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.lp("secrets/prod/API_KEY.enc.json"), w.Data)
 	return f
 }
 

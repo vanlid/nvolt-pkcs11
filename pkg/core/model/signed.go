@@ -55,3 +55,14 @@ type EnvPending struct {
 	Env     string         `json:"env"`
 	Removed []PendingEntry `json:"removed"`
 }
+
+// SecretV3 is a signed vault's secret file: AES-256-GCM under the master key
+// whose ID is KeyID, with AAD binding project, environment, key name and key
+// ID. Data is base64(ciphertext||tag), Nonce base64 (12 bytes). Signed by a
+// member and the environment key.
+type SecretV3 struct {
+	Version int    `json:"version"`
+	KeyID   string `json:"key_id"`
+	Data    string `json:"data"`
+	Nonce   string `json:"nonce"`
+}
