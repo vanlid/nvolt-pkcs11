@@ -87,13 +87,14 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "is_dev=$IS_DEV" >> "$GITHUB_OUTPUT"
 
-      # The darwin-arm64 smoke runs on vanlid-mac (the on-demand Tart VM on the
-      # Mac mini) when it is on and its heartbeat is at most 15 min old, the same
-      # rule as ci.yml (.github/scripts/ci-only.sh); otherwise on macos-latest.
-      # Only the smoke: release binaries and the IPA stay on GitHub-hosted
-      # runners (attested builds). The 25.2 final's hosted darwin-arm64 smoke
-      # was never picked up and the publish gate refused (2026-12-09).
-      - name: Pick the macOS smoke runner
+      # The darwin-arm64 smoke and the IPA build run on vanlid-mac (the
+      # on-demand Tart VM on the Mac mini) when it is on and its heartbeat is at
+      # most 15 min old, the same rule as ci.yml (.github/scripts/ci-only.sh);
+      # otherwise on macos-latest. The 25.2 final's hosted darwin-arm64 smoke
+      # was never picked up twice ("capacity constraints") and the publish gate
+      # refused. darwin-amd64 stays on the hosted Intel runner (the Mac mini is
+      # arm64); the CLI binaries stay cross-built on ubuntu.
+      - name: Pick the macOS runner
         id: mac
         env:
           MAC_RUNNER: ${{ vars.MAC_RUNNER }}
@@ -106,7 +107,7 @@ jobs:
             && [ $((now - seen)) -le 900 ] && [ $((now - seen)) -ge -300 ]; then
             mac=vanlid-mac
           fi
-          echo "macOS smoke runner: $mac"
+          echo "macOS runner: $mac"
           echo "mac_runner=$mac" >> "$GITHUB_OUTPUT"
 
   build:
@@ -573,7 +574,10 @@ jobs:
     # Pushes to develop build the CLI only (user 2026-12-06: the dev app needs its
     # own app ID, version and key first, 25.3 item 1); tags and manual runs build the apps.
     if: ${{ github.ref != 'refs/heads/develop' }}
-    runs-on: macos-latest
+    # vanlid-mac when it is up (see "Pick the macOS runner"; user 2026-12-10:
+    # hosted macOS arm64 had no capacity). Cold path only: no warm-layer
+    # caches, so the release IPA is built from scratch as on a hosted runner.
+    runs-on: ${{ needs.version.outputs.mac_runner }}
     timeout-minutes: 60
     steps:
       - name: Checkout code
