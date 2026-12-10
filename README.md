@@ -536,6 +536,11 @@ hardware on Join (Android StrongBox P-256; iOS Secure Enclave P-256) and its ML-
 Face ID/Touch ID unlocks it.
 
 - Add a vault repo by URL or by scanning the QR code from `pqvolt mobile link`; a GitHub token gives the app access to the repo.
+- Other git hosts (GitLab, Gitea/Forgejo/Codeberg, Bitbucket, self-hosted): add the repo by its `https://` URL. The app
+  shows the host and asks once for a token for that host (user name optional; defaults: GitLab, Gitea and others
+  `oauth2`, Bitbucket `x-token-auth`). Each token is stored on the phone for its host only and sent only to that host
+  over https (never to GitHub, never through a redirect to another host). Settings lists the hosts and removes a token.
+  QR codes stay GitHub-only.
 - Join, then have a machine with access grant the phone (`pqvolt machine grant <phone-id> -e <env>`).
 - Reveal, copy (cleared from the clipboard after 60 s), add, edit and delete secrets; push and sync.
 - Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation).
