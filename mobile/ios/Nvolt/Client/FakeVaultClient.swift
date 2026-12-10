@@ -400,6 +400,162 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         }
     }
 
+    // MARK: 25.3 app gaps (new env, rotate, remove machine, .env)
+
+    private var rotations: [EnvKey] = []
+    private var removeLog: [(id: String, rotate: Bool, unlocked: Bool)] = []
+    private var createLog: [String] = []
+    /// Tests: Rotate calls so far ("project/env").
+    var rotateCalls: [String] { mu.withLock { rotations.map { "\($0.project)/\($0.env)" } } }
+    /// Tests: RemoveMachine calls so far; `unlocked`: a Face ID unlock was asked for.
+    var removeCalls: [(id: String, rotate: Bool, unlocked: Bool)] { mu.withLock { removeLog } }
+    /// Tests: CreateEnvironment calls so far ("project/env"; each one is a Face ID in the real app).
+    var createCalls: [String] { mu.withLock { createLog } }
+
+    func createEnvironment(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
+                           reason: String) async throws {
+        await unlockGate?()
+        try await locked {
+            let k = EnvKey(repo: repoID, project: project, env: environment)
+            if !(wraps[k] ?? [:]).isEmpty || !(secrets[k] ?? [:]).isEmpty {
+                let where_ = project.isEmpty ? environment : "\(project)/\(environment)"
+                throw VaultError("environment \(where_) already exists: ask a machine with access to grant this device")
+            }
+            createLog.append("\(project)/\(environment)")
+            if !(projects[repoID] ?? []).contains(project) { projects[repoID, default: []].append(project); projects[repoID]?.sort() }
+            envs["\(repoID)/\(project)", default: []].append(environment)
+            envs["\(repoID)/\(project)"]?.sort()
+            wraps[k] = [identity.machineID: "v2"]
+            secrets[k] = [:]
+            unlocked.insert(k)
+            local[repoID, default: 0] += 1
+        }
+    }
+
+    func rotate(_ repoID: String, project: String, environment: String) async throws {
+        try await locked {
+            let k = EnvKey(repo: repoID, project: project, env: environment)
+            try requireUnlocked(k)
+            pendingRemovals[k] = nil
+            rotations.append(k)
+            local[repoID, default: 0] += 1
+        }
+    }
+
+    private func planLocked(_ repoID: String, machineID: String, selfID: String) throws -> RemovalPlan {
+        guard let m = machines[repoID]?.first(where: { $0.id == machineID }) else {
+            throw VaultError("machine \(machineID) is not in this repo's machine list")
+        }
+        var envList: [RemovalPlan.Env] = []
+        var last: [String] = []
+        var cannot: [String] = []
+        for k in wraps.keys.filter({ $0.repo == repoID }).sorted(by: { ($0.project, $0.env) < ($1.project, $1.env) }) {
+            let w = wraps[k] ?? [:]
+            guard w[machineID] != nil else { continue }
+            let label = k.project.isEmpty ? k.env : "\(k.project)/\(k.env)"
+            let isLast = !w.keys.contains { $0 != machineID }
+            let own = w[selfID] != nil
+            if isLast { last.append(label) } else if !own { cannot.append(label) }
+            envList.append(.init(project: k.project, env: k.env, label: label, lastHolder: isLast, canRotate: own && !isLast))
+        }
+        var reason = ""
+        if machineID == selfID {
+            reason = "this device cannot remove its own machine: remove it from another device or computer"
+        } else if !last.isEmpty {
+            reason = "no other machine could open \(last.joined(separator: ", ")) any more (its secrets would become "
+                + "unreadable): grant another machine first, or retire it with `pqvolt machine rm --force` on a computer"
+        }
+        let canRemove = reason.isEmpty
+        let rotateReason = canRemove && !cannot.isEmpty
+            ? "this device has no access to \(cannot.joined(separator: ", ")), so it cannot rotate the key there; "
+                + "remove without rotating, or from a machine with access" : ""
+        return RemovalPlan(machineID: machineID, hostname: m.hostname, envs: envList, canRemove: canRemove, reason: reason,
+                           canRotate: canRemove && rotateReason.isEmpty, rotateReason: rotateReason, managed: true)
+    }
+
+    func removeMachinePlan(_ repoID: String, machineID: String, selfID: String) async throws -> RemovalPlan {
+        try await locked { try planLocked(repoID, machineID: machineID, selfID: selfID) }
+    }
+
+    func removeMachine(_ repoID: String, machineID: String, identity: RepoIdentity, rotate: Bool,
+                       unlockReason: String?) async throws {
+        if unlockReason != nil { await unlockGate?() }
+        try await locked {
+            let plan = try planLocked(repoID, machineID: machineID, selfID: identity.machineID)
+            guard plan.canRemove else { throw VaultError("remove machine: \(plan.reason)") }
+            if rotate && !plan.canRotate { throw VaultError("remove machine: \(plan.rotateReason)") }
+            let keys = plan.envs.map { EnvKey(repo: repoID, project: $0.project, env: $0.env) }
+            if rotate, unlockReason == nil, let k = keys.first(where: { !unlocked.contains($0) }) {
+                throw VaultError("remove machine: classical key and sealer are required to unlock \(k.project)/\(k.env)")
+            }
+            for k in keys {
+                wraps[k]?[machineID] = nil
+                if rotate {
+                    pendingRemovals[k] = nil
+                    unlocked.insert(k)
+                } else {
+                    pendingRemovals[k, default: []].append(RotationStatus.Removal(
+                        machineID: machineID, removedAt: "2026-12-10T10:00:00Z", removedBy: identity.machineID))
+                }
+            }
+            machines[repoID]?.removeAll { $0.id == machineID }
+            removeLog.append((machineID, rotate, unlockReason != nil))
+            local[repoID, default: 0] += 1
+        }
+    }
+
+    /// A small stand-in for Go's parser (pkg/core/dotenv; the real one is
+    /// tested in Go): comments, blank lines, `export `, quotes, later wins.
+    static func parseDotEnv(_ text: String) throws -> [(String, String)] {
+        var out: [(String, String)] = []
+        for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix("export ") { line = String(line.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
+            guard let eq = line.firstIndex(of: "=") else {
+                throw VaultError("invalid format at line \(i + 1) (expected KEY=VALUE)")
+            }
+            let k = line[..<eq].trimmingCharacters(in: .whitespaces)
+            let v = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            guard !k.isEmpty else { throw VaultError("empty key at line \(i + 1)") }
+            if let j = out.firstIndex(where: { $0.0 == k }) { out[j].1 = v } else { out.append((k, v)) }
+        }
+        if out.isEmpty { throw VaultError("no KEY=VALUE lines found") }
+        return out
+    }
+
+    func previewDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws -> DotEnvPreview {
+        try await locked {
+            let have = secrets[EnvKey(repo: repoID, project: project, env: environment)] ?? [:]
+            let keys = try Self.parseDotEnv(text).map(\.0)
+            return DotEnvPreview(new: keys.filter { have[$0] == nil }.sorted(), replace: keys.filter { have[$0] != nil }.sorted())
+        }
+    }
+
+    func importDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws {
+        try await locked {
+            let k = EnvKey(repo: repoID, project: project, env: environment)
+            try requireUnlocked(k)
+            for (key, value) in try Self.parseDotEnv(text) { secrets[k, default: [:]][key] = value }
+            local[repoID, default: 0] += 1
+        }
+    }
+
+    func exportDotEnv(_ repoID: String, project: String, environment: String) async throws -> String {
+        try await locked {
+            let k = EnvKey(repo: repoID, project: project, env: environment)
+            try requireUnlocked(k)
+            let s = secrets[k] ?? [:]
+            guard !s.isEmpty else { throw VaultError("no secrets in \(environment)") }
+            return s.keys.sorted().map { key in
+                let v = s[key]!
+                let q = v.contains { " \t\n\"'\\".contains($0) } ? "\"" + v.replacingOccurrences(of: "\"", with: "\\\"") + "\"" : v
+                return "\(key)=\(q)\n"
+            }.joined()
+        }
+    }
+
     func forgetIdentity(machineID: String) async throws { try await locked {} }
 
     func lock() {

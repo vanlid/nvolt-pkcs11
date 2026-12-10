@@ -160,4 +160,43 @@ final class RealCoreUITests: XCTestCase {
         XCTAssertTrue(value.waitForExistence(timeout: timeout), "reveal failed: \(message.label)")
         XCTAssertEqual(value.label, fixture.expected)
     }
+
+    /// 25.3 on the real Go core: New environment (Go checks the fixture
+    /// machine's record against the software key + fake sealer, makes a key
+    /// and pushes to the file:// vault), then Import .env with Go's parser.
+    func testNewEnvironmentAndImportOnRealCore() {
+        launch()
+        tap(app.buttons["repo-owner_vault"])
+        tap(app.buttons["project-\(fixture.project)"])
+        tap(app.buttons["newEnvButton"])
+        let field = app.textFields["newEnvField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.typeText("staging")
+        tap(app.buttons["createEnvButton"])
+        let title = fixture.project.isEmpty ? "staging" : "\(fixture.project)/staging"
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: timeout),
+                      "create failed: \(app.staticTexts["messageText"].label)")
+        waitLabel(app.staticTexts["lockState"], "Unlocked")
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.label.hasSuffix("and pushed. Grant other machines on its Grant screen."), message.label)
+
+        let link = app.buttons["importDotEnvLink"]
+        for _ in 0..<3 where !(link.exists && link.isHittable) { app.swipeUp() }
+        tap(link)
+        let text = app.textFields["dotenvField"]
+        XCTAssertTrue(text.waitForExistence(timeout: timeout))
+        text.tap()
+        text.typeText("# pasted\nexport NEW_ONE=\"a b\"\nOTHER='x'")
+        tap(app.buttons["checkDotEnvButton"])
+        let new = app.staticTexts["dotenvNew"]
+        XCTAssertTrue(new.waitForExistence(timeout: timeout), app.staticTexts["messageText"].label)
+        XCTAssertEqual(new.label, "New: NEW_ONE, OTHER")
+        tap(app.buttons["importDotEnvButton"])
+        tap(app.buttons["key-NEW_ONE"])
+        tap(app.buttons["revealButton"])
+        let value = app.staticTexts["secretValue"]
+        XCTAssertTrue(value.waitForExistence(timeout: timeout))
+        XCTAssertEqual(value.label, "a b", "Go's parser drops export and the quotes")
+    }
 }

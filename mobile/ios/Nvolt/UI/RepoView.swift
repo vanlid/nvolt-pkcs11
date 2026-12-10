@@ -6,6 +6,7 @@ struct RepoView: View {
     @Environment(AppModel.self) private var model
     let repo: String
     @State private var confirmRejoin = false
+    @State private var newProject = false
 
     var body: some View {
         List {
@@ -42,11 +43,24 @@ struct RepoView: View {
                     NavigationLink(p.isEmpty ? "(project vault)" : p, value: Route.envs(repo: repo, project: p))
                         .accessibilityIdentifier("project-\(p)")
                 }
+                // Org vaults only: a project vault has exactly one (unnamed) project.
+                if model.repos.first(where: { $0.id == repo })?.kind != "project", case .joined = model.joinStatus(repo) {
+                    Button {
+                        newProject = true
+                    } label: {
+                        Label("New project", systemImage: "plus.circle")
+                    }
+                    .disabled(model.isBusy)
+                    .accessibilityIdentifier("newProjectButton")
+                }
             }
         }
         .navigationTitle(repo)
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.openRepo(repo) }
+        .sheet(isPresented: $newProject) {
+            NewEnvironmentSheet(repo: repo, project: nil).environment(model)
+        }
     }
 
     @ViewBuilder
@@ -65,6 +79,10 @@ struct RepoView: View {
                 Label("This \(model.device.noun)'s code", systemImage: "qrcode")
             }
             .accessibilityIdentifier("machineQRButton")
+            NavigationLink(value: Route.machines(repo)) {
+                Label("Machines", systemImage: "desktopcomputer")
+            }
+            .accessibilityIdentifier("machinesButton")
         case .missingRemote(let id):
             Text("\(id) is no longer in this repo (it was removed on another machine). Join again to get a new identity.")
             Button("Re-join this \(model.device.noun)", role: .destructive) { confirmRejoin = true }

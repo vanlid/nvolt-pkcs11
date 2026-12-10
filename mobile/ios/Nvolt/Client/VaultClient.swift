@@ -195,6 +195,91 @@ struct RotationStatus: Codable, Hashable, Sendable {
     }
 }
 
+/// pkg/mobile RemoveMachinePlan: what "Remove machine" would touch, for the
+/// confirmation (25.3, `pqvolt machine rm`).
+struct RemovalPlan: Decodable, Equatable, Sendable {
+    struct Env: Decodable, Equatable, Sendable {
+        let project: String
+        let env: String
+        let label: String
+        let lastHolder: Bool
+        let canRotate: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case project, env, label
+            case lastHolder = "last_holder"
+            case canRotate = "can_rotate"
+        }
+
+        init(project: String, env: String, label: String, lastHolder: Bool, canRotate: Bool) {
+            self.project = project
+            self.env = env
+            self.label = label
+            self.lastHolder = lastHolder
+            self.canRotate = canRotate
+        }
+    }
+
+    let machineID: String
+    let hostname: String
+    /// The environments (every project) where the machine has a wrap.
+    let envs: [Env]
+    let canRemove: Bool
+    /// Why it cannot be removed ("" when it can).
+    let reason: String
+    let canRotate: Bool
+    /// Why the keys cannot be rotated from this device ("" when they can).
+    let rotateReason: String
+    /// A removal without rotation is recorded as rotation pending.
+    let managed: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case hostname, envs, reason, managed
+        case machineID = "machine_id"
+        case canRemove = "can_remove"
+        case canRotate = "can_rotate"
+        case rotateReason = "rotate_reason"
+    }
+
+    init(machineID: String, hostname: String, envs: [Env], canRemove: Bool, reason: String, canRotate: Bool,
+         rotateReason: String, managed: Bool) {
+        self.machineID = machineID
+        self.hostname = hostname
+        self.envs = envs
+        self.canRemove = canRemove
+        self.reason = reason
+        self.canRotate = canRotate
+        self.rotateReason = rotateReason
+        self.managed = managed
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        machineID = try c.decode(String.self, forKey: .machineID)
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
+        envs = try c.decodeIfPresent([Env].self, forKey: .envs) ?? []
+        canRemove = try c.decodeIfPresent(Bool.self, forKey: .canRemove) ?? false
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        canRotate = try c.decodeIfPresent(Bool.self, forKey: .canRotate) ?? false
+        rotateReason = try c.decodeIfPresent(String.self, forKey: .rotateReason) ?? ""
+        managed = try c.decodeIfPresent(Bool.self, forKey: .managed) ?? false
+    }
+}
+
+/// pkg/mobile PreviewDotEnv: the key names (never values) a pasted .env adds
+/// and replaces.
+struct DotEnvPreview: Decodable, Equatable, Sendable {
+    let new: [String]
+    let replace: [String]
+
+    init(new: [String], replace: [String]) {
+        self.new = new
+        self.replace = replace
+    }
+
+    var count: Int { new.count + replace.count }
+}
+
 /// pkg/mobile RewriteStatus: whether the remote history was rewritten (force
 /// push, reset) and what accepting it would drop.
 struct RewriteInfo: Decodable, Equatable, Sendable {
@@ -291,6 +376,28 @@ protocol VaultClient: Sendable {
     /// refuses when the remote head is no longer `expectRemote`.
     func acceptRewrite(_ repoID: String, expectRemote: String) async throws
     func push(_ repoID: String, message: String) async throws
+
+    /// New project / environment (25.3, the CLI's first `push -p -e`): one
+    /// Face ID (the device's record is checked against its own keys), a new
+    /// master key wrapped for this device only, kept unlocked. Local until Push.
+    func createEnvironment(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
+                           reason: String) async throws
+    /// Rotates the environment's key (needs unlock; clears rotation pending). Local until Push.
+    func rotate(_ repoID: String, project: String, environment: String) async throws
+    /// What removing `machineID` from the repo touches (no unlock).
+    func removeMachinePlan(_ repoID: String, machineID: String, selfID: String) async throws -> RemovalPlan
+    /// Removes `machineID` (record and every wrap), rotating each affected
+    /// key once or recording rotation pending. `unlockReason` non-nil: one
+    /// Face ID to unlock the environments not unlocked yet; nil: none needed.
+    /// Local until Push.
+    func removeMachine(_ repoID: String, machineID: String, identity: RepoIdentity, rotate: Bool,
+                       unlockReason: String?) async throws
+    /// The key names a pasted .env would add / replace (no unlock).
+    func previewDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws -> DotEnvPreview
+    /// Encrypts every KEY=VALUE of `text` (needs unlock). Local until Push.
+    func importDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws
+    /// Every secret as .env text (needs unlock). For the clipboard only.
+    func exportDotEnv(_ repoID: String, project: String, environment: String) async throws -> String
 
     /// Creates a fresh device identity (Secure Enclave key + Keychain sealer)
     /// and joins `repoID` with it as `<machineName>-<key fingerprint suffix>`

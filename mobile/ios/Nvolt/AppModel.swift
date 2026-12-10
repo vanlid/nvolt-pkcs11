@@ -25,6 +25,10 @@ enum Route: Hashable {
     /// This device's machine QR and code in a repo, for another device's
     /// "Approve by scan" (25.3).
     case machineQR(String)
+    /// The repo's machines, with Remove machine (25.3, `pqvolt machine rm`).
+    case machines(String)
+    /// Paste a .env into an environment (25.3, `pqvolt push -f`).
+    case importDotEnv(EnvRef)
     case settings
     case license
 }
@@ -120,6 +124,7 @@ final class AppModel {
             qrIncludeToken = false
             approval = nil
             machineScanning = false
+            removalPlan = nil
         }
     }
     private(set) var busy = 0
@@ -182,6 +187,8 @@ final class AppModel {
     private var approveScope: (ref: EnvRef, target: String?)?
     /// This device's machine QR per repo (machine QR screen), loaded with one Face ID.
     private(set) var ownMachines: [String: OwnMachine] = [:]
+    /// The Remove machine confirmation (Machines screen): Go's plan; nil = closed.
+    var removalPlan: RemovalPlan?
 
     /// The QR scanner sheet is up.
     var scanning = false
@@ -898,6 +905,164 @@ final class AppModel {
         }
     }
 
+    // MARK: - 25.3 app gaps: new project / environment
+
+    /// Creates `project`/`environment` (a new project of an org vault, or a
+    /// new environment of an existing one; project "" in a project vault):
+    /// one Face ID checks this device's record against its own keys, then a
+    /// new key is wrapped for this device only and kept unlocked, and it is
+    /// pushed at once (another device creating the same name meanwhile would
+    /// otherwise end up with a second key). Opens the new key list. `project`
+    /// must already be `VaultNaming.project`'s form.
+    func createEnvironment(_ repo: String, project: String, environment: String) async -> Bool {
+        var ok = false
+        await perform(repo) {
+            if let problem = VaultNaming.environmentError(environment) { throw VaultError(problem) }
+            guard let identity = self.identities[repo] else {
+                throw VaultError("This \(self.device.noun) has not joined this repo yet: Join it first.")
+            }
+            let ref = EnvRef(repo: repo, project: project, env: environment)
+            let epoch = self.backgroundEpoch
+            try await self.client.createEnvironment(repo, project: project, environment: environment, identity: identity,
+                                                    reason: "Create \(ref.title)")
+            if self.backgroundEpoch == epoch { self.unlocked.insert(ref) } else { self.client.lock() }
+            try? await self.loadRepo(repo)
+            self.envs[Self.envsKey(repo, project)] = try? await self.client.listEnvs(repo, project: project)
+            let what = "Created \(ref.title) with a new key for this \(self.device.noun) only"
+            self.path.append(.keys(ref))
+            do {
+                try await self.client.push(repo, message: self.commitMessage(repo, "create \(ref.title)"))
+                self.unpushed[repo] = nil
+                self.message = UIMessage(text: what + " and pushed. Grant other machines on its Grant screen.", kind: .info)
+            } catch {
+                self.markUnpushed(repo)
+                self.message = UIMessage(text: what + " locally, but the push failed: " + error.localizedDescription,
+                                         kind: .pushHint(repo: repo))
+            }
+            ok = true
+        }
+        return ok
+    }
+
+    // MARK: - 25.3 app gaps: rotate
+
+    /// Rotates the environment's key (one unlock if locked; clears rotation
+    /// pending), then pushes. A failed push leaves it local with "Push now".
+    func rotate(_ ref: EnvRef) async {
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.rotate(ref.repo, project: ref.project, environment: ref.env)
+            }
+            self.rotationPending[ref] = try? await self.client.rotationPending(ref.repo, project: ref.project,
+                                                                               environment: ref.env)
+            let what = "Rotated the key of \(ref.title)"
+            do {
+                try await self.client.push(ref.repo, message: self.commitMessage(ref.repo, "rotate \(ref.title)"))
+                self.unpushed[ref.repo] = nil
+                self.message = UIMessage(text: what + " and pushed", kind: .info)
+            } catch {
+                self.markUnpushed(ref.repo)
+                self.message = UIMessage(text: what + " locally, but the push failed: " + error.localizedDescription,
+                                         kind: .pushHint(repo: ref.repo))
+            }
+        }
+    }
+
+    // MARK: - 25.3 app gaps: remove a machine everywhere
+
+    /// Opens the Remove machine confirmation with Go's plan (no unlock).
+    func startRemoveMachine(_ repo: String, machineID: String) async {
+        await perform(repo) {
+            let own = self.identities[repo]?.machineID ?? ""
+            self.removalPlan = try await self.client.removeMachinePlan(repo, machineID: machineID, selfID: own)
+        }
+    }
+
+    func cancelRemoveMachine() { removalPlan = nil }
+
+    /// Removes the planned machine (record and every wrap), rotating each
+    /// affected key once (one Face ID for the environments not unlocked yet)
+    /// or recording rotation pending, then pushes.
+    func confirmRemoveMachine(_ repo: String, rotate: Bool) async {
+        guard let plan = removalPlan else { return }
+        removalPlan = nil
+        await perform(repo) {
+            guard let identity = self.identities[repo] else {
+                throw VaultError("This \(self.device.noun) has not joined this repo yet: Join it first.")
+            }
+            let refs = plan.envs.map { EnvRef(repo: repo, project: $0.project, env: $0.env) }
+            let needsUnlock = rotate && refs.contains { !self.unlocked.contains($0) }
+            let epoch = self.backgroundEpoch
+            try await self.client.removeMachine(repo, machineID: plan.machineID, identity: identity, rotate: rotate,
+                                                unlockReason: needsUnlock ? "Remove \(plan.machineID)" : nil)
+            if rotate {
+                if self.backgroundEpoch == epoch { self.unlocked.formUnion(refs) } else { self.client.lock() }
+            }
+            self.machines[repo] = try? await self.client.listMachines(repo)
+            await self.refreshPending(repo: repo)
+            let what = "Removed \(plan.machineID)" + (plan.envs.isEmpty ? "" : rotate
+                ? " and rotated the key of " + plan.envs.map(\.label).joined(separator: ", ")
+                : " without rotating (rotation pending)")
+            do {
+                try await self.client.push(repo, message: self.commitMessage(repo, "remove machine \(plan.machineID)"
+                    + (rotate && !plan.envs.isEmpty ? " (keys rotated)" : "")))
+                self.unpushed[repo] = nil
+                self.message = UIMessage(text: what + "; pushed", kind: .info)
+            } catch {
+                self.markUnpushed(repo)
+                self.message = UIMessage(text: what + " locally, but the push failed: " + error.localizedDescription,
+                                         kind: .pushHint(repo: repo))
+            }
+        }
+    }
+
+    // MARK: - 25.3 app gaps: .env import / export
+
+    /// The key names a pasted .env would add and replace (no unlock). Errors
+    /// name line numbers only, never the text.
+    func previewDotEnv(_ ref: EnvRef, text: String) async -> DotEnvPreview? {
+        var out: DotEnvPreview?
+        await perform(ref.repo) {
+            out = try await self.client.previewDotEnv(ref.repo, project: ref.project, environment: ref.env, text: text)
+        }
+        return out
+    }
+
+    /// Encrypts every KEY=VALUE of `text` locally (one unlock if locked);
+    /// Push publishes it. Returns to the key list on success.
+    func importDotEnv(_ ref: EnvRef, text: String, count: Int) async -> Bool {
+        var ok = false
+        await perform(ref.repo) {
+            try await self.withUnlock(ref) {
+                try await $0.importDotEnv(ref.repo, project: ref.project, environment: ref.env, text: text)
+            }
+            self.markUnpushed(ref.repo)
+            self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            if case .importDotEnv(let r) = self.path.last, r == ref { self.path.removeLast() }
+            self.message = UIMessage(text: "Imported \(count) secret(s) into \(ref.title) locally. Push to publish them.",
+                                     kind: .pushHint(repo: ref.repo))
+            ok = true
+        }
+        return ok
+    }
+
+    /// Copies every secret of the environment as .env text (one unlock if
+    /// locked) to the pasteboard: this device only, cleared after 60 s. The
+    /// text is never kept in the model or shown.
+    func copyDotEnv(_ ref: EnvRef) async {
+        await perform(ref.repo) {
+            let epoch = self.backgroundEpoch
+            let text = try await self.withUnlock(ref) {
+                try await $0.exportDotEnv(ref.repo, project: ref.project, environment: ref.env)
+            }
+            guard self.backgroundEpoch == epoch else { return }
+            SecretPasteboard.copy(text)
+            let n = (try? await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env).count) ?? 0
+            self.message = UIMessage(text: "Copied \(n) secret(s) of \(ref.title) as .env. The clipboard clears in "
+                + "\(Int(SecretPasteboard.seconds)) s.", kind: .info)
+        }
+    }
+
     // MARK: - Settings and lifecycle
 
     /// Stores (or with "" removes) the token and recreates the client with it.
@@ -1087,5 +1252,14 @@ private struct UnavailableClient: VaultClient {
                 reason: String) async throws { try fail() }
     func forgetIdentity(machineID: String) async throws { try fail() }
     func ownMachine(_ repoID: String, identity: RepoIdentity, reason: String) async throws -> OwnMachine { try fail() }
+    func createEnvironment(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
+                           reason: String) async throws { try fail() }
+    func rotate(_ repoID: String, project: String, environment: String) async throws { try fail() }
+    func removeMachinePlan(_ repoID: String, machineID: String, selfID: String) async throws -> RemovalPlan { try fail() }
+    func removeMachine(_ repoID: String, machineID: String, identity: RepoIdentity, rotate: Bool,
+                       unlockReason: String?) async throws { try fail() }
+    func previewDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws -> DotEnvPreview { try fail() }
+    func importDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws { try fail() }
+    func exportDotEnv(_ repoID: String, project: String, environment: String) async throws -> String { try fail() }
     func lock() {}
 }

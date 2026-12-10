@@ -25,16 +25,8 @@ struct SecretView: View {
         #endif
         return 30
     }
-    /// Copied values expire from the pasteboard after this long. Debug
-    /// builds take `-uiTestClipboardSeconds <n>` so the UI test of the
-    /// expiry does not wait a minute (rc2 item 27 G).
-    static var clipboardSeconds: TimeInterval {
-        #if DEBUG
-        let override = UserDefaults.standard.double(forKey: "uiTestClipboardSeconds")
-        if override > 0 { return override }
-        #endif
-        return 60
-    }
+    /// Copied values expire from the pasteboard after this long (SecretPasteboard).
+    static var clipboardSeconds: TimeInterval { SecretPasteboard.seconds }
 
     /// The draft holds what Edit copied from this screen's revealed value.
     private var editFilled: Bool {
@@ -165,9 +157,7 @@ struct SecretView: View {
 
     /// This device only (no Handoff / Universal Clipboard), expires.
     private func copy(_ value: String) {
-        UIPasteboard.general.setItems(
-            [[UTType.plainText.identifier: value]],
-            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(Self.clipboardSeconds)])
+        SecretPasteboard.copy(value)
         model.message = UIMessage(text: "Copied. The clipboard clears in \(Int(Self.clipboardSeconds)) s.", kind: .info)
     }
 }

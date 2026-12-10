@@ -538,4 +538,138 @@ final class NvoltUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["machineQRCode"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["ownMachineWarning"].exists)
     }
+
+    // MARK: 25.3 app gaps (new project / environment, rotate, remove machine, .env)
+
+    private func waitForMessage(beginning prefix: String, file: StaticString = #filePath, line: UInt = #line) {
+        let message = app.staticTexts["messageText"]
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", prefix), object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: timeout), .completed,
+                       "message: \(message.exists ? message.label : "none")", file: file, line: line)
+    }
+
+    /// New environment: name checked live by Go's rule, created (one Face ID
+    /// in the app, none on the fake), pushed, and its key list opens unlocked.
+    func testNewEnvironmentCreatesAndOpensKeys() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["project-demo"])
+        tap(app.buttons["newEnvButton"])
+        let field = app.textFields["newEnvField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.typeText("a/b")
+        XCTAssertTrue(app.staticTexts["envError"].waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["createEnvButton"].isEnabled)
+        for _ in 0..<3 { field.typeText(XCUIKeyboardKey.delete.rawValue) }
+        field.typeText("staging")
+        tap(app.buttons["createEnvButton"])
+        waitForMessage(beginning: "Created demo/staging")
+        XCTAssertTrue(app.navigationBars["demo/staging"].waitForExistence(timeout: timeout))
+        XCTAssertEqual(app.staticTexts["lockState"].label, "Unlocked")
+    }
+
+    /// New project: the name is shown as Go will save it.
+    func testNewProjectShowsSavedName() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["newProjectButton"])
+        let field = app.textFields["newProjectField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.typeText("My App")
+        let preview = app.staticTexts["projectPreview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: timeout))
+        XCTAssertEqual(preview.label, "Saved as my-app")
+        XCTAssertEqual(app.textFields["newEnvField"].value as? String, "default")
+        tap(app.buttons["createEnvButton"])
+        waitForMessage(beginning: "Created my-app/default")
+        XCTAssertTrue(app.navigationBars["my-app/default"].waitForExistence(timeout: timeout))
+    }
+
+    /// Revoke without rotation, then "Rotate key now" on the banner clears it.
+    func testRotateNowResolvesPending() {
+        openKeys()
+        tap(app.buttons["grantLink"])
+        tap(app.buttons["select-acme-mac-AbC12_x"])
+        scrollTo(app.buttons["revokeButton"])
+        tap(app.buttons["revokeButton"])
+        let toggle = app.switches["rotateToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        tap(app.buttons["revokeConfirmButton"])
+        waitForMessage(beginning: "Revoked acme-mac-AbC12_x")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["rotationPending"].waitForExistence(timeout: timeout))
+        tap(app.buttons["rotateNowButton"])
+        waitForMessage(beginning: "Rotated the key of demo/default")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: app.staticTexts["rotationPending"])
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed)
+    }
+
+    /// Rotate key from the key list asks first.
+    func testRotateKeyAsksFirst() {
+        openKeys()
+        let rotate = app.buttons["rotateKeyButton"]
+        scrollTo(rotate)
+        tap(rotate)
+        tap(app.buttons["rotateConfirmButton"].firstMatch)
+        waitForMessage(beginning: "Rotated the key of demo/default and pushed")
+    }
+
+    /// Machines > Remove: the sheet names what it touches, rotation on by
+    /// default; the machine is gone afterwards. This device has no Remove.
+    func testRemoveMachineEverywhere() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        let machines = app.buttons["machinesButton"]
+        XCTAssertTrue(machines.waitForExistence(timeout: timeout))
+        machines.tap()
+        XCTAssertTrue(app.buttons["remove-acme-mac-AbC12_x"].waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["remove-acme-iphone-0f1e2d3c"].exists, "no Remove for this device")
+        tap(app.buttons["remove-acme-mac-AbC12_x"])
+        XCTAssertTrue(app.navigationBars["Remove machine?"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts["removeEnv-demo/default"].exists)
+        XCTAssertEqual(app.switches["removeRotateToggle"].value as? String, "1", "rotation is the default")
+        XCTAssertTrue(app.staticTexts["removeExplanation"].label.contains("rotated once"))
+        scrollTo(app.buttons["removeConfirmButton"])
+        tap(app.buttons["removeConfirmButton"])
+        waitForMessage(beginning: "Removed acme-mac-AbC12_x and rotated the key of demo/default; pushed")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: app.buttons["remove-acme-mac-AbC12_x"])
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed)
+    }
+
+    /// Paste a .env, Check lists the names (new / replaced), Import writes them locally.
+    func testImportDotEnv() {
+        openKeys()
+        let link = app.buttons["importDotEnvLink"]
+        scrollTo(link)
+        tap(link)
+        let field = app.textFields["dotenvField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.typeText("# pasted\nexport NEW_ONE=x\nAPI_KEY='y'")
+        tap(app.buttons["checkDotEnvButton"])
+        XCTAssertTrue(app.staticTexts["dotenvNew"].waitForExistence(timeout: timeout))
+        XCTAssertEqual(app.staticTexts["dotenvNew"].label, "New: NEW_ONE")
+        XCTAssertEqual(app.staticTexts["dotenvReplace"].label, "Replaces: API_KEY")
+        tap(app.buttons["importDotEnvButton"])
+        waitForMessage(beginning: "Imported 2 secret(s) into demo/default locally")
+        XCTAssertTrue(app.buttons["key-NEW_ONE"].waitForExistence(timeout: timeout))
+    }
+
+    /// Copy as .env warns first, then copies (expiring); the value is never on screen.
+    func testCopyDotEnv() {
+        UIPasteboard.general.items = []
+        openKeys()
+        let copy = app.buttons["copyDotEnvButton"]
+        scrollTo(copy)
+        tap(copy)
+        tap(app.buttons["copyDotEnvConfirmButton"].firstMatch) // the action sheet lists it twice on some devices
+        waitForMessage(beginning: "Copied 2 secret(s) of demo/default as .env")
+        XCTAssertTrue(UIPasteboard.general.hasStrings)
+        XCTAssertFalse(app.staticTexts["s3cret-value-123"].exists)
+    }
 }

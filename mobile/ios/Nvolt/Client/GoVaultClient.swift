@@ -234,6 +234,81 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
         }
     }
 
+    /// Loads this device's keys for `identity` behind one Face ID (or the
+    /// UI-test software key) and runs `body` with them on the client queue.
+    private func withDeviceKeys<T: Sendable>(_ identity: RepoIdentity, reason: String,
+                                             _ body: @escaping @Sendable (MobileClient, MobileClassicalKeyProtocol, MobileSealerProtocol) throws -> T)
+        async throws -> T {
+        #if DEBUG
+        if let key = testKey {
+            return try await run { c in try body(c, key, FakeSealer()) }
+        }
+        #endif
+        let ctx = UncheckedSendable(try await HWIdentity.authenticatedContext(reason: reason))
+        return try await run { c in
+            let (key, sealer) = try HWIdentity.loadForUnlock(machineID: identity.machineID, context: ctx.value)
+            do {
+                return try body(c, key, sealer)
+            } catch {
+                throw HWIdentity.diagnose(error, key: key, sealer: sealer)
+            }
+        }
+    }
+
+    func createEnvironment(_ repoID: String, project: String, environment: String, identity: RepoIdentity,
+                           reason: String) async throws {
+        try await withDeviceKeys(identity, reason: reason) { c, key, sealer in
+            try c.createEnvironment(repoID, project: project, environment: environment, machineID: identity.machineID,
+                                    ck: key, s: sealer, sealedBlob: identity.sealedBlob)
+        }
+    }
+
+    func rotate(_ repoID: String, project: String, environment: String) async throws {
+        try await run { c in try c.rotate(repoID, project: project, environment: environment) }
+    }
+
+    func removeMachinePlan(_ repoID: String, machineID: String, selfID: String) async throws -> RemovalPlan {
+        try await run { c in
+            try Self.decode(RemovalPlan.self, Self.string {
+                c.removeMachinePlan(repoID, machineID: machineID, selfID: selfID, error: $0)
+            })
+        }
+    }
+
+    func removeMachine(_ repoID: String, machineID: String, identity: RepoIdentity, rotate: Bool,
+                       unlockReason: String?) async throws {
+        guard let reason = unlockReason else {
+            // Nothing to unlock: Go needs no device key (rotation pending, or every env unlocked).
+            try await run { c in
+                try c.removeMachine(repoID, machineID: machineID, selfID: identity.machineID, rotate: rotate,
+                                    ck: nil, s: nil, sealedBlob: identity.sealedBlob)
+            }
+            return
+        }
+        try await withDeviceKeys(identity, reason: reason) { c, key, sealer in
+            try c.removeMachine(repoID, machineID: machineID, selfID: identity.machineID, rotate: rotate,
+                                ck: key, s: sealer, sealedBlob: identity.sealedBlob)
+        }
+    }
+
+    func previewDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws -> DotEnvPreview {
+        try await run { c in
+            try Self.decode(DotEnvPreview.self, Self.string {
+                c.previewDotEnv(repoID, project: project, environment: environment, text: text, error: $0)
+            })
+        }
+    }
+
+    func importDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws {
+        try await run { c in try c.importDotEnv(repoID, project: project, environment: environment, text: text) }
+    }
+
+    func exportDotEnv(_ repoID: String, project: String, environment: String) async throws -> String {
+        try await run { c in
+            try Self.string { c.exportDotEnv(repoID, project: project, environment: environment, error: $0) }
+        }
+    }
+
     func forgetIdentity(machineID: String) async throws {
         try await run { _ in try HWIdentity.deleteIdentity(machineID: machineID) }
     }

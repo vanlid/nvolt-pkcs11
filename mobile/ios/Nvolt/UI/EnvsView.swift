@@ -5,6 +5,7 @@ struct EnvsView: View {
     @Environment(AppModel.self) private var model
     let repo: String
     let project: String
+    @State private var newEnv = false
 
     var body: some View {
         List {
@@ -25,8 +26,20 @@ struct EnvsView: View {
                 }
                 .accessibilityIdentifier("env-\(env)")
             }
+            Section {
+                Button {
+                    newEnv = true
+                } label: {
+                    Label("New environment", systemImage: "plus.circle")
+                }
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("newEnvButton")
+            }
         }
         .navigationTitle(project.isEmpty ? "Environments" : project)
         .task { await model.loadEnvs(repo, project: project) }
+        .sheet(isPresented: $newEnv) {
+            NewEnvironmentSheet(repo: repo, project: project).environment(model)
+        }
     }
 }

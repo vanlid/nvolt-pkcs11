@@ -65,6 +65,8 @@ struct RootView: View {
                         case .grant(let ref): GrantView(ref: ref).repoActionsToolbar(ref.repo)
                         case .repoQR(let repo): RepoQRView(repo: repo)
                         case .machineQR(let repo): MachineQRView(repo: repo)
+                        case .machines(let repo): MachinesView(repo: repo).repoActionsToolbar(repo)
+                        case .importDotEnv(let ref): ImportDotEnvView(ref: ref).repoActionsToolbar(ref.repo)
                         case .settings: SettingsView()
                         case .license: LicenseView()
                         }
