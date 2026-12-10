@@ -1,0 +1,58 @@
+name: Retry jobs no runner picked up
+
+# 25.3 item "Mac overflow for macOS CI jobs", amendment (user 2026-12-06: "as
+# long as it actually wait and doesnt just give up like CI"). GitHub cancels a
+# job that no hosted runner acquires within ~15 min ("The job was not acquired
+# by Runner of type hosted even after multiple attempts"; macOS arm64 and Intel
+# queues, in CI and in release.yml). When a CI or Release run completes with
+# such a job, this re-runs its failed jobs (`gh run rerun --failed`), as long as
+# the run is below 3 attempts. Any other failure is left alone. Logic and
+# fixture test: .github/scripts/rerun-not-acquired.sh,
+# .github/scripts/test-rerun-not-acquired.sh.
+#
+# NOTE: workflow_run only fires for a workflow file on the DEFAULT branch
+# (dist). This file does nothing until it is merged into dist; until then,
+# re-run such jobs by hand ("Re-run failed jobs").
+# Possibly only ONE automatic re-run per run: the re-run is made with
+# GITHUB_TOKEN, and GitHub does not start workflows for most events caused by
+# GITHUB_TOKEN, so the re-run attempt's completion may not trigger this
+# workflow again (not verified; the attempt cap stays as the bound either way).
+#
+# Injection-safety: no event text (branch names, titles, commit messages)
+# reaches a script; only the numeric run id/attempt and the repo name, as env
+# values, validated again by the script. Runs from forks are ignored.
+
+on:
+  workflow_run:
+    workflows: ["CI", "Build and Release Binaries"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    if: >-
+      ${{ (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+      && github.event.workflow_run.run_attempt < 3
+      && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: retry-not-acquired-${{ github.event.workflow_run.id }}
+    permissions:
+      actions: write   # gh run rerun --failed (also lists the run's jobs)
+      checks: read     # the jobs' annotations (where "not acquired" is reported)
+      contents: read   # actions/checkout of this repo (the script)
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Re-run failed jobs when a runner was never acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          MAX_ATTEMPTS: "3"
+        run: .github/scripts/rerun-not-acquired.sh
