@@ -3,7 +3,9 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// One secret: reveal (Face ID when locked), copy, edit, delete; or, with
-/// `key` nil, add a new one. Edits stay local until Push.
+/// `key` nil, add a new one. Edits stay local until Push. Edit (shown only
+/// while the value is revealed) copies the value into "New value"; that
+/// draft is dropped with the value (Hide, 30 s, Lock, background, leaving).
 struct SecretView: View {
     @Environment(AppModel.self) private var model
     let ref: EnvRef
@@ -13,8 +15,16 @@ struct SecretView: View {
     @State private var draft = ""
     @State private var confirmDelete = false
 
-    /// The revealed value hides itself after this long (ruling R14).
-    static let revealSeconds = 30
+    /// The revealed value hides itself after this long (ruling R14). Debug
+    /// builds take `-uiTestRevealSeconds <n>` so the UI test of the auto-hide
+    /// (and of the Edit draft it drops) does not wait 30 s.
+    static var revealSeconds: Int {
+        #if DEBUG
+        let override = UserDefaults.standard.integer(forKey: "uiTestRevealSeconds")
+        if override > 0 { return override }
+        #endif
+        return 30
+    }
     /// Copied values expire from the pasteboard after this long. Debug
     /// builds take `-uiTestClipboardSeconds <n>` so the UI test of the
     /// expiry does not wait a minute (rc2 item 27 G).
@@ -24,6 +34,12 @@ struct SecretView: View {
         if override > 0 { return override }
         #endif
         return 60
+    }
+
+    /// The draft holds what Edit copied from this screen's revealed value.
+    private var editFilled: Bool {
+        guard let f = model.editFill else { return false }
+        return f.ref == ref && f.key == key
     }
 
     private var revealed: String? {
@@ -69,7 +85,12 @@ struct SecretView: View {
             } header: {
                 Text(key == nil ? "Value" : "Change value")
             } footer: {
-                Text("Saved on this \(model.device.noun) only; Push (top right) publishes it.")
+                if editFilled {
+                    Text("Saved on this \(model.device.noun) only; Push (top right) publishes it. "
+                         + "The edited value is cleared when the revealed value hides.")
+                } else {
+                    Text("Saved on this \(model.device.noun) only; Push (top right) publishes it.")
+                }
             }
             if let key {
                 Section {
@@ -88,6 +109,11 @@ struct SecretView: View {
         }
         // Background drops typed drafts too.
         .onChange(of: model.privacyEpoch) { draft = "" }
+        // A draft filled by Edit holds the vault value: it goes when the
+        // value goes (Hide, 30 s, Lock, Save), not only on background.
+        .onChange(of: model.editFill) { old, new in
+            if old != nil && new == nil { draft = "" }
+        }
         // Auto-hide the revealed value.
         .task(id: revealed) {
             guard revealed != nil else { return }
@@ -109,6 +135,12 @@ struct SecretView: View {
             HStack {
                 Button("Copy") { copy(value) }
                     .accessibilityIdentifier("copyButton")
+                // Into "New value" (a secret field with every protection);
+                // that draft is dropped when this value hides.
+                Button("Edit") {
+                    if let v = model.edit(ref, key: key) { draft = v }
+                }
+                .accessibilityIdentifier("editButton")
                 Spacer()
                 Button("Hide") { model.hide() }
                     .accessibilityIdentifier("hideButton")

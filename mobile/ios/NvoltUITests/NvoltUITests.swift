@@ -358,4 +358,65 @@ final class NvoltUITests: XCTestCase {
         tap(app.buttons["openSettingsButton"])
         XCTAssertTrue(app.secureTextFields["tokenField"].waitForExistence(timeout: timeout))
     }
+
+    // MARK: - 25.3 Edit and Show QR
+
+    /// The "New value" text view (vertical-axis TextField).
+    private var valueField: XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "valueField").firstMatch
+    }
+
+    /// Waits until the New value draft no longer holds the secret.
+    private func waitDraftCleared(_ why: String, file: StaticString = #filePath, line: UInt = #line) {
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (self.valueField.value as? String) != "s3cret-value-123"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [cleared], timeout: timeout), .completed,
+                       "\(why): draft still \(String(describing: valueField.value))", file: file, line: line)
+    }
+
+    private func openSecretAndEdit() {
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["project-demo"])
+        tap(app.buttons["env-default"])
+        tap(app.buttons["key-API_KEY"])
+        XCTAssertTrue(app.buttons["revealButton"].waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["editButton"].exists, "Edit is shown only while the value is revealed")
+        tap(app.buttons["revealButton"])
+        tap(app.buttons["editButton"])
+        XCTAssertEqual(valueField.value as? String, "s3cret-value-123", "Edit fills New value")
+    }
+
+    /// Edit copies the revealed value into New value; Hide drops that draft
+    /// (and Edit is gone with the value), Lock drops it too.
+    func testEditFillsNewValueAndHideClearsIt() {
+        launch()
+        openSecretAndEdit()
+        tap(app.buttons["hideButton"])
+        waitDraftCleared("Hide")
+        XCTAssertFalse(app.buttons["editButton"].exists)
+
+        tap(app.buttons["revealButton"])
+        tap(app.buttons["editButton"])
+        XCTAssertEqual(valueField.value as? String, "s3cret-value-123")
+        tap(app.buttons["lockButton"])
+        waitDraftCleared("Lock")
+        XCTAssertFalse(app.staticTexts["secretValue"].exists)
+    }
+
+    /// The 30 s auto-hide (3 s here) drops the Edit draft; background does too.
+    func testEditDraftClearedOnAutoHideAndBackground() {
+        launch(extra: ["-uiTestRevealSeconds", "3"])
+        openSecretAndEdit()
+        waitDraftCleared("auto-hide")
+        XCTAssertFalse(app.staticTexts["secretValue"].exists)
+
+        tap(app.buttons["revealButton"])
+        tap(app.buttons["editButton"])
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        waitDraftCleared("background")
+    }
+
+
 }

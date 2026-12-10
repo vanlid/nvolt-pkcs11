@@ -73,6 +73,16 @@ struct RevealedValue: Equatable {
     let value: String
 }
 
+/// Edit copied the revealed value of `key` into the Secret screen's "New
+/// value" draft. While set, that draft holds a vault value: it is dropped
+/// together with the revealed value (Hide, the 30 s auto-hide, Lock,
+/// background, leaving the screen, Save). `id` tells two Edits apart.
+struct EditFill: Equatable {
+    let id = UUID()
+    let ref: EnvRef
+    let key: String
+}
+
 /// All app state and flows. Lives on the main actor; every `VaultClient` call
 /// is awaited off it (see `GoVaultClient`).
 @MainActor
@@ -111,7 +121,15 @@ final class AppModel {
     private(set) var justJoined: [String: String] = [:]
     /// Environments unlocked in this session (the Go client holds the keys).
     private(set) var unlocked: Set<EnvRef> = []
-    private(set) var revealed: RevealedValue?
+    private(set) var revealed: RevealedValue? {
+        // An Edit-filled draft lives exactly as long as the value it came from.
+        didSet {
+            if let f = editFill, revealed?.ref != f.ref || revealed?.key != f.key { editFill = nil }
+        }
+    }
+    /// Set while the Secret screen's draft holds what Edit copied from the
+    /// revealed value; the screen clears its draft when this goes back to nil.
+    private(set) var editFill: EditFill?
     /// Local changes per repo waiting for Push: the count from the last sync
     /// summary (local_unpushed), `unpushedUnknown` after a local edit since
     /// (Go has no cheap count); absent = nothing to push.
@@ -630,6 +648,15 @@ final class AppModel {
     }
 
     func hide() { revealed = nil }
+
+    /// Edit: the revealed value of `key` for the "New value" draft, or nil
+    /// when it is not revealed (the button is shown only while it is). The
+    /// draft it fills is dropped with the value (`editFill`).
+    func edit(_ ref: EnvRef, key: String) -> String? {
+        guard let r = revealed, r.ref == ref, r.key == key else { return nil }
+        editFill = EditFill(ref: ref, key: key)
+        return r.value
+    }
 
     /// Put in the local clone; Push publishes it.
     func save(_ ref: EnvRef, key: String, value: String) async -> Bool {
