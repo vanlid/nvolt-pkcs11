@@ -257,4 +257,56 @@ final class RealCoreUITests: XCTestCase {
         waitLabel(message, "Pushed")
         XCTAssertTrue(app.buttons["key-S5_NEW"].waitForExistence(timeout: timeout))
     }
+
+    /// S5 follow-up on the real Go core: New environment, Import .env, Copy
+    /// as .env and Rotate key in the signed fixture vault (signed keyinfo,
+    /// wraps and secrets; the signing key opened with the one software
+    /// unseal), all pushed to the file:// remote.
+    func testSignedNewEnvironmentImportRotateOnRealCore() {
+        launch(signed: true)
+        tap(app.buttons["repo-\(fixture.signed_repo_id)"])
+        tap(app.buttons["reviewVaultIDButton"])
+        // The sheet opens at medium height: rows below the fold exist once scrolled to.
+        XCTAssertTrue(app.staticTexts["vaultShortID"].waitForExistence(timeout: timeout))
+        let trust = app.buttons["trustVaultButton"]
+        for _ in 0..<4 where !(trust.exists && trust.isHittable) { app.swipeUp() }
+        trust.tap()
+        let message = app.staticTexts["messageText"]
+        waitLabel(message, "Trusted signed vault \(fixture.signed_short).")
+        tap(app.buttons["project-\(fixture.project)"])
+        tap(app.buttons["newEnvButton"])
+        let field = app.textFields["newEnvField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.typeText("staging")
+        tap(app.buttons["createEnvButton"])
+        let title = fixture.project.isEmpty ? "staging" : "\(fixture.project)/staging"
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: timeout), "create failed: \(message.label)")
+        XCTAssertTrue(message.label.hasSuffix("and pushed. Grant other machines on its Grant screen."), message.label)
+
+        let link = app.buttons["importDotEnvLink"]
+        for _ in 0..<3 where !(link.exists && link.isHittable) { app.swipeUp() }
+        tap(link)
+        let text = app.textFields["dotenvField"]
+        XCTAssertTrue(text.waitForExistence(timeout: timeout))
+        text.tap()
+        text.typeText("SIGNED_ONE=a\nSIGNED_TWO=b")
+        tap(app.buttons["checkDotEnvButton"])
+        XCTAssertTrue(app.staticTexts["dotenvNew"].waitForExistence(timeout: timeout), message.label)
+        tap(app.buttons["importDotEnvButton"])
+        tap(app.buttons["pushNowButton"])
+        waitLabel(message, "Pushed")
+
+        let rotate = app.buttons["rotateKeyButton"]
+        for _ in 0..<3 where !(rotate.exists && rotate.isHittable) { app.swipeUp() }
+        tap(rotate)
+        tap(app.buttons["rotateConfirmButton"].firstMatch)
+        waitLabel(message, "Rotated the key of \(title) and pushed")
+        for _ in 0..<3 where !app.buttons["key-SIGNED_ONE"].isHittable { app.swipeDown() }
+        tap(app.buttons["key-SIGNED_ONE"])
+        tap(app.buttons["revealButton"])
+        let value = app.staticTexts["secretValue"]
+        XCTAssertTrue(value.waitForExistence(timeout: timeout), "reveal failed: \(message.label)")
+        XCTAssertEqual(value.label, "a", "signed, rotated and read back by the Go core")
+    }
 }

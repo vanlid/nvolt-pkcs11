@@ -257,4 +257,40 @@ class RealCoreTest {
         rule.clickText("Push now")
         rule.waitText("Pushed")
     }
+
+    /**
+     * S5 follow-up on the REAL Go core: New environment, Import .env and Rotate key in the signed fixture vault
+     * (signed keyinfo, wraps and secrets; the signing key opened with the one software unseal), pushed to the
+     * file:// remote, then read back.
+     */
+    @Test
+    fun signedNewEnvironmentImportRotateOnRealCore() {
+        launchApp(
+            fx.getString("signed_app_data"), fx.getString("signed_repo_id"),
+            fx.getString("signed_repo_url"), "owner/signed.git",
+        )
+        val short = fx.getString("signed_short")
+        val project = fx.getString("project")
+        rule.clickText(repoId)
+        rule.clickText("Review vault ID")
+        rule.clickText("Trust this vault")
+        rule.waitText("Trusted signed vault $short.")
+        rule.clickText(project)
+        rule.clickText("New environment")
+        rule.onNode(hasSetTextAction() and hasText("Environment name")).performTextInput("staging")
+        rule.clickText("Create environment")
+        rule.waitText("Created $project/staging with a new key for this phone only; pushed")
+        rule.clickText("Import .env")
+        rule.onNode(hasSetTextAction() and hasText(".env text")).performTextInput("SIGNED_ONE=a\nSIGNED_TWO=b")
+        rule.clickText("Check")
+        rule.waitText("New: SIGNED_ONE, SIGNED_TWO")
+        rule.clickText("Import 2 secret(s)")
+        rule.waitText("Imported 2 secret(s)", substring = true)
+        rule.clickText("Rotate key")
+        rule.clickText("Rotate and push")
+        rule.waitText("Rotated the key of $project/staging; pushed")
+        rule.clickText("SIGNED_ONE")
+        rule.clickText("Reveal")
+        rule.waitText("a")
+    }
 }

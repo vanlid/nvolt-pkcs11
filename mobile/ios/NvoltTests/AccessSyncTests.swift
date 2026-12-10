@@ -300,4 +300,23 @@ final class SignedGrantTests: XCTestCase {
         XCTAssertTrue(fake.recordedAllowVouch.isEmpty, "unsigned vaults call Grant, never GrantSigned")
         XCTAssertEqual(model.message?.text, "Granted acme-laptop-Lp0p+x1 on demo/default locally. Push to publish it.")
     }
+
+    /// 25.3 Remove machine in a signed vault: the removal record and the
+    /// rotation-pending entry are signed, so without rotation it still asks
+    /// for this device's keys unless the environments are unlocked.
+    func testSignedRemoveWithoutRotationUnlocksOnlyWhenNeeded() async {
+        let model = makeModel()
+        await model.openRepo(repo)
+        await model.startRemoveMachine(repo, machineID: "acme-mac-AbC12_x")
+        await model.confirmRemoveMachine(repo, rotate: false)
+        XCTAssertEqual(fake.removeCalls.last?.unlocked, true, "signed: the keys are needed to sign")
+
+        let again = makeModel()
+        await again.openRepo(repo)
+        await again.unlock(ref)
+        await again.startRemoveMachine(repo, machineID: "acme-laptop-Lp0p+x1")
+        XCTAssertNotNil(again.removalPlan)
+        await again.confirmRemoveMachine(repo, rotate: false)
+        XCTAssertEqual(fake.removeCalls.last?.unlocked, false, "an unlocked environment signs: no Face ID")
+    }
 }

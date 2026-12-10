@@ -1234,7 +1234,12 @@ final class AppModel {
                 throw VaultError("This \(self.device.noun) has not joined this repo yet: Join it first.")
             }
             let refs = plan.envs.map { EnvRef(repo: repo, project: $0.project, env: $0.env) }
-            let needsUnlock = rotate && refs.contains { !self.unlocked.contains($0) }
+            var needsUnlock = rotate && refs.contains { !self.unlocked.contains($0) }
+            // Signed vault (25.4): the removal record and a rotation-pending entry are signed too, so this
+            // device's keys are needed unless every affected environment (and one at least) is unlocked.
+            if self.vaultStatuses[repo]?.signed == true {
+                needsUnlock = refs.contains { !self.unlocked.contains($0) } || !self.unlocked.contains { $0.repo == repo }
+            }
             let epoch = self.backgroundEpoch
             try await self.client.removeMachine(repo, machineID: plan.machineID, identity: identity, rotate: rotate,
                                                 unlockReason: needsUnlock ? "Remove \(plan.machineID)" : nil)
