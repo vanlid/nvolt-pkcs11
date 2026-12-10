@@ -140,10 +140,20 @@ func TestDowngradeRefusedEveryCommand(t *testing.T) {
 		}
 		f.gitCommitPush("downgrade")
 		cmds := map[string]func() error{
-			"pull":  func() error { return runPull("prod", nil, false) },
-			"push":  func() error { return runPush("", "prod", "", []string{"A=1"}, false) },
-			"grant": func() error { return runMachineGrant(f.other.mi.ID, "prod", "") },
-			"sync":  func() error { return runSync(false, "prod", false) },
+			"pull":         func() error { return runPull("prod", nil, false) },
+			"push":         func() error { return runPush("", "prod", "", []string{"A=1"}, false) },
+			"grant":        func() error { return runMachineGrant(f.other.mi.ID, "prod", "") },
+			"sync":         func() error { return runSync(false, "prod", false) },
+			"rotate":       func() error { _, err := rotate(t, "", "prod", false); return err },
+			"machine rm":   func() error { return runMachineRmWith([]string{f.other.mi.ID}, false, false) },
+			"machine list": runMachineList,
+			"machine add":  func() error { return runMachineAdd("ci", machineAddSource{}) },
+			"vault show":   runVaultShow,
+			"vault verify": func() error { return runVaultVerify(false, false) },
+			"vault policy": func() error { return runVaultPolicy("hybrid", true, false, false) },
+			"status":       runStatus,
+			"run":          func() error { return runWithSecrets("prod", nil, []string{"true"}) },
+			"join":         func() error { return runInit(f.repoArg(), nil, initOpts{}) },
 		}
 		for name, run := range cmds {
 			_, err := withStdin(t, "y\n", run)

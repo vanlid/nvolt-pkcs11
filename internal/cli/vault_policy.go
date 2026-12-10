@@ -79,6 +79,9 @@ func runVaultPolicy(scheme string, set, signed, yes bool) (err error) {
 	if isSignedVault(vaultPath) {
 		return signedPolicy(vaultPath, scheme, set)
 	}
+	if err := checkDowngrade(vaultPath); err != nil {
+		return err
+	}
 	global := vault.IsGlobalMode(vaultPath)
 	mp := vault.GetVaultPaths(vaultPath, "")
 	dir := filepath.Dir(mp.Machines)

@@ -79,6 +79,9 @@ func runStatus() error {
 
 	mode := vault.GetVaultMode(vaultPath)
 	isGlobal := mode == vault.ModeGlobal
+	if err := checkDowngrade(vaultPath); err != nil {
+		return err
+	}
 
 	// Get current machine info
 	currentMachine, err := vault.LoadMachineInfo()

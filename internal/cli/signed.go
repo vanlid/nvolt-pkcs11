@@ -197,6 +197,21 @@ func isSignedVault(vaultPath string) bool {
 	return vaultops.IsSigned(coreVaultFor(vaultPath, ""))
 }
 
+// checkDowngrade refuses an unsigned-looking vault at a location this
+// machine pinned as signed (vaultops.CheckNotDowngraded), without opening
+// or prompting.
+func checkDowngrade(vaultPath string) error {
+	cv := coreVaultFor(vaultPath, signedProject(vaultPath, ""))
+	if vaultops.IsSigned(cv) {
+		return nil
+	}
+	tr, _, err := loadTrust(vaultPath)
+	if err != nil {
+		return err
+	}
+	return vaultops.CheckNotDowngraded(cv, tr)
+}
+
 // openSigned opens vaultPath (project: org vault project; "" for a project
 // vault or a machine-level command) as a signed vault. An unsigned vault
 // gives nil, nil after vaultops.CheckNotDowngraded (a location pinned as
