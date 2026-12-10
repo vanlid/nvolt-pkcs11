@@ -332,8 +332,8 @@ Every command accepts the global flags `-v/--verbose`, `--debug`, `-q/--quiet`, 
 |---|---|
 | `pqvolt init [--repo org/repo]` | create this machine's identity (if none) and a vault: `./.nvolt` or a cloned org repo in `~/.nvolt/orgs/` |
 | `pqvolt join [org/repo]` | register this machine in an existing vault; then someone with access runs `machine grant` |
-| `pqvolt push` | encrypt secrets into the vault: `-f .env`, `-k KEY=value` (repeatable), `-e`, `-p`, `--dry-run` |
-| `pqvolt pull` | decrypt and print as `.env`: `-e`, `-p` (repeatable, composes projects), `-w/--write` writes `.env` |
+| `pqvolt push` | encrypt secrets into the vault: `-f .env` (`#` comments, a leading `export `, quotes removed), `-k KEY=value` (repeatable), `-e`, `-p`, `--dry-run` |
+| `pqvolt pull` | decrypt and print as `.env` (sorted by key): `-e`, `-p` (repeatable, composes projects), `-w/--write` writes `.env` |
 | `pqvolt run [command]` | run a command with the secrets as environment variables: `-e`, `-p` (repeatable), `-c "cmd"` |
 | `pqvolt sync` | re-wrap keys for all machines in an environment: `-e`, `--rotate`, `--auto-grant` |
 | `pqvolt rotate` | new master key for an environment, re-encrypts its secrets, wraps for every machine with access: `-e`, `-p`, `--all-envs` |
@@ -583,6 +583,20 @@ Face ID/Touch ID unlocks it.
   scanned code matches the vault's record; a mismatch offers only Close) or "Codes match, grant" after comparing by eye
   (no camera, or an SSH-only server: compare with `pqvolt machine show`). "Approve by scan" scans first and looks the
   machine up.
+- New project (repo screen, org vaults) and New environment (environments screen): like the first `pqvolt push -p
+  <new> -e <new>`, a new key wrapped for this device only (one fingerprint or Face ID checks that the device's record
+  in the repo holds its own keys), named by the CLI's rules (the project name is shown as it will be saved); pushed at
+  once. Grant other machines afterwards.
+- Rotate key (key list; also "Rotate key now" on a "Rotation pending" banner): `pqvolt rotate -e` for that
+  environment, same machines, pushed at once.
+- Machines (repo screen): every machine of the repo; Remove is `pqvolt machine rm` for one machine (its record and its
+  access to every environment, listed in the confirmation). "Rotate the keys (recommended)" is on by default (one
+  fingerprint or Face ID for the environments not unlocked yet); off records "rotation pending". Refused for this
+  device's own machine and for the last machine that can open an environment (no `--force` in the apps).
+- Import .env (key list): paste a `.env`, read exactly as `pqvolt push -f` reads it (`#` comments, `export `, quotes);
+  Check lists the key names it adds and replaces, Import writes them (Push publishes). Copy as .env asks first, then
+  puts every value on the clipboard as `pqvolt pull -w` writes it (cleared after 60 s; never shown on screen). No share
+  sheet.
 
 Install: `pqvolt-android.apk` (needs a phone with StrongBox) and `pqvolt-ios.ipa` (sideload; needs Face ID or Touch ID)
 from the [Releases](https://github.com/pqvolt/pqvolt/releases) page.
