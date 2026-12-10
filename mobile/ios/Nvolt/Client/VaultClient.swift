@@ -19,19 +19,27 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
     /// and ML-KEM public keys, "XXXX-XXXX-XXXX-XXXX-XXXX"); "" when its keys
     /// do not decode (25.3).
     let code: String
+    /// Signed vaults (25.4): "member", "pending", "not-member", "removed" or
+    /// "unverified" (its machine file does not verify: `problem` says why);
+    /// "" in unsigned vaults.
+    let status: String
+    let problem: String
 
     enum CodingKeys: String, CodingKey {
-        case id, hostname, code
+        case id, hostname, code, status, problem
         case keyType = "key_type"
         case hasPQ = "has_pq"
     }
 
-    init(id: String, hostname: String, keyType: String, hasPQ: Bool, code: String = "") {
+    init(id: String, hostname: String, keyType: String, hasPQ: Bool, code: String = "", status: String = "",
+         problem: String = "") {
         self.id = id
         self.hostname = hostname
         self.keyType = keyType
         self.hasPQ = hasPQ
         self.code = code
+        self.status = status
+        self.problem = problem
     }
 
     init(from decoder: Decoder) throws {
@@ -41,6 +49,9 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
         keyType = try c.decodeIfPresent(String.self, forKey: .keyType) ?? ""
         hasPQ = try c.decodeIfPresent(Bool.self, forKey: .hasPQ) ?? false
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        // Added in 25.4 (signed vaults): absent from older cores and unsigned vaults.
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        problem = try c.decodeIfPresent(String.self, forKey: .problem) ?? ""
     }
 }
 
@@ -66,9 +77,14 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
     let reason: String
     /// The record's machine code (as `MachineInfo.code`); "" when its keys do not decode.
     let code: String
+    /// Signed vaults (25.4): the machine's membership ("member", "pending",
+    /// "not-member", "removed", "unverified"); "" in unsigned vaults. A grant
+    /// of a "not-member" vouches for it (asked first).
+    let memberStatus: String
 
     enum CodingKeys: String, CodingKey {
         case id, hostname, reason, code
+        case memberStatus = "member_status"
         case keyType = "key_type"
         case hasPQ = "has_pq"
         case hasAccess = "has_access"
@@ -79,7 +95,8 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
     }
 
     init(id: String, hostname: String, keyType: String, hasPQ: Bool, hasAccess: Bool, wrapScheme: String,
-         classicalAlg: String = "", canGrant: Bool, canRewrap: Bool, reason: String, code: String = "") {
+         classicalAlg: String = "", canGrant: Bool, canRewrap: Bool, reason: String, code: String = "",
+         memberStatus: String = "") {
         self.id = id
         self.hostname = hostname
         self.keyType = keyType
@@ -91,6 +108,7 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
         self.canRewrap = canRewrap
         self.reason = reason
         self.code = code
+        self.memberStatus = memberStatus
     }
 
     init(from decoder: Decoder) throws {
@@ -99,6 +117,7 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
         keyType = try c.decodeIfPresent(String.self, forKey: .keyType) ?? ""
         hasPQ = try c.decodeIfPresent(Bool.self, forKey: .hasPQ) ?? false
+        memberStatus = try c.decodeIfPresent(String.self, forKey: .memberStatus) ?? ""
         hasAccess = try c.decodeIfPresent(Bool.self, forKey: .hasAccess) ?? false
         wrapScheme = try c.decodeIfPresent(String.self, forKey: .wrapScheme) ?? ""
         // Added in rc2: absent from older cores.
@@ -143,22 +162,187 @@ struct OwnMachine: Decodable, Equatable, Sendable {
     let link: String
     let inVault: Bool
     let vaultCode: String
+    /// Signed vaults (25.4): this device's own signing key (from its local
+    /// seed) and the one its machine file in the vault publishes; "" otherwise.
+    /// A member vouching for this device compares `signingFP` with its
+    /// confirmation dialog.
+    let signingFP: String
+    let vaultSigningFP: String
 
     enum CodingKeys: String, CodingKey {
         case id, code, link
         case inVault = "in_vault"
         case vaultCode = "vault_code"
+        case signingFP = "signing_fp"
+        case vaultSigningFP = "vault_signing_fp"
     }
 
-    init(id: String, code: String, link: String, inVault: Bool, vaultCode: String) {
+    init(id: String, code: String, link: String, inVault: Bool, vaultCode: String, signingFP: String = "",
+         vaultSigningFP: String = "") {
         self.id = id
         self.code = code
         self.link = link
         self.inVault = inVault
         self.vaultCode = vaultCode
+        self.signingFP = signingFP
+        self.vaultSigningFP = vaultSigningFP
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        code = try c.decode(String.self, forKey: .code)
+        link = try c.decode(String.self, forKey: .link)
+        inVault = try c.decodeIfPresent(Bool.self, forKey: .inVault) ?? false
+        vaultCode = try c.decodeIfPresent(String.self, forKey: .vaultCode) ?? ""
+        signingFP = try c.decodeIfPresent(String.self, forKey: .signingFP) ?? ""
+        vaultSigningFP = try c.decodeIfPresent(String.self, forKey: .vaultSigningFP) ?? ""
     }
 
     var recordMatches: Bool { inVault && vaultCode == code }
+    /// The vault's signing block is this device's own key (true when there is nothing to compare).
+    var signingMatches: Bool { signingFP.isEmpty || vaultSigningFP.isEmpty || signingFP == vaultSigningFP }
+}
+
+/// Signing-key fingerprints as the apps show them: the first 12 characters
+/// after "SHA256:" (the same on Android).
+enum SigningText {
+    static func short(_ fp: String) -> String {
+        String((fp.hasPrefix("SHA256:") ? String(fp.dropFirst(7)) : fp).prefix(12))
+    }
+}
+
+/// pkg/mobile VaultStatus: a repo's signed-vault state for the trust sheet.
+struct VaultStatus: Decodable, Equatable, Sendable {
+    struct Member: Decodable, Equatable, Sendable, Identifiable {
+        let id: String
+        /// "member", "pending", "not-member", "removed", "unverified".
+        let status: String
+        let signingFP: String
+
+        enum CodingKeys: String, CodingKey {
+            case id, status
+            case signingFP = "signing_fp"
+        }
+
+        init(id: String, status: String, signingFP: String) {
+            self.id = id
+            self.status = status
+            self.signingFP = signingFP
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+            signingFP = try c.decodeIfPresent(String.self, forKey: .signingFP) ?? ""
+        }
+
+        /// The sheet's line: "signing <first 12>" for a member, else its status.
+        var line: String {
+            switch status {
+            case "member": signingFP.isEmpty ? "member" : "signing \(SigningText.short(signingFP))"
+            case "not-member": "not a member yet"
+            default: status
+            }
+        }
+    }
+
+    let signed: Bool
+    /// The full vault ID ("pqv1-..."); `short` its 20-character grouped form.
+    let vaultID: String
+    let short: String
+    let pinned: Bool
+    /// Added unsigned, signed now: another machine switched it.
+    let switched: Bool
+    let members: [Member]
+
+    static let unsigned = VaultStatus(signed: false, vaultID: "", short: "", pinned: false, switched: false, members: [])
+
+    enum CodingKeys: String, CodingKey {
+        case signed, short, pinned, switched, members
+        case vaultID = "vault_id"
+    }
+
+    init(signed: Bool, vaultID: String, short: String, pinned: Bool, switched: Bool, members: [Member]) {
+        self.signed = signed
+        self.vaultID = vaultID
+        self.short = short
+        self.pinned = pinned
+        self.switched = switched
+        self.members = members
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        signed = try c.decodeIfPresent(Bool.self, forKey: .signed) ?? false
+        vaultID = try c.decodeIfPresent(String.self, forKey: .vaultID) ?? ""
+        short = try c.decodeIfPresent(String.self, forKey: .short) ?? ""
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        switched = try c.decodeIfPresent(Bool.self, forKey: .switched) ?? false
+        members = try c.decodeIfPresent([Member].self, forKey: .members) ?? []
+    }
+}
+
+/// pkg/mobile ListKeysStatus: one secret name with its verification status.
+struct KeyStatus: Decodable, Equatable, Sendable, Identifiable {
+    let name: String
+    let verified: Bool
+    /// Go's text for an unverified file ("" when verified).
+    let problem: String
+    var id: String { name }
+
+    init(name: String, verified: Bool, problem: String) {
+        self.name = name
+        self.verified = verified
+        self.problem = problem
+    }
+}
+
+/// pkg/mobile GrantInfo: what the grant / vouch confirmation shows.
+struct GrantInfo: Decodable, Equatable, Sendable {
+    let id: String
+    let hostname: String
+    let status: String
+    /// A grant would vouch for the machine (not a member yet): ask first.
+    let needsVouch: Bool
+    /// Removed machine: re-admission is CLI-only.
+    let readmit: Bool
+    let signingFP: String
+    let publicKeyFP: String
+    let pqFP: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, hostname, status, readmit
+        case needsVouch = "needs_vouch"
+        case signingFP = "signing_fp"
+        case publicKeyFP = "public_key_fp"
+        case pqFP = "pq_fp"
+    }
+
+    init(id: String, hostname: String, status: String, needsVouch: Bool, readmit: Bool, signingFP: String,
+         publicKeyFP: String, pqFP: String) {
+        self.id = id
+        self.hostname = hostname
+        self.status = status
+        self.needsVouch = needsVouch
+        self.readmit = readmit
+        self.signingFP = signingFP
+        self.publicKeyFP = publicKeyFP
+        self.pqFP = pqFP
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        needsVouch = try c.decodeIfPresent(Bool.self, forKey: .needsVouch) ?? false
+        readmit = try c.decodeIfPresent(Bool.self, forKey: .readmit) ?? false
+        signingFP = try c.decodeIfPresent(String.self, forKey: .signingFP) ?? ""
+        publicKeyFP = try c.decodeIfPresent(String.self, forKey: .publicKeyFP) ?? ""
+        pqFP = try c.decodeIfPresent(String.self, forKey: .pqFP) ?? ""
+    }
 }
 
 /// pkg/mobile RotationPending: machines removed without rotating the key.
@@ -343,7 +527,9 @@ struct RepoIdentity: Codable, Hashable, Sendable {
 /// Focus 4). `GoVaultClient` is the real one; `FakeVaultClient` backs the UI
 /// tests (`-uiTestFakeClient`, ruling R5).
 protocol VaultClient: Sendable {
-    func addRepo(_ url: String) async throws -> String
+    /// Adds (clones) a repo. `vaultID` (from a QR link): Go checks the clone
+    /// is that signed vault and pins it (AddRepoWithVault); nil = AddRepo.
+    func addRepo(_ url: String, vaultID: String?) async throws -> String
     /// The token Go sends to the git host `host` (never github.com: that is
     /// the client's GitHub token); `username` "" = the host's default,
     /// `token` "" removes it. In memory only: set again for every new client.
@@ -420,6 +606,29 @@ protocol VaultClient: Sendable {
     /// Zeroes every unlocked master key. Fast and non-blocking: callable from
     /// the main actor (pkg/mobile's Lock never waits behind a repo operation).
     func lock()
+
+    // MARK: Signed vaults (25.4)
+
+    /// The repo's signed-vault state (unsigned: `VaultStatus.unsigned`'s values). Nothing is pinned.
+    func vaultStatus(_ repoID: String) async throws -> VaultStatus
+    /// The user confirmed `vaultID` (shown by the trust sheet): Go pins it. `machineID`: this
+    /// device's machine in the repo ("" when none): a pending device publishes its signing key.
+    func trustVault(_ repoID: String, vaultID: String, machineID: String) async throws
+    /// Forgets the pinned vault ID (a vault deliberately re-created at the same remote).
+    func forgetTrust(_ repoID: String) async throws
+    /// The key names with their verification status (no unlock).
+    func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus]
+    /// What the vouch confirmation shows for `machineID` (no unlock).
+    func grantInfo(_ repoID: String, machineID: String) async throws -> GrantInfo
+    /// Grant; `allowVouch` only after the user confirmed the vouch dialog.
+    func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,
+                     allowVouch: Bool) async throws
+    /// Vouches for a pending machine's signing key (needs an unlocked environment). Local until Push.
+    func vouch(_ repoID: String, machineID: String) async throws
+}
+
+extension VaultClient {
+    func addRepo(_ url: String) async throws -> String { try await addRepo(url, vaultID: nil) }
 }
 
 /// Error strings of pkg/mobile the UI reacts to.
@@ -444,6 +653,14 @@ enum VaultErrorText {
     static func isToken(_ text: String) -> Bool { token.contains { text.contains($0) } }
     /// gitErr messages about another git host's token ("token for <host> ...", 25.3).
     static func isHostToken(_ text: String) -> Bool { text.contains("token for ") && !text.contains("GitHub token") }
+
+    /// Signed vaults (25.4): every S2/S4 error starts with this (shown as is).
+    static let signedVault = "signed vault:"
+    /// The vault ID is not pinned yet: the trust sheet decides.
+    static let notTrusted = ["not trusted yet", "confirm the vault ID first"]
+
+    static func isSignedVault(_ text: String) -> Bool { text.contains(signedVault) }
+    static func isNotTrusted(_ text: String) -> Bool { notTrusted.contains { text.contains($0) } }
 }
 
 /// An error carrying only a message (Go errors, fake client errors).

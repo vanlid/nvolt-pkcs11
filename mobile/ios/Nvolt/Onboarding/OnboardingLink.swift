@@ -11,14 +11,24 @@ struct OnboardingLink: Identifiable, Equatable, Sendable {
     let repo: String
     /// nil when the QR code carries no token.
     let token: String?
+    /// A signed vault's ID (`&vault=`, 25.4): adding pins it after Go checked
+    /// the clone is that vault. nil for unsigned vaults and older QR codes.
+    let vaultID: String?
+
+    init(repo: String, token: String?, vaultID: String? = nil) {
+        self.repo = repo
+        self.token = token
+        self.vaultID = vaultID
+    }
 
     var hasToken: Bool { token != nil }
 
-    static func == (a: Self, b: Self) -> Bool { a.repo == b.repo && a.token == b.token }
+    static func == (a: Self, b: Self) -> Bool { a.repo == b.repo && a.token == b.token && a.vaultID == b.vaultID }
 
     private struct Parsed: Decodable {
         let repo: String
         let token: String
+        let vault_id: String?
     }
 
     /// Throws for anything that is not a valid onboarding link. Go's error
@@ -28,12 +38,15 @@ struct OnboardingLink: Identifiable, Equatable, Sendable {
         let json = MobileParseLink(scanned, &err)
         if let err { throw VaultError(err.localizedDescription) }
         let p = try JSONDecoder().decode(Parsed.self, from: Data(json.utf8))
-        return OnboardingLink(repo: p.repo, token: p.token.isEmpty ? nil : p.token)
+        let vault = p.vault_id ?? ""
+        return OnboardingLink(repo: p.repo, token: p.token.isEmpty ? nil : p.token, vaultID: vault.isEmpty ? nil : vault)
     }
 }
 
 extension OnboardingLink: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    var description: String { "OnboardingLink(repo: \(repo), token: \(hasToken ? "<hidden>" : "none"))" }
+    var description: String {
+        "OnboardingLink(repo: \(repo), vault: \(vaultID ?? "none"), token: \(hasToken ? "<hidden>" : "none"))"
+    }
     var debugDescription: String { description }
-    var customMirror: Mirror { Mirror(self, children: ["repo": repo, "hasToken": hasToken]) }
+    var customMirror: Mirror { Mirror(self, children: ["repo": repo, "vaultID": vaultID as Any, "hasToken": hasToken]) }
 }

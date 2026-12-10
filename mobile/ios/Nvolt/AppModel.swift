@@ -1227,7 +1227,7 @@ final class AppModel {
 private struct UnavailableClient: VaultClient {
     let reason: String
     private func fail() throws -> Never { throw VaultError("The vault client is not available: \(reason)") }
-    func addRepo(_ url: String) async throws -> String { try fail() }
+    func addRepo(_ url: String, vaultID: String?) async throws -> String { try fail() }
     func setHostToken(host: String, username: String, token: String) throws { try fail() }
     func listRepos() async throws -> [RepoInfo] { try fail() }
     func listProjects(_ repoID: String) async throws -> [String] { try fail() }
@@ -1262,4 +1262,12 @@ private struct UnavailableClient: VaultClient {
     func importDotEnv(_ repoID: String, project: String, environment: String, text: String) async throws { try fail() }
     func exportDotEnv(_ repoID: String, project: String, environment: String) async throws -> String { try fail() }
     func lock() {}
+    func vaultStatus(_ repoID: String) async throws -> VaultStatus { try fail() }
+    func trustVault(_ repoID: String, vaultID: String, machineID: String) async throws { try fail() }
+    func forgetTrust(_ repoID: String) async throws { try fail() }
+    func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus] { try fail() }
+    func grantInfo(_ repoID: String, machineID: String) async throws -> GrantInfo { try fail() }
+    func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,
+                     allowVouch: Bool) async throws { try fail() }
+    func vouch(_ repoID: String, machineID: String) async throws { try fail() }
 }

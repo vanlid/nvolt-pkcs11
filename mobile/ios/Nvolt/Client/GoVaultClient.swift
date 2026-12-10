@@ -68,8 +68,11 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
         try JSONDecoder().decode(type, from: Data(json.utf8))
     }
 
-    func addRepo(_ url: String) async throws -> String {
-        try await run { c in try Self.string { c.addRepo(url, error: $0) } }
+    func addRepo(_ url: String, vaultID: String?) async throws -> String {
+        guard let vaultID, !vaultID.isEmpty else {
+            return try await run { c in try Self.string { c.addRepo(url, error: $0) } }
+        }
+        return try await run { c in try Self.string { c.addRepo(withVault: url, vaultID: vaultID, error: $0) } }
     }
 
     func setHostToken(host: String, username: String, token: String) throws {
@@ -315,6 +318,43 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
 
     func lock() {
         client.lock()
+    }
+
+    // MARK: Signed vaults (25.4)
+
+    func vaultStatus(_ repoID: String) async throws -> VaultStatus {
+        try await run { c in try Self.decode(VaultStatus.self, Self.string { c.vaultStatus(repoID, error: $0) }) }
+    }
+
+    func trustVault(_ repoID: String, vaultID: String, machineID: String) async throws {
+        try await run { c in try c.trustVault(repoID, vaultID: vaultID, machineID: machineID) }
+    }
+
+    func forgetTrust(_ repoID: String) async throws {
+        try await run { c in try c.forgetTrust(repoID) }
+    }
+
+    func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus] {
+        try await run { c in
+            try Self.decode([KeyStatus].self, Self.string {
+                c.listKeysStatus(repoID, project: project, environment: environment, error: $0)
+            })
+        }
+    }
+
+    func grantInfo(_ repoID: String, machineID: String) async throws -> GrantInfo {
+        try await run { c in try Self.decode(GrantInfo.self, Self.string { c.grantInfo(repoID, machineID: machineID, error: $0) }) }
+    }
+
+    func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,
+                     allowVouch: Bool) async throws {
+        try await run { c in
+            try c.grantSigned(repoID, project: project, environment: environment, machineID: machineID, allowVouch: allowVouch)
+        }
+    }
+
+    func vouch(_ repoID: String, machineID: String) async throws {
+        try await run { c in try c.vouch(repoID, machineID: machineID) }
     }
 }
 
