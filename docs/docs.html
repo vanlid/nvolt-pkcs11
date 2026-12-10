@@ -440,6 +440,7 @@ NVOLT_GITHUB_TOKEN=github_pat_... pqvolt mobile link --repo myorg/vault --with-t
                 <div class="warning-box">
                     <strong>--with-token:</strong> the QR code then contains a GitHub token (from <code>NVOLT_GITHUB_TOKEN</code> or a hidden prompt, never the command line). Anyone who photographs it gets access to the repo. Show it only to your own phone. The app keeps using the token for Sync and Push, so do not delete it on GitHub while the app needs it: use a token made for that phone (fine-grained, this repo only, Contents read/write), and revoke it and link again if someone else may have seen the code.
                 </div>
+                <p>The apps show the same QR code for a GitHub repo they already have (repo screen &gt; Show QR), so another device can add it without a computer. Link format: <code>nvolt://add?repo=&lt;repo&gt;[&amp;vault=&lt;id&gt;][&amp;token=&lt;token&gt;]</code>; <code>vault</code> is reserved for the vault ID of signed vaults (accepted and ignored for now).</p>
             </section>
 
             <!-- Keys -->
@@ -514,7 +515,8 @@ pqvolt join org/secrets-repo</code>
                 <ul>
                     <li>Add a vault repo by URL or by scanning the QR code from <code>pqvolt mobile link</code>; a GitHub token gives the app access.</li>
                     <li>Join, then grant the phone from a machine with access: <code>pqvolt machine grant &lt;phone-id&gt; -e &lt;env&gt;</code>.</li>
-                    <li>Reveal, copy (cleared after 60 s), add, edit and delete secrets; push and sync; grant, re-wrap as hybrid, revoke.</li>
+                    <li>Reveal, copy (cleared after 60 s), add, edit and delete secrets; push and sync; grant, re-wrap as hybrid, revoke. Edit (while a value is revealed) copies it into "New value"; that draft is cleared when the value hides (30 s, Hide, Lock, leaving).</li>
+                    <li>Show QR (repo screen, GitHub repos): the <code>pqvolt mobile link</code> QR code, for adding the repo on another device. Repo only by default; "Include this phone's token" (off whenever the screen opens) adds the app's GitHub token, with the <code>--with-token</code> warning. Host tokens never go into a QR.</li>
                 </ul>
                 <p>Install <code>pqvolt-android.apk</code> (needs StrongBox) or <code>pqvolt-ios.ipa</code> (sideload; needs Face ID or Touch ID) from <a href="https://github.com/pqvolt/pqvolt/releases">Releases</a>.</p>
             </section>

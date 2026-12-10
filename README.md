@@ -455,6 +455,11 @@ to the repo. Show it only to your own phone. The app keeps using the token for S
 GitHub while the app needs it: use a token made for that phone (fine-grained, this repo only, Contents read/write), and
 revoke it and link again if someone else may have seen the code.
 
+The apps show the same QR code for a GitHub repo they already have (repo screen > Show QR), built by the same code, so
+another phone or tablet can add the repo by scanning it, without a computer. The link format is
+`nvolt://add?repo=<repo>[&vault=<id>][&token=<token>]`; `vault` is reserved for the vault ID of signed vaults (not used
+yet, accepted and ignored by this release's apps).
+
 ## Using a hardware key (PKCS#11)
 
 pqvolt can keep this machine's private key on a token instead of in a file. The key is created on the device (or imported
@@ -542,7 +547,14 @@ Face ID/Touch ID unlocks it.
   over https (never to GitHub, never through a redirect to another host). Settings lists the hosts and removes a token.
   QR codes stay GitHub-only.
 - Join, then have a machine with access grant the phone (`pqvolt machine grant <phone-id> -e <env>`).
-- Reveal, copy (cleared from the clipboard after 60 s), add, edit and delete secrets; push and sync.
+- Reveal, copy (cleared from the clipboard after 60 s), add, edit and delete secrets; push and sync. Edit (shown while a
+  value is revealed) copies it into "New value" to change it; that draft is cleared when the value hides (30 s, Hide,
+  Lock, leaving the app or the screen).
+- Show QR (repo screen, GitHub repos): the `pqvolt mobile link` QR code of the repo, for adding it on another device.
+  Repo only by default; "Include this phone's token" (off whenever the screen opens) adds the app's GitHub token with
+  the same warning as `--with-token`: the other device then uses the same token, and revoking it cuts off both. Tokens of
+  other git hosts never go into a QR. A code with the token is kept out of screenshots, screen recordings and the app
+  switcher (Android: the whole app is; iOS: best effort for screenshots).
 - Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation).
 
 Install: `pqvolt-android.apk` (needs a phone with StrongBox) and `pqvolt-ios.ipa` (sideload; needs Face ID or Touch ID)
