@@ -180,6 +180,9 @@ func (c *Client) CreateEnvironment(repoID, project, environment, machineID strin
 	if err := c.sync(repoID); err != nil {
 		return err
 	}
+	if err := c.refuseSigned(repoID, project, "New environment", "pqvolt push -e "+environment); err != nil {
+		return err
+	}
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
 		return err
@@ -229,6 +232,9 @@ func (c *Client) CreateEnvironment(repoID, project, environment, machineID strin
 func (c *Client) Rotate(repoID, project, environment string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.refuseSigned(repoID, project, "Rotate key", "pqvolt rotate -e "+environment); err != nil {
+		return err
+	}
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
 		return err
@@ -254,6 +260,28 @@ func (c *Client) Rotate(repoID, project, environment string) error {
 	}
 	if err := c.storeKey(epoch, repoID, project, environment, self, newKey, nil); err != nil {
 		c.dropKey(repoID, project, environment) // the old key opens nothing now
+	}
+	return nil
+}
+
+// errSignedNotYet is the error of a 25.3 app operation that has no signed
+// variant yet (S5 follow-up) when the vault is signed: what it is and the
+// CLI command that does it there. Nothing has been written when it is
+// returned.
+func errSignedNotYet(what, cli string) error {
+	return fmt.Errorf("%s is not available for signed vaults in the app yet: use `%s` on a computer", what, cli)
+}
+
+// refuseSigned returns errSignedNotYet for a signed vault, the signed-vault
+// open error (vault ID not confirmed, downgrade) when there is one, and nil
+// for an unsigned vault.
+func (c *Client) refuseSigned(repoID, project, what, cli string) error {
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return err
+	}
+	if sr != nil {
+		return errSignedNotYet(what, cli)
 	}
 	return nil
 }
@@ -411,6 +439,9 @@ func (c *Client) removalPlan(repoID, machineID, selfID string) (*rmPlanJSON, []r
 func (c *Client) RemoveMachinePlan(repoID, machineID, selfID string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.refuseSigned(repoID, "", "Remove machine", "pqvolt machine rm "+machineID); err != nil {
+		return "", err
+	}
 	plan, _, _, err := c.removalPlan(repoID, machineID, selfID)
 	if err != nil {
 		return "", err
@@ -438,6 +469,9 @@ func (c *Client) RemoveMachine(repoID, machineID, selfID string, rotate bool, ck
 		return errors.New("remove machine: this device has no machine in this repo: join it first")
 	}
 	if err := c.sync(repoID); err != nil {
+		return err
+	}
+	if err := c.refuseSigned(repoID, "", "Remove machine", "pqvolt machine rm "+machineID); err != nil {
 		return err
 	}
 	plan, envs, root, err := c.removalPlan(repoID, machineID, selfID)
