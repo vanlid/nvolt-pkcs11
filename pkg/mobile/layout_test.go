@@ -208,3 +208,37 @@ func TestVaultPathNested(t *testing.T) {
 		t.Error("machines path accepted")
 	}
 }
+
+// TestProjectVaultLayoutSwitchLocks: a sync that brings a .nvolt/.nvolt/ into
+// a flat project vault switches the content root, so the keys unlocked from
+// the flat vault must not be used on the other vault (a Put would write a
+// secret encrypted with the wrong master key into it).
+func TestProjectVaultLayoutSwitchLocks(t *testing.T) {
+	li, lm := laptop(t)
+	url := newRemote(t, "proj", func(d string) { seedFlatProjectVault(t, d, lm) })
+	c := NewClient(t.TempDir(), "")
+	id, err := c.AddRepo(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Unlock(id, "", "default", li.id, li.ck, li.s, li.blob); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "cli")
+	cliGit(t, filepath.Dir(other), "clone", "-q", strings.TrimPrefix(url, "file://"), other)
+	if err := os.MkdirAll(filepath.Join(other, ".nvolt", ".nvolt", "machines"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, ".nvolt", ".nvolt", "machines", "x.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cliGit(t, other, "add", "-A")
+	cliGit(t, other, "commit", "-qm", "cli layout")
+	cliGit(t, other, "push", "-q", "origin", "HEAD")
+	if err := c.Sync(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Put(id, "", "default", "NEW_KEY", "n1"); err == nil {
+		t.Fatal("Put with the flat vault's key into the .nvolt/.nvolt vault")
+	}
+}

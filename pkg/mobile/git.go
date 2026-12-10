@@ -295,6 +295,7 @@ func (c *Client) syncPull(repoID string) (pulledOut []*object.Commit, err error)
 	if err != nil {
 		return nil, err
 	}
+	rootBefore := projectRoot(dir) // before the remote's files are written
 	remC, err := c.checkedFetch(g)
 	if err != nil {
 		return nil, err
@@ -417,6 +418,11 @@ func (c *Client) syncPull(repoID string) (pulledOut []*object.Commit, err error)
 	}
 	if err := g.wt.Reset(&git.ResetOptions{Commit: remC.Hash, Mode: git.MixedReset}); err != nil {
 		return nil, fmt.Errorf("fast-forward: %w", err)
+	}
+	// the remote added or removed .nvolt/.nvolt/: a project vault's content
+	// root moved, so keys unlocked from the old one must not be used on it
+	if detectKind(dir) == kindProject && projectRoot(dir) != rootBefore {
+		c.dropRepoKeys(repoID)
 	}
 	return pulled, nil
 }
