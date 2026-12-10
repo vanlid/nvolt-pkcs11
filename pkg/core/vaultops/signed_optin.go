@@ -81,9 +81,9 @@ func projectEnvs(v Vault) ([]string, error) {
 // PlanOptIn switches an existing vault to signed changes (one way; spec 8).
 // It refuses unless every machine has a pq key, every wrap is a hybrid
 // (version-2) wrap and MasterKeys covers every environment. Genesis lists
-// every current machine: Self (and any machine whose file already carries a
-// signing block) with its signing key, the others as pending members pinned
-// by their encryption-key fingerprints. Every file is converted and signed
+// every current machine: Self with its signing key, every other machine as a
+// pending member pinned by its encryption-key fingerprints (even when its
+// file already carries a signing block: it signs only after a vouch). Every file is converted and signed
 // by Self: secrets v2 → v3 (re-encrypted with AAD and key ID), wraps → v3
 // (wrapped again for the same machines), keyinfo.json → keyinfo/<env>.json,
 // .rotation-pending.json → rotation-pending/<env>.json (old files removed),
@@ -187,9 +187,17 @@ func PlanOptIn(in OptInInput) (vaultID string, ch Changes, err error) {
 	// Genesis: every current machine.
 	var gm []members.Member
 	for _, m := range ms {
+		// Mac's call (decided-safer): only Self enters genesis with a signing
+		// key. Every other machine is pending, pinned by its encryption-key
+		// fingerprints, even if its file already carries a signing block:
+		// nothing proves possession before the vault ID exists.
 		src := m
 		if m.ID == in.Self.ID {
 			src = in.Self
+		} else {
+			c := *m
+			c.Signing = nil
+			src = &c
 		}
 		mem, err := memberOf(src)
 		if err != nil {

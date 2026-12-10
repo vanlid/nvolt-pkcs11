@@ -241,3 +241,30 @@ func TestOptInOneWay(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// A signing block planted in another machine's file before the switch never
+// enters genesis: every machine but the opting-in one is pending.
+func TestOptInPlantedSigningBlockStaysPending(t *testing.T) {
+	f := newOptFix(t, members.LayoutProject, []string{""}, []string{"prod"})
+	evil := signedMachine(t, "evil", "p256")
+	planted := *f.b.m
+	planted.Signing = evil.m.Signing // attacker's signing key in B's file
+	saveMachine(t, f.projects[0], &planted)
+	id, ch, err := PlanOptIn(f.input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ch); err != nil {
+		t.Fatal(err)
+	}
+	s := f.open(t, id, f.projects[0])
+	if st := s.State.StatusOf(f.b.m.ID); st != members.StatusPending {
+		t.Fatalf("B is %s, want pending", st)
+	}
+	if e := s.State.Machines[f.b.m.ID]; e.Member.Signing != nil {
+		t.Fatal("unproven signing key in genesis")
+	}
+	if _, err := s.PutSecret("prod", "X", "v", f.keys["prod"], Signer{MachineID: f.b.m.ID, Key: evil.key}); err == nil {
+		t.Fatal("planted key signed")
+	}
+}
