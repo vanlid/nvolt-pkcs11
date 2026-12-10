@@ -496,6 +496,26 @@ section {
     white-space: pre;
 }
 
+/* Get Started: command left, Copy button right (as the hero's quick-install
+   card), instead of an absolutely placed .copy-btn in the corner. */
+.code-block.code-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    overflow-x: visible;
+    font-size: 0.9rem; /* the install command fits the 800px section on one line */
+}
+
+.code-block.code-line code {
+    overflow-x: auto;
+    min-width: 0;
+}
+
+.code-block.code-line .btn {
+    flex-shrink: 0;
+}
+
 /* Features */
 .features {
     background-color: var(--darker-bg);
@@ -756,7 +776,9 @@ section {
     padding: 0.5rem 1rem;
     background-color: var(--primary-yellow);
     color: var(--primary-black);
-    border: none;
+    /* Transparent, not none: high-contrast (forced colors) mode drops the
+       yellow fill but draws this border, so it still looks like a button. */
+    border: 1px solid transparent;
     border-radius: 6px;
     cursor: pointer;
     font-weight: 600;
