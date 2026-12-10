@@ -37,6 +37,10 @@ interface VaultClient {
     fun rotationPending(repoId: String, project: String, environment: String): String
     fun push(repoId: String, message: String)
     fun discardLocal(repoId: String)
+    /** Fetches and returns pkg/mobile's RewriteStatus JSON; parse it with [RewriteInfo.parse]. */
+    fun rewriteStatus(repoId: String): String
+    /** Follows the rewritten history (discards local changes not pushed); refuses when the remote head is no longer [expectRemote]. */
+    fun acceptRewrite(repoId: String, expectRemote: String)
     fun lock()
 
     companion object {
@@ -44,6 +48,34 @@ interface VaultClient {
         const val LOCKED = "environment is locked"
         /** Every pkg/mobile sync/push conflict error contains this. */
         const val CONFLICT = "sync conflict"
+        /** pkg/mobile errHistoryRewritten prefix. */
+        const val REWRITTEN = "history rewritten"
+    }
+}
+
+/** pkg/mobile RewriteStatus: whether the remote history was rewritten and what accepting it would drop. */
+data class RewriteInfo(
+    val rewritten: Boolean,
+    val branch: String,
+    val seen: String,
+    /** Remote head hash; AcceptRewrite refuses when it moved since. */
+    val remote: String,
+    /** "<7 hex> <subject>" of the commits this device had and the remote lost. */
+    val dropped: List<String>,
+    val localChanges: Int,
+) {
+    /** "N local changes not pushed will be discarded"; null when N is 0. */
+    val discardText: String?
+        get() = if (localChanges > 0) "$localChanges local ${if (localChanges == 1) "change" else "changes"} not pushed will be discarded" else null
+
+    companion object {
+        fun parse(json: String): RewriteInfo = org.json.JSONObject(json).let { o ->
+            val a = o.optJSONArray("dropped")
+            RewriteInfo(
+                o.optBoolean("rewritten"), o.optString("branch"), o.optString("seen"), o.optString("remote"),
+                List(a?.length() ?: 0) { a!!.getString(it) }, o.optInt("local_changes"),
+            )
+        }
     }
 }
 
@@ -79,5 +111,7 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
         c.rotationPending(repoId, project, environment)
     override fun push(repoId: String, message: String) = c.push(repoId, message)
     override fun discardLocal(repoId: String) = c.discardLocal(repoId)
+    override fun rewriteStatus(repoId: String): String = c.rewriteStatus(repoId)
+    override fun acceptRewrite(repoId: String, expectRemote: String) = c.acceptRewrite(repoId, expectRemote)
     override fun lock() = c.lock()
 }

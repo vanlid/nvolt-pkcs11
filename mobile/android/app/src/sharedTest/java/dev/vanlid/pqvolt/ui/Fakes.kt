@@ -124,6 +124,23 @@ class FakeVaultClient : VaultClient {
     }
     override fun push(repoId: String, message: String) { calls += "push"; pushError?.let { throw Exception(it) } }
     override fun discardLocal(repoId: String) { calls += "discardLocal"; syncError = null }
+    /** RewriteStatus seam: what the remote rewrite dropped / how many local changes it would discard. */
+    var rewriteDropped = listOf("abc1234 add key")
+    var rewriteLocalChanges = 0
+    var rewriteStatusRewritten = true
+    /** AcceptRewrite calls (repo to expectRemote). */
+    val accepted = mutableListOf<Pair<String, String>>()
+    override fun rewriteStatus(repoId: String): String {
+        calls += "rewriteStatus"
+        val dropped = rewriteDropped.joinToString(",") { "\"$it\"" }
+        return """{"rewritten":$rewriteStatusRewritten,"branch":"main","seen":"1111111aaaa","remote":"2222222bbbb",""" +
+            """"dropped":[$dropped],"local_changes":$rewriteLocalChanges}"""
+    }
+    override fun acceptRewrite(repoId: String, expectRemote: String) {
+        calls += "acceptRewrite"
+        accepted += repoId to expectRemote
+        syncError = null
+    }
     override fun lock() { lockCount++; unlocked.clear() }
 }
 

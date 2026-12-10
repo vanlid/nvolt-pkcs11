@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -105,6 +106,28 @@ fun RotationPendingBanner(ids: List<String>) {
     }
 }
 
+/** Reviews a rewritten remote history: the branch, the commits that disappeared and what accepting discards. */
+@Composable
+fun RewriteDialog(state: AppState) {
+    val (_, info) = state.pendingRewrite ?: return
+    AlertDialog(
+        onDismissRequest = { state.cancelRewrite() },
+        title = { Text("Review rewrite") },
+        text = {
+            Column {
+                Text("Branch ${info.branch}")
+                Text("Commits no longer on the remote", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
+                if (info.dropped.isEmpty()) Text("None") else info.dropped.forEach { Text(it) }
+                info.discardText?.let {
+                    Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { state.acceptRewrite() }) { Text("Accept rewritten history") } },
+        dismissButton = { TextButton(onClick = { state.cancelRewrite() }) { Text("Cancel") } },
+    )
+}
+
 /** Errors, info and the sync-conflict way out (discard confirmed in place). */
 @Composable
 fun MessageBanner(msg: UiMessage, state: AppState) {
@@ -126,6 +149,9 @@ fun MessageBanner(msg: UiMessage, state: AppState) {
                     } else {
                         TextButton(onClick = { confirming = true }) { Text("Discard local changes") }
                     }
+                }
+                if (msg.kind == UiMessage.Kind.REWRITTEN && repo != null) {
+                    TextButton(onClick = { state.reviewRewrite(repo) }, enabled = !state.busy) { Text("Review rewrite") }
                 }
                 val pushRepo = msg.pushRepo
                 if (pushRepo != null && !confirming) {

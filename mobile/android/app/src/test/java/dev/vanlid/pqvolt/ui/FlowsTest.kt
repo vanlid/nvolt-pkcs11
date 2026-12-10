@@ -631,6 +631,99 @@ class FlowsTest {
         absent("sync conflict", substring = true)
     }
 
+    // --- S0: rewritten remote history ------------------------------------------
+
+    private val rewrittenText = "history rewritten: the remote branch main no longer contains commit abc1234 " +
+        "that this device already pulled (force push or reset); nothing was pulled."
+
+    @Test
+    fun rewrittenErrorIsNotAConflict() {
+        val m = dev.vanlid.pqvolt.AppState.classify(Exception(rewrittenText), "r", "m")
+        assertEquals(dev.vanlid.pqvolt.UiMessage.Kind.REWRITTEN, m.kind)
+        assertEquals("r", m.repoId)
+        val wrapped = dev.vanlid.pqvolt.AppState.classify(Exception("sync: $rewrittenText"), "r", "m")
+        assertEquals(dev.vanlid.pqvolt.UiMessage.Kind.REWRITTEN, wrapped.kind)
+        assertTrue(wrapped.text.startsWith("history rewritten"))
+    }
+
+    @Test
+    fun rewrittenBannerOffersReviewNeverDiscard() {
+        val h = Harness()
+        h.client.syncError = rewrittenText
+        show(joined(h))
+        click("acme_vault")
+        seen("history rewritten", substring = true)
+        seen("Review rewrite")
+        absent("Discard local changes")
+    }
+
+    @Test
+    fun reviewShowsDroppedCommitsAndDiscardCount() {
+        val h = Harness()
+        h.client.syncError = rewrittenText
+        h.client.rewriteDropped = listOf("abc1234 add key", "def5678 add machine")
+        h.client.rewriteLocalChanges = 2
+        show(joined(h))
+        click("acme_vault")
+        click("Review rewrite")
+        seen("abc1234 add key")
+        seen("def5678 add machine")
+        seen("2 local changes not pushed will be discarded")
+        seen("Accept rewritten history")
+        seen("Cancel")
+    }
+
+    @Test
+    fun discardCountSingular() {
+        val h = Harness()
+        h.client.syncError = rewrittenText
+        h.client.rewriteLocalChanges = 1
+        show(joined(h))
+        click("acme_vault")
+        click("Review rewrite")
+        seen("1 local change not pushed will be discarded")
+    }
+
+    @Test
+    fun acceptUsesStatusRemoteAndFollows() {
+        val h = Harness()
+        h.client.syncError = rewrittenText
+        show(joined(h))
+        click("acme_vault")
+        click("Review rewrite")
+        assertTrue("confirm first", h.client.accepted.isEmpty())
+        click("Accept rewritten history")
+        assertEquals(listOf("acme_vault" to "2222222bbbb"), h.client.accepted)
+        seen("Now following the rewritten history of main")
+        absent("Accept rewritten history")
+        absent("history rewritten", substring = true)
+    }
+
+    @Test
+    fun cancelChangesNothing() {
+        val h = Harness()
+        h.client.syncError = rewrittenText
+        show(joined(h))
+        click("acme_vault")
+        click("Review rewrite")
+        click("Cancel")
+        absent("Accept rewritten history")
+        assertTrue(h.client.accepted.isEmpty())
+        seen("Review rewrite")
+    }
+
+    @Test
+    fun reviewOfNoLongerRewrittenSaysSyncAgain() {
+        val h = Harness()
+        h.client.syncError = rewrittenText
+        h.client.rewriteStatusRewritten = false
+        show(joined(h))
+        click("acme_vault")
+        click("Review rewrite")
+        seen("The remote history is no longer rewritten. Sync again.")
+        absent("Accept rewritten history")
+    }
+
     // --- review focus 1: half-join ---------------------------------------------
 
     @Test

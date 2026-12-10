@@ -13,6 +13,7 @@ import dev.vanlid.pqvolt.vault.MachineIdStore
 import dev.vanlid.pqvolt.vault.Naming
 import dev.vanlid.pqvolt.vault.OnboardingLink
 import dev.vanlid.pqvolt.vault.Rc1MachineId
+import dev.vanlid.pqvolt.vault.RewriteInfo
 import dev.vanlid.pqvolt.vault.TokenStore
 import dev.vanlid.pqvolt.vault.VaultClient
 import kotlin.coroutines.CoroutineContext
@@ -89,7 +90,7 @@ data class EnvRef(val repoId: String, val project: String, val env: String)
 
 /** [pushRepo]: a local change in that repo waits for Push (the banner offers "Push now"). */
 data class UiMessage(val text: String, val kind: Kind, val repoId: String? = null, val pushRepo: String? = null) {
-    enum class Kind { INFO, ERROR, BIOMETRIC, CONFLICT }
+    enum class Kind { INFO, ERROR, BIOMETRIC, CONFLICT, REWRITTEN }
 }
 
 /**
@@ -368,6 +369,36 @@ class AppState(
         unlocked = unlocked.filterTo(mutableSetOf()) { it.repoId != repoId } // Go dropped the repo's keys
         message = UiMessage("Local changes discarded", UiMessage.Kind.INFO)
         reloadCurrent()
+    }
+
+    /** The rewrite review dialog: shown while set. */
+    var pendingRewrite by mutableStateOf<Pair<String, RewriteInfo>?>(null); private set
+
+    /** Loads what the rewrite would drop and opens the review dialog. */
+    fun reviewRewrite(repoId: String) = launchOp(repoId) {
+        val info = withContext(io) { RewriteInfo.parse(requireClient().rewriteStatus(repoId)) }
+        if (info.rewritten) {
+            pendingRewrite = repoId to info
+        } else {
+            message = UiMessage("The remote history is no longer rewritten. Sync again.", UiMessage.Kind.INFO)
+        }
+    }
+
+    /** Confirmed in the dialog: follow the rewritten history (local changes not pushed are discarded). */
+    fun acceptRewrite() {
+        val (repoId, info) = pendingRewrite ?: return
+        pendingRewrite = null
+        launchOp(repoId) {
+            withContext(io) { requireClient().acceptRewrite(repoId, info.remote) }
+            unpushed.remove(repoId)
+            unlocked = unlocked.filterTo(mutableSetOf()) { it.repoId != repoId } // Go dropped the repo's keys
+            message = UiMessage("Now following the rewritten history of ${info.branch}", UiMessage.Kind.INFO)
+            reloadCurrent()
+        }
+    }
+
+    fun cancelRewrite() {
+        pendingRewrite = null
     }
 
     /** Join screen: null when [name] is usable, else the reason (Go's ValidateMachineName). */
@@ -662,6 +693,9 @@ class AppState(
             return when {
                 text.contains("biometric:") ->
                     UiMessage("Fingerprint: " + text.substringAfter("biometric:").trim() + ". Nothing was unlocked.", UiMessage.Kind.BIOMETRIC)
+                // Before the conflict check: a rewrite must never offer Discard local changes.
+                text.contains(VaultClient.REWRITTEN) ->
+                    UiMessage(text.substring(text.indexOf(VaultClient.REWRITTEN)), UiMessage.Kind.REWRITTEN, repoId)
                 text.contains(VaultClient.CONFLICT) ->
                     UiMessage(text.substring(text.indexOf(VaultClient.CONFLICT)), UiMessage.Kind.CONFLICT, repoId)
                 text.contains("join this phone again") || text.contains("does not match this phone's sealing key") ||
