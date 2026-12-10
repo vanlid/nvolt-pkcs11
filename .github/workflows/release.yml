@@ -48,6 +48,7 @@ jobs:
     outputs:
       version: ${{ steps.compute.outputs.version }}
       is_dev: ${{ steps.compute.outputs.is_dev }}
+      mac_runner: ${{ steps.mac.outputs.mac_runner }}
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -85,6 +86,28 @@ jobs:
           echo "Computed version: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "is_dev=$IS_DEV" >> "$GITHUB_OUTPUT"
+
+      # The darwin-arm64 smoke runs on vanlid-mac (the on-demand Tart VM on the
+      # Mac mini) when it is on and its heartbeat is at most 15 min old, the same
+      # rule as ci.yml (.github/scripts/ci-only.sh); otherwise on macos-latest.
+      # Only the smoke: release binaries and the IPA stay on GitHub-hosted
+      # runners (attested builds). The 25.2 final's hosted darwin-arm64 smoke
+      # was never picked up and the publish gate refused (2026-12-09).
+      - name: Pick the macOS smoke runner
+        id: mac
+        env:
+          MAC_RUNNER: ${{ vars.MAC_RUNNER }}
+          MAC_RUNNER_SEEN: ${{ vars.MAC_RUNNER_SEEN }}
+        run: |
+          mac=macos-latest
+          now=$(date +%s)
+          case "${MAC_RUNNER_SEEN:-}" in '' | *[!0-9]*) seen= ;; *) seen=$MAC_RUNNER_SEEN ;; esac
+          if [ "${MAC_RUNNER:-}" = on ] && [ -n "$seen" ] \
+            && [ $((now - seen)) -le 900 ] && [ $((now - seen)) -ge -300 ]; then
+            mac=vanlid-mac
+          fi
+          echo "macOS smoke runner: $mac"
+          echo "mac_runner=$mac" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.output }}
@@ -428,7 +451,7 @@ jobs:
           - target: darwin-amd64
             runs_on: macos-15-intel
           - target: darwin-arm64
-            runs_on: macos-latest
+            runs_on: ${{ needs.version.outputs.mac_runner }}
     defaults:
       run:
         shell: bash
