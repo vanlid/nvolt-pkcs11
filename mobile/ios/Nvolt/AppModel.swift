@@ -236,15 +236,19 @@ final class AppModel {
     /// `scanResult` replaces the camera (`-uiTestScanResult <text>`);
     /// `rewrittenRepo` has its remote history rewritten (`-uiTestRewrittenRepo <repo ID>`,
     /// FakeVaultClient.uiTestRewrite);
-    /// `token` pre-stores a GitHub token (`-uiTestGitHubToken <text>`).
-    static func fake(scanResult: String? = nil, rewrittenRepo: String? = nil, token: String? = nil) -> AppModel {
+    /// `token` pre-stores a GitHub token (`-uiTestGitHubToken <text>`);
+    /// `confirmCancels` makes every Face ID confirmation cancel
+    /// (`-uiTestConfirmCancels YES`).
+    static func fake(scanResult: String? = nil, rewrittenRepo: String? = nil, token: String? = nil,
+                     confirmCancels: Bool = false) -> AppModel {
         let fake = FakeVaultClient()
         if let rewrittenRepo { fake.rewrite(repoID: rewrittenRepo, dropped: FakeVaultClient.uiTestRewriteDropped, localChanges: 2) }
         let tokens = MemoryTokenStore()
         if let token { try? tokens.save(token) }
         let model = AppModel(tokens: tokens, hostTokens: MemoryHostTokenStore(),
                              identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
-                             device: .current, biometry: AvailableBiometry()) { _ in
+                             device: .current,
+                             biometry: AvailableBiometry(confirmError: confirmCancels ? HWError.cancelled : nil)) { _ in
             fake
         }
         model.fakeScanResult = scanResult
@@ -805,8 +809,10 @@ final class AppModel {
     }
 
     /// The "Include this device's token" toggle. Turning it on needs a
-    /// stored GitHub token; without one it stays off and says why.
-    func setQRIncludeToken(_ on: Bool) {
+    /// stored GitHub token and a fresh Face ID (the token cannot otherwise be
+    /// read out of the app); without a token, on cancel or failure it stays
+    /// off and says why. On lasts for this screen visit only.
+    func setQRIncludeToken(_ on: Bool) async {
         guard on else { qrIncludeToken = false; return }
         let token = (try? tokens.load()) ?? nil
         guard let token, !token.isEmpty else {
@@ -815,6 +821,21 @@ final class AppModel {
                                 kind: .token)
             return
         }
+        let screen = path.last
+        let epoch = backgroundEpoch
+        do {
+            try await biometry.confirm(reason: "Show this \(device.noun)'s GitHub token in a QR code")
+        } catch {
+            qrIncludeToken = false
+            if case .cancelled? = error as? HWError {
+                message = UIMessage(text: "Face ID cancelled. The QR code stays without the token.", kind: .info)
+            } else {
+                message = Self.classify(error, repo: nil)
+            }
+            return
+        }
+        // Left the screen or the foreground while Face ID ran: stay off.
+        guard path.last == screen, backgroundEpoch == epoch, case .repoQR = screen else { return }
         qrIncludeToken = true
     }
 

@@ -15,13 +15,13 @@ final class EditQRTests: XCTestCase {
     private let token = "github_pat_11ABCDEFG0123456789_abcdefXYZ"
     private var tokens: MemoryTokenStore!
 
-    private func makeModel(token: String? = nil) async -> AppModel {
+    private func makeModel(token: String? = nil, confirmError: Error? = nil) async -> AppModel {
         let fake = FakeVaultClient()
         tokens = MemoryTokenStore()
         if let token { try? tokens.save(token) }
         let model = AppModel(tokens: tokens, hostTokens: MemoryHostTokenStore(),
                              identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
-                             device: .current, biometry: AvailableBiometry()) { _ in fake }
+                             device: .current, biometry: AvailableBiometry(confirmError: confirmError)) { _ in fake }
         await model.loadRepos()
         return model
     }
@@ -101,7 +101,7 @@ final class EditQRTests: XCTestCase {
     func testTokenOnlyWhenAskedAndResetOnReopen() async throws {
         let model = await makeModel(token: token)
         model.path = [.repo(repo), .repoQR(repo)]
-        model.setQRIncludeToken(true)
+        await model.setQRIncludeToken(true)
         XCTAssertTrue(model.qrIncludeToken)
         let link = try model.repoLink(repo)
         XCTAssertEqual(try OnboardingLink.parse(link), OnboardingLink(repo: "https://github.com/vanlid/nvolt-test-vault", token: token))
@@ -114,14 +114,35 @@ final class EditQRTests: XCTestCase {
         XCTAssertFalse(try model.repoLink(repo).contains("token="))
 
         // Leaving the foreground: off.
-        model.setQRIncludeToken(true)
+        await model.setQRIncludeToken(true)
         model.scenePhaseChanged(.inactive)
+        XCTAssertFalse(model.qrIncludeToken)
+    }
+
+    /// The token leaves the app only after a fresh Face ID: cancel or
+    /// failure keeps the QR repo-only.
+    func testTokenNeedsFaceID() async throws {
+        for err in [HWError.cancelled, HWError.authFailed] {
+            let model = await makeModel(token: token, confirmError: err)
+            model.path = [.repo(repo), .repoQR(repo)]
+            await model.setQRIncludeToken(true)
+            XCTAssertFalse(model.qrIncludeToken, "\(err)")
+            XCTAssertNotNil(model.message)
+            XCTAssertFalse(try model.repoLink(repo).contains("token="))
+        }
+    }
+
+    /// Left the screen while Face ID ran: the toggle stays off.
+    func testTokenNotEnabledAfterLeavingDuringFaceID() async {
+        let model = await makeModel(token: token)
+        model.path = [.repo(repo)]
+        await model.setQRIncludeToken(true)
         XCTAssertFalse(model.qrIncludeToken)
     }
 
     func testTokenToggleNeedsAStoredToken() async {
         let model = await makeModel(token: nil)
-        model.setQRIncludeToken(true)
+        await model.setQRIncludeToken(true)
         XCTAssertFalse(model.qrIncludeToken)
         XCTAssertEqual(model.message?.kind, .token)
     }

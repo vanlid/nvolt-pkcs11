@@ -448,6 +448,23 @@ final class NvoltUITests: XCTestCase {
         XCTAssertEqual(code.value as? String, "repo only")
     }
 
+    /// Cancelling the Face ID confirmation leaves the code repo-only.
+    func testShowQRTokenNeedsFaceID() {
+        launch(extra: ["-uiTestGitHubToken", "github_pat_UITEST123", "-uiTestConfirmCancels", "YES"])
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["showQRButton"])
+        let toggle = app.switches["includeTokenToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.contains("Face ID cancelled"), "message was \(message.label)")
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertFalse(app.staticTexts["tokenWarning"].exists)
+        let code = app.descendants(matching: .any).matching(identifier: "repoQRCode").firstMatch
+        XCTAssertEqual(code.value as? String, "repo only")
+    }
+
     /// Without a stored GitHub token the toggle stays off and says why.
     func testShowQRWithoutTokenStaysRepoOnly() {
         launch()

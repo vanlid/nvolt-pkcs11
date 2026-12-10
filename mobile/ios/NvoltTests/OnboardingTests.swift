@@ -19,6 +19,7 @@ final class OnboardingTests: XCTestCase {
     private struct StubBiometry: BiometryCheck {
         let problem: String?
         func unavailableReason() -> String? { problem }
+        func confirm(reason: String) async throws {}
     }
 
     private func makeModel(token: String? = nil,

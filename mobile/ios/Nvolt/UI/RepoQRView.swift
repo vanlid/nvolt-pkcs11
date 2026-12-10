@@ -6,7 +6,7 @@ import UIKit
 /// Show QR: the repo's onboarding link as a QR code, for the pqvolt app on
 /// another device (Add repo > Scan QR). The same link as `pqvolt mobile
 /// link`, built by Go. Repo only unless "Include this device's token" is
-/// turned on; that toggle is off every time the screen opens and whenever
+/// turned on (after a fresh Face ID); that toggle is off every time the screen opens and whenever
 /// the app leaves the foreground. While the token is in the code, the code
 /// is kept out of screenshots and screen recordings where iOS allows it, and
 /// the app switcher shows the privacy cover as on every screen.
@@ -44,7 +44,8 @@ struct RepoQRView: View {
             }
             Section {
                 Toggle("Include this \(model.device.noun)'s token",
-                       isOn: Binding(get: { model.qrIncludeToken }, set: { model.setQRIncludeToken($0) }))
+                       isOn: Binding(get: { model.qrIncludeToken },
+                                     set: { on in Task { await model.setQRIncludeToken(on) } }))
                     .accessibilityIdentifier("includeTokenToggle")
                 if model.qrIncludeToken {
                     Text(Self.tokenWarning(model.device.noun))
@@ -53,7 +54,7 @@ struct RepoQRView: View {
                         .accessibilityIdentifier("tokenWarning")
                 }
             } footer: {
-                Text("Off: the code holds the repo URL only (nothing secret).")
+                Text("Off: the code holds the repo URL only (nothing secret). Turning it on asks for Face ID first.")
             }
         }
         .navigationTitle("Show QR")

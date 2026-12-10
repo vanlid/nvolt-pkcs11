@@ -21,7 +21,8 @@ struct NvoltApp: App {
             // land in the argument domain of UserDefaults.
             return AppModel.fake(scanResult: UserDefaults.standard.string(forKey: "uiTestScanResult"),
                                  rewrittenRepo: UserDefaults.standard.string(forKey: "uiTestRewrittenRepo"),
-                                 token: UserDefaults.standard.string(forKey: "uiTestGitHubToken"))
+                                 token: UserDefaults.standard.string(forKey: "uiTestGitHubToken"),
+                                 confirmCancels: UserDefaults.standard.bool(forKey: "uiTestConfirmCancels"))
         }
         #endif
         return AppModel.live()
