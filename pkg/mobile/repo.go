@@ -468,7 +468,8 @@ func (c *Client) Reveal(repoID, project, environment, key string) (string, error
 }
 
 // Put encrypts value under key in the local clone (Push publishes it). The
-// environment must be unlocked.
+// environment must be unlocked. In a signed vault the secret is signed with
+// the signing key opened by Unlock (no extra prompt).
 func (c *Client) Put(repoID, project, environment, key, value string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -478,6 +479,13 @@ func (c *Client) Put(repoID, project, environment, key, value string) error {
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
 		return err
+	}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return err
+	}
+	if sr != nil {
+		return c.putSigned(sr, repoID, project, environment, key, value)
 	}
 	mk, _, err := c.masterKey(repoID, project, environment)
 	if err != nil {
@@ -958,6 +966,11 @@ func (c *Client) openSigner(sr *signedRepo, machineID string, ck ClassicalKey, p
 // Grant wraps env's master key for machineID (v2 for machines with a pq
 // block, per vault policy otherwise) in the local clone; Push publishes it.
 // The environment must be unlocked. Granting an existing grant is a no-op.
+//
+// Signed vault: a signed version-3 wrap for a member or pending member
+// only. Grant never vouches: a machine that is not a member yet is refused
+// with the core's "not a member" text (use GrantInfo, then GrantSigned with
+// allowVouch true).
 func (c *Client) Grant(repoID, project, environment, machineID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -968,6 +981,18 @@ func (c *Client) Grant(repoID, project, environment, machineID string) error {
 	if err != nil {
 		return err
 	}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return err
+	}
+	if sr != nil {
+		return c.grantSigned(sr, repoID, project, environment, machineID, false)
+	}
+	return c.grantUnsigned(v, repoID, project, environment, machineID)
+}
+
+// grantUnsigned is Grant in an unsigned vault (caller holds c.mu).
+func (c *Client) grantUnsigned(v vaultops.Vault, repoID, project, environment, machineID string) error {
 	mk, grantedBy, err := c.masterKey(repoID, project, environment)
 	if err != nil {
 		return err

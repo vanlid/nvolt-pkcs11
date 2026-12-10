@@ -171,6 +171,10 @@ func wrapScheme(v vaultops.Vault, env, machineID string) (scheme string, ok bool
 // Grant), one whose wrap is already v2 (or does not parse), and one without a
 // pq block or that the vault preflight refuses. No other wrap is touched.
 // (Grant stays a no-op for a machine that already has access.)
+//
+// Signed vault: replaces a member's or pending member's wrap that does not
+// verify, holds an older key or was made for its previous keys with a
+// current signed wrap (see rewrapSigned); a current wrap is refused.
 func (c *Client) Rewrap(repoID, project, environment, machineID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -180,6 +184,13 @@ func (c *Client) Rewrap(repoID, project, environment, machineID string) error {
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
 		return err
+	}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return err
+	}
+	if sr != nil {
+		return c.rewrapSigned(sr, repoID, project, environment, machineID)
 	}
 	mk, grantedBy, err := c.masterKey(repoID, project, environment)
 	if err != nil {

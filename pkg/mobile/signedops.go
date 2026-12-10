@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -172,4 +173,260 @@ func signedAccess(sv *vaultops.Signed, env string) ([]accessJSON, error) {
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// writeSigner is the unlocked signing key of env for a signed write. A
+// machine unlocked without one gets the pending text when it is a pending
+// member (a member must vouch first), else errSignerMissing.
+func (c *Client) writeSigner(sr *signedRepo, repoID, project, env string) (vaultops.Signer, error) {
+	by, err := c.signerFor(repoID, project, env)
+	if errors.Is(err, errSignerMissing) && sr.sv.State.StatusOf(by.MachineID) == members.StatusPending {
+		return by, members.Unverified("signed vault: machine %s is pending: a member must vouch for its signing key first (pqvolt machine vouch %s)", by.MachineID, by.MachineID)
+	}
+	return by, err
+}
+
+// applySigned writes signed files (vaultops.Apply) and saves what the call
+// verified into the trust store.
+func applySigned(sr *signedRepo, ws ...vaultops.SignedWrite) error {
+	if err := vaultops.Apply(vaultops.Changes{Writes: ws}); err != nil {
+		return err
+	}
+	return sr.commit()
+}
+
+// putSigned is Put in a signed vault: a version-3 secret signed by this
+// device and the environment key (Signed.PutSecret).
+func (c *Client) putSigned(sr *signedRepo, repoID, project, env, key, value string) error {
+	mk, _, err := c.masterKey(repoID, project, env)
+	if err != nil {
+		return err
+	}
+	defer clear(mk)
+	by, err := c.writeSigner(sr, repoID, project, env)
+	if err != nil {
+		return err
+	}
+	w, err := sr.sv.PutSecret(env, key, value, mk, by)
+	if err != nil {
+		return err
+	}
+	return applySigned(sr, w)
+}
+
+// grantSigned is Grant in a signed vault (Signed.Grant: version-3 wrap,
+// CheckTarget). Without allowVouch only members and pending members are
+// granted; a machine that is not a member yet is refused with the core's
+// "not a member" text.
+func (c *Client) grantSigned(sr *signedRepo, repoID, project, env, machineID string, allowVouch bool) error {
+	if !allowVouch {
+		switch sr.sv.State.StatusOf(machineID) {
+		case members.StatusMember, members.StatusPending, members.StatusRemoved:
+		default:
+			if _, err := sr.sv.CheckTarget(machineID); err != nil {
+				return err
+			}
+		}
+	}
+	mk, _, err := c.masterKey(repoID, project, env)
+	if err != nil {
+		return err
+	}
+	defer clear(mk)
+	by, err := c.writeSigner(sr, repoID, project, env)
+	if err != nil {
+		return err
+	}
+	ws, _, err := sr.sv.Grant(env, machineID, mk, by)
+	if err != nil {
+		return err
+	}
+	return applySigned(sr, ws...)
+}
+
+// GrantSigned is Grant with an explicit vouch: allowVouch true (after the
+// app showed GrantInfo and the user confirmed) lets the grant of a machine
+// that is not a member yet write the vouch record for its signing key
+// (spec 4: the first grant vouches). allowVouch false is Grant. A removed
+// machine is refused (re-admission is CLI-only in 25.4: `pqvolt machine
+// grant <id> --readmit`). In an unsigned vault it is Grant.
+func (c *Client) GrantSigned(repoID, project, environment, machineID string, allowVouch bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := checkName("machine id", machineID); err != nil {
+		return err
+	}
+	v, _, err := c.envVault(repoID, project, environment)
+	if err != nil {
+		return err
+	}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return err
+	}
+	if sr == nil {
+		return c.grantUnsigned(v, repoID, project, environment, machineID)
+	}
+	return c.grantSigned(sr, repoID, project, environment, machineID, allowVouch)
+}
+
+type grantInfoJSON struct {
+	ID          string `json:"id"`
+	Hostname    string `json:"hostname"`
+	Status      string `json:"status"`
+	NeedsVouch  bool   `json:"needs_vouch"`
+	Readmit     bool   `json:"readmit"`
+	SigningFP   string `json:"signing_fp"`
+	PublicKeyFP string `json:"public_key_fp"`
+	PQFP        string `json:"pq_fp"`
+}
+
+// GrantInfo describes machineID for the grant confirmation, as JSON
+// {"id", "hostname", "status", "needs_vouch": bool, "readmit": bool,
+// "signing_fp", "public_key_fp", "pq_fp"}: status as ListMachines;
+// needs_vouch when a grant would vouch for the machine (not a member yet,
+// its machine file verifies): the app shows the fingerprints and asks before
+// calling GrantSigned with allowVouch true; readmit for a removed machine
+// (re-admission is CLI-only in 25.4); the fingerprints are those of the keys
+// its machine file publishes (signing_fp the key a vouch would pin; "" when
+// the file has none). Unsigned vault: status "", no vouch. No unlock needed.
+func (c *Client) GrantInfo(repoID, machineID string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := checkName("machine id", machineID); err != nil {
+		return "", err
+	}
+	v, _, err := c.vaultFor(repoID, "")
+	if err != nil {
+		return "", err
+	}
+	sr, err := c.signedFor(repoID, "")
+	if err != nil {
+		return "", err
+	}
+	out := grantInfoJSON{ID: machineID}
+	if sr == nil {
+		ms, err := v.ListMachines()
+		if err != nil {
+			return "", err
+		}
+		for _, m := range ms {
+			if m.ID == machineID {
+				out.Hostname, out.PublicKeyFP = m.Hostname, m.Fingerprint
+				if m.PQ != nil {
+					out.PQFP = m.PQ.Fingerprint
+				}
+				return jsonString(out)
+			}
+		}
+		return "", fmt.Errorf("machine %s not found in vault", machineID)
+	}
+	ms, err := sr.sv.Machines()
+	if err != nil {
+		return "", err
+	}
+	for _, m := range ms {
+		if m.Info.ID != machineID {
+			continue
+		}
+		out.Hostname, out.Status = m.Info.Hostname, statusLabel(m)
+		out.NeedsVouch = out.Status == statusNotMember
+		out.Readmit = out.Status == statusRemoved
+		if m.Problem == "" {
+			if cfp, pqfp, err := members.KeyFingerprints(m.Info); err == nil {
+				out.PublicKeyFP, out.PQFP = cfp, pqfp
+			}
+			if m.Info.Signing != nil {
+				out.SigningFP = m.Info.Signing.Fingerprint
+			}
+		}
+		return jsonString(out)
+	}
+	return "", fmt.Errorf("machine %s not found in vault", machineID)
+}
+
+// anySigner returns a signing key of any unlocked environment of repoID
+// (Vouch is vault-wide): errLocked when none is unlocked.
+func (c *Client) anySigner(repoID string) (vaultops.Signer, error) {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
+	var keys []string
+	for k := range c.keys {
+		if strings.HasPrefix(k, repoID+"\x00") {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return vaultops.Signer{}, errLocked
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if u := c.keys[k]; u.signer != nil {
+			return vaultops.Signer{MachineID: u.machineID, Key: u.signer}, nil
+		}
+	}
+	return vaultops.Signer{MachineID: c.keys[keys[0]].machineID}, errSignerMissing
+}
+
+// Vouch vouches for machineID's signing key (a pending member after the
+// vault was switched to signed, or a machine that is not a member yet),
+// after the app showed GrantInfo and the user confirmed: it writes the
+// vouch record (Signed.PrepareVouch) in the local clone; Push publishes it.
+// It needs any unlocked environment of the repo (for this device's signing
+// key), else "environment is locked". Signed vaults only.
+func (c *Client) Vouch(repoID, machineID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := checkName("machine id", machineID); err != nil {
+		return err
+	}
+	sr, err := c.signedFor(repoID, "")
+	if err != nil {
+		return err
+	}
+	if sr == nil {
+		return errors.New("vouch: only signed vaults have members")
+	}
+	by, err := c.anySigner(repoID)
+	if errors.Is(err, errSignerMissing) && sr.sv.State.StatusOf(by.MachineID) == members.StatusPending {
+		return members.Unverified("signed vault: machine %s is pending: a member must vouch for its signing key first (pqvolt machine vouch %s)", by.MachineID, by.MachineID)
+	}
+	if err != nil {
+		return err
+	}
+	w, err := sr.sv.PrepareVouch(machineID, by)
+	if err != nil {
+		return err
+	}
+	return applySigned(sr, w)
+}
+
+// rewrapSigned is Rewrap in a signed vault: machineID (a member or pending
+// member with a wrap file) gets a current, signed version-3 wrap
+// (Signed.Grant after CheckTarget) in place of a wrap that does not verify,
+// holds an older key or was made for its previous keys.
+func (c *Client) rewrapSigned(sr *signedRepo, repoID, project, env, machineID string) error {
+	if !fileExists(filepath.Join(sr.sv.WrappedKeysDir, env, machineID+".json")) {
+		return fmt.Errorf("machine %s has no access to %s: use Grant", machineID, env)
+	}
+	if _, err := sr.sv.CheckTarget(machineID); err != nil {
+		return err
+	}
+	mk, _, err := c.masterKey(repoID, project, env)
+	if err != nil {
+		return err
+	}
+	defer clear(mk)
+	by, err := c.writeSigner(sr, repoID, project, env)
+	if err != nil {
+		return err
+	}
+	ws, _, err := sr.sv.Grant(env, machineID, mk, by)
+	if err != nil {
+		return err
+	}
+	if len(ws) == 0 {
+		return fmt.Errorf("machine %s already has a current wrap in %s", machineID, env)
+	}
+	return applySigned(sr, ws...)
 }
