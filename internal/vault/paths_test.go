@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -102,5 +103,35 @@ func writeMachineInfo(t *testing.T, path string, src *types.KeySource) {
 	}
 	if err := SaveMachineInfo(path, mi); err != nil {
 		t.Fatalf("SaveMachineInfo: %v", err)
+	}
+}
+
+// TestLocalVaultLayoutPinned pins the project-vault layout the CLI writes, as
+// upstream nvolt does: run in <repo>, the vault is <repo>/.nvolt and its
+// content sits in <repo>/.nvolt/.nvolt/ (25.3 ruling: the CLI keeps this, the
+// apps follow it; pkg/mobile projectRoot). Changing it would orphan every
+// existing project vault and break upstream nvolt on new ones.
+func TestLocalVaultLayoutPinned(t *testing.T) {
+	testhome.Set(t, t.TempDir())
+	repo := t.TempDir()
+	t.Chdir(repo)
+	local, err := GetLocalVaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local != filepath.Join(repo, ".nvolt") {
+		t.Fatalf("local vault %s", local)
+	}
+	p := GetVaultPaths(local, "")
+	content := filepath.Join(repo, ".nvolt", ".nvolt")
+	for got, want := range map[string]string{
+		p.Machines:    filepath.Join(content, "machines"),
+		p.Secrets:     filepath.Join(content, "secrets"),
+		p.WrappedKeys: filepath.Join(content, "wrapped_keys"),
+		p.KeyInfo:     filepath.Join(content, "keyinfo.json"),
+	} {
+		if got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
 	}
 }
