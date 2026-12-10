@@ -115,6 +115,40 @@ release:
 curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh
 ```
 
+### Updating
+
+```bash
+pqvolt self-update --check   # what would be pulled; exit 0 = up to date, 10 = update available, 1 = error
+pqvolt self-update           # pull it and replace this binary
+pqvolt self-update --channel rc   # a stable binary: include release candidates
+```
+
+`self-update` reads the GitHub releases of `pqvolt/pqvolt` (public API, no login) and each release's `release.json`, which
+lists the release's version and channel and every file with its sha256. It downloads the build of the same platform and
+variant as the running binary (`pqvolt-<os>-<arch>`, `-no-pkcs11-static` or `-tpm-static`), checks the sha256 against
+`release.json` and replaces the binary in place (a symlink such as the `nvolt` alias is followed; on Windows the running
+`pqvolt.exe` is renamed to `pqvolt.exe.old`, removed by the next update, and the alias copy next to it is not
+updated). It runs only when you run it: no automatic or background checks.
+
+Channels, the same for the CLI and the apps:
+
+| This binary | Follows | Gets |
+|---|---|---|
+| stable (`-p11`) | `stable` (default) | newer stable releases |
+| stable | `--channel rc` | newer release candidates and stable releases |
+| release candidate (`-rc<N>`) | `rc` (default) | newer release candidates, or the matching (or a newer) stable |
+| release candidate | `--channel stable` | stable releases only (the matching stable once it is out) |
+| dev (`-dev.<n>.g<sha>`) | `dev` | newer dev builds only |
+
+Never across families (stable/rc vs dev), never a downgrade. Releases before 1.0.25.3 have no `release.json`
+and are skipped (listed in the output); install those with `install.sh`. A binary built from source (version `dev`) is
+not updated. The install directory must be writable: for `/usr/local/bin` run `sudo pqvolt self-update`.
+
+What it checks: the sha256 from `release.json`, fetched over HTTPS from `github.com`; `release.json` itself carries a
+GitHub build attestation. `self-update` does **not** yet verify attestations itself (no Sigstore verifier in the binary);
+to check the provenance of the new binary, run `gh attestation verify "$(command -v pqvolt)" --repo pqvolt/pqvolt` after
+updating (see [Verifying a release](SECURITY.md#verifying-a-release)).
+
 ### Release assets
 
 Download from the [Releases](https://github.com/pqvolt/pqvolt/releases) page if you prefer:
@@ -126,6 +160,7 @@ Download from the [Releases](https://github.com/pqvolt/pqvolt/releases) page if 
 | `pqvolt-linux-<arch>-tpm-static` | fully static, with wolfPKCS11 linked in (built-in TPM module). |
 | `wolfpkcs11-tpm-linux-<arch>.so`, `wolfpkcs11-tpm-windows-<arch>.dll` | the TPM module as a separate file (the default binary already embeds it). |
 | `pqvolt-android.apk`, `pqvolt-ios.ipa` | the [mobile apps](#mobile-apps) (the APK is signed after the release is published; until then only `pqvolt-android-unsigned.apk` is there). |
+| `release.json`, `SHA256SUMS`, `install.sh` | what [`self-update`](#updating) reads (version, channel, sha256 of every file), the checksums, the installer |
 
 `<os>` is `linux`, `darwin` or `windows`; `<arch>` is `amd64` or `arm64`. See
 [`build/pkcs11/README.md`](build/pkcs11/README.md#build-variants) for the full variant matrix.
@@ -334,6 +369,7 @@ Every command accepts the global flags `-v/--verbose`, `--debug`, `-q/--quiet`, 
 | `pqvolt vault verify` | check encrypted files, wraps, machine fingerprints, `keyinfo.json` |
 | `pqvolt vault policy [--min-scheme v1\|hybrid]` | show or set the [vault policy](#vault-policy) |
 | `pqvolt version` | print the version (also `pqvolt --version`) |
+| `pqvolt self-update` | update this binary from GitHub releases: `--check`, `--channel stable\|rc\|dev` (see [Updating](#updating)) |
 
 `init`, `join` and `machine init` take `--pkcs11 [--pkcs11-module M] [--pkcs11-uri U] [--pkcs11-pin-mode prompt|env|none]`
 to use a key on a token. `init`/`join` take `--adopt-identity` to take over, without asking, the identity the local vault

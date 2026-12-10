@@ -56,6 +56,12 @@ exactly the attested unsigned APK's files and carries our certificate
 it, not that GitHub signed it. `SHA256SUMS` therefore has two attested versions per release: the one
 published first and the one with the signed APK's line.
 
+Each release also publishes `release.json` (version, channel, and every file with its sha256; built
+from `SHA256SUMS` by `.github/scripts/release-json.sh`), attested on its own. `pqvolt self-update` reads
+it and checks the downloaded binary's sha256 against it; it does not verify attestations in-process yet,
+so its trust rests on HTTPS to `github.com` and the integrity of the GitHub release. Verify the result
+with `gh attestation verify` as above.
+
 The Windows alias copies `nvolt-windows-*.exe` are byte-identical to `pqvolt-windows-*.exe` and verify
 with that attestation (verification is by digest). Releases before 1.0.25.3 attest only the
 CLI binaries and the app files, and rc2 and older are attested to `vanlid/nvolt-pkcs11`, the
