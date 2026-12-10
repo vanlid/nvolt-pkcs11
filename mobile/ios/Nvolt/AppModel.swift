@@ -649,6 +649,7 @@ final class AppModel {
     /// re-lock every OTHER unlocked environment (by design: `.inactive` is
     /// also the app switcher; LifecycleTests pins this, rc2 item 27 G).
     func scenePhaseChanged(_ phase: ScenePhase) {
+        if phase == .active { reloadTokenIfMissing() }
         let action = Self.lifecycleAction(for: phase)
         guard action.lock else { return }
         if action.dropInFlight { backgroundEpoch += 1 }
@@ -674,6 +675,29 @@ final class AppModel {
         // prompt. The unlock that showed the prompt must survive it.
         default: LifecycleAction(lock: true, dropInFlight: false)
         }
+    }
+
+    /// iOS may launch (prewarm) the app before the device is unlocked, and
+    /// `init` runs then: the token (`WhenUnlockedThisDeviceOnly`) can't be
+    /// read and the client starts without it. On coming to the foreground,
+    /// read it again and recreate the client if it is there now.
+    private func reloadTokenIfMissing() {
+        let unavailable = client is UnavailableClient
+        guard !hasToken || unavailable else { return }
+        let token: String
+        do {
+            token = try tokens.load() ?? ""
+        } catch {
+            return // still not readable (locked): try again next time
+        }
+        guard !token.isEmpty || unavailable else { return }
+        guard let fresh = try? makeClient(token) else { return }
+        client.lock()
+        unlocked.removeAll()
+        revealed = nil
+        client = fresh
+        hasToken = !token.isEmpty
+        if message?.kind == .token || unavailable { message = nil }
     }
 
     func openSettings() {
