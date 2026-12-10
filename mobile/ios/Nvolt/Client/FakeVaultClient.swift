@@ -80,6 +80,9 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     private var pushes = 0
     private var nextPushError: String?
 
+    /// The commits `-uiTestRewrittenRepo` reports as dropped (2 local changes discarded).
+    static let uiTestRewriteDropped = ["abc1234 add machine acme-old-phone"]
+
     /// Tests: the repo's remote history was rewritten: Sync refuses and
     /// RewriteStatus reports `dropped` / `localChanges` until it is accepted.
     func rewrite(repoID: String, dropped: [String], localChanges: Int) {

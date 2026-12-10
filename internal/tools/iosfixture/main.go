@@ -9,6 +9,11 @@
 //	                        already added (repos.json + the clone, repo ID
 //	                        owner_vault): the apps' on-device tests copy it
 //	                        and open it with the real Go client
+//	<out>/owner/rewrite.git bare repo: the same vault, whose history was
+//	                        rewritten (force push) after <out>/appdata-rewrite
+//	                        pulled it: that clone's first Sync refuses
+//	                        ("history rewritten"), the S0 Review rewrite UI tests
+//	<out>/appdata-rewrite/  a pkg/mobile data directory with rewrite.git added
 //	<out>/fixture.json      what the Swift test needs to play the laptop
 //
 // The apps' AddRepo accepts only https://github.com repos (rc2 decision), so
@@ -49,6 +54,7 @@ import (
 
 	git "github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"github.com/iluxav/nvolt/internal/mobiletest"
@@ -76,6 +82,13 @@ type Fixture struct {
 	Environment      string `json:"environment"`
 	Key              string `json:"key"`
 	Expected         string `json:"expected"`
+	// The rewritten-history vault (S0): its repo URL, ID and app data, the
+	// branch, and the commit Review rewrite lists as dropped ("<7 hex> <subject>").
+	RewriteRepoURL string `json:"rewrite_repo_url"`
+	RewriteRepoID  string `json:"rewrite_repo_id"`
+	RewriteAppData string `json:"rewrite_app_data"`
+	RewriteBranch  string `json:"rewrite_branch"`
+	RewriteDropped string `json:"rewrite_dropped"`
 }
 
 const (
@@ -84,6 +97,10 @@ const (
 	environment = "default"
 	secretKey   = "API_KEY"
 	appDataDir  = "appdata"
+	// rewriteAppDataDir holds the clone of rewrite.git made before its rewrite.
+	rewriteAppDataDir = "appdata-rewrite"
+	// droppedSubject is the commit the rewrite removes from the remote.
+	droppedSubject = "fixture: the commit the rewrite drops"
 )
 
 // fakeSealer is the identity sealer the Swift FakeSealer mirrors.
@@ -255,6 +272,16 @@ func runFor(out string, forSimulator bool) error {
 	if err != nil {
 		return fmt.Errorf("seed app data: %w", err)
 	}
+	rwBare := filepath.Join(out, "owner", "rewrite.git")
+	rwURL := "file://" + rwBare
+	rw, err := makeRewrittenRepo(rwBare, filepath.Join(out, ".seed-rewrite"), rwURL,
+		filepath.Join(out, rewriteAppDataDir), func(dir string) error { return seedVault(dir, m, expected) })
+	if err != nil {
+		return fmt.Errorf("rewritten vault: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join(out, ".seed-rewrite")); err != nil {
+		return err
+	}
 
 	fx := Fixture{
 		TestOnly:         true,
@@ -270,6 +297,11 @@ func runFor(out string, forSimulator bool) error {
 		Environment:      environment,
 		Key:              secretKey,
 		Expected:         expected,
+		RewriteRepoURL:   rwURL,
+		RewriteRepoID:    rw.repoID,
+		RewriteAppData:   rewriteAppDataDir,
+		RewriteBranch:    rw.branch,
+		RewriteDropped:   rw.dropped,
 	}
 	b, err := json.MarshalIndent(&fx, "", "  ")
 	if err != nil {
@@ -312,6 +344,65 @@ func seedVault(dir string, m *types.MachineInfo, value string) error {
 		return err
 	}
 	return vault.SaveEncryptedSecret(&vault.Paths{Secrets: v.SecretsDir}, environment, secretKey, es)
+}
+
+type rewrittenRepo struct{ repoID, branch, dropped string }
+
+// makeRewrittenRepo makes a vault whose remote history is rewritten after a
+// clone pulled it: commit A (the vault, by makeRepo), commit B on top, pushed;
+// dataDir adds the repo (its clone has B); then the remote is force-pushed to
+// A + C. The clone's next Sync refuses (history rewritten) and RewriteStatus
+// lists B as dropped. The vault files stay as in A, so the laptop still opens
+// it after Accept rewritten history.
+func makeRewrittenRepo(bare, work, url, dataDir string, fill func(dir string) error) (rewrittenRepo, error) {
+	var rw rewrittenRepo
+	if err := makeRepo(bare, work, url, fill); err != nil {
+		return rw, err
+	}
+	r, err := git.PlainOpen(work)
+	if err != nil {
+		return rw, err
+	}
+	wt, err := r.Worktree()
+	if err != nil {
+		return rw, err
+	}
+	base, err := r.Head()
+	if err != nil {
+		return rw, err
+	}
+	commit := func(file, msg string) (plumbing.Hash, error) {
+		if err := os.WriteFile(filepath.Join(work, file), []byte(msg+"\n"), 0o644); err != nil {
+			return plumbing.ZeroHash, err
+		}
+		if _, err := wt.Add(file); err != nil {
+			return plumbing.ZeroHash, err
+		}
+		sig := &object.Signature{Name: "iosfixture", Email: "iosfixture@localhost", When: time.Now()}
+		return wt.Commit(msg, &git.CommitOptions{Author: sig})
+	}
+	dropped, err := commit("NOTES.md", droppedSubject)
+	if err != nil {
+		return rw, err
+	}
+	if err := r.Push(&git.PushOptions{RemoteName: "origin"}); err != nil {
+		return rw, err
+	}
+	if rw.repoID, err = mobile.NewClient(dataDir, "").AddRepo(url); err != nil {
+		return rw, fmt.Errorf("add before the rewrite: %w", err)
+	}
+	if err := wt.Reset(&git.ResetOptions{Commit: base.Hash(), Mode: git.HardReset}); err != nil {
+		return rw, err
+	}
+	if _, err := commit("REWRITE.md", "fixture: rewritten history"); err != nil {
+		return rw, err
+	}
+	if err := r.Push(&git.PushOptions{RemoteName: "origin", Force: true}); err != nil {
+		return rw, fmt.Errorf("force push: %w", err)
+	}
+	rw.branch = base.Name().Short()
+	rw.dropped = dropped.String()[:7] + " " + droppedSubject
+	return rw, nil
 }
 
 // makeRepo creates the bare repo at bare holding one commit of the files

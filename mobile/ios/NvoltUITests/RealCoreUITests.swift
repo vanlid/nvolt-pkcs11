@@ -6,6 +6,10 @@ private struct Fixture: Decodable {
     let environment: String
     let key: String
     let expected: String
+    // The rewritten-history vault (S0).
+    let rewrite_repo_id: String
+    let rewrite_branch: String
+    let rewrite_dropped: String
 }
 
 /// The screens on the REAL Go core (gomobile NvoltCore), not the fake
@@ -20,6 +24,7 @@ final class RealCoreUITests: XCTestCase {
     private let timeout: TimeInterval = 20
     private var app: XCUIApplication!
     private var fixture: Fixture!
+    private var fixtureDir = ""
 
     override func setUp() async throws {
         try await super.setUp()
@@ -32,8 +37,13 @@ final class RealCoreUITests: XCTestCase {
         }
         let data = try Data(contentsOf: URL(fileURLWithPath: dir).appendingPathComponent("fixture.json"))
         fixture = try JSONDecoder().decode(Fixture.self, from: data)
+        fixtureDir = dir
+    }
+
+    /// `rewrite`: the fixture's rewritten-history vault (`-uiTestFixtureRewrite`).
+    private func launch(rewrite: Bool = false) {
         app = XCUIApplication()
-        app.launchArguments = ["-uiTestFixtureVault", dir]
+        app.launchArguments = ["-uiTestFixtureVault", fixtureDir] + (rewrite ? ["-uiTestFixtureRewrite"] : [])
         app.launch()
     }
 
@@ -57,6 +67,7 @@ final class RealCoreUITests: XCTestCase {
     /// List -> reveal (Go Unlock + Reveal) -> background locks (Go Lock) ->
     /// reveal again unlocks again.
     func testRevealOnRealCoreAndLockOnBackground() {
+        launch()
         // iosfixture's bare repo is <out>/owner/vault.git: repo ID owner_vault.
         tap(app.buttons["repo-owner_vault"])
         tap(app.buttons["project-\(fixture.project)"])
@@ -90,6 +101,7 @@ final class RealCoreUITests: XCTestCase {
 
     /// The Lock button zeroes the key in Go: the next reveal has to unlock.
     func testLockButtonOnRealCore() {
+        launch()
         tap(app.buttons["repo-owner_vault"])
         tap(app.buttons["project-\(fixture.project)"])
         tap(app.buttons["env-\(fixture.environment)"])
@@ -98,5 +110,54 @@ final class RealCoreUITests: XCTestCase {
         waitLabel(state, "Unlocked")
         tap(app.buttons["lockButton"])
         waitLabel(state, "Locked")
+    }
+
+    /// S0 end to end: the fixture's clone of owner/rewrite.git pulled a commit
+    /// the remote then lost (force push). Go's Sync refuses ("history
+    /// rewritten"), the banner offers Review rewrite (not Discard), the sheet
+    /// lists Go's dropped commit; Cancel changes nothing, Accept (Go
+    /// AcceptRewrite) follows the remote and the vault still decrypts.
+    func testRewrittenHistoryReviewAndAcceptOnRealCore() {
+        launch(rewrite: true)
+        tap(app.buttons["repo-\(fixture.rewrite_repo_id)"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        let refused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "history rewritten"),
+                                                object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [refused], timeout: timeout), .completed, "message was \(message.label)")
+        XCTAssertFalse(app.buttons["discardLocalButton"].exists)
+
+        tap(app.buttons["reviewRewriteButton"])
+        XCTAssertTrue(app.navigationBars["Review rewrite"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts[fixture.rewrite_branch].waitForExistence(timeout: timeout))
+        let dropped = app.staticTexts[fixture.rewrite_dropped]
+        for _ in 0..<4 where !(dropped.exists && dropped.isHittable) { app.swipeUp() }
+        XCTAssertTrue(dropped.exists, "Go's dropped commit \(fixture.rewrite_dropped)")
+        XCTAssertFalse(app.staticTexts["rewriteDiscardText"].exists, "nothing local to discard")
+        let cancel = app.buttons["cancelRewriteButton"]
+        for _ in 0..<4 where !(cancel.exists && cancel.isHittable) { app.swipeUp() }
+        cancel.tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                               object: app.buttons["acceptRewriteButton"])
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: timeout), .completed)
+        XCTAssertTrue(message.label.hasPrefix("history rewritten"), "message was \(message.label)")
+
+        tap(app.buttons["reviewRewriteButton"])
+        let accept = app.buttons["acceptRewriteButton"]
+        XCTAssertTrue(accept.waitForExistence(timeout: timeout))
+        for _ in 0..<4 where !(accept.exists && accept.isHittable) { app.swipeUp() }
+        accept.tap()
+        waitLabel(message, "Now following the rewritten history of \(fixture.rewrite_branch)")
+        XCTAssertFalse(app.buttons["reviewRewriteButton"].exists)
+        tap(app.buttons["syncButton"])
+        waitLabel(message, "Already up to date")
+
+        tap(app.buttons["project-\(fixture.project)"])
+        tap(app.buttons["env-\(fixture.environment)"])
+        tap(app.buttons["key-\(fixture.key)"])
+        tap(app.buttons["revealButton"])
+        let value = app.staticTexts["secretValue"]
+        XCTAssertTrue(value.waitForExistence(timeout: timeout), "reveal failed: \(message.label)")
+        XCTAssertEqual(value.label, fixture.expected)
     }
 }

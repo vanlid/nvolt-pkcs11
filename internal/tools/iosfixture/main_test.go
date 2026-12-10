@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -76,6 +77,66 @@ func TestFixtureUnlocksAsLaptop(t *testing.T) {
 	}
 }
 
+// The rewrite app data's clone refuses its first Sync (history rewritten);
+// RewriteStatus lists exactly the fixture's dropped commit, and after
+// AcceptRewrite the laptop still reveals the secret.
+func TestRewriteFixtureRefusesThenAccepts(t *testing.T) {
+	skipOnWindows(t)
+	out := filepath.Join(t.TempDir(), "fixture")
+	if err := run(out); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(out, "fixture.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx Fixture
+	if err := json.Unmarshal(b, &fx); err != nil {
+		t.Fatal(err)
+	}
+	if fx.RewriteRepoID != "owner_rewrite" || fx.RewriteAppData != rewriteAppDataDir || fx.RewriteBranch == "" {
+		t.Fatalf("rewrite fields: %+v", fx)
+	}
+	c := mobile.NewClient(filepath.Join(out, fx.RewriteAppData), "")
+	if err := c.Sync(fx.RewriteRepoID); err == nil || !strings.HasPrefix(err.Error(), "history rewritten") {
+		t.Fatalf("sync = %v, want history rewritten", err)
+	}
+	js, err := c.RewriteStatus(fx.RewriteRepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Rewritten bool     `json:"rewritten"`
+		Branch    string   `json:"branch"`
+		Remote    string   `json:"remote"`
+		Dropped   []string `json:"dropped"`
+	}
+	if err := json.Unmarshal([]byte(js), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Rewritten || st.Branch != fx.RewriteBranch || len(st.Dropped) != 1 || st.Dropped[0] != fx.RewriteDropped {
+		t.Fatalf("status %s, fixture dropped %q", js, fx.RewriteDropped)
+	}
+	if err := c.AcceptRewrite(fx.RewriteRepoID, st.Remote); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Sync(fx.RewriteRepoID); err != nil {
+		t.Fatalf("sync after accept: %v", err)
+	}
+	scalar, _ := base64.StdEncoding.DecodeString(fx.LaptopP256Scalar)
+	priv, err := ecdh.P256().NewPrivateKey(scalar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, _ := base64.StdEncoding.DecodeString(fx.LaptopSealedBlob)
+	if err := c.Unlock(fx.RewriteRepoID, fx.Project, fx.Environment, fx.LaptopMachineID, p256{priv}, fakeSealer{}, blob); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Reveal(fx.RewriteRepoID, fx.Project, fx.Environment, fx.Key); err != nil || got != fx.Expected {
+		t.Fatalf("reveal after accept = %q, %v", got, err)
+	}
+}
+
 // -zip keeps the seeded clone's .git (Gradle's Zip task would drop it).
 func TestZipKeepsGitDirs(t *testing.T) {
 	skipOnWindows(t)
@@ -92,7 +153,8 @@ func TestZipKeepsGitDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer zr.Close()
-	want := map[string]bool{"fixture.json": false, "appdata/repos.json": false, "appdata/repos/owner_vault/.git/config": false, "owner/vault.git/HEAD": false}
+	want := map[string]bool{"fixture.json": false, "appdata/repos.json": false, "appdata/repos/owner_vault/.git/config": false, "owner/vault.git/HEAD": false,
+		"appdata-rewrite/repos/owner_rewrite/.git/config": false, "owner/rewrite.git/HEAD": false}
 	for _, f := range zr.File {
 		if _, ok := want[f.Name]; ok {
 			want[f.Name] = true

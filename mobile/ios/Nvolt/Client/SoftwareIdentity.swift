@@ -49,6 +49,9 @@ struct FixtureVault: Decodable {
     let repo_url: String
     let repo_id: String
     let app_data: String
+    /// The rewritten-history vault (S0); absent in an older fixture.
+    let rewrite_repo_id: String?
+    let rewrite_app_data: String?
     let laptop_machine_id: String
     let laptop_p256_scalar_b64: String
     let laptop_sealed_blob_b64: String
@@ -74,15 +77,24 @@ extension AppModel {
     /// launch: a copy of the fixture's app data, where the host tool already
     /// added the repo (the core's AddRepo accepts only github.com repos).
     static let fixtureLaunchArgument = "-uiTestFixtureVault"
+    /// With `-uiTestFixtureVault`: open the fixture's rewritten-history vault
+    /// (its clone predates a force push: the first Sync refuses) instead.
+    static let fixtureRewriteLaunchArgument = "-uiTestFixtureRewrite"
 
-    static func fixture(dir: String) -> AppModel {
+    static func fixture(dir: String, rewrite: Bool = false) -> AppModel {
         let data = FileManager.default.temporaryDirectory
             .appendingPathComponent("nvolt-uitest-\(UUID().uuidString)", isDirectory: true)
         var identities: [String: RepoIdentity] = [:]
         let setup: Result<SoftwareClassicalKey, Error> = Result {
             let fx = try FixtureVault.load(dir: dir)
-            try FileManager.default.copyItem(at: URL(fileURLWithPath: dir).appendingPathComponent(fx.app_data), to: data)
-            let id = fx.repo_id
+            var appData = fx.app_data, id = fx.repo_id
+            if rewrite {
+                guard let a = fx.rewrite_app_data, let r = fx.rewrite_repo_id else {
+                    throw VaultError("fixture.json has no rewritten vault: regenerate it (internal/tools/iosfixture)")
+                }
+                (appData, id) = (a, r)
+            }
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: dir).appendingPathComponent(appData), to: data)
             guard let blob = Data(base64Encoded: fx.laptop_sealed_blob_b64),
                   let scalar = Data(base64Encoded: fx.laptop_p256_scalar_b64) else {
                 throw VaultError("fixture.json: bad base64")

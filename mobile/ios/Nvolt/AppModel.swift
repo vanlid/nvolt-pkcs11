@@ -165,9 +165,12 @@ final class AppModel {
     }
 
     /// UI tests (`-uiTestFakeClient`): fake client, nothing persisted.
-    /// `scanResult` replaces the camera (`-uiTestScanResult <text>`).
-    static func fake(scanResult: String? = nil) -> AppModel {
+    /// `scanResult` replaces the camera (`-uiTestScanResult <text>`);
+    /// `rewrittenRepo` has its remote history rewritten (`-uiTestRewrittenRepo <repo ID>`,
+    /// FakeVaultClient.uiTestRewrite).
+    static func fake(scanResult: String? = nil, rewrittenRepo: String? = nil) -> AppModel {
         let fake = FakeVaultClient()
+        if let rewrittenRepo { fake.rewrite(repoID: rewrittenRepo, dropped: FakeVaultClient.uiTestRewriteDropped, localChanges: 2) }
         let model = AppModel(tokens: MemoryTokenStore(),
                              identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                              device: .current, biometry: AvailableBiometry()) { _ in

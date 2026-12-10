@@ -12,11 +12,14 @@ struct NvoltApp: App {
         // `-uiTestFixtureVault <dir>`: the real Go client on the iosfixture vault (rc2 item 27 G).
         if ProcessInfo.processInfo.arguments.contains(AppModel.fixtureLaunchArgument),
            let dir = UserDefaults.standard.string(forKey: "uiTestFixtureVault") {
-            return AppModel.fixture(dir: dir)
+            // `-uiTestFixtureRewrite`: the fixture's rewritten-history vault instead (S0).
+            return AppModel.fixture(dir: dir,
+                                    rewrite: ProcessInfo.processInfo.arguments.contains(AppModel.fixtureRewriteLaunchArgument))
         }
         if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) {
-            // `-uiTestScanResult <text>` lands in the argument domain of UserDefaults.
-            return AppModel.fake(scanResult: UserDefaults.standard.string(forKey: "uiTestScanResult"))
+            // `-uiTestScanResult <text>` / `-uiTestRewrittenRepo <repo ID>` land in the argument domain of UserDefaults.
+            return AppModel.fake(scanResult: UserDefaults.standard.string(forKey: "uiTestScanResult"),
+                                 rewrittenRepo: UserDefaults.standard.string(forKey: "uiTestRewrittenRepo"))
         }
         #endif
         return AppModel.live()
