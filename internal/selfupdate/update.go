@@ -172,13 +172,17 @@ func Apply(ctx context.Context, src Source, plan *Plan, exe string) error {
 	if err := CheckWritable(dir); err != nil {
 		return err
 	}
-	mode := os.FileMode(0o755)
-	if fi, err := os.Stat(exe); err == nil {
-		if !fi.Mode().IsRegular() {
-			return fmt.Errorf("%s is not a regular file; not replacing it", exe)
-		}
-		mode = fi.Mode().Perm() | 0o111
+	// Lstat: exe must be the resolved binary (Executable), not a symlink,
+	// which the rename would replace instead of its target. The new file gets
+	// exactly the old one's permission bits.
+	fi, err := os.Lstat(exe)
+	if err != nil {
+		return fmt.Errorf("the binary to replace: %w", err)
 	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file; not replacing it", exe)
+	}
+	mode := fi.Mode().Perm()
 
 	tmp, err := os.CreateTemp(dir, ".pqvolt-update-*")
 	if err != nil {

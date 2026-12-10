@@ -297,3 +297,37 @@ func TestCheckReadsOnlyTheDevReleaseByTitle(t *testing.T) {
 		t.Fatalf("picked %s from a release that is not a version tag", p.Manifest.Version)
 	}
 }
+
+// The new binary keeps the old one's permissions (no execute bit added for
+// group/others), and a binary that cannot be stat'ed is not replaced.
+func TestApplyKeepsPermissionsAndNeedsTheOldBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions")
+	}
+	src := &fakeSource{}
+	src.addRelease("v1.0.25.3-p11", "v1.0.25.3-p11", true, bins("new"), linuxBins)
+	p, err := newUpdater(t, src, "v1.0.25.2-p11", "", VariantPlain).Check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "pqvolt")
+	if err := os.WriteFile(exe, []byte("old binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(context.Background(), src, p, exe); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(exe); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("mode = %v, want 0700", fi.Mode())
+	}
+
+	missing := filepath.Join(dir, "gone")
+	if err := Apply(context.Background(), src, p, missing); err == nil {
+		t.Fatal("Apply created a binary that did not exist")
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("missing binary was created")
+	}
+	assertOnly(t, dir, "pqvolt")
+}
