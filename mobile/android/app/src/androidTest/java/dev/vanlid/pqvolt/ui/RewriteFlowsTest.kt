@@ -52,7 +52,7 @@ class RewriteFlowsTest {
         val ids = MemMachineIdStore().apply { ids["acme_vault"] = MACHINE }
         val blobs = MemBlobStore().apply { blobs["acme_vault"] = byteArrayOf(9, 9) }
         scenario = AppUnderTest.launch(
-            AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids),
+            AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids, hostTokens = MemHostTokenStore()),
         )
         rule.clickText("acme_vault")
         rule.waitText("history rewritten", substring = true)
