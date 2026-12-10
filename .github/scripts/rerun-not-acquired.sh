@@ -21,7 +21,9 @@
 # --failed` (GitHub re-runs the failed and cancelled jobs and what depends on
 # them; e.g. release.yml's publish gate, which failed BECAUSE a smoke job was
 # never run, is re-run with it). A run whose failures are all real failures,
-# or a run cancelled by concurrency, is left alone.
+# or a run cancelled by concurrency, is left alone, and so is a run that a
+# newer run of the same workflow, branch and event superseded (re-running it
+# would cancel the newer run through the concurrency group).
 #
 # Output: one line "decision: rerun|skip (<reason>)". Exit 0 for both; exit 1
 # when the GitHub API could not be read (never "skip" on a lookup failure).
@@ -66,6 +68,28 @@ done <<<"$jobs"
 if [ -z "$hit" ]; then
   decide skip "$n failed/cancelled job(s), none with \"$NEEDLE\""
   exit 0
+fi
+
+# Superseded runs are left alone: a newer run of the same workflow, branch and
+# event exists (e.g. a newer develop push). Re-running the old one would join
+# the same concurrency group (cancel-in-progress on develop and in CI) and
+# cancel the newer run, and on develop publish an older dev build over it.
+# Branch from the API (never from the event payload), URL-encoded by jq.
+meta=$(gh api "repos/$REPO/actions/runs/$RUN_ID" \
+  --jq '"\(.workflow_id) \(.event) \((.head_branch // "") | @uri)"') ||
+  die "could not read run $RUN_ID"
+read -r wf ev br <<<"$meta"
+[[ ${wf:-} =~ ^[0-9]{1,20}$ ]] || die "run $RUN_ID: unexpected workflow id"
+[[ ${ev:-} =~ ^[a-z_]{1,40}$ ]] || die "run $RUN_ID: unexpected event"
+if [ -n "${br:-}" ]; then
+  [[ $br =~ ^[A-Za-z0-9%._~-]+$ ]] || die "run $RUN_ID: unexpected branch encoding"
+  newest=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=$br&event=$ev&per_page=1" \
+    --jq '.workflow_runs[0].id // empty') ||
+    die "could not list the runs of workflow $wf"
+  if [ -n "$newest" ] && [ "$newest" != "$RUN_ID" ]; then
+    decide skip "superseded by run $newest (same workflow, branch and event)"
+    exit 0
+  fi
 fi
 
 reason="job(s)$hit not acquired by a runner; attempt $RUN_ATTEMPT of at most $MAX_ATTEMPTS"

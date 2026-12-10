@@ -6,7 +6,10 @@ name: Retry jobs no runner picked up
 # by Runner of type hosted even after multiple attempts"; macOS arm64 and Intel
 # queues, in CI and in release.yml). When a CI or Release run completes with
 # such a job, this re-runs its failed jobs (`gh run rerun --failed`), as long as
-# the run is below 3 attempts. Any other failure is left alone. Logic and
+# the run is below 3 attempts. Any other failure is left alone, and so is a run
+# that a newer run of the same workflow, branch and event superseded (its
+# re-run would cancel the newer run via the concurrency group; on develop it
+# would publish an older dev build). Logic and
 # fixture test: .github/scripts/rerun-not-acquired.sh,
 # .github/scripts/test-rerun-not-acquired.sh.
 #
@@ -40,7 +43,7 @@ jobs:
     concurrency:
       group: retry-not-acquired-${{ github.event.workflow_run.id }}
     permissions:
-      actions: write   # gh run rerun --failed (also lists the run's jobs)
+      actions: write   # gh run rerun --failed (also reads the run, its jobs, newer runs)
       checks: read     # the jobs' annotations (where "not acquired" is reported)
       contents: read   # actions/checkout of this repo (the script)
     steps:

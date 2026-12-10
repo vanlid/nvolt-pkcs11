@@ -51,6 +51,16 @@ ann() {
     >"$FAKE_API/$(key "repos/$REPO/check-runs/$cr/annotations?per_page=100").json"
 }
 
+# meta RUN EVENT BRANCH NEWEST: the run (workflow 77) and the newest run of
+# workflow 77 for that branch (URL-encoded as the script asks for it) + event.
+meta() {
+  jq -n --arg e "$2" --arg b "$3" '{id: 0, workflow_id: 77, event: $e, head_branch: (if $b == "" then null else $b end)}' \
+    >"$FAKE_API/$(key "repos/$REPO/actions/runs/$1").json"
+  local enc; enc=$(jq -rn --arg b "$3" '$b | @uri')
+  printf '{"workflow_runs":[{"id":%s}]}\n' "$4" \
+    >"$FAKE_API/$(key "repos/$REPO/actions/workflows/77/runs?branch=$enc&event=$2&per_page=1").json"
+}
+
 NA="The job was not acquired by Runner of type hosted even after multiple attempts"
 ann 101 "$NA"
 ann 102 "Process completed with exit code 1."
@@ -85,6 +95,10 @@ expect_error() {
 }
 
 jobs 1 1 "11:cancelled:101 12:failure:102"
+meta 1 push develop 1
+meta 4 push v1.0.25.3-rc1 4
+meta 5 workflow_dispatch feat/x 5
+meta 8 pull_request feat/y 8
 run_case "not acquired + the gate it caused: re-run" 1 1 rerun 1
 jobs 2 1 "21:failure:102"
 run_case "real failure only: skip" 2 1 skip 0
@@ -98,6 +112,20 @@ run_case "MAX_ATTEMPTS=4 allows attempt 3" 5 3 rerun 1 MAX_ATTEMPTS=4 DRY_RUN=0
 jobs 6 1 ""
 run_case "no failed jobs: skip" 6 1 skip 0
 run_case "dry run does not re-run" 1 1 rerun 0 DRY_RUN=1
+
+# A newer run of the same workflow/branch/event exists: leave the old one alone
+# (re-running it would cancel the newer one via the concurrency group).
+jobs 9 1 "91:cancelled:101"
+meta 9 push main 19
+run_case "superseded by a newer run: skip" 9 1 skip 0
+# No head branch (API null): no superseded check, re-run.
+jobs 10 1 "101:cancelled:101"
+meta 10 push "" 999
+run_case "no head branch: re-run" 10 1 rerun 1
+# A branch name needing URL encoding reaches the API encoded.
+jobs 11 1 "111:cancelled:101"
+meta 11 push 'feat/a+b' 11
+run_case "branch URL-encoded: re-run" 11 1 rerun 1
 
 # The re-run command itself.
 : >"$FAKE_API/reruns.log"
@@ -116,6 +144,11 @@ jobs 8 1 "81:cancelled:101"
 touch "$FAKE_API/rerun.fail"
 expect_error "re-run fails" 8 1
 rm -f "$FAKE_API/rerun.fail"
+jobs 12 1 "121:cancelled:101"
+expect_error "run metadata unreadable" 12 1
+jobs 13 1 "131:cancelled:101"
+jq -n '{workflow_id: 77, event: "push", head_branch: "gone"}' >"$FAKE_API/$(key "repos/$REPO/actions/runs/13").json"
+expect_error "run list unreadable" 13 1
 # Input validation.
 expect_error "non-numeric run id" '1;id' 1
 expect_error "non-numeric attempt" 1 'x'
