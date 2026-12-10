@@ -312,6 +312,13 @@ body {
     padding: 0;
     white-space: pre;
     overflow: hidden;
+    /* One block as wide as its longest row, centered, rows left-aligned:
+       per-line centering (the inline style on the parent <code>) shifted the
+       3-char-shorter rows by 1.5 chars. */
+    width: fit-content;
+    margin-left: auto;
+    margin-right: auto;
+    text-align: left;
 }
 
 .terminal-line {
