@@ -37,4 +37,21 @@ class VectorsTest {
             dataDir.deleteRecursively()
         }
     }
+
+    /** The signed-vault vectors (testdata/vectors/signed, 25.4) through pkg/mobile RunSignedVectors. */
+    @Test
+    fun signedVectorsVerify() {
+        // Any one signed vector locates the bundled signed/ directory.
+        val url = requireNotNull(javaClass.classLoader!!.getResource("signed/sign-derive.json")) { "testdata/vectors/signed not bundled" }
+        val dir = requireNotNull(File(url.toURI()).parentFile)
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }!!.sortedBy { it.name }
+        assertTrue("expected at least 8 signed vectors in $dir, found ${files.size}", files.size >= 8)
+        val json = files.joinToString(",", "[", "]") { it.readText() }
+        val dataDir = Files.createTempDirectory("nvolt-signed-vectors").toFile()
+        try {
+            assertEquals("ok ${files.size}", Mobile.newClient(dataDir.path, "").runSignedVectors(json))
+        } finally {
+            dataDir.deleteRecursively()
+        }
+    }
 }
