@@ -35,6 +35,21 @@ type repoEntry struct {
 	ID   string `json:"id"`
 	URL  string `json:"url"`
 	Kind string `json:"kind"`
+	// VaultID is the signed vault ID the QR link named when the repo was
+	// added (AddRepoWithVault); "" otherwise. The pin itself lives in the
+	// trust store.
+	VaultID string `json:"vault_id,omitempty"`
+	// SignedAtAdd records that the clone was already a signed vault when it
+	// was added (VaultStatus "switched" is the opposite: added unsigned,
+	// signed now).
+	SignedAtAdd bool `json:"signed_at_add,omitempty"`
+}
+
+// repoJSON is one ListRepos entry.
+type repoJSON struct {
+	ID   string `json:"id"`
+	URL  string `json:"url"`
+	Kind string `json:"kind"`
 }
 
 func (c *Client) reposDir() string { return filepath.Join(c.dataDir, "repos") }
@@ -144,6 +159,12 @@ func detectKind(dir string) string {
 // vault kind (org or project) is detected from the clone. Adding an already
 // registered URL returns its existing ID.
 func (c *Client) AddRepo(url string) (string, error) {
+	return c.addRepo(url, "")
+}
+
+// addRepo is AddRepo; a non-empty vaultID (checked by AddRepoWithVault) must
+// be the clone's signed vault ID and is pinned.
+func (c *Client) addRepo(url, vaultID string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	url = strings.TrimSpace(url)
@@ -165,8 +186,19 @@ func (c *Client) AddRepo(url string) (string, error) {
 	if h := urlHost(url); h != "" && h != githubHost {
 		id = idUnsafe.ReplaceAllString(h, "-") + "_" + id
 	}
-	for _, r := range rs {
+	for i, r := range rs {
 		if sameURL(r.URL, url) {
+			if vaultID != "" {
+				if err := c.pinFromQR(&rs[i], vaultID); err != nil {
+					return "", err
+				}
+				if rs[i].VaultID == "" {
+					rs[i].VaultID = vaultID
+					if err := c.saveRepos(rs); err != nil {
+						return "", err
+					}
+				}
+			}
 			return r.ID, nil
 		}
 		if r.ID == id {
@@ -184,7 +216,17 @@ func (c *Client) AddRepo(url string) (string, error) {
 		os.RemoveAll(dir)
 		return "", err
 	}
-	rs = append(rs, repoEntry{ID: id, URL: url, Kind: detectKind(dir)})
+	e := repoEntry{ID: id, URL: url, Kind: detectKind(dir), VaultID: vaultID}
+	if v, _, err := c.vaultForEntry(&e, ""); err == nil {
+		e.SignedAtAdd = vaultops.IsSigned(v)
+	}
+	if vaultID != "" {
+		if err := c.pinFromQR(&e, vaultID); err != nil {
+			os.RemoveAll(dir)
+			return "", err
+		}
+	}
+	rs = append(rs, e)
 	if err := c.saveRepos(rs); err != nil {
 		os.RemoveAll(dir)
 		return "", err
@@ -201,13 +243,11 @@ func (c *Client) ListRepos() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if rs == nil {
-		rs = []repoEntry{}
+	out := []repoJSON{}
+	for _, r := range rs {
+		out = append(out, repoJSON{ID: r.ID, URL: r.URL, Kind: detectKind(c.repoDir(r.ID))})
 	}
-	for i := range rs {
-		rs[i].Kind = detectKind(c.repoDir(rs[i].ID))
-	}
-	return jsonString(rs)
+	return jsonString(out)
 }
 
 func jsonString(v any) (string, error) {
@@ -235,10 +275,15 @@ func (c *Client) vaultFor(repoID, project string) (vaultops.Vault, string, error
 	if err != nil {
 		return vaultops.Vault{}, "", err
 	}
+	return c.vaultForEntry(r, project)
+}
+
+// vaultForEntry is vaultFor for a repo entry (registered or being added).
+func (c *Client) vaultForEntry(r *repoEntry, project string) (vaultops.Vault, string, error) {
 	dir := c.repoDir(r.ID)
 	if detectKind(dir) == kindProject {
 		if project != "" {
-			return vaultops.Vault{}, "", fmt.Errorf("project vault %s has no project %q (use \"\")", repoID, project)
+			return vaultops.Vault{}, "", fmt.Errorf("project vault %s has no project %q (use \"\")", r.ID, project)
 		}
 		root := projectRoot(dir)
 		return vaultops.Vault{
@@ -309,24 +354,17 @@ func (c *Client) ListProjects(repoID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := c.checkSigned(r.ID, ""); err != nil {
+		return "", err
+	}
 	dir := c.repoDir(r.ID)
 	if detectKind(dir) == kindProject {
 		return `[""]`, nil
 	}
-	ds, err := subdirs(dir)
+	out, err := orgProjects(dir)
 	if err != nil {
 		return "", err
 	}
-	out := []string{}
-	for _, d := range ds {
-		if d == vault.MachinesDir {
-			continue
-		}
-		if isDir(filepath.Join(dir, d, vault.SecretsDir)) || isDir(filepath.Join(dir, d, vault.WrappedKeysDir)) {
-			out = append(out, d)
-		}
-	}
-	sort.Strings(out)
 	return jsonString(out)
 }
 
@@ -337,6 +375,9 @@ func (c *Client) ListEnvs(repoID, project string) (string, error) {
 	defer c.mu.Unlock()
 	v, _, err := c.vaultFor(repoID, project)
 	if err != nil {
+		return "", err
+	}
+	if err := c.checkSigned(repoID, project); err != nil {
 		return "", err
 	}
 	set := map[string]bool{}
@@ -365,6 +406,9 @@ func (c *Client) ListKeys(repoID, project, environment string) (string, error) {
 	defer c.mu.Unlock()
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
+		return "", err
+	}
+	if err := c.checkSigned(repoID, project); err != nil {
 		return "", err
 	}
 	es, err := os.ReadDir(filepath.Join(v.SecretsDir, environment))
@@ -441,6 +485,9 @@ func (c *Client) Delete(repoID, project, environment, key string) error {
 	}
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
+		return err
+	}
+	if err := c.checkSigned(repoID, project); err != nil {
 		return err
 	}
 	p := paths(v).GetSecretFilePath(environment, key)

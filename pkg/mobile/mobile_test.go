@@ -22,8 +22,11 @@ import (
 
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
+	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -861,5 +864,160 @@ func TestDiscardLocalResolvesEditConflict(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(fresh(t, e.url), "demo", "secrets", "default", "Z.enc.json.tmp")); err == nil {
 		t.Fatal("temp file pushed")
+	}
+}
+
+// --- signed vault fixtures (25.4) -------------------------------------------
+
+// signedLaptop is laptop(t) with a signing block (as `pqvolt init` makes it).
+func signedLaptop(t *testing.T) (*identity, *types.MachineInfo, *sign.PrivateKey) {
+	t.Helper()
+	li, lm := laptop(t)
+	seed, err := sign.GenerateSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lm.Signing, err = members.NewSigningInfo(lm, seed); err != nil {
+		t.Fatal(err)
+	}
+	key, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return li, lm, key
+}
+
+// Signed fixture layouts: an org vault (project "demo"), a project vault as
+// the CLI writes it (.nvolt/.nvolt/) and the flat project vault (.nvolt/).
+const (
+	layoutOrg    = "org"
+	layoutNested = "nested"
+	layoutFlat   = "flat"
+)
+
+func signedCoreVault(dir, layout string) (vaultops.Vault, string) {
+	root := filepath.Join(dir, ".nvolt")
+	switch layout {
+	case layoutOrg:
+		return vaultops.Vault{MachinesDir: filepath.Join(dir, "machines"),
+			WrappedKeysDir: filepath.Join(dir, "demo", "wrapped_keys"),
+			SecretsDir:     filepath.Join(dir, "demo", "secrets"), Project: "demo"}, members.LayoutOrg
+	case layoutNested:
+		root = filepath.Join(root, ".nvolt")
+	}
+	return vaultops.Vault{MachinesDir: filepath.Join(root, "machines"),
+		WrappedKeysDir: filepath.Join(root, "wrapped_keys"),
+		SecretsDir:     filepath.Join(root, "secrets")}, members.LayoutProject
+}
+
+// seedSignedVault creates a signed vault in dir as the laptop m (S2
+// InitSigned), with environment "default" (laptop's wrap) holding
+// API_KEY=v1. It returns the vault ID and the master key.
+func seedSignedVault(t *testing.T, dir, layout string, m *types.MachineInfo, key *sign.PrivateKey) (string, []byte) {
+	t.Helper()
+	v, ml := signedCoreVault(dir, layout)
+	if err := os.MkdirAll(v.MachinesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	by := vaultops.Signer{MachineID: m.ID, Key: key}
+	id, ch, err := vaultops.InitSigned(v, ml, m, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vaultops.Apply(ch); err != nil {
+		t.Fatal(err)
+	}
+	tr := trust.New("seed")
+	if err := tr.Pin(id); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *vaultops.Signed {
+		sv, err := vaultops.OpenSigned(v, tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sv
+	}
+	mk := make([]byte, 32)
+	rand.Read(mk)
+	ws, err := open().CreateEnv("default", mk, by, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vaultops.Apply(vaultops.Changes{Writes: ws}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := open().PutSecret("default", "API_KEY", "v1", mk, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vaultops.Apply(vaultops.Changes{Writes: []vaultops.SignedWrite{w}}); err != nil {
+		t.Fatal(err)
+	}
+	return id, mk
+}
+
+// signedEnv: a signed vault remote created by the laptop; the laptop client
+// and a phone client have added it with the QR vault ID (pinned).
+type signedEnv struct {
+	url, vaultID string
+	layout       string
+	project      string // "demo" (org) or "" (project vault)
+	lap, phone   *Client
+	lapID, phID  string
+	lapI         *identity
+	lapM         *types.MachineInfo
+	lapKey       *sign.PrivateKey
+	mk           []byte
+}
+
+func setupSigned(t *testing.T, layout string) *signedEnv {
+	t.Helper()
+	li, lm, key := signedLaptop(t)
+	e := &signedEnv{layout: layout, lapI: li, lapM: lm, lapKey: key}
+	if layout == layoutOrg {
+		e.project = "demo"
+	}
+	e.url = newRemote(t, "svault", func(d string) { e.vaultID, e.mk = seedSignedVault(t, d, layout, lm, key) })
+	var err error
+	e.lap = NewClient(t.TempDir(), "")
+	if e.lapID, err = e.lap.AddRepoWithVault(e.url, e.vaultID); err != nil {
+		t.Fatal(err)
+	}
+	e.phone = NewClient(t.TempDir(), "")
+	if e.phID, err = e.phone.AddRepoWithVault(e.url, e.vaultID); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func setupSignedOrg(t *testing.T) *signedEnv { return setupSigned(t, layoutOrg) }
+
+func setupSignedProject(t *testing.T, nested bool) *signedEnv {
+	if nested {
+		return setupSigned(t, layoutNested)
+	}
+	return setupSigned(t, layoutFlat)
+}
+
+// remoteCommit clones the remote, runs fn on the clone, commits everything
+// and pushes (the laptop's side of a change).
+func remoteCommit(t *testing.T, url, msg string, fn func(dir string)) {
+	t.Helper()
+	d := fresh(t, url)
+	fn(d)
+	r, err := git.PlainOpen(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, _ := r.Worktree()
+	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wt.Commit(msg, &git.CommitOptions{All: true, Author: &object.Signature{Name: "t", Email: "t@t", When: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(&git.PushOptions{RemoteName: "origin"}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -87,8 +87,10 @@ func SuggestMachineName(machineIDsJSON, deviceName string) string {
 
 // ParseLink strictly parses an onboarding link scanned from a QR code
 // (`nvolt mobile link`): nvolt://add?repo=<https://github.com/owner/repo>
-// [&token=<token>]. It returns JSON {"repo":"https://github.com/owner/repo",
-// "token":""|"<token>"} (repo canonical, without ".git"). Anything else (other
+// [&vault=<vault ID>][&token=<token>]. It returns JSON
+// {"repo":"https://github.com/owner/repo", "token":""|"<token>",
+// "vault_id":""|"<pqv1-...>"} (repo canonical, without ".git"; vault_id is a
+// signed vault's ID: pass it to AddRepoWithVault, which pins it). Anything else (other
 // scheme or host, http, other git hosts, userinfo, port, path, fragment,
 // unknown or repeated parameters, bad token charset) is an error; errors
 // never contain the token.
