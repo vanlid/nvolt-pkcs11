@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 )
@@ -139,6 +140,20 @@ func TestGitErrNamesTheToken(t *testing.T) {
 	}
 	if got := c.tokenLabel("https://gitlab.com:8443/a/b"); got != "token for gitlab.com:8443" {
 		t.Fatalf("label %q", got)
+	}
+	// "not found" (GitLab answers 404 to a token that cannot see a private
+	// repo) names the host's token too, so the app does not point at the
+	// GitHub token; GitHub's text is unchanged.
+	notFound := transport.ErrRepositoryNotFound
+	if got := gitErr(notFound, false, "GitHub token").Error(); !strings.HasPrefix(got, "repository not found or the token cannot see it") {
+		t.Fatalf("GitHub not-found text changed: %q", got)
+	}
+	got := gitErr(notFound, false, "token for gitlab.com").Error()
+	if !strings.HasPrefix(got, "repository not found or the token for gitlab.com cannot see it") {
+		t.Fatalf("host not-found text %q", got)
+	}
+	if strings.Contains(got, "the token cannot see it") {
+		t.Fatalf("host not-found text matches the GitHub token text: %q", got)
 	}
 }
 

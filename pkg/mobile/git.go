@@ -513,8 +513,11 @@ func gitErr(err error, writing bool, label string) error {
 			return fmt.Errorf("the GitHub token has no access to this repo (needs contents: read/write): %w", err)
 		}
 		return fmt.Errorf("the %s has no access to this repo (needs read/write access): %w", label, err)
-	case errors.Is(err, transport.ErrRepositoryNotFound):
+	case errors.Is(err, transport.ErrRepositoryNotFound) && github:
 		return fmt.Errorf("repository not found or the token cannot see it: %w", err)
+	case errors.Is(err, transport.ErrRepositoryNotFound):
+		// names the host's token: the apps' GitHub-token hint must not match
+		return fmt.Errorf("repository not found or the %s cannot see it: %w", label, err)
 	case errors.Is(err, git.ErrNonFastForwardUpdate), errors.Is(err, git.ErrForceNeeded),
 		strings.Contains(msg, "non-fast-forward"), strings.Contains(msg, "fetch first"):
 		return fmt.Errorf("%w: the remote changed meanwhile, sync and push again: %v", errSyncConflict, err)

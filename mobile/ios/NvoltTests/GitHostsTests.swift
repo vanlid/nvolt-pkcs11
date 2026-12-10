@@ -136,6 +136,11 @@ final class GitHostsTests: XCTestCase {
         XCTAssertEqual(host.kind, .token)
         XCTAssertTrue(host.text.contains("this host's token"))
         XCTAssertFalse(host.text.contains("GitHub token in Settings"))
+        // GitLab answers 404 to a token that cannot see a private repo
+        let notFound = AppModel.classify(VaultError("clone https://gitlab.com/a/b: repository not found or the token for gitlab.com cannot see it: repository not found"), repo: nil)
+        XCTAssertEqual(notFound.kind, .token)
+        XCTAssertTrue(notFound.text.contains("this host's token"))
+        XCTAssertFalse(notFound.text.contains("GitHub token in Settings"))
         let gh = AppModel.classify(VaultError("fetch: GitHub token missing or invalid: authentication required"), repo: nil)
         XCTAssertTrue(gh.text.contains("Check the GitHub token in Settings"))
     }
