@@ -14,6 +14,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
+
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 )
 
 const remoteName = "origin"
@@ -229,19 +231,32 @@ func sameAsCommit(dir, p string, c *object.Commit) (bool, error) {
 	return ok && string(got) == string(want), nil
 }
 
+// Vault path areas (vaultPath).
+const (
+	areaSecrets     = "secrets"
+	areaWrappedKeys = "wrapped_keys"
+	// signed vaults (release 1.0.25.4): per-environment key info and
+	// rotation-pending files, <project>/keyinfo/<env>.json and
+	// <project>/rotation-pending/<env>.json
+	areaKeyInfo = "keyinfo"
+	areaPending = "rotation-pending"
+)
+
 // vaultPath splits a repo-relative path inside a vault into project, area
-// ("secrets" or "wrapped_keys") and environment. Project vault paths
-// (".nvolt/.nvolt/..." as the CLI writes them, or ".nvolt/...") have
-// project "".
+// (secrets, wrapped_keys, and in signed vaults keyinfo, rotation-pending)
+// and environment. Project vault paths (".nvolt/.nvolt/..." as the CLI
+// writes them, or ".nvolt/...") have project "".
 func vaultPath(p string) (project, area, env string, ok bool) {
 	s := strings.Split(p, "/")
 	if len(s) > 1 && s[0] == ".nvolt" && s[1] == ".nvolt" {
 		s = s[1:]
 	}
-	if len(s) < 4 {
-		return "", "", "", false
-	}
-	if s[1] != "secrets" && s[1] != "wrapped_keys" {
+	switch {
+	case len(s) >= 4 && (s[1] == areaSecrets || s[1] == areaWrappedKeys):
+		area, env = s[1], s[2]
+	case len(s) == 3 && (s[1] == areaKeyInfo || s[1] == areaPending) && strings.HasSuffix(s[2], ".json"):
+		area, env = s[1], strings.TrimSuffix(s[2], ".json")
+	default:
 		return "", "", "", false
 	}
 	project = s[0]
@@ -250,7 +265,7 @@ func vaultPath(p string) (project, area, env string, ok bool) {
 	} else if strings.HasPrefix(project, ".") {
 		return "", "", "", false
 	}
-	return project, s[1], s[2], true
+	return project, area, env, true
 }
 
 // sync is Sync on one repo (caller holds c.mu). Afterwards HEAD is the remote
@@ -273,8 +288,111 @@ func (c *Client) sync(repoID string) error {
 
 // syncPull is sync that also returns the commits it fast-forwarded over
 // (reachable from the remote head but not from HEAD), the remote head first;
-// empty when HEAD already had everything the remote has.
-func (c *Client) syncPull(repoID string) (pulledOut []*object.Commit, err error) {
+// empty when HEAD already had everything the remote has. After the pull it
+// updates the trust store of a signed vault (syncTrust).
+func (c *Client) syncPull(repoID string) ([]*object.Commit, error) {
+	pulled, err := c.syncPullGit(repoID)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.syncTrust(repoID); err != nil {
+		return nil, err
+	}
+	return pulled, nil
+}
+
+// syncTrust runs after every successful pull (files are in the worktree;
+// git cannot refuse them, but nothing unverified is ever used):
+//
+//   - unsigned vault: nothing, unless this device pinned the location as a
+//     signed vault (vaultops.CheckNotDowngraded: refused, keys dropped);
+//   - signed vault not pinned yet (another machine switched it to signed, or
+//     the repo was added without the QR vault ID): every unlocked key of the
+//     repo is dropped and the "confirm the vault ID first" error returned;
+//     VaultStatus then shows the trust sheet (switched when added unsigned);
+//   - signed vault: membership is resolved with the remembered removals and
+//     the trust store updated (Signed.Commit: keys learnt, accepted removals
+//     remembered even if a later history drops their files), and every
+//     environment's key chain is checked against it: a fork or re-created
+//     environment drops the repo's keys and fails with ErrEnvFork. Files that
+//     do not verify are not an error here: the operation that needs one
+//     fails with its path.
+func (c *Client) syncTrust(repoID string) error {
+	r, err := c.findRepo(repoID)
+	if err != nil {
+		return err
+	}
+	v, err := c.signedViewEntry(r, "")
+	if err != nil {
+		return err
+	}
+	tr, tp, err := c.loadTrust(r)
+	if err != nil {
+		return err
+	}
+	if !vaultops.IsSigned(v) {
+		if err := vaultops.CheckNotDowngraded(v, tr); err != nil {
+			c.dropRepoKeys(repoID)
+			return err
+		}
+		return nil
+	}
+	sv, err := vaultops.OpenSigned(v, tr)
+	var np *vaultops.NotPinnedError
+	if errors.As(err, &np) {
+		c.dropRepoKeys(repoID)
+		return &confirmFirstError{np: np}
+	}
+	if err != nil {
+		c.dropRepoKeys(repoID)
+		return err
+	}
+	// every project's environments (an org vault: one Signed per project,
+	// sharing the trust store)
+	views := []*vaultops.Signed{sv}
+	if dir := c.repoDir(r.ID); detectKind(dir) == kindOrg {
+		ps, err := orgProjects(dir)
+		if err != nil {
+			return err
+		}
+		for _, p := range ps {
+			if p == sv.Project {
+				continue
+			}
+			pv, _, err := c.vaultForEntry(r, p)
+			if err != nil {
+				return err
+			}
+			o, err := vaultops.OpenSigned(pv, tr)
+			if err != nil {
+				return err
+			}
+			views = append(views, o)
+		}
+	}
+	for _, s := range views {
+		var envs []string
+		files, err := os.ReadDir(filepath.Join(filepath.Dir(s.SecretsDir), areaKeyInfo))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		for _, f := range files {
+			if env, ok := strings.CutSuffix(f.Name(), ".json"); ok && !f.IsDir() {
+				envs = append(envs, env)
+			}
+		}
+		for _, env := range envs {
+			if _, err := s.EnvState(env); errors.Is(err, vaultops.ErrEnvFork) {
+				c.dropRepoKeys(repoID)
+				return err
+			}
+		}
+	}
+	return sv.Commit(tp)
+}
+
+// syncPullGit is syncPull's git part.
+func (c *Client) syncPullGit(repoID string) (pulledOut []*object.Commit, err error) {
 	dir := c.repoDir(repoID)
 	g, err := c.open(dir)
 	if err != nil {
@@ -336,11 +454,12 @@ func (c *Client) syncPull(repoID string) (pulledOut []*object.Commit, err error)
 	}
 
 	// master key rotation on the remote: an existing wrap file rewritten in
-	// place (grants add files, revocations delete them)
+	// place (grants add files, revocations delete them), or a signed vault's
+	// keyinfo/<env>.json rewritten (a new key)
 	type envKey struct{ project, env string }
 	rotated := map[envKey]bool{}
 	for p := range remoteExisted {
-		if proj, area, env, ok := vaultPath(p); ok && area == "wrapped_keys" {
+		if proj, area, env, ok := vaultPath(p); ok && (area == areaWrappedKeys || area == areaKeyInfo) {
 			rotated[envKey{proj, env}] = true
 		}
 	}

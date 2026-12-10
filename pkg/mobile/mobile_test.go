@@ -1011,6 +1011,9 @@ func remoteCommit(t *testing.T, url, msg string, fn func(dir string)) {
 		t.Fatal(err)
 	}
 	wt, _ := r.Worktree()
+	if st, err := wt.Status(); err == nil && st.IsClean() {
+		return // nothing to commit
+	}
 	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
 		t.Fatal(err)
 	}
