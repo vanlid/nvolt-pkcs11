@@ -516,7 +516,7 @@ pqvolt join org/secrets-repo</code>
                     <li>Add a vault repo by URL or by scanning the QR code from <code>pqvolt mobile link</code>; a GitHub token gives the app access.</li>
                     <li>Join, then grant the phone from a machine with access: <code>pqvolt machine grant &lt;phone-id&gt; -e &lt;env&gt;</code>.</li>
                     <li>Reveal, copy (cleared after 60 s), add, edit and delete secrets; push and sync; grant, re-wrap as hybrid, revoke. Edit (while a value is revealed) copies it into "New value"; that draft is cleared when the value hides (30 s, Hide, Lock, leaving).</li>
-                    <li>Show QR (repo screen, GitHub repos): the <code>pqvolt mobile link</code> QR code, for adding the repo on another device. Repo only by default; "Include this phone's token" (off whenever the screen opens) adds the app's GitHub token, with the <code>--with-token</code> warning. Host tokens never go into a QR.</li>
+                    <li>Show QR (repo screen, GitHub repos): the <code>pqvolt mobile link</code> QR code, for adding the repo on another device. Repo only by default; "Include this phone's token" (off whenever the screen opens) asks for a fresh fingerprint or Face ID, then adds the app's GitHub token, with the <code>--with-token</code> warning. Host tokens never go into a QR.</li>
                 </ul>
                 <p>Install <code>pqvolt-android.apk</code> (needs StrongBox) or <code>pqvolt-ios.ipa</code> (sideload; needs Face ID or Touch ID) from <a href="https://github.com/pqvolt/pqvolt/releases">Releases</a>.</p>
             </section>

@@ -551,8 +551,8 @@ Face ID/Touch ID unlocks it.
   value is revealed) copies it into "New value" to change it; that draft is cleared when the value hides (30 s, Hide,
   Lock, leaving the app or the screen).
 - Show QR (repo screen, GitHub repos): the `pqvolt mobile link` QR code of the repo, for adding it on another device.
-  Repo only by default; "Include this phone's token" (off whenever the screen opens) adds the app's GitHub token with
-  the same warning as `--with-token`: the other device then uses the same token, and revoking it cuts off both. Tokens of
+  Repo only by default; "Include this phone's token" (off whenever the screen opens) asks for a fresh fingerprint or
+  Face ID first, then adds the app's GitHub token with the same warning as `--with-token`: the other device then uses the same token, and revoking it cuts off both. Tokens of
   other git hosts never go into a QR. A code with the token is kept out of screenshots, screen recordings and the app
   switcher (Android: the whole app is; iOS: best effort for screenshots).
 - Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation).
