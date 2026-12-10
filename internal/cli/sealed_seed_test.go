@@ -389,7 +389,7 @@ func TestVaultVerifyAcceptsSealedSeed(t *testing.T) {
 	if out, err := upgrade(t, "software", false); err != nil {
 		t.Fatalf("upgrade: %v\n%s", err, out)
 	}
-	out, err := captureStdout(runVaultVerify)
+	out, err := captureStdout(func() error { return runVaultVerify(false, false) })
 	if err != nil {
 		t.Fatalf("verify: %v\n%s", err, out)
 	}

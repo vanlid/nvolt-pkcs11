@@ -66,3 +66,26 @@ func TestFileRevisionsAndShow(t *testing.T) {
 		t.Fatal("ShowFile of a missing path must fail")
 	}
 }
+
+func TestTopLevelAndTreeFiles(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q")
+	run(t, dir, "config", "user.name", "t")
+	run(t, dir, "config", "user.email", "t@example.invalid")
+	run(t, dir, "config", "commit.gpgsign", "false")
+	write(t, filepath.Join(dir, "a", "b", "c.json"), "1\n")
+	write(t, filepath.Join(dir, "a", "d.json"), "2\n")
+	run(t, dir, "add", "-A")
+	run(t, dir, "commit", "-qm", "c")
+	top, err := TopLevel(filepath.Join(dir, "a"))
+	if err != nil || top == "" {
+		t.Fatalf("TopLevel: %q, %v", top, err)
+	}
+	if top, err := TopLevel(t.TempDir()); err != nil || top != "" {
+		t.Fatalf("not a repo: %q, %v", top, err)
+	}
+	files, err := TreeFiles(dir, "HEAD", "a/b")
+	if err != nil || len(files) != 1 || files[0] != "a/b/c.json" {
+		t.Fatalf("TreeFiles: %v, %v", files, err)
+	}
+}

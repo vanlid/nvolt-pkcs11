@@ -57,3 +57,33 @@ func ShowFile(repoPath, rev, relPath string) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// TopLevel returns the root of the git work tree that contains dir ("" and
+// no error when dir is not in a git repository).
+func TopLevel(dir string) (string, error) {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").CombinedOutput()
+	s := strings.TrimSpace(string(out))
+	if err != nil {
+		if strings.Contains(strings.ToLower(s), "not a git repository") {
+			return "", nil
+		}
+		return "", fmt.Errorf("git rev-parse --show-toplevel failed in %s: %w\nOutput: %s", dir, err, s)
+	}
+	return s, nil
+}
+
+// TreeFiles lists the files under relDir ("/"-separated, from the
+// repository root) at revision rev (names relative to the root).
+func TreeFiles(repoPath, rev, relDir string) ([]string, error) {
+	out, err := gitOut(repoPath, "ls-tree", "-r", "--name-only", rev, "--", filepath.ToSlash(relDir))
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			files = append(files, l)
+		}
+	}
+	return files, nil
+}
