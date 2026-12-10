@@ -166,6 +166,9 @@ final class AppModel {
     private(set) var projects: [String: [String]] = [:]
     private(set) var envs: [String: [String]] = [:]
     private(set) var keys: [EnvRef: [String]] = [:]
+    /// Signed vaults (25.4): every key's verification status (ListKeysStatus);
+    /// nil for unsigned vaults (ListKeys, no badges).
+    private(set) var keyStatuses: [EnvRef: [KeyStatus]] = [:]
     private(set) var machines: [String: [MachineInfo]] = [:]
     /// Grant screen: every machine's access to the environment (Go's order).
     private(set) var access: [EnvRef: [AccessInfo]] = [:]
@@ -446,7 +449,7 @@ final class AppModel {
         case .envs(let r, let project) where r == repo:
             if let e = try? await client.listEnvs(repo, project: project) { envs[Self.envsKey(repo, project)] = e }
         case .keys(let ref) where ref.repo == repo:
-            if let k = try? await client.listKeys(ref.repo, project: ref.project, environment: ref.env) { keys[ref] = k }
+            try? await fetchKeys(ref)
         case .grant(let ref) where ref.repo == repo:
             try? await refreshAccess(ref)
         default:
@@ -463,9 +466,37 @@ final class AppModel {
         await perform(repo) { self.envs[Self.envsKey(repo, project)] = try await self.client.listEnvs(repo, project: project) }
     }
 
+    /// The key list of `ref`: in a signed vault with each key's verification
+    /// status (spec 6: unverified files are listed and marked, not failed);
+    /// in an unsigned vault the names as before.
+    private func fetchKeys(_ ref: EnvRef) async throws {
+        if try await isSigned(ref.repo) {
+            let ks = try await client.listKeysStatus(ref.repo, project: ref.project, environment: ref.env)
+            keyStatuses[ref] = ks
+            keys[ref] = ks.map(\.name)
+        } else {
+            keyStatuses[ref] = nil
+            keys[ref] = try await client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+        }
+    }
+
+    /// Whether `repo` is a signed vault (cached VaultStatus, else loaded).
+    private func isSigned(_ repo: String) async throws -> Bool {
+        if let st = vaultStatuses[repo] { return st.signed }
+        let st = try await client.vaultStatus(repo)
+        vaultStatuses[repo] = st
+        return st.signed
+    }
+
+    /// Go's problem text when `key` of `ref` did not verify (signed vaults); nil otherwise.
+    func unverifiedProblem(_ ref: EnvRef, key: String) -> String? {
+        guard let k = keyStatuses[ref]?.first(where: { $0.name == key }), !k.verified else { return nil }
+        return k.problem.isEmpty ? "signed vault: \(key) does not verify" : k.problem
+    }
+
     func loadKeys(_ ref: EnvRef) async {
         await perform(ref.repo) {
-            self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            try await self.fetchKeys(ref)
             self.rotationPending[ref] = try? await self.client.rotationPending(ref.repo, project: ref.project,
                                                                                environment: ref.env)
         }
@@ -805,6 +836,11 @@ final class AppModel {
     }
 
     func reveal(_ ref: EnvRef, key: String) async {
+        // An unverified secret (signed vault) is never decrypted or shown.
+        if let problem = unverifiedProblem(ref, key: key) {
+            message = UIMessage(text: problem, kind: .unverified)
+            return
+        }
         await perform(ref.repo) {
             let epoch = self.backgroundEpoch
             let value = try await self.withUnlock(ref) {
@@ -822,7 +858,7 @@ final class AppModel {
     /// when it is not revealed (the button is shown only while it is). The
     /// draft it fills is dropped with the value (`editFill`).
     func edit(_ ref: EnvRef, key: String) -> String? {
-        guard let r = revealed, r.ref == ref, r.key == key else { return nil }
+        guard unverifiedProblem(ref, key: key) == nil, let r = revealed, r.ref == ref, r.key == key else { return nil }
         editFill = EditFill(ref: ref, key: key)
         return r.value
     }
@@ -836,7 +872,7 @@ final class AppModel {
             }
             self.revealed = nil
             self.markUnpushed(ref.repo)
-            self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            try await self.fetchKeys(ref)
             // A new secret: back to the key list (before the message: navigation clears it).
             if case .secret(let r, nil) = self.path.last, r == ref { self.path.removeLast() }
             self.message = UIMessage(text: "Saved \(key) locally. Push to publish it.", kind: .pushHint(repo: ref.repo))
@@ -851,7 +887,7 @@ final class AppModel {
                 try await $0.delete(ref.repo, project: ref.project, environment: ref.env, key: key)
             }
             self.markUnpushed(ref.repo)
-            self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            try await self.fetchKeys(ref)
             if case .secret = self.path.last { self.path.removeLast() }
             self.message = UIMessage(text: "Deleted \(key) locally. Push to publish it.", kind: .pushHint(repo: ref.repo))
         }
@@ -1152,7 +1188,7 @@ final class AppModel {
                 try await $0.importDotEnv(ref.repo, project: ref.project, environment: ref.env, text: text)
             }
             self.markUnpushed(ref.repo)
-            self.keys[ref] = try await self.client.listKeys(ref.repo, project: ref.project, environment: ref.env)
+            try await self.fetchKeys(ref)
             if case .importDotEnv(let r) = self.path.last, r == ref { self.path.removeLast() }
             self.message = UIMessage(text: "Imported \(count) secret(s) into \(ref.title) locally. Push to publish them.",
                                      kind: .pushHint(repo: ref.repo))

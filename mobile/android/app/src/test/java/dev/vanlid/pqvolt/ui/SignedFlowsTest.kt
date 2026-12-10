@@ -209,4 +209,63 @@ class SignedFlowsTest {
         plain.state.open(Screen.RepoQr("acme_vault"))
         assertFalse(plain.state.qrLink!!.contains("vault="))
     }
+
+    // --- Task 6: unverified markers --------------------------------------------------------
+
+    private val forged = "signed vault: secrets/prod/DB_URL.enc.json: signature does not verify"
+
+    @Test
+    fun unverifiedKeyIsMarkedAndNeverOpened() {
+        val h = signed(pinned = true)
+        h.client.unverifiedKeys["$SIGNED_REPO/web/prod/DB_URL"] = forged
+        show(h)
+        click(SIGNED_REPO); click("web"); click("prod")
+        seen("API_KEY")
+        seen("DB_URL")
+        rule.onNodeWithTag(UNVERIFIED_BADGE_TAG).assertIsDisplayed()
+        seen(forged)
+        assertTrue("listKeysStatus" in h.client.calls)
+        click("DB_URL")
+        assertTrue("an unverified row does not open", h.state.screen is Screen.Keys)
+        // The others reveal normally.
+        click("API_KEY")
+        click("Reveal")
+        seen("s3cret-value")
+    }
+
+    @Test
+    fun unverifiedRevealRefusedBeforeUnlock() {
+        val h = signed(pinned = true)
+        h.client.unverifiedKeys["$SIGNED_REPO/web/prod/DB_URL"] = forged
+        h.state.open(Screen.Repo(SIGNED_REPO))
+        h.state.open(Screen.Envs(SIGNED_REPO, "web"))
+        h.state.open(Screen.Keys(SIGNED_REPO, "web", "prod"))
+        val secret = Screen.Secret(SIGNED_REPO, "web", "prod", "DB_URL")
+        h.state.open(secret)
+        h.state.reveal(secret)
+        assertNull(h.state.revealed)
+        assertEquals(UiMessage.Kind.UNVERIFIED, h.state.message?.kind)
+        assertEquals(forged, h.state.message?.text)
+        assertTrue("refused before any unlock (no fingerprint)", "unlock" !in h.client.calls)
+    }
+
+    @Test
+    fun unverifiedClassificationShowsGoText() {
+        val m = AppState.classify(Exception("signed vault: secrets/prod/X.enc.json: not signed"), "r", "m")
+        assertEquals(UiMessage.Kind.UNVERIFIED, m.kind)
+        assertEquals("signed vault: secrets/prod/X.enc.json: not signed", m.text)
+    }
+
+    @Test
+    fun unsignedVaultHasNoBadges() {
+        val h = show(Harness().also {
+            it.ids.ids["acme_vault"] = MACHINE
+            it.blobs.blobs["acme_vault"] = byteArrayOf(9, 9)
+            it.client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
+        })
+        click("acme_vault"); click("web"); click("prod")
+        seen("DB_URL")
+        rule.onNodeWithTag(UNVERIFIED_BADGE_TAG).assertDoesNotExist()
+        assertTrue("listKeysStatus" !in h.client.calls)
+    }
 }

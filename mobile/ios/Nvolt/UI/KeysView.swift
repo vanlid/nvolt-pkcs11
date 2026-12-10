@@ -23,9 +23,14 @@ struct KeysView: View {
                 }
                 // List is lazy: hundreds of keys stay responsive (Review Focus 4).
                 ForEach(shown, id: \.self) { key in
-                    NavigationLink(key, value: Route.secret(ref, key: key))
-                        .font(.body.monospaced())
-                        .accessibilityIdentifier("key-\(key)")
+                    if let problem = model.unverifiedProblem(ref, key: key) {
+                        // Signed vault: a file that does not verify is listed, never opened.
+                        UnverifiedKeyRow(key: key, problem: problem)
+                    } else {
+                        NavigationLink(key, value: Route.secret(ref, key: key))
+                            .font(.body.monospaced())
+                            .accessibilityIdentifier("key-\(key)")
+                    }
                 }
             }
             Section {
@@ -83,6 +88,33 @@ struct KeysView: View {
                             isPresented: $confirmCopy, titleVisibility: .visible) {
             Button("Copy as .env") { Task { await model.copyDotEnv(ref) } }
                 .accessibilityIdentifier("copyDotEnvConfirmButton")
+        }
+    }
+}
+
+/// A secret of a signed vault whose file does not verify: its name, the
+/// "Unverified" badge and Go's reason. Not tappable: it cannot be revealed,
+/// copied or edited.
+struct UnverifiedKeyRow: View {
+    let key: String
+    let problem: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(key).font(.body.monospaced()).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("unverifiedKey-\(key)")
+                Spacer()
+                Text("Unverified")
+                    .font(.caption.bold())
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.2), in: Capsule())
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("unverifiedBadge")
+            }
+            Text(problem).font(.caption).foregroundStyle(.orange)
+                .accessibilityIdentifier("unverifiedProblem-\(key)")
         }
     }
 }

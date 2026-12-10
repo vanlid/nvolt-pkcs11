@@ -1,6 +1,12 @@
 package dev.vanlid.pqvolt.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -53,7 +59,11 @@ fun KeysScreen(state: AppState, s: Screen.Keys) {
             OutlinedButton(onClick = { confirmCopy = true }, enabled = state.keys.isNotEmpty() && !state.busy) { Text("Copy as .env") }
             OutlinedButton(onClick = { confirmRotate = true }, enabled = !state.busy) { Text("Rotate key") }
         }
-        ItemList(state.keys, label = { it }) { state.open(Screen.Secret(s.repoId, s.project, s.env, it)) }
+        if (state.keyStatuses.none { !it.verified }) {
+            ItemList(state.keys, label = { it }) { state.open(Screen.Secret(s.repoId, s.project, s.env, it)) }
+        } else {
+            KeyListWithUnverified(state, s)
+        }
     }
     if (confirmRotate) {
         AlertDialog(
@@ -86,6 +96,40 @@ fun KeysScreen(state: AppState, s: Screen.Keys) {
         )
     }
 }
+
+/**
+ * A signed vault's key list with files that do not verify (25.4): those rows show the "Unverified" badge
+ * and Go's reason and cannot be opened (no reveal, copy or edit); the others open as usual.
+ */
+@Composable
+private fun KeyListWithUnverified(state: AppState, s: Screen.Keys) {
+    LazyColumn(Modifier.fillMaxWidth()) {
+        items(state.keys) { key ->
+            val problem = state.unverifiedProblem(key)
+            if (problem == null) {
+                Column(Modifier.fillMaxWidth().clickable { state.open(Screen.Secret(s.repoId, s.project, s.env, key)) }.padding(vertical = 12.dp)) {
+                    Text(key, style = MaterialTheme.typography.bodyLarge)
+                }
+            } else {
+                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(key, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "Unverified",
+                            Modifier.testTag(UNVERIFIED_BADGE_TAG),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+const val UNVERIFIED_BADGE_TAG = "unverifiedBadge"
 
 /** What Rotate key does, in plain words (the same on iOS). */
 fun rotateText(env: String) =

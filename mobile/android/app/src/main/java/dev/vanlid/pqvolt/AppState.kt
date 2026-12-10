@@ -12,6 +12,7 @@ import dev.vanlid.pqvolt.vault.DotEnvPreview
 import dev.vanlid.pqvolt.vault.GoNaming
 import dev.vanlid.pqvolt.vault.HostToken
 import dev.vanlid.pqvolt.vault.HostTokenStore
+import dev.vanlid.pqvolt.vault.KeyStatus
 import dev.vanlid.pqvolt.vault.MachineIdStore
 import dev.vanlid.pqvolt.vault.Naming
 import dev.vanlid.pqvolt.vault.OnboardingLink
@@ -207,6 +208,14 @@ class AppState(
     var projects by mutableStateOf<List<String>>(emptyList()); private set
     var envs by mutableStateOf<List<String>>(emptyList()); private set
     var keys by mutableStateOf<List<String>>(emptyList()); private set
+    /** Keys screen of a signed vault (25.4): each key's verification status; empty for unsigned vaults. */
+    var keyStatuses by mutableStateOf<List<KeyStatus>>(emptyList()); private set
+    /** Whether a repo is signed (from its last VaultStatus); not UI state. */
+    private val signedKnown = mutableMapOf<String, Boolean>()
+
+    /** Go's problem text when [key] of the Keys screen's env did not verify (signed vaults); null otherwise. */
+    fun unverifiedProblem(key: String): String? =
+        keyStatuses.firstOrNull { it.name == key && !it.verified }?.let { it.problem.ifEmpty { "signed vault: $key does not verify" } }
     var machines by mutableStateOf<List<MachineInfo>>(emptyList()); private set
     /** Grant screen: every machine with its access to the env, in Go's order (grantable first). */
     var access by mutableStateOf<List<AccessInfo>>(emptyList()); private set
@@ -359,7 +368,19 @@ class AppState(
             }
             is Screen.Envs -> envs = strings(withContext(io) { c.listEnvs(s.repoId, s.project) })
             is Screen.Keys -> {
-                keys = strings(withContext(io) { c.listKeys(s.repoId, s.project, s.env) })
+                // Signed vault (25.4): every key with its verification status (spec 6: unverified files are
+                // listed and marked, not failed); unsigned: the names as before.
+                if (isSigned(s.repoId)) {
+                    val ks = KeyStatus.parseList(withContext(io) { c.listKeysStatus(s.repoId, s.project, s.env) })
+                    if (screen != s) return@launchOp
+                    keyStatuses = ks
+                    keys = ks.map { it.name }
+                } else {
+                    val ks = strings(withContext(io) { c.listKeys(s.repoId, s.project, s.env) })
+                    if (screen != s) return@launchOp
+                    keyStatuses = emptyList()
+                    keys = ks
+                }
                 loadPending(s, s.repoId, s.project, s.env)
             }
             is Screen.Grant -> {
@@ -651,6 +672,11 @@ class AppState(
 
     fun reveal(s: Screen.Secret) = launchOp(s.repoId) {
         val key = requireNotNull(s.key)
+        // An unverified secret (signed vault) is never decrypted or shown.
+        unverifiedProblem(key)?.let {
+            message = UiMessage(it, UiMessage.Kind.UNVERIFIED, s.repoId)
+            return@launchOp
+        }
         val gen = stops
         val value = withUnlock(s.repoId, s.project, s.env) { it.reveal(s.repoId, s.project, s.env, key) }
         // Stopped or navigated away while Unlock/Reveal ran: the value must not appear later.
@@ -668,6 +694,8 @@ class AppState(
      */
     fun edit(): String? {
         val v = revealed ?: return null
+        val k = (screen as? Screen.Secret)?.key
+        if (k != null && unverifiedProblem(k) != null) return null
         editFilled = true
         return v
     }
@@ -1145,12 +1173,18 @@ class AppState(
     /** After an add without a QR vault ID: a signed vault this phone has not pinned opens the trust dialog. */
     private suspend fun askTrustIfSigned(repoId: String) {
         val st = VaultStatus.parse(withContext(io) { requireClient().vaultStatus(repoId) })
+        signedKnown[repoId] = st.signed
         if (st.signed && !st.pinned) pendingTrust = PendingTrust(repoId, st)
     }
+
+    /** Whether [repoId] is a signed vault (cached from its last VaultStatus, else loaded). */
+    private suspend fun isSigned(repoId: String): Boolean = signedKnown[repoId]
+        ?: VaultStatus.parse(withContext(io) { requireClient().vaultStatus(repoId) }).signed.also { signedKnown[repoId] = it }
 
     /** The open repo's signed-vault state (errors kept for the vault line; nothing is pinned). */
     private suspend fun loadVaultStatus(repoId: String) {
         val r = runCatching { VaultStatus.parse(withContext(io) { requireClient().vaultStatus(repoId) }) }
+        r.getOrNull()?.let { signedKnown[repoId] = it.signed }
         if (repoOf(screen) != repoId) return
         vaultStatus = r.getOrNull()
         vaultStatusError = r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
@@ -1162,6 +1196,7 @@ class AppState(
      */
     fun reviewVaultId(repoId: String) = launchOp(repoId) {
         val st = VaultStatus.parse(withContext(io) { requireClient().vaultStatus(repoId) })
+        signedKnown[repoId] = st.signed
         if (repoOf(screen) == repoId) vaultStatus = st
         if (!st.signed) {
             message = UiMessage("$repoId is not a signed vault.", UiMessage.Kind.INFO)
