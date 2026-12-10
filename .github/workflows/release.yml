@@ -620,12 +620,20 @@ jobs:
           retention-days: 1
 
   # GitHub artifact attestations (SLSA build provenance, Sigstore-signed) for
-  # the CLI binaries and both app files. One job holds id-token/attestations
-  # write and runs no build code: it only downloads this run's artifacts and
-  # attests their digests. Subjects are named by file name (pqvolt-<os>-<arch>
-  # [...], pqvolt-android-unsigned.apk, pqvolt-ios.ipa). The windows
-  # nvolt-*.exe aliases published by github-release are byte-identical copies,
-  # so they verify with the pqvolt-* attestation (verification is by digest).
+  # the CLI binaries, both app files, the standalone TPM modules
+  # (wolfpkcs11-tpm-*, dev: also the -debug ones) and SHA256SUMS (25.3; gap
+  # found 2026-12-06). One job holds id-token/attestations write and runs no
+  # build code: it downloads this run's release artifacts (the same patterns as
+  # github-release), builds the release's file set with
+  # .github/scripts/release-files.sh (copies + install.sh + NOTICE +
+  # SHA256SUMS) and attests digests. github-release runs the same script and
+  # refuses to publish when its SHA256SUMS differs from the attested one
+  # (output sums_sha256), so the published SHA256SUMS is the attested one and
+  # covers every published file (install.sh and the NOTICE too). Subjects are
+  # named by file name. The windows nvolt-*.exe aliases are byte-identical
+  # copies, so they verify with the pqvolt-* attestation (by digest). The
+  # signer later adds pqvolt-android.apk to SHA256SUMS; attest-signed-apk
+  # attests that final SHA256SUMS too.
   # Runs before github-release so an asset is never public before its
   # attestation exists (the signer lists releases and refuses unattested APKs).
   # The signer checks:
@@ -642,11 +650,34 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+    outputs:
+      sums_sha256: ${{ steps.files.outputs.sums_sha256 }}
     steps:
-      - name: Download all artifacts
+      # For install.sh, versions.env and release-files.sh (same commit as the build).
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # The same two patterns as github-release: exactly the files it publishes
+      # (no smoke records), so release-files.sh gives the same SHA256SUMS.
+      - name: Download the CLI binaries and app files
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: pqvolt-*
           path: ./binaries
+
+      - name: Download the TPM modules
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: wolfpkcs11-*
+          path: ./binaries
+
+      - name: Build the release file set + SHA256SUMS
+        id: files
+        run: |
+          set -euo pipefail
+          .github/scripts/release-files.sh ./binaries ./upload
+          echo "sums_sha256=$(sha256sum upload/SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          cat upload/SHA256SUMS
 
       # Same globs as the attest steps below; a step is skipped when none of
       # its subjects built (the action fails on an empty subject list).
@@ -662,9 +693,13 @@ jobs:
           for f in binaries/pqvolt-android-unsigned.apk/pqvolt-android-unsigned.apk binaries/pqvolt-ios.ipa/pqvolt-ios.ipa; do
             [ -f "$f" ] && apps+=("$f")
           done
-          printf 'subject: %s\n' "${cli[@]}" "${apps[@]}"
-          echo "cli=${#cli[@]}" >> "$GITHUB_OUTPUT"
-          echo "apps=${#apps[@]}" >> "$GITHUB_OUTPUT"
+          tpm=(binaries/wolfpkcs11-tpm-*/wolfpkcs11-tpm-*)
+          printf 'subject: %s\n' "${cli[@]}" "${apps[@]}" "${tpm[@]}" upload/SHA256SUMS
+          {
+            echo "cli=${#cli[@]}"
+            echo "apps=${#apps[@]}"
+            echo "tpm=${#tpm[@]}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Attest CLI binaries
         if: steps.subjects.outputs.cli != '0'
@@ -682,6 +717,18 @@ jobs:
           subject-path: |
             binaries/pqvolt-android-unsigned.apk/pqvolt-android-unsigned.apk
             binaries/pqvolt-ios.ipa/pqvolt-ios.ipa
+
+      - name: Attest TPM modules
+        if: steps.subjects.outputs.tpm != '0'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: binaries/wolfpkcs11-tpm-*/wolfpkcs11-tpm-*
+
+      # Always present (install.sh at least). Covers every published file.
+      - name: Attest SHA256SUMS
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: upload/SHA256SUMS
 
       - name: Verify command for the signer
         env:
@@ -832,51 +879,20 @@ jobs:
             exit 1
           fi
 
+      # .github/scripts/release-files.sh: the files + SHA256SUMS, exactly as the
+      # attest job built them. SHA256SUMS must be the attested one (same digest);
+      # anything else means the two jobs saw different files: refuse.
       - name: Collect binaries + checksums
+        env:
+          ATTESTED_SUMS: ${{ needs.attest.outputs.sums_sha256 }}
         run: |
           set -euo pipefail
-          mkdir -p upload
-          find ./binaries -type f -exec mv {} ./upload/ \;
-          cp install.sh upload/install.sh
-          chmod +x upload/install.sh
-
-          # `nvolt` alias for Windows: install.sh symlinks nvolt -> pqvolt on
-          # unix, but a Windows user downloads the .exe by hand, so publish an
-          # identical copy under the old name (old download links and docs keep
-          # working). Unix assets need no copy: install.sh makes the alias.
-          for f in upload/pqvolt-windows-*.exe; do
-            [ -e "$f" ] || continue
-            cp "$f" "upload/nvolt-${f#upload/pqvolt-}"
-          done
-
-          # GPL hygiene for the standalone wolfpkcs11-tpm-<os>-<arch>.{so,dll} modules:
-          # wolfSSL / wolfTPM / wolfPKCS11 are GPLv2. Emit one NOTICE covering all
-          # targets, with the pinned versions (single source of truth: versions.env)
-          # and a pointer to the build recipe as corresponding source.
-          # shellcheck source=build/pkcs11/versions.env
-          source build/pkcs11/versions.env
-          cat > upload/wolfpkcs11-NOTICE.txt <<EOF
-          The standalone wolfpkcs11-tpm-<os>-<arch>.{so,dll} modules published here are
-          self-contained PKCS#11 providers with wolfSSL and wolfTPM statically
-          linked into wolfPKCS11 (TPM 2.0 backed; Windows uses the native TBS API).
-
-          Components and pinned versions:
-            wolfSSL     ${WOLFSSL_TAG}      https://github.com/wolfSSL/wolfssl
-            wolfTPM     ${WOLFTPM_TAG}      https://github.com/wolfSSL/wolfTPM
-            wolfPKCS11  ${WOLFPKCS11_TAG}   https://github.com/wolfSSL/wolfPKCS11
-
-          License: GPLv2 (GNU General Public License, version 2). Each component is
-          distributed under the terms of the GPLv2; see each upstream repository for
-          the full license text and COPYING file. (wolfSSL additionally offers
-          commercial licensing.)
-
-          Corresponding source / build recipe: these modules are reproducible from
-          the pinned tags above with build/pkcs11/build-module.sh in the
-          pqvolt repository (pqvolt/pqvolt), which fetches each component at its tag and links
-          them into the module.
-          EOF
-
-          (cd upload && sha256sum -- * > SHA256SUMS)
+          .github/scripts/release-files.sh ./binaries ./upload
+          got=$(sha256sum upload/SHA256SUMS | cut -d' ' -f1)
+          if [[ "$got" != "$ATTESTED_SUMS" ]]; then
+            echo "::error::SHA256SUMS ($got) is not the attested one ('$ATTESTED_SUMS'); refusing to publish"
+            exit 1
+          fi
 
       - name: Publish to GitHub Releases
         env:
