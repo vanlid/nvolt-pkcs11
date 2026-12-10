@@ -376,7 +376,11 @@ section {
 }
 
 .quick-install-card {
-    max-width: 600px;
+    /* As wide as the one-line command (never wrapped); on a narrow screen
+       the command scrolls sideways instead. */
+    width: fit-content;
+    max-width: 100%;
+    gap: 12px;
     margin: 40px auto 0 auto;
     padding: 12px;
     background-color: var(--dark-bg);
@@ -387,6 +391,12 @@ section {
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
+}
+
+.quick-install-card code {
+    white-space: nowrap;
+    overflow-x: auto;
+    min-width: 0;
 }
 
 .problem-card:hover {
