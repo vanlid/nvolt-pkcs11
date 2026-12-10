@@ -166,3 +166,86 @@ func TestAcceptRewriteStaleAndLocalChanges(t *testing.T) {
 		t.Fatal("file still there")
 	}
 }
+
+// A rewrite that lands between CommitAndPush's pull and its push: the push is
+// rejected, the retry's checked fetch refuses, and the commit is rolled back.
+func TestCommitAndPushRefusesRewriteBetweenAttempts(t *testing.T) {
+	f := newRaceFixture(t, false)
+	if err := SafePull(f.a); err != nil {
+		t.Fatal(err)
+	}
+	before := out(t, f.a, "rev-parse", "HEAD")
+	testHookBeforePush = func(attempt int) {
+		if attempt == 1 {
+			amendSeed(t, f)
+		}
+	}
+	write(t, filepath.Join(f.a, "app", "prod", "k2"), "v\n")
+	err := CommitAndPush(f.a, "x", "app")
+	if !errors.Is(err, ErrHistoryRewritten) {
+		t.Fatalf("got %v", err)
+	}
+	if out(t, f.a, "rev-parse", "HEAD") != before {
+		t.Fatal("commit not rolled back")
+	}
+}
+
+// The mark follows our own push, so a rewrite of the commit we pushed last is
+// refused too.
+func TestSafePullRefusesRewriteOfOwnPush(t *testing.T) {
+	f := newRaceFixture(t, false)
+	write(t, filepath.Join(f.a, "app", "prod", "k2"), "v\n")
+	if err := CommitAndPush(f.a, "own", "app"); err != nil {
+		t.Fatal(err)
+	}
+	if out(t, f.a, "rev-parse", markRef) != out(t, f.a, "rev-parse", "HEAD") {
+		t.Fatal("mark did not follow the push")
+	}
+	run(t, f.b, "pull", "-q", "--rebase")
+	run(t, f.b, "commit", "-q", "--amend", "-m", "own rewritten")
+	run(t, f.b, "push", "-q", "--force", "origin", "HEAD")
+	if err := SafePull(f.a); !errors.Is(err, ErrHistoryRewritten) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// LocalChanges counts only what this clone has that the old remote did not:
+// a HEAD behind the mark (a rolled-back CommitAndPush after its pull moved
+// the mark) has nothing local.
+func TestRewriteStatusHeadBehindMark(t *testing.T) {
+	f := newRaceFixture(t, false)
+	f.otherPush(t, "app/prod/k2", "2\n")
+	if err := SafePull(f.a); err != nil {
+		t.Fatal(err)
+	}
+	run(t, f.a, "reset", "-q", "--hard", "HEAD~1")
+	run(t, f.b, "commit", "-q", "--amend", "-m", "rewritten")
+	run(t, f.b, "push", "-q", "--force", "origin", "HEAD")
+	info, err := RewriteStatus(f.a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Rewritten || info.LocalChanges != 0 {
+		t.Fatalf("info %+v", info)
+	}
+}
+
+// A staged rename counts its two paths once each (git status -z lists the
+// old path of a rename as a separate entry without a status prefix).
+func TestRewriteStatusRenameCounted(t *testing.T) {
+	f := newRaceFixture(t, false)
+	if err := SafePull(f.a); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.a, "machines", "m1.json"), "{\n  \"id\": \"m1\",\n  \"v\": 2\n}\n")
+	run(t, f.a, "commit", "-qam", "local")
+	run(t, f.a, "mv", "machines/m1.json", "machines/m2.json")
+	amendSeed(t, f)
+	info, err := RewriteStatus(f.a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.LocalChanges != 2 {
+		t.Fatalf("LocalChanges %d, want 2 (machines/m1.json, machines/m2.json)", info.LocalChanges)
+	}
+}

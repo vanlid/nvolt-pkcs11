@@ -153,3 +153,35 @@ func TestRewriteStatusAndAccept(t *testing.T) {
 		t.Fatal("environment still unlocked after accept")
 	}
 }
+
+// local_changes counts only what this clone has that the old remote did not
+// (as the CLI): a HEAD behind the mark has nothing local.
+func TestRewriteStatusHeadBehindMark(t *testing.T) {
+	skipFileRemotesOnWindows(t)
+	e := orgWithPulledCommit(t)
+	if err := e.lap.Put(e.lapID, "demo", "default", "K2", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lap.Push(e.lapID, "add K2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.phone.Sync(e.phID); err != nil {
+		t.Fatal(err)
+	}
+	cliGit(t, e.phone.repoDir(e.phID), "reset", "-q", "--hard", "HEAD~1")
+	rewriteRemote(t, e.url, amendLast)
+	js, err := e.phone.RewriteStatus(e.phID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info struct {
+		Rewritten    bool `json:"rewritten"`
+		LocalChanges int  `json:"local_changes"`
+	}
+	if err := json.Unmarshal([]byte(js), &info); err != nil {
+		t.Fatal(err)
+	}
+	if !info.Rewritten || info.LocalChanges != 0 {
+		t.Fatalf("status %s", js)
+	}
+}

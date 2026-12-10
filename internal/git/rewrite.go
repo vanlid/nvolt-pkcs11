@@ -131,7 +131,7 @@ func RewriteStatus(repoPath string) (RewriteInfo, error) {
 		}
 	}
 	files := map[string]bool{}
-	st, err := exec.Command("git", "-C", repoPath, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	st, err := exec.Command("git", "-C", repoPath, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").Output()
 	if err != nil {
 		return info, fmt.Errorf("git status failed: %w", err)
 	}
@@ -140,7 +140,9 @@ func RewriteStatus(repoPath string) (RewriteInfo, error) {
 			files[e[3:]] = true
 		}
 	}
-	if d, err := gitOut(repoPath, "diff", "--name-only", mark, "HEAD"); err == nil {
+	// files in commits this clone has and the remote did not (three dots:
+	// since the merge base, so a HEAD behind the mark counts nothing)
+	if d, err := gitOut(repoPath, "diff", "--name-only", "--no-renames", mark+"...HEAD"); err == nil {
 		for _, f := range strings.Split(d, "\n") {
 			if f != "" {
 				files[f] = true

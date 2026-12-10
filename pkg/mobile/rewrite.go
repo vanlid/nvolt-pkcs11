@@ -145,12 +145,17 @@ func (c *Client) RewriteStatus(repoID string) (string, error) {
 		}
 		if headRef, err := g.r.Head(); err == nil {
 			if headC, err := g.r.CommitObject(headRef.Hash()); err == nil {
-				ahead, _, err := changedPaths(markC, headC)
-				if err != nil {
-					return "", err
-				}
-				for p := range ahead {
-					files[p] = true
+				// files in commits this clone has and the old remote did
+				// not: since the merge base, so a HEAD behind the mark
+				// counts nothing (as the CLI's diff mark...HEAD)
+				if bases, err := markC.MergeBase(headC); err == nil && len(bases) > 0 {
+					ahead, _, err := changedPaths(bases[0], headC)
+					if err != nil {
+						return "", err
+					}
+					for p := range ahead {
+						files[p] = true
+					}
 				}
 			}
 		}
