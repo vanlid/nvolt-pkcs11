@@ -22,6 +22,7 @@ import dev.vanlid.pqvolt.vault.RepoUrlInfo
 import dev.vanlid.pqvolt.vault.RewriteInfo
 import dev.vanlid.pqvolt.vault.TokenStore
 import dev.vanlid.pqvolt.vault.VaultClient
+import dev.vanlid.pqvolt.vault.VaultStatus
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,8 +127,15 @@ data class EnvRef(val repoId: String, val project: String, val env: String)
 
 /** [pushRepo]: a local change in that repo waits for Push (the banner offers "Push now"). */
 data class UiMessage(val text: String, val kind: Kind, val repoId: String? = null, val pushRepo: String? = null) {
-    enum class Kind { INFO, ERROR, BIOMETRIC, CONFLICT, REWRITTEN }
+    /**
+     * NOT_TRUSTED (25.4): a signed vault whose vault ID is not confirmed yet: offer Review vault ID (never
+     * Discard local changes, never pins). UNVERIFIED (25.4): Go's "signed vault: ..." text, shown as is.
+     */
+    enum class Kind { INFO, ERROR, BIOMETRIC, CONFLICT, REWRITTEN, NOT_TRUSTED, UNVERIFIED }
 }
+
+/** The trust dialog of a signed vault (25.4): first contact or a switch to signed (asks), or read-only vault info. */
+data class PendingTrust(val repoId: String, val status: VaultStatus, val readOnly: Boolean = false)
 
 /**
  * All app state and flows. Every [VaultClient] and hardware call runs on [io]
@@ -262,6 +270,13 @@ class AppState(
     /** Import .env: the key names the checked text adds / replaces (never values); null = not checked. */
     var dotenvPreview by mutableStateOf<DotEnvPreview?>(null); private set
 
+    /** The trust dialog of a signed vault (25.4): shown while set. Nothing is pinned before [trustVault]. */
+    var pendingTrust by mutableStateOf<PendingTrust?>(null); private set
+    /** The open repo's signed-vault state (repo screen's vault line, Show QR's vault ID); null until loaded. */
+    var vaultStatus by mutableStateOf<VaultStatus?>(null); private set
+    /** Why VaultStatus failed for the open repo (e.g. a vault ID mismatch: the repo screen offers Forget trust). */
+    var vaultStatusError by mutableStateOf<String?>(null); private set
+
     /** Show QR: the link drawn (repo only unless [qrIncludeToken]); null when there is none. */
     var qrLink by mutableStateOf<String?>(null); private set
     /** Show QR: "Include this device's token". Off whenever a screen opens and on every stop. */
@@ -322,6 +337,8 @@ class AppState(
         rotationPending = emptyList()
         machineId = null
         suggestedName = null
+        vaultStatus = null
+        vaultStatusError = null
     }
 
     private fun load(s: Screen) = launchOp(repoOf(s)) {
@@ -336,6 +353,7 @@ class AppState(
                     noteSummary(s.repoId, summary)
                     if (screen == s) message = UiMessage(naming.syncMessage(summary), UiMessage.Kind.INFO)
                 } finally {
+                    loadVaultStatus(s.repoId)
                     loadRepo(s.repoId)
                 }
             }
@@ -360,7 +378,10 @@ class AppState(
                 machineId = id
                 suggestedName = naming.suggestName(json, deviceName)
             }
-            is Screen.RepoQr -> qrLink = repoLinkFor(s.repoId, null)
+            is Screen.RepoQr -> {
+                loadVaultStatus(s.repoId)
+                if (screen == s) qrLink = repoLinkFor(s.repoId, null)
+            }
             is Screen.MachineQr -> loadOwnMachine(s)
             is Screen.Machines -> {
                 val id = withContext(io) { ids.load(s.repoId) }
@@ -430,8 +451,9 @@ class AppState(
             return@launchOp
         }
         val c = requireClient()
-        withContext(io) { c.addRepo(info.url) }
+        val id = withContext(io) { c.addRepo(info.url) }
         loadRepos()
+        askTrustIfSigned(id)
     }
 
     /**
@@ -454,6 +476,7 @@ class AppState(
             val id = withContext(io) { c.addRepo(info.url) }
             message = UiMessage("Added $id; token for ${info.host} saved", UiMessage.Kind.INFO)
             loadRepos()
+            askTrustIfSigned(id)
         }
     }
 
@@ -463,8 +486,9 @@ class AppState(
         pendingHost = null
         launchOp {
             val c = requireClient()
-            withContext(io) { c.addRepo(info.url) }
+            val id = withContext(io) { c.addRepo(info.url) }
             loadRepos()
+            askTrustIfSigned(id)
         }
     }
 
@@ -1002,7 +1026,13 @@ class AppState(
     private fun repoLinkFor(repoId: String, token: String?): String {
         val url = repos.firstOrNull { it.id == repoId }?.url
             ?: throw IllegalStateException("unknown repo $repoId")
-        return naming.repoLink(url, token)
+        // Signed vault (25.4): the link carries the vault ID this phone pinned, so the scanning device pins it
+        // too (never an ID this phone has not trusted).
+        val st = vaultStatus?.takeIf { it.signed }
+        if (st != null && !st.pinned) {
+            throw IllegalStateException("Confirm this vault's ID first (tap its vault line on the repo screen): the QR code carries it.")
+        }
+        return naming.repoLink(url, token, st?.vaultId)
     }
 
     /**
@@ -1093,12 +1123,88 @@ class AppState(
         launchOp {
             link.token?.let { storeToken(it) }
             val c = requireClient()
-            withContext(io) { c.addRepo(link.repo) }
+            // A QR with a vault ID: Go pins it after checking the clone is that vault (no dialog).
+            val id = withContext(io) { c.addRepo(link.repo, link.vaultId) }
+            if (link.vaultId != null) {
+                val st = VaultStatus.parse(withContext(io) { c.vaultStatus(id) })
+                message = UiMessage("Signed vault ${st.short} added." + (if (link.hasToken) " Token saved." else ""), UiMessage.Kind.INFO)
+                loadRepos()
+                return@launchOp
+            }
             message = UiMessage(
                 "Added ${link.repo}" + (if (link.hasToken) "; token saved" else ""),
                 UiMessage.Kind.INFO,
             )
             loadRepos()
+            askTrustIfSigned(id)
+        }
+    }
+
+    // --- signed vaults: trust (25.4) ------------------------------------------------
+
+    /** After an add without a QR vault ID: a signed vault this phone has not pinned opens the trust dialog. */
+    private suspend fun askTrustIfSigned(repoId: String) {
+        val st = VaultStatus.parse(withContext(io) { requireClient().vaultStatus(repoId) })
+        if (st.signed && !st.pinned) pendingTrust = PendingTrust(repoId, st)
+    }
+
+    /** The open repo's signed-vault state (errors kept for the vault line; nothing is pinned). */
+    private suspend fun loadVaultStatus(repoId: String) {
+        val r = runCatching { VaultStatus.parse(withContext(io) { requireClient().vaultStatus(repoId) }) }
+        if (repoOf(screen) != repoId) return
+        vaultStatus = r.getOrNull()
+        vaultStatusError = r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+    }
+
+    /**
+     * "Review vault ID" (banner) / the vault line: the dialog with the vault ID and members. Pinned: read-only
+     * info; else it asks (first contact, or "switched" when the vault was switched to signed elsewhere).
+     */
+    fun reviewVaultId(repoId: String) = launchOp(repoId) {
+        val st = VaultStatus.parse(withContext(io) { requireClient().vaultStatus(repoId) })
+        if (repoOf(screen) == repoId) vaultStatus = st
+        if (!st.signed) {
+            message = UiMessage("$repoId is not a signed vault.", UiMessage.Kind.INFO)
+            return@launchOp
+        }
+        pendingTrust = PendingTrust(repoId, st, readOnly = st.pinned)
+    }
+
+    /**
+     * "Trust this vault": pins the vault ID the dialog showed (Go refuses another one), with this phone's
+     * machine ID (a pending phone then publishes its signing key), then reloads the repo.
+     */
+    fun trustVault() {
+        val t = pendingTrust ?: return
+        if (t.readOnly) return
+        pendingTrust = null
+        launchOp(t.repoId) {
+            val id = withContext(io) { ids.load(t.repoId) }.orEmpty()
+            withContext(io) { requireClient().trustVault(t.repoId, t.status.vaultId, id) }
+            if (repoOf(screen) == t.repoId) {
+                val summary = withContext(io) { requireClient().syncWithSummary(t.repoId) }
+                noteSummary(t.repoId, summary)
+                loadVaultStatus(t.repoId)
+                reloadCurrent()
+            }
+            message = UiMessage("Trusted signed vault ${t.status.short}.", UiMessage.Kind.INFO)
+        }
+    }
+
+    /** Cancel / Close: nothing is pinned; a banner stays as it was. */
+    fun cancelTrust() {
+        pendingTrust = null
+    }
+
+    /** "Forget trust for this vault" (confirmed): Go forgets the pinned ID; the next use asks again. */
+    fun forgetTrust(repoId: String) {
+        pendingTrust = null
+        launchOp(repoId) {
+            withContext(io) { requireClient().forgetTrust(repoId) }
+            unlocked = unlocked.filterTo(mutableSetOf()) { it.repoId != repoId }
+            dropSecrets()
+            loadVaultStatus(repoId)
+            message = UiMessage("Forgot the vault ID of $repoId. The app shows it again and asks before using the vault.", UiMessage.Kind.INFO)
         }
     }
 
@@ -1174,6 +1280,10 @@ class AppState(
             return when {
                 text.contains("biometric:") ->
                     UiMessage("Fingerprint: " + text.substringAfter("biometric:").trim() + ". Nothing was unlocked.", UiMessage.Kind.BIOMETRIC)
+                // Signed vaults, before the conflict check: never Discard local changes.
+                VaultClient.isNotTrusted(text) ->
+                    UiMessage(text, if (repoId != null) UiMessage.Kind.NOT_TRUSTED else UiMessage.Kind.UNVERIFIED, repoId)
+                VaultClient.isSignedVault(text) -> UiMessage(text, UiMessage.Kind.UNVERIFIED, repoId)
                 // Before the conflict check: a rewrite must never offer Discard local changes.
                 text.contains(VaultClient.REWRITTEN) ->
                     UiMessage(text.substring(text.indexOf(VaultClient.REWRITTEN)), UiMessage.Kind.REWRITTEN, repoId)

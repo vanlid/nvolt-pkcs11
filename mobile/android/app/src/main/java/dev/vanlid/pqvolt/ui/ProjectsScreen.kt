@@ -33,7 +33,8 @@ fun ProjectsScreen(state: AppState, s: Screen.Repo) {
     val id = state.machineId
     var newProject by remember(s) { mutableStateOf(false) }
     Column {
-        Header(state, s.repoId, repo?.let { "${it.kind} vault" })
+        // The vault line (25.4) shares the subtitle row: no extra height on small screens.
+        Header(state, s.repoId) { VaultLine(state, s.repoId, repo?.let { "${it.kind} vault" }) }
         when (state.joinStatus) {
             JoinStatus.JOINED -> Text("Joined as $id", Modifier.padding(vertical = 4.dp))
             JoinStatus.NOT_JOINED -> {

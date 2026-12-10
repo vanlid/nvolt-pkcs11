@@ -83,8 +83,10 @@ class FakeVaultClient : VaultClient {
         }
         val id = url.removePrefix("https://github.com/").replace('/', '_')
         if (template != null) {
-            if (repos.contains("\"$id\"").not()) {
-                repos = repos.removeSuffix("]") + ""","{"id":"$id","url":"$url","kind":"org"}]"""
+            val list = org.json.JSONArray(repos)
+            if ((0 until list.length()).none { list.getJSONObject(it).getString("id") == id }) {
+                list.put(org.json.JSONObject(mapOf("id" to id, "url" to url, "kind" to "org")))
+                repos = list.toString()
             }
             signedRepos[id] = template.copy(pinned = vaultId != null || signedRepos[id]?.pinned == true)
             return id
@@ -583,6 +585,7 @@ val REPO_URLS = mapOf(
     "https://GitLab.com/acme/vault.git" to RepoUrlInfo("https://gitlab.com/acme/vault.git", "gitlab.com", false, "oauth2"),
     "https://git.example.com:8443/team/vault" to RepoUrlInfo("https://git.example.com:8443/team/vault", "git.example.com:8443", false, "oauth2"),
     "https://bitbucket.org/ws/vault" to RepoUrlInfo("https://bitbucket.org/ws/vault", "bitbucket.org", false, "x-token-auth"),
+    SIGNED_URL to RepoUrlInfo(SIGNED_URL, "github.com", true, "x-access-token"),
 )
 const val BAD_REPO_URL = "http://gitlab.com/acme/vault"
 /** The start of Go's refusal of [BAD_REPO_URL]. */

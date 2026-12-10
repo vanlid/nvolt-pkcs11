@@ -57,6 +57,7 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 state.message?.let { MessageBanner(it, state) }
                 RewriteDialog(state)
+                VaultTrustDialog(state)
                 when (val s = state.screen) {
                     Screen.Repos -> ReposScreen(state)
                     Screen.Settings -> SettingsScreen(state)

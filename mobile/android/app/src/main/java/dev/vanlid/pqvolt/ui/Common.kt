@@ -27,13 +27,13 @@ import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.UiMessage
 
 @Composable
-fun Header(state: AppState, title: String, subtitle: String? = null) {
+fun Header(state: AppState, title: String, subtitle: String? = null, subtitleContent: (@Composable () -> Unit)? = null) {
     val repo = state.headerRepo
     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         if (state.stack.size > 1) TextButton(onClick = { state.back() }) { Text("Back") }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall)
+            if (subtitleContent != null) subtitleContent() else if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall)
             if (repo != null) unpushedHint(state.unpushedCount(repo))?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }
@@ -70,6 +70,7 @@ private fun GitActions(state: AppState, repo: String) {
 }
 
 const val HEADER_SYNC_TAG = "headerSync"
+const val REVIEW_VAULT_ID_TAG = "reviewVaultIDButton"
 const val HEADER_PUSH_TAG = "headerPush"
 
 @Composable
@@ -159,6 +160,13 @@ fun MessageBanner(msg: UiMessage, state: AppState) {
                 }
                 if (msg.kind == UiMessage.Kind.REWRITTEN && repo != null) {
                     TextButton(onClick = { state.reviewRewrite(repo) }, enabled = !state.busy) { Text("Review rewrite") }
+                }
+                if (msg.kind == UiMessage.Kind.NOT_TRUSTED && repo != null) {
+                    TextButton(
+                        onClick = { state.reviewVaultId(repo) },
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag(REVIEW_VAULT_ID_TAG),
+                    ) { Text("Review vault ID") }
                 }
                 val pushRepo = msg.pushRepo
                 if (pushRepo != null && !confirming) {
