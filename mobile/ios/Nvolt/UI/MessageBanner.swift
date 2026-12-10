@@ -88,7 +88,11 @@ struct MessageBanner: View {
             Button("Push now") { Task { await model.push(repo) } }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("pushNowButton")
-        case .info, .error:
+        case .notTrusted(let repo):
+            Button("Review vault ID") { Task { await model.reviewVaultID(repo) } }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("reviewVaultIDButton")
+        case .info, .error, .unverified:
             EmptyView()
         }
     }
@@ -100,6 +104,8 @@ struct MessageBanner: View {
         case .conflict: "arrow.triangle.branch"
         case .rewritten: "clock.arrow.circlepath"
         case .keyGone: "exclamationmark.lock"
+        case .notTrusted: "checkmark.shield"
+        case .unverified: "exclamationmark.shield"
         case .error: "exclamationmark.triangle"
         }
     }

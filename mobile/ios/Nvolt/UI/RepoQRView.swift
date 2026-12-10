@@ -37,6 +37,10 @@ struct RepoQRView: View {
                     Text(error.localizedDescription).accessibilityIdentifier("repoQRError")
                 }
                 Text("Repo: \(url)").font(.caption).textSelection(.enabled)
+                if let status = model.vaultStatuses[repo], status.signed, status.pinned {
+                    Text("Signed vault \(status.short): the code carries its vault ID.")
+                        .font(.caption).accessibilityIdentifier("repoQRVault")
+                }
             } footer: {
                 Text("Scan it with the pqvolt app on another device (Add repo > Scan QR). "
                      + "It is the same code as `pqvolt mobile link` on a computer. "
@@ -59,6 +63,7 @@ struct RepoQRView: View {
         }
         .navigationTitle("Show QR")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await model.loadVaultStatus(repo) }
     }
 
     @ViewBuilder

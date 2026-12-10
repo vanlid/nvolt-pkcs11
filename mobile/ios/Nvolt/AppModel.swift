@@ -59,6 +59,12 @@ struct UIMessage: Identifiable {
         case keyGone(repo: String, machineID: String)
         /// A local change waits for Push.
         case pushHint(repo: String)
+        /// Signed vault (25.4): the vault ID is not confirmed yet: offer Review
+        /// vault ID (the trust sheet). Never Discard local changes, never pins.
+        case notTrusted(repo: String)
+        /// Signed vault (25.4): a file or change that does not verify (Go's
+        /// "signed vault: ..." text, shown as is).
+        case unverified
     }
 
     let id = UUID()
@@ -91,6 +97,14 @@ struct Approval: Equatable {
     let machineID: String
     let code: String
     var result: Result = .unchecked
+}
+
+/// The trust sheet of a signed vault (25.4): first contact or a switch to
+/// signed (asks), or read-only vault info (`readOnly`, from the repo screen).
+struct PendingTrust: Equatable {
+    let repo: String
+    let status: VaultStatus
+    var readOnly = false
 }
 
 /// The one revealed secret value (cleared on background, navigation, 30 s).
@@ -138,6 +152,15 @@ final class AppModel {
     private(set) var pendingHost: RepoURLInfo?
     /// The rewrite review sheet: shown while set.
     var pendingRewrite: (repo: String, info: RewriteInfo)?
+    /// The trust sheet of a signed vault (25.4): shown while set. Nothing is
+    /// pinned until `trustVault()`.
+    var pendingTrust: PendingTrust?
+    /// Signed-vault state per repo (VaultStatus), loaded with the repo: the
+    /// repo screen's vault line and Show QR's vault ID. In memory only.
+    private(set) var vaultStatuses: [String: VaultStatus] = [:]
+    /// Why VaultStatus failed for a repo (e.g. a vault ID mismatch after the
+    /// vault was re-created): the repo screen offers Forget trust then.
+    private(set) var vaultStatusErrors: [String: String] = [:]
 
     private(set) var repos: [RepoInfo] = []
     private(set) var projects: [String: [String]] = [:]
@@ -350,6 +373,13 @@ final class AppModel {
             return UIMessage(text: text + "\n\nCheck the GitHub token in Settings (fine-grained, contents: read/write on this repo).",
                              kind: .token)
         }
+        // Signed vaults, before the conflict check: never Discard local changes.
+        if VaultErrorText.isNotTrusted(text) {
+            return UIMessage(text: text, kind: repo.map { .notTrusted(repo: $0) } ?? .unverified)
+        }
+        if VaultErrorText.isSignedVault(text) {
+            return UIMessage(text: text, kind: .unverified)
+        }
         // Before the conflict check: a rewrite must never offer Discard local changes.
         if VaultErrorText.isRewritten(text), let repo {
             return UIMessage(text: String(text[text.range(of: VaultErrorText.rewritten)!.lowerBound...]),
@@ -378,10 +408,12 @@ final class AppModel {
             } catch {
                 self.unlocked = self.unlocked.filter { $0.repo != repo }
                 try? await self.loadRepo(repo)
+                await self.loadVaultStatus(repo)
                 throw error
             }
             self.noteSummary(repo, summary)
             try await self.loadRepo(repo)
+            await self.loadVaultStatus(repo)
             await self.refreshPending(repo: repo)
             self.message = UIMessage(text: SyncText.message(summary), kind: .info)
         }
@@ -486,8 +518,9 @@ final class AppModel {
                 self.pendingHost = info
                 return
             }
-            _ = try await self.client.addRepo(info.url)
+            let id = try await self.client.addRepo(info.url)
             self.repos = try await self.client.listRepos()
+            try await self.askTrustIfSigned(id)
         }
     }
 
@@ -507,6 +540,7 @@ final class AppModel {
             let id = try await self.client.addRepo(info.url)
             self.repos = try await self.client.listRepos()
             self.message = UIMessage(text: "Added \(id) and saved the token for \(info.host)", kind: .info)
+            try await self.askTrustIfSigned(id)
         }
     }
 
@@ -515,8 +549,9 @@ final class AppModel {
         guard let info = pendingHost else { return }
         pendingHost = nil
         await perform {
-            _ = try await self.client.addRepo(info.url)
+            let id = try await self.client.addRepo(info.url)
             self.repos = try await self.client.listRepos()
+            try await self.askTrustIfSigned(id)
         }
     }
 
@@ -542,10 +577,12 @@ final class AppModel {
                 summary = try await self.client.sync(repo)
             } catch {
                 self.unlocked = self.unlocked.filter { $0.repo != repo }
+                await self.loadVaultStatus(repo)
                 throw error
             }
             self.noteSummary(repo, summary)
             try await self.loadRepo(repo)
+            await self.loadVaultStatus(repo)
             await self.refreshPending(repo: repo)
             await self.refreshShown(repo)
             // Go's wording, verbatim: "Updated: N new change(s) …" / "Already up to date" [+ unpushed].
@@ -605,6 +642,84 @@ final class AppModel {
 
     private func commitMessage(_ repo: String, _ what: String) -> String {
         "pqvolt iOS: \(what) from \(identities[repo]?.machineID ?? device.label)"
+    }
+
+    // MARK: - Signed vaults: trust (25.4)
+
+    /// After an add without a QR vault ID: a signed vault this device has not
+    /// pinned opens the trust sheet (first contact). Nothing is pinned here.
+    private func askTrustIfSigned(_ repo: String) async throws {
+        let status = try await client.vaultStatus(repo)
+        vaultStatuses[repo] = status
+        if status.signed && !status.pinned {
+            pendingTrust = PendingTrust(repo: repo, status: status)
+        }
+    }
+
+    /// The repo's signed-vault state for its vault line and Show QR (errors
+    /// are kept for the vault line; nothing is pinned).
+    func loadVaultStatus(_ repo: String) async {
+        do {
+            vaultStatuses[repo] = try await client.vaultStatus(repo)
+            vaultStatusErrors[repo] = nil
+        } catch {
+            vaultStatuses[repo] = nil
+            vaultStatusErrors[repo] = error.localizedDescription
+        }
+    }
+
+    /// "Review vault ID" (banner) / the vault line: the sheet with the vault
+    /// ID and members. Pinned: read-only info; else it asks (first contact,
+    /// or "switched" when the vault was switched to signed elsewhere).
+    func reviewVaultID(_ repo: String) async {
+        await perform(repo) {
+            let status = try await self.client.vaultStatus(repo)
+            self.vaultStatuses[repo] = status
+            guard status.signed else {
+                self.message = UIMessage(text: "\(repo) is not a signed vault.", kind: .info)
+                return
+            }
+            self.pendingTrust = PendingTrust(repo: repo, status: status, readOnly: status.pinned)
+        }
+    }
+
+    /// "Trust this vault": pins the vault ID the sheet showed (Go refuses
+    /// another one), with this device's machine ID (a pending device then
+    /// publishes its signing key), then reloads the repo.
+    func trustVault() async {
+        guard let t = pendingTrust, !t.readOnly else { return }
+        pendingTrust = nil
+        await perform(t.repo) {
+            try await self.client.trustVault(t.repo, vaultID: t.status.vaultID,
+                                             machineID: self.identities[t.repo]?.machineID ?? "")
+            await self.loadVaultStatus(t.repo)
+            if self.path.contains(.repo(t.repo)) {
+                let summary = try await self.client.sync(t.repo)
+                self.noteSummary(t.repo, summary)
+                try await self.loadRepo(t.repo)
+                await self.refreshShown(t.repo)
+            }
+            self.message = UIMessage(text: "Trusted signed vault \(t.status.short).", kind: .info)
+        }
+    }
+
+    /// Cancel / Close: nothing is pinned; a banner stays as it was.
+    func cancelTrust() {
+        pendingTrust = nil
+    }
+
+    /// "Forget trust for this vault" (confirmed): Go forgets the pinned ID
+    /// (the app's `pqvolt vault forget-trust`); the next use asks again.
+    func forgetTrust(_ repo: String) async {
+        pendingTrust = nil
+        await perform(repo) {
+            try await self.client.forgetTrust(repo)
+            self.unlocked = self.unlocked.filter { $0.repo != repo }
+            self.revealed = nil
+            await self.loadVaultStatus(repo)
+            self.message = UIMessage(text: "Forgot the vault ID of \(repo). The app shows it again and asks before using the vault.",
+                                     kind: .info)
+        }
     }
 
     // MARK: - Join
@@ -1106,7 +1221,16 @@ final class AppModel {
             token = try tokens.load()
             if token?.isEmpty ?? true { throw VaultError("No GitHub token is stored on this \(device.noun).") }
         }
-        return try RepoLink.build(repo: url, token: token)
+        // Signed vault (25.4): the link carries the vault ID this device pinned,
+        // so the scanning device pins it too (never an ID it has not trusted).
+        var vaultID: String?
+        if let status = vaultStatuses[repo], status.signed {
+            guard status.pinned else {
+                throw VaultError("Confirm this vault's ID first (tap its vault line on the repo screen): the QR code carries it.")
+            }
+            vaultID = status.vaultID
+        }
+        return try RepoLink.build(repo: url, vaultID: vaultID, token: token)
     }
 
     /// The "Include this device's token" toggle. Turning it on needs a
@@ -1174,10 +1298,19 @@ final class AppModel {
         pendingLink = nil
         await perform {
             if let token = link.token { try self.applyToken(token) }
-            let id = try await self.client.addRepo(link.repo)
+            // A QR with a vault ID: Go pins it after checking the clone is that vault (no sheet).
+            let id = try await self.client.addRepo(link.repo, vaultID: link.vaultID)
             self.repos = try await self.client.listRepos()
+            if link.vaultID != nil {
+                let status = try await self.client.vaultStatus(id)
+                self.vaultStatuses[id] = status
+                self.message = UIMessage(text: "Signed vault \(status.short) added."
+                    + (link.hasToken ? " The GitHub token was saved." : ""), kind: .info)
+                return
+            }
             self.message = UIMessage(text: "Added \(id)" + (link.hasToken ? " and saved the GitHub token" : ""),
                                      kind: .info)
+            try await self.askTrustIfSigned(id)
         }
     }
 

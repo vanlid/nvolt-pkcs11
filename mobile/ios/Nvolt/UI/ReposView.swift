@@ -80,6 +80,15 @@ struct ReposView: View {
         }
         .task { await model.loadRepos() }
         .refreshable { await model.loadRepos() }
+        .sheet(isPresented: Binding(get: { model.pendingTrust != nil },
+                                    set: { if !$0 { model.cancelTrust() } })) {
+            if let t = model.pendingTrust {
+                VaultTrustSheet(trust: t,
+                                onTrust: { Task { await model.trustVault() } },
+                                onCancel: { model.cancelTrust() },
+                                onForget: { Task { await model.forgetTrust(t.repo) } })
+            }
+        }
     }
 
     /// A repo URL on a git host without a stored token: the host is shown

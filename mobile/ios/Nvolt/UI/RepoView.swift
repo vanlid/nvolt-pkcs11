@@ -7,10 +7,12 @@ struct RepoView: View {
     let repo: String
     @State private var confirmRejoin = false
     @State private var newProject = false
+    @State private var confirmForget = false
 
     var body: some View {
         List {
             Section("This \(model.device.noun)") { joinSection }
+            Section { vaultLine }
             Section {
                 HStack {
                     Button("Sync") { Task { await model.sync(repo) } }
@@ -60,6 +62,43 @@ struct RepoView: View {
         .task { await model.openRepo(repo) }
         .sheet(isPresented: $newProject) {
             NewEnvironmentSheet(repo: repo, project: nil).environment(model)
+        }
+    }
+
+    /// "Signed vault <SHORT>" (tap: the trust sheet, read-only once trusted)
+    /// or "Unsigned vault"; a vault ID that no longer matches offers Forget trust.
+    @ViewBuilder
+    private var vaultLine: some View {
+        if let status = model.vaultStatuses[repo] {
+            if status.signed {
+                Button {
+                    Task { await model.reviewVaultID(repo) }
+                } label: {
+                    HStack {
+                        Label("Signed vault \(status.short)", systemImage: status.pinned ? "checkmark.shield" : "shield")
+                            .font(.callout.monospaced())
+                        Spacer()
+                        if !status.pinned { Text("not trusted yet").font(.caption).foregroundStyle(.orange) }
+                    }
+                }
+                .foregroundStyle(.primary)
+                .accessibilityIdentifier("vaultLine")
+            } else {
+                Text("Unsigned vault").foregroundStyle(.secondary).accessibilityIdentifier("vaultLine")
+            }
+        } else if let problem = model.vaultStatusErrors[repo] {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(problem).font(.caption).foregroundStyle(.orange).accessibilityIdentifier("vaultLine")
+                if problem.contains("vault ID mismatch") {
+                    Button("Forget trust for this vault", role: .destructive) { confirmForget = true }
+                        .accessibilityIdentifier("forgetTrustButton")
+                        .confirmationDialog(ForgetTrustText.confirmation, isPresented: $confirmForget,
+                                            titleVisibility: .visible) {
+                            Button("Forget trust", role: .destructive) { Task { await model.forgetTrust(repo) } }
+                                .accessibilityIdentifier("forgetTrustConfirmButton")
+                        }
+                }
+            }
         }
     }
 
