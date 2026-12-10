@@ -523,6 +523,23 @@ func (s *State) StatusOf(id string) Status {
 	return StatusUnknown
 }
 
+// AllKeys returns every signing key id has had in this state: the current
+// key and removed keys (none for an ID with two current keys). It is for
+// checking content taken from history (vault verify --fix), not for deciding
+// who may sign now (CheckSigner).
+func (s *State) AllKeys(id string) []sign.PublicKey {
+	var out []sign.PublicKey
+	for _, c := range s.keysOf(id) {
+		if c.m.Signing == nil {
+			continue
+		}
+		if p, err := PublicFrom(*c.m.Signing); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // HasConflict reports whether id has two current keys (StatusOf: unknown).
 func (s *State) HasConflict(id string) bool {
 	is, ok := s.ids[id]
