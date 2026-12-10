@@ -130,7 +130,7 @@
                     </tbody>
                 </table>
                 <div class="info-box">
-                    <strong>Note:</strong> these docs describe the v1.0.25.2 line (rc2). Hybrid keys, EC/X25519/SSH keys, the TPM-sealed PIN, <code>machine forget</code> and the apps are in the v1.0.25.2 release candidates and dev builds. Until a v1.0.25.2 stable (<code>-p11</code>) release exists, the default install does not have them. Only the latest release gets security fixes (<a href="../SECURITY.md">SECURITY.md</a>).
+                    <strong>Note:</strong> these docs describe v1.0.25.2 (stable: <code>v1.0.25.2-p11</code>, the default install). Hybrid keys, EC/X25519/SSH keys, the TPM-sealed PIN, <code>machine forget</code> and the apps are in it. Only the latest release gets security fixes (<a href="https://github.com/pqvolt/pqvolt/blob/dist/SECURITY.md">SECURITY.md</a>).
                 </div>
             </section>
 
@@ -487,7 +487,7 @@ pqvolt machine upgrade</code>
 
             <section id="yubikey">
                 <h2>YubiKey</h2>
-                <p>Create the PIV key with <code>ykman</code> (pqvolt never generates on a PIV card: a slot that looks empty may hold a key). <code>pqvolt pkcs11 list</code> shows the commands, e.g. <code>ykman piv keys generate --algorithm ECCP256 &lt;slot&gt; pub.pem</code>. For the ML-KEM seal, <code>--sealer fido2</code> uses the YubiKey's FIDO2 application (Windows; macOS/Linux with libfido2). More: <a href="pkcs11-yubikey-runbook.md">YubiKey runbook</a>.</p>
+                <p>Create the PIV key with <code>ykman</code> (pqvolt never generates on a PIV card: a slot that looks empty may hold a key). <code>pqvolt pkcs11 list</code> shows the commands, e.g. <code>ykman piv keys generate --algorithm ECCP256 &lt;slot&gt; pub.pem</code>. For the ML-KEM seal, <code>--sealer fido2</code> uses the YubiKey's FIDO2 application (Windows; macOS/Linux with libfido2). More: <a href="https://github.com/pqvolt/pqvolt/blob/dist/docs/pkcs11-yubikey-runbook.md">YubiKey runbook</a>.</p>
                 <div class="warning-box">
                     <strong>Change the factory PIN, PUK and management key</strong> with <code>ykman piv access change-pin</code>, <code>ykman piv access change-puk</code> and <code>ykman piv access change-management-key --generate --protect</code>. That is the device owner's job: pqvolt never checks or changes them.
                 </div>
@@ -582,7 +582,7 @@ pqvolt vault policy --min-scheme v1</code>
 
             <section id="known-limits">
                 <h2>Known limits</h2>
-                <p>By design, as in <a href="../SECURITY.md">SECURITY.md</a>:</p>
+                <p>By design, as in <a href="https://github.com/pqvolt/pqvolt/blob/dist/SECURITY.md">SECURITY.md</a>:</p>
                 <ul>
                     <li>A <strong>file key</strong> machine is protected only by file permissions and disk encryption, as in upstream nvolt.</li>
                     <li>With <strong><code>pin_mode none</code></strong>, a hardware key is bound to the machine, but anyone using the unlocked machine can use it.</li>
