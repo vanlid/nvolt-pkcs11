@@ -840,6 +840,114 @@ class FlowsTest {
         assertEquals("old client locked", 1, h.client.lockCount)
     }
 
+    // --- other git hosts (25.3) ----------------------------------------------
+
+    private fun typeRepo(url: String) {
+        rule.onNodeWithText("Repo URL").performTextInput(url)
+        click("Add repo")
+    }
+
+    @Test
+    fun githubUrlAddsWithoutAskingForAHostToken() {
+        val h = show(Harness())
+        typeRepo("acme/new-vault")
+        assertEquals(listOf("addRepo:https://github.com/acme/new-vault"), h.client.calls.filter { it.startsWith("addRepo") })
+        assertNull(h.state.pendingHost)
+        assertTrue(h.client.hostTokenCalls.isEmpty())
+    }
+
+    @Test
+    fun otherHostAsksForItsTokenBeforeAnything() {
+        val h = show(Harness())
+        typeRepo("https://GitLab.com/acme/vault.git")
+        seen("Token for gitlab.com")
+        seen("only to https://gitlab.com", substring = true)
+        assertTrue("nothing cloned yet", h.client.calls.none { it.startsWith("addRepo") })
+        assertTrue("nothing stored yet", h.hostTokens.tokens.isEmpty())
+        rule.onNodeWithText("Host token").performTextInput("glpat-SECRET")
+        click("Save token and add")
+        assertEquals(listOf("gitlab.com|oauth2|glpat-SECRET"), h.client.hostTokenCalls)
+        assertEquals("oauth2", h.hostTokens.tokens.getValue("gitlab.com").username)
+        assertEquals("glpat-SECRET", h.hostTokens.tokens.getValue("gitlab.com").token)
+        assertEquals(listOf("addRepo:https://gitlab.com/acme/vault.git"), h.client.calls.filter { it.startsWith("addRepo") })
+        assertEquals("the GitHub token is untouched", "github_pat_x", h.tokens.token)
+        absent("glpat-SECRET", substring = true)
+        seen("token for gitlab.com saved", substring = true)
+    }
+
+    @Test
+    fun hostTokenWithOwnUserName() {
+        val h = show(Harness())
+        typeRepo("https://bitbucket.org/ws/vault")
+        rule.onNodeWithText("User name").performTextInput("alice")
+        rule.onNodeWithText("Host token").performTextInput("bbtok")
+        click("Save token and add")
+        assertEquals(listOf("bitbucket.org|alice|bbtok"), h.client.hostTokenCalls)
+    }
+
+    @Test
+    fun storedHostSkipsThePromptAndIsAppliedToEveryClient() {
+        val h = show(Harness(hostTokens = MemHostTokenStore(dev.vanlid.pqvolt.vault.HostToken("git.example.com:8443", "bob", "gtok"))))
+        assertEquals("applied at start", listOf("git.example.com:8443|bob|gtok"), h.client.hostTokenCalls)
+        typeRepo("https://git.example.com:8443/team/vault")
+        assertNull(h.state.pendingHost)
+        assertEquals(listOf("addRepo:https://git.example.com:8443/team/vault"), h.client.calls.filter { it.startsWith("addRepo") })
+        // a new GitHub token recreates the client: the host token is set again
+        click("Settings")
+        rule.onNodeWithText("GitHub token").performTextInput("github_pat_new")
+        click("Save token")
+        assertEquals(2, h.client.hostTokenCalls.count { it == "git.example.com:8443|bob|gtok" })
+    }
+
+    @Test
+    fun addWithoutTokenAndCancel() {
+        val h = show(Harness())
+        typeRepo("https://GitLab.com/acme/vault.git")
+        click("Cancel")
+        assertNull(h.state.pendingHost)
+        assertTrue(h.client.calls.none { it.startsWith("addRepo") })
+        typeRepo("https://GitLab.com/acme/vault.git")
+        click("Add without token")
+        assertEquals(listOf("addRepo:https://gitlab.com/acme/vault.git"), h.client.calls.filter { it.startsWith("addRepo") })
+        assertTrue(h.hostTokens.tokens.isEmpty())
+        assertTrue(h.client.hostTokenCalls.isEmpty())
+    }
+
+    @Test
+    fun refusedHostTokenIsNotStoredAndNothingIsAdded() {
+        val h = Harness()
+        h.client.refuseHostToken = "bad"
+        show(h)
+        typeRepo("https://GitLab.com/acme/vault.git")
+        rule.onNodeWithText("Host token").performTextInput("bad")
+        click("Save token and add")
+        seen("invalid token", substring = true)
+        assertTrue(h.hostTokens.tokens.isEmpty())
+        assertTrue(h.client.calls.none { it.startsWith("addRepo") })
+    }
+
+    @Test
+    fun badRepoUrlShowsGoErrorAndChangesNothing() {
+        val h = show(Harness())
+        typeRepo(BAD_REPO_URL)
+        seen(BAD_REPO_URL_ERROR, substring = true)
+        assertNull(h.state.pendingHost)
+        assertTrue(h.client.calls.none { it.startsWith("addRepo") })
+    }
+
+    @Test
+    fun settingsListsAndRemovesHostTokens() {
+        val h = show(Harness(hostTokens = MemHostTokenStore(dev.vanlid.pqvolt.vault.HostToken("gitlab.com", "oauth2", "glpat-SECRET"))))
+        click("Settings")
+        rule.onNodeWithText("gitlab.com (user oauth2)").performScrollTo().assertIsDisplayed()
+        absent("glpat-SECRET", substring = true)
+        rule.onNodeWithText("Remove").performScrollTo().performClick()
+        assertTrue(h.hostTokens.tokens.isEmpty())
+        assertEquals("gitlab.com||", h.client.hostTokenCalls.last())
+        absent("gitlab.com (user oauth2)")
+        seen("Token for gitlab.com removed")
+    }
+
     @Test
     fun editUnlocksThenPutsLocally() {
         val h = show(joined())

@@ -1,6 +1,7 @@
 package dev.vanlid.pqvolt.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -11,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +54,20 @@ fun SettingsScreen(state: AppState) {
             Modifier.padding(top = 8.dp),
         )
         OutlinedButton(onClick = { state.startScan() }, enabled = !state.busy) { Text("Scan QR") }
+        Text("Other git hosts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 24.dp))
+        if (state.hosts.isEmpty()) {
+            Text("No tokens for other git hosts. Adding a repo on another host asks for its token.", Modifier.padding(vertical = 4.dp))
+        }
+        for ((host, user) in state.hosts) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$host (user $user)", Modifier.weight(1f))
+                TextButton(onClick = { state.removeHostToken(host) }, enabled = !state.busy) { Text("Remove") }
+            }
+        }
+        Text(
+            "Each token is sent only to its own host over https. Removing a token keeps the repos (public repos still sync).",
+            style = MaterialTheme.typography.bodySmall,
+        )
         state.fingerprint?.let { Text("This phone's key: $it", Modifier.padding(top = 16.dp)) }
 
         Text("About", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 24.dp))

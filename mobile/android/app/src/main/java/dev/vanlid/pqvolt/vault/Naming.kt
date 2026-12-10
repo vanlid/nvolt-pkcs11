@@ -27,7 +27,17 @@ interface Naming {
 
     /** Strictly parses a scanned `nvolt://add?...` link; throws with Go's error text otherwise. */
     fun parseLink(uri: String): OnboardingLink
+
+    /** Checks a typed repo URL as AddRepo does (Go RepoURLInfo); throws with Go's error text otherwise. */
+    fun repoUrlInfo(url: String): RepoUrlInfo
 }
+
+/**
+ * Go RepoURLInfo: the canonical [url], the git [host] whose token AddRepo
+ * uses, whether it is [github] (the app's GitHub token), and the host's
+ * default token [username].
+ */
+data class RepoUrlInfo(val url: String, val host: String, val github: Boolean, val username: String)
 
 /** [Naming] over the gomobile functions (pkg/mobile). */
 object GoNaming : Naming {
@@ -53,6 +63,11 @@ object GoNaming : Naming {
     override fun parseLink(uri: String): OnboardingLink {
         val o = JSONObject(Mobile.parseLink(uri))
         return OnboardingLink(o.getString("repo"), o.optString("token").ifEmpty { null })
+    }
+
+    override fun repoUrlInfo(url: String): RepoUrlInfo {
+        val o = JSONObject(Mobile.repoURLInfo(url))
+        return RepoUrlInfo(o.getString("url"), o.getString("host"), o.getBoolean("github"), o.getString("username"))
     }
 }
 

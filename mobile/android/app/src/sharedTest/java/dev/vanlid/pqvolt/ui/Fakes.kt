@@ -3,10 +3,13 @@ package dev.vanlid.pqvolt.ui
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.vault.BlobStore
 import dev.vanlid.pqvolt.vault.Device
+import dev.vanlid.pqvolt.vault.HostToken
+import dev.vanlid.pqvolt.vault.HostTokenStore
 import dev.vanlid.pqvolt.vault.MachineIdStore
 import dev.vanlid.pqvolt.vault.Naming
 import dev.vanlid.pqvolt.vault.OnboardingLink
 import dev.vanlid.pqvolt.vault.Rc1MachineId
+import dev.vanlid.pqvolt.vault.RepoUrlInfo
 import dev.vanlid.pqvolt.vault.TokenStore
 import dev.vanlid.pqvolt.vault.VaultClient
 import kotlin.coroutines.CoroutineContext
@@ -65,6 +68,13 @@ class FakeVaultClient : VaultClient {
         """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""}]"""
 
     override fun addRepo(url: String): String { calls += "addRepo:$url"; return "x" }
+    /** SetHostToken calls in order ("host|user|token"); Go refuses [refuseHostToken] like a bad token. */
+    val hostTokenCalls = mutableListOf<String>()
+    var refuseHostToken: String? = null
+    override fun setHostToken(host: String, username: String, token: String) {
+        if (token.isNotEmpty() && token == refuseHostToken) throw Exception("invalid token (no spaces or control characters)")
+        hostTokenCalls += "$host|$username|$token"
+    }
     override fun listRepos() = repos
     override fun listProjects(repoId: String) = projects
     override fun listEnvs(repoId: String, project: String) = envs
@@ -175,6 +185,13 @@ class MemTokenStore(var token: String? = "github_pat_x") : TokenStore {
     override fun clear() { token = null }
 }
 
+class MemHostTokenStore(vararg initial: HostToken) : HostTokenStore {
+    val tokens = sortedMapOf<String, HostToken>().apply { initial.forEach { put(it.host, it) } }
+    override fun list() = tokens.values.toList()
+    override fun save(t: HostToken) { tokens[t.host] = t }
+    override fun delete(host: String) { tokens.remove(host) }
+}
+
 class Harness(
     val client: FakeVaultClient = FakeVaultClient(),
     val device: Device = FakeDevice(),
@@ -183,6 +200,7 @@ class Harness(
     io: CoroutineContext = Dispatchers.Unconfined,
     val ids: MemMachineIdStore = MemMachineIdStore(),
     naming: Naming = FakeNaming(),
+    val hostTokens: MemHostTokenStore = MemHostTokenStore(),
 ) {
     val tokensSeen = mutableListOf<String>()
     val state = AppState(
@@ -191,6 +209,7 @@ class Harness(
         blobs = blobs,
         tokens = tokens,
         ids = ids,
+        hostTokens = hostTokens,
         naming = naming,
         main = Dispatchers.Unconfined,
         io = io,
@@ -253,12 +272,26 @@ class FakeNaming : Naming {
         return base + if (local > 0) " · $local local change(s) not pushed" else ""
     }
 
+    override fun repoUrlInfo(url: String): RepoUrlInfo = REPO_URLS[url] ?: throw Exception(BAD_REPO_URL_ERROR)
+
     override fun parseLink(uri: String): OnboardingLink = when (uri) {
         LINK -> OnboardingLink("https://github.com/acme/new-vault", null)
         TOKEN_LINK -> OnboardingLink("https://github.com/acme/new-vault", "github_pat_SECRET123")
         else -> throw Exception("invalid nvolt link: repo must be an https://github.com/<owner>/<repo> URL")
     }
 }
+
+/** Typed repo URLs the flow tests use, with Go RepoURLInfo's answer (FakeNamingContractTest checks Go agrees). */
+val REPO_URLS = mapOf(
+    "https://github.com/acme/new-vault" to RepoUrlInfo("https://github.com/acme/new-vault", "github.com", true, "x-access-token"),
+    "acme/new-vault" to RepoUrlInfo("https://github.com/acme/new-vault", "github.com", true, "x-access-token"),
+    "https://GitLab.com/acme/vault.git" to RepoUrlInfo("https://gitlab.com/acme/vault.git", "gitlab.com", false, "oauth2"),
+    "https://git.example.com:8443/team/vault" to RepoUrlInfo("https://git.example.com:8443/team/vault", "git.example.com:8443", false, "oauth2"),
+    "https://bitbucket.org/ws/vault" to RepoUrlInfo("https://bitbucket.org/ws/vault", "bitbucket.org", false, "x-token-auth"),
+)
+const val BAD_REPO_URL = "http://gitlab.com/acme/vault"
+/** The start of Go's refusal of [BAD_REPO_URL]. */
+const val BAD_REPO_URL_ERROR = "invalid repo URL: only https:// URLs are supported"
 
 /** SyncWithSummary results the flow tests use (FakeNamingContractTest checks Go's text for each). */
 val SYNC_SUMMARIES = listOf(

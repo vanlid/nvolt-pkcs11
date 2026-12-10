@@ -46,8 +46,8 @@ root = pathlib.Path(sys.argv[1])
 problems = []
 
 # --- Android -----------------------------------------------------------------
-ANDROID_SECRET_LABELS = {"Value", "New value", "GitHub token"}
-ANDROID_NOT_SECRET_LABELS = {"Name", "GitHub repo URL", "Machine name"}
+ANDROID_SECRET_LABELS = {"Value", "New value", "GitHub token", "Host token"}
+ANDROID_NOT_SECRET_LABELS = {"Name", "Repo URL", "Machine name", "User name"}
 ANDROID_REQUIRED = [
     "keyboardType = KeyboardType.Password",
     "autoCorrectEnabled = false",
@@ -134,8 +134,8 @@ else:
     problems.append("android: MainActivity.kt is missing")
 
 # --- iOS ---------------------------------------------------------------------
-IOS_SECRET_IDS = {"valueField", "tokenField"}
-IOS_NOT_SECRET_IDS = {"newKeyField", "repoURLField", "machineNameField"}
+IOS_SECRET_IDS = {"valueField", "tokenField", "hostTokenField"}
+IOS_NOT_SECRET_IDS = {"newKeyField", "repoURLField", "machineNameField", "hostUserField"}
 IOS_COMMON = [
     ".autocorrectionDisabled(true)",
     ".textInputAutocapitalization(.never)",

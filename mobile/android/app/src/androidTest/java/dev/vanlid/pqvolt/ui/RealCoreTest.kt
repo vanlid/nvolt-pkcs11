@@ -104,6 +104,7 @@ class RealCoreTest {
                 blobs = MemBlobStore().apply { blobs[repoId] = b64("laptop_sealed_blob_b64") },
                 tokens = MemTokenStore(null),
                 ids = MemMachineIdStore().apply { ids[repoId] = machine },
+                hostTokens = MemHostTokenStore(),
             ),
         )
     }

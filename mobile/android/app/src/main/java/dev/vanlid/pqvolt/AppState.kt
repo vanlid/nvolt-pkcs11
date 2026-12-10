@@ -9,10 +9,13 @@ import dev.vanlid.pqvolt.hw.HardwareUnavailable
 import dev.vanlid.pqvolt.vault.BlobStore
 import dev.vanlid.pqvolt.vault.Device
 import dev.vanlid.pqvolt.vault.GoNaming
+import dev.vanlid.pqvolt.vault.HostToken
+import dev.vanlid.pqvolt.vault.HostTokenStore
 import dev.vanlid.pqvolt.vault.MachineIdStore
 import dev.vanlid.pqvolt.vault.Naming
 import dev.vanlid.pqvolt.vault.OnboardingLink
 import dev.vanlid.pqvolt.vault.Rc1MachineId
+import dev.vanlid.pqvolt.vault.RepoUrlInfo
 import dev.vanlid.pqvolt.vault.RewriteInfo
 import dev.vanlid.pqvolt.vault.TokenStore
 import dev.vanlid.pqvolt.vault.VaultClient
@@ -104,6 +107,8 @@ class AppState(
     private val blobs: BlobStore,
     private val tokens: TokenStore,
     private val ids: MachineIdStore,
+    /** Tokens for git hosts other than github.com (25.3), one per host. */
+    private val hostTokens: HostTokenStore,
     private val naming: Naming = GoNaming,
     private val main: CoroutineContext = Dispatchers.Main.immediate,
     private val io: CoroutineContext = Dispatchers.IO,
@@ -130,6 +135,15 @@ class AppState(
     /** Join screen: the name to prefill (Go SuggestMachineName). */
     var suggestedName by mutableStateOf<String?>(null); private set
     var hasToken by mutableStateOf(false); private set
+
+    /** Hosts with a stored token (Settings list): host to user name; never the token. */
+    var hosts by mutableStateOf<List<Pair<String, String>>>(emptyList()); private set
+    /**
+     * A typed repo URL on a git host without a stored token: the repo screen
+     * asks for that host's token (or adds without one) before anything is
+     * cloned or stored.
+     */
+    var pendingHost by mutableStateOf<RepoUrlInfo?>(null); private set
 
     /**
      * Local changes per repo waiting for Push: the count from the last sync
@@ -203,7 +217,7 @@ class AppState(
             null
         }
         hasToken = !token.isNullOrEmpty()
-        client = withContext(io) { clientFactory(token.orEmpty()) }
+        client = withContext(io) { newClient(token.orEmpty()) }
         loadRepos()
     }
 
@@ -226,6 +240,7 @@ class AppState(
     /** Screen change: drop values and per-repo status so no screen shows another repo's state. */
     private fun leave() {
         dropSecrets()
+        pendingHost = null
         message = null
         grantHint = null
         joinStatus = JoinStatus.UNKNOWN
@@ -320,10 +335,101 @@ class AppState(
 
     // --- repo actions -------------------------------------------------------
 
+    /**
+     * Manual add. GitHub URLs (and hosts with a stored token) are added at
+     * once; a URL on another git host without a token becomes [pendingHost]
+     * first, so the host is shown before a token is asked for or used.
+     */
     fun addRepo(url: String) = launchOp {
+        pendingHost = null
+        val info = naming.repoUrlInfo(url.trim())
+        if (!info.github && hosts.none { it.first == info.host }) {
+            pendingHost = info
+            return@launchOp
+        }
         val c = requireClient()
-        withContext(io) { c.addRepo(url.trim()) }
+        withContext(io) { c.addRepo(info.url) }
         loadRepos()
+    }
+
+    /**
+     * The user gave [pendingHost]'s token: Go checks it, it is stored
+     * (StrongBox-encrypted) for that host only, then the repo is added.
+     * [username] "" = the host's default.
+     */
+    fun saveHostTokenAndAdd(username: String, token: String) {
+        val info = pendingHost ?: return
+        pendingHost = null
+        launchOp {
+            val c = requireClient()
+            val user = username.trim().ifEmpty { info.username }
+            val t = HostToken(info.host, user, token.trim())
+            withContext(io) {
+                c.setHostToken(t.host, t.username, t.token)
+                hostTokens.save(t)
+            }
+            loadHosts()
+            val id = withContext(io) { c.addRepo(info.url) }
+            message = UiMessage("Added $id; token for ${info.host} saved", UiMessage.Kind.INFO)
+            loadRepos()
+        }
+    }
+
+    /** Adds [pendingHost]'s repo without a token (public repos only). */
+    fun addPendingWithoutToken() {
+        val info = pendingHost ?: return
+        pendingHost = null
+        launchOp {
+            val c = requireClient()
+            withContext(io) { c.addRepo(info.url) }
+            loadRepos()
+        }
+    }
+
+    fun dismissHostToken() {
+        pendingHost = null
+    }
+
+    /** Settings: forget [host]'s token (on this phone and in the running Client). Its repos stay. */
+    fun removeHostToken(host: String) = launchOp {
+        withContext(io) {
+            hostTokens.delete(host)
+            client?.setHostToken(host, "", "")
+        }
+        loadHosts()
+        message = UiMessage("Token for $host removed", UiMessage.Kind.INFO)
+    }
+
+    private suspend fun loadHosts() {
+        hosts = withContext(io) { hostTokens.list() }.map { it.host to it.username }
+    }
+
+    /**
+     * A Client with the GitHub [token] and every stored host token. A host
+     * token Go refuses (or that cannot be read) is skipped and reported; the
+     * GitHub token never depends on them.
+     */
+    private suspend fun newClient(token: String): VaultClient {
+        val c = withContext(io) { clientFactory(token) }
+        val stored = try {
+            withContext(io) { hostTokens.list() }
+        } catch (e: HardwareUnavailable) {
+            throw e
+        } catch (e: Exception) {
+            message = UiMessage("The stored tokens for other git hosts could not be read: add them again", UiMessage.Kind.ERROR)
+            emptyList()
+        }
+        val applied = stored.filter { t ->
+            try {
+                withContext(io) { c.setHostToken(t.host, t.username, t.token) }
+                true
+            } catch (e: Exception) {
+                message = UiMessage("The stored token for ${t.host} was not used: ${e.message}", UiMessage.Kind.ERROR)
+                false
+            }
+        }
+        hosts = applied.map { it.host to it.username }
+        return c
     }
 
     /** The repo screen's Sync, also offered in the header of the screens below it (no fingerprint). */
@@ -578,8 +684,8 @@ class AppState(
         withContext(io) {
             if (t.isEmpty()) tokens.clear() else tokens.save(t)
             client?.lock()
-            client = clientFactory(t)
         }
+        client = newClient(t)
         hasToken = t.isNotEmpty()
     }
 

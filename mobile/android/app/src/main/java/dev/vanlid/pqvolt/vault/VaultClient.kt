@@ -11,6 +11,12 @@ import mobile.Mobile
  */
 interface VaultClient {
     fun addRepo(url: String): String
+    /**
+     * The token Go sends to the git host [host] (not github.com: that is the
+     * Client's GitHub token); [username] "" = the host's default, [token] ""
+     * removes it. In memory only: set again for every new Client.
+     */
+    fun setHostToken(host: String, username: String, token: String)
     fun listRepos(): String
     fun listProjects(repoId: String): String
     fun listEnvs(repoId: String, project: String): String
@@ -84,6 +90,7 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     private val c: Client = Mobile.newClient(dataDir, githubToken)
 
     override fun addRepo(url: String): String = c.addRepo(url)
+    override fun setHostToken(host: String, username: String, token: String) = c.setHostToken(host, username, token)
     override fun listRepos(): String = c.listRepos()
     override fun listProjects(repoId: String): String = c.listProjects(repoId)
     override fun listEnvs(repoId: String, project: String): String = c.listEnvs(repoId, project)

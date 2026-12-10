@@ -51,7 +51,7 @@ class AppFlowsTest {
 
     private fun launch() {
         scenario = AppUnderTest.launch(
-            AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids),
+            AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids, hostTokens = MemHostTokenStore()),
         )
     }
 

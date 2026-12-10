@@ -43,6 +43,16 @@ class FakeNamingContractTest {
     }
 
     @Test
+    fun repoUrls() {
+        for ((url, want) in REPO_URLS) {
+            assertEquals(url, GoNaming.repoUrlInfo(url), FakeNaming().repoUrlInfo(url))
+            assertEquals(url, want, GoNaming.repoUrlInfo(url))
+        }
+        val err = runCatching { GoNaming.repoUrlInfo(BAD_REPO_URL) }.exceptionOrNull()
+        assertTrue("Go refuses http://", err?.message.orEmpty().startsWith(BAD_REPO_URL_ERROR))
+    }
+
+    @Test
     fun links() {
         for (uri in listOf(LINK, TOKEN_LINK)) {
             val go = GoNaming.parseLink(uri)

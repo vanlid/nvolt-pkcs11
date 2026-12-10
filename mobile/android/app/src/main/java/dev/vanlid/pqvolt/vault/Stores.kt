@@ -24,6 +24,24 @@ interface TokenStore {
     fun clear()
 }
 
+/**
+ * A token for one git host other than github.com (25.3). [host] is Go's
+ * NormalizeHost form; Go sends the token only to https://[host]. [token]
+ * never appears in [toString].
+ */
+class HostToken(val host: String, val username: String, val token: String) {
+    override fun toString(): String = "HostToken(host=$host, username=$username, token=<hidden>)"
+}
+
+/** Tokens for other git hosts, one per host, encrypted at rest. */
+interface HostTokenStore {
+    /** Every stored token, sorted by host. */
+    fun list(): List<HostToken>
+    /** Adds or replaces the token of [t].host. */
+    fun save(t: HostToken)
+    fun delete(host: String)
+}
+
 /** One file per repo in app-private storage, written atomically. */
 class FileBlobStore(private val dir: File) : BlobStore {
     private fun file(repoId: String): File = repoFile(dir, repoId, ".sealed")
