@@ -10,7 +10,11 @@ import mobile.Mobile
  * exceptions whose message is the Go error text (never a secret value).
  */
 interface VaultClient {
-    fun addRepo(url: String): String
+    /**
+     * Adds (clones) a repo. [vaultId] (from a QR link, 25.4): Go checks the clone is that signed vault
+     * and pins it (AddRepoWithVault); null = AddRepo.
+     */
+    fun addRepo(url: String, vaultId: String? = null): String
     /**
      * The token Go sends to the git host [host] (not github.com: that is the
      * Client's GitHub token); [username] "" = the host's default, [token] ""
@@ -77,6 +81,26 @@ interface VaultClient {
     fun acceptRewrite(repoId: String, expectRemote: String)
     fun lock()
 
+    // --- signed vaults (25.4) ---------------------------------------------------
+
+    /** Go VaultStatus JSON; parse with [VaultStatus.parse]. Nothing is pinned. */
+    fun vaultStatus(repoId: String): String
+    /**
+     * The user confirmed [vaultId] (shown by the trust dialog): Go pins it. [machineId]: this phone's
+     * machine in the repo ("" when none): a pending phone publishes its signing key.
+     */
+    fun trustVault(repoId: String, vaultId: String, machineId: String)
+    /** Forgets the pinned vault ID (a vault deliberately re-created at the same remote). */
+    fun forgetTrust(repoId: String)
+    /** Go ListKeysStatus JSON; parse with [KeyStatus.parseList]. No Unlock. */
+    fun listKeysStatus(repoId: String, project: String, environment: String): String
+    /** Go GrantInfo JSON; parse with [GrantInfo.parse]. No Unlock. */
+    fun grantInfo(repoId: String, machineId: String): String
+    /** Grant; [allowVouch] only after the user confirmed the vouch dialog (needs Unlock). Local until Push. */
+    fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean)
+    /** Vouches for a pending machine's signing key (needs an unlocked environment). Local until Push. */
+    fun vouch(repoId: String, machineId: String)
+
     companion object {
         /** Substring of pkg/mobile's errLocked: the environment needs Unlock first. */
         const val LOCKED = "environment is locked"
@@ -84,6 +108,83 @@ interface VaultClient {
         const val CONFLICT = "sync conflict"
         /** pkg/mobile errHistoryRewritten prefix. */
         const val REWRITTEN = "history rewritten"
+        /** Signed vaults (25.4): every S2/S4 error starts with this (shown as is). */
+        const val SIGNED_VAULT = "signed vault:"
+        /** The vault ID is not pinned yet: the trust dialog decides. */
+        val NOT_TRUSTED = listOf("not trusted yet", "confirm the vault ID first")
+
+        fun isSignedVault(text: String) = text.contains(SIGNED_VAULT)
+        fun isNotTrusted(text: String) = NOT_TRUSTED.any { text.contains(it) }
+    }
+}
+
+/** Signing-key fingerprints as the apps show them: the first 12 characters after "SHA256:" (the same on iOS). */
+object SigningText {
+    fun short(fp: String): String = fp.removePrefix("SHA256:").take(12)
+}
+
+/** Go VaultStatus: a repo's signed-vault state for the trust dialog. */
+data class VaultStatus(
+    val signed: Boolean,
+    /** The full vault ID ("pqv1-..."); [short] its 20-character grouped form. */
+    val vaultId: String,
+    val short: String,
+    val pinned: Boolean,
+    /** Added unsigned, signed now: another machine switched it. */
+    val switched: Boolean,
+    val members: List<Member>,
+) {
+    /** [status]: member, pending, not-member, removed, unverified. */
+    data class Member(val id: String, val status: String, val signingFp: String) {
+        /** The dialog's line: "signing <first 12>" for a member, else its status. */
+        val line: String
+            get() = when (status) {
+                "member" -> if (signingFp.isEmpty()) "member" else "signing ${SigningText.short(signingFp)}"
+                "not-member" -> "not a member yet"
+                else -> status
+            }
+    }
+
+    companion object {
+        val UNSIGNED = VaultStatus(false, "", "", false, false, emptyList())
+
+        fun parse(json: String): VaultStatus = org.json.JSONObject(json).let { o ->
+            val a = o.optJSONArray("members")
+            VaultStatus(
+                o.optBoolean("signed"), o.optString("vault_id"), o.optString("short"), o.optBoolean("pinned"), o.optBoolean("switched"),
+                List(a?.length() ?: 0) { i -> a!!.getJSONObject(i).run { Member(getString("id"), optString("status"), optString("signing_fp")) } },
+            )
+        }
+    }
+}
+
+/** Go ListKeysStatus: one secret name with its verification status ([problem] is Go's text, "" when verified). */
+data class KeyStatus(val name: String, val verified: Boolean, val problem: String) {
+    companion object {
+        fun parseList(json: String): List<KeyStatus> = org.json.JSONArray(json).let { a ->
+            List(a.length()) { i -> a.getJSONObject(i).run { KeyStatus(getString("name"), optBoolean("verified", true), optString("problem")) } }
+        }
+    }
+}
+
+/** Go GrantInfo: what the grant / vouch confirmation shows. [needsVouch]: a grant would vouch for it (ask first). */
+data class GrantInfo(
+    val id: String,
+    val hostname: String,
+    val status: String,
+    val needsVouch: Boolean,
+    val readmit: Boolean,
+    val signingFp: String,
+    val publicKeyFp: String,
+    val pqFp: String,
+) {
+    companion object {
+        fun parse(json: String): GrantInfo = org.json.JSONObject(json).let { o ->
+            GrantInfo(
+                o.getString("id"), o.optString("hostname"), o.optString("status"), o.optBoolean("needs_vouch"), o.optBoolean("readmit"),
+                o.optString("signing_fp"), o.optString("public_key_fp"), o.optString("pq_fp"),
+            )
+        }
     }
 }
 
@@ -118,12 +219,26 @@ data class RewriteInfo(
  * machine QR [link]; [inVault] whether the repo lists it, [vaultCode] the code of that record
  * ("" when not listed). [vaultCode] != [code] means the record in git is not this phone's keys.
  */
-data class OwnMachine(val id: String, val code: String, val link: String, val inVault: Boolean, val vaultCode: String) {
+data class OwnMachine(
+    val id: String,
+    val code: String,
+    val link: String,
+    val inVault: Boolean,
+    val vaultCode: String,
+    /** Signed vaults (25.4): this phone's own signing key (its local seed) and the one its machine file publishes; "" otherwise. */
+    val signingFp: String = "",
+    val vaultSigningFp: String = "",
+) {
     val recordMatches: Boolean get() = inVault && vaultCode == code
+    /** The vault's signing block is this phone's own key (true when there is nothing to compare). */
+    val signingMatches: Boolean get() = signingFp.isEmpty() || vaultSigningFp.isEmpty() || signingFp == vaultSigningFp
 
     companion object {
         fun parse(json: String): OwnMachine = org.json.JSONObject(json).let { o ->
-            OwnMachine(o.getString("id"), o.getString("code"), o.getString("link"), o.optBoolean("in_vault"), o.optString("vault_code"))
+            OwnMachine(
+                o.getString("id"), o.getString("code"), o.getString("link"), o.optBoolean("in_vault"), o.optString("vault_code"),
+                o.optString("signing_fp"), o.optString("vault_signing_fp"),
+            )
         }
     }
 }
@@ -170,7 +285,8 @@ data class DotEnvPreview(val new: List<String>, val replace: List<String>) {
 class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     private val c: Client = Mobile.newClient(dataDir, githubToken)
 
-    override fun addRepo(url: String): String = c.addRepo(url)
+    override fun addRepo(url: String, vaultId: String?): String =
+        if (vaultId.isNullOrEmpty()) c.addRepo(url) else c.addRepoWithVault(url, vaultId)
     override fun setHostToken(host: String, username: String, token: String) = c.setHostToken(host, username, token)
     override fun listRepos(): String = c.listRepos()
     override fun listProjects(repoId: String): String = c.listProjects(repoId)
@@ -217,4 +333,13 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     override fun rewriteStatus(repoId: String): String = c.rewriteStatus(repoId)
     override fun acceptRewrite(repoId: String, expectRemote: String) = c.acceptRewrite(repoId, expectRemote)
     override fun lock() = c.lock()
+    override fun vaultStatus(repoId: String): String = c.vaultStatus(repoId)
+    override fun trustVault(repoId: String, vaultId: String, machineId: String) = c.trustVault(repoId, vaultId, machineId)
+    override fun forgetTrust(repoId: String) = c.forgetTrust(repoId)
+    override fun listKeysStatus(repoId: String, project: String, environment: String): String =
+        c.listKeysStatus(repoId, project, environment)
+    override fun grantInfo(repoId: String, machineId: String): String = c.grantInfo(repoId, machineId)
+    override fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean) =
+        c.grantSigned(repoId, project, environment, machineId, allowVouch)
+    override fun vouch(repoId: String, machineId: String) = c.vouch(repoId, machineId)
 }

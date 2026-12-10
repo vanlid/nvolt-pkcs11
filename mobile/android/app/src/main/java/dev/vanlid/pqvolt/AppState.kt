@@ -55,7 +55,15 @@ sealed interface Screen {
 }
 
 data class RepoInfo(val id: String, val url: String, val kind: String)
-data class MachineInfo(val id: String, val hostname: String, val keyType: String, val hasPq: Boolean)
+/** [status]/[problem]: signed vaults only (25.4: member, pending, not-member, removed, unverified); "" otherwise. */
+data class MachineInfo(
+    val id: String,
+    val hostname: String,
+    val keyType: String,
+    val hasPq: Boolean,
+    val status: String = "",
+    val problem: String = "",
+)
 
 /** One ListAccess entry: [scheme] "v1" | "v2" | ""; [reason] why not grantable (or "has access"). */
 data class AccessInfo(
@@ -72,6 +80,8 @@ data class AccessInfo(
     val hasPq: Boolean = false,
     /** The machine code of the vault's record ("XXXX-XXXX-XXXX-XXXX-XXXX"; "" when its keys do not decode). */
     val code: String = "",
+    /** Signed vaults (25.4): member, pending, not-member, removed, unverified; "" otherwise. A grant of a not-member vouches (asked first). */
+    val memberStatus: String = "",
 ) {
     /** wrap_scheme as shown: v1, hybrid v2, classical-v1 (or ""). */
     val wrapLabel: String
@@ -1188,7 +1198,7 @@ class AppState(
                     AccessInfo(
                         getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_access"),
                         optString("wrap_scheme"), optBoolean("can_grant"), optBoolean("can_rewrap"), optString("reason"),
-                        optString("classical_alg"), optBoolean("has_pq"), optString("code"),
+                        optString("classical_alg"), optBoolean("has_pq"), optString("code"), optString("member_status"),
                     )
                 }
             }
@@ -1198,7 +1208,10 @@ class AppState(
             val a = JSONArray(json)
             return List(a.length()) {
                 a.getJSONObject(it).run {
-                    MachineInfo(getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_pq"))
+                    MachineInfo(
+                        getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_pq"),
+                        optString("status"), optString("problem"),
+                    )
                 }
             }
         }

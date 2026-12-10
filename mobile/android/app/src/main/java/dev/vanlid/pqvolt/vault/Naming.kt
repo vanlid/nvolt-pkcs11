@@ -35,9 +35,12 @@ interface Naming {
      * Show QR: the onboarding link for a GitHub [repo] URL, with [token] (the
      * GitHub token) only when non-null. Go BuildLink, the same builder as
      * `pqvolt mobile link`; throws for other git hosts (no host token ever
-     * goes into a QR). Errors never contain the token.
+     * goes into a QR). Errors never contain the token. [vaultId]: the signed
+     * vault ID this phone pinned (25.4, Go BuildLinkWithVault: `&vault=`, so
+     * the scanning device pins it without asking); never one read from repo
+     * content alone.
      */
-    fun repoLink(repo: String, token: String?): String
+    fun repoLink(repo: String, token: String?, vaultId: String? = null): String
 
     /**
      * Strictly parses a scanned machine QR (`nvolt://machine?id=..&fp=..`,
@@ -86,7 +89,7 @@ object GoNaming : Naming {
 
     override fun parseLink(uri: String): OnboardingLink {
         val o = JSONObject(Mobile.parseLink(uri))
-        return OnboardingLink(o.getString("repo"), o.optString("token").ifEmpty { null })
+        return OnboardingLink(o.getString("repo"), o.optString("token").ifEmpty { null }, o.optString("vault_id").ifEmpty { null })
     }
 
     override fun repoUrlInfo(url: String): RepoUrlInfo {
@@ -94,7 +97,8 @@ object GoNaming : Naming {
         return RepoUrlInfo(o.getString("url"), o.getString("host"), o.getBoolean("github"), o.getString("username"))
     }
 
-    override fun repoLink(repo: String, token: String?): String = Mobile.buildLink(repo, token.orEmpty())
+    override fun repoLink(repo: String, token: String?, vaultId: String?): String =
+        Mobile.buildLinkWithVault(repo, vaultId.orEmpty(), token.orEmpty())
 
     override fun parseMachineLink(uri: String): MachineLink {
         val o = JSONObject(Mobile.parseMachineLink(uri))
@@ -113,11 +117,13 @@ object GoNaming : Naming {
 
 /**
  * A parsed onboarding link. [token] never appears in [toString] (logs, crash
- * reports); the UI only shows that one is included.
+ * reports); the UI only shows that one is included. [vaultId]: a signed
+ * vault's ID (`&vault=`, 25.4): adding pins it after Go checked the clone.
  */
-class OnboardingLink(val repo: String, val token: String?) {
+class OnboardingLink(val repo: String, val token: String?, val vaultId: String? = null) {
     val hasToken: Boolean get() = token != null
-    override fun toString(): String = "OnboardingLink(repo=$repo, token=${if (hasToken) "<hidden>" else "none"})"
+    override fun toString(): String =
+        "OnboardingLink(repo=$repo, vault=${vaultId ?: "none"}, token=${if (hasToken) "<hidden>" else "none"})"
 }
 
 /**
