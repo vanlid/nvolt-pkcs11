@@ -30,6 +30,9 @@ type MachineInfo struct {
 	KeySource   *KeySource `json:"key_source,omitempty"`
 	KeyType     string     `json:"key_type,omitempty"` // "" or "rsa" | "p256" | "p384" | "p521" | "x25519"
 	PQ          *PQInfo    `json:"pq,omitempty"`
+	// Signing is the machine's signing block, present only in signed vaults
+	// (release 1.0.25.4). Absent, the machine file marshals as before.
+	Signing *SigningInfo `json:"signing,omitempty"`
 }
 
 // PQInfo is the post-quantum (ML-KEM) public half of a hybrid machine key.
