@@ -85,11 +85,11 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 	// Get vault paths with unified logic (projectName is ignored in local mode)
 	paths := vault.GetVaultPaths(vaultPath, project)
 
-	if sc, err := openSigned(vaultPath, project); err != nil {
+	sc, err := openSigned(vaultPath, project)
+	if err != nil {
 		return err
-	} else if sc != nil {
-		return errSignedNotYet
 	}
+	defer sc.close()
 
 	// Never write (or commit) next to the staged files of an interrupted
 	// `pqvolt rotate`: recovery needs them and they must not be pushed.
@@ -132,6 +132,10 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 
 	if len(secrets) == 0 {
 		return fmt.Errorf("no secrets to push. Use -f to specify a file or -k to add key=value pairs")
+	}
+
+	if sc != nil {
+		return pushSigned(sc, project, environment, secrets, dryRun)
 	}
 
 	// Check if master key exists or generate new one
