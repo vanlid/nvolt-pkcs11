@@ -808,7 +808,9 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,
                      allowVouch: Bool) async throws {
         try await locked {
-            allowVouchLog.append(allowVouch)
+            try requireTrusted(repoID)
+            try requireUnlocked(EnvKey(repo: repoID, project: project, env: environment))
+            allowVouchLog.append(allowVouch) // past the unlock: one entry per grant the app asked for
             try grantLocked(repoID, project: project, environment: environment, machineID: machineID, allowVouch: allowVouch)
         }
     }

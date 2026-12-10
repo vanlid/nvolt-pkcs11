@@ -1,6 +1,9 @@
 package dev.vanlid.pqvolt.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -267,5 +270,125 @@ class SignedFlowsTest {
         seen("DB_URL")
         rule.onNodeWithTag(UNVERIFIED_BADGE_TAG).assertDoesNotExist()
         assertTrue("listKeysStatus" !in h.client.calls)
+    }
+
+    // --- Task 7: grant vouches only after confirmation; vouch pending machines ------------------------
+
+    private val grantScreen = Screen.Grant(SIGNED_REPO, "web", "prod")
+
+    private fun signedGrant(): Harness {
+        val h = signed(pinned = true)
+        h.client.access =
+            """[{"id":"pc","hostname":"pc","key_type":"rsa","has_pq":true,"has_access":false,"wrap_scheme":"",""" +
+            """"classical_alg":"rsa-oaep-sha256","can_grant":true,"can_rewrap":false,"reason":"","code":"$OTHER_CODE","member_status":"not-member"},""" +
+            """{"id":"tablet","hostname":"tab","key_type":"p256","has_pq":true,"has_access":false,"wrap_scheme":"",""" +
+            """"classical_alg":"p256-ecdh","can_grant":true,"can_rewrap":false,"reason":"","code":"$PHONE_CODE","member_status":"pending"},""" +
+            """{"id":"old-phone","hostname":"old","key_type":"p256","has_pq":true,"has_access":false,"wrap_scheme":"",""" +
+            """"classical_alg":"p256-ecdh","can_grant":false,"can_rewrap":false,"reason":"signed vault: machine old-phone was removed","code":"","member_status":"removed"},""" +
+            """{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":true,"has_access":true,"wrap_scheme":"v3",""" +
+            """"classical_alg":"rsa-oaep-sha256","can_grant":false,"can_rewrap":false,"reason":"has access","code":"$LAPTOP_CODE","member_status":"member"}]"""
+        h.state.open(grantScreen)
+        return h
+    }
+
+    @Test
+    fun nonMemberShowsVouchDialogFirst() {
+        val h = show(signedGrant())
+        h.state.startApprove("pc")
+        click("Codes match, grant")
+        val v = h.state.pendingVouch!!
+        assertEquals(dev.vanlid.pqvolt.VouchRequest.Kind.GRANT, v.kind)
+        seen("Vouch for pc?")
+        seen(dev.vanlid.pqvolt.VouchText.GRANT_BODY)
+        rule.onNodeWithText("Signing key").assertExists()
+        rule.onNodeWithText("Device key").assertExists()
+        rule.onNodeWithText("PQ key").assertExists()
+        rule.onNodeWithText(CLASSICAL_FP).assertExists()
+        rule.onNodeWithText(PQ_FP).assertExists()
+        assertTrue("nothing granted before the confirmation", h.client.recordedAllowVouch.isEmpty())
+        assertTrue("no fingerprint before the confirmation", "unlock" !in h.client.calls)
+    }
+
+    @Test
+    fun cancelVouchCallsNothing() {
+        val h = show(signedGrant())
+        h.state.startApprove("pc")
+        click("Codes match, grant")
+        click("Cancel")
+        assertNull(h.state.pendingVouch)
+        assertTrue(h.client.recordedAllowVouch.isEmpty())
+        assertTrue(h.client.calls.none { it.startsWith("grant:") || it.startsWith("grantSigned") || it == "unlock" })
+    }
+
+    @Test
+    fun vouchAndGrantPassesAllowVouchOnce() {
+        val h = show(signedGrant())
+        h.state.startApprove("pc")
+        click("Codes match, grant")
+        rule.onNodeWithTag(VOUCH_GRANT_TAG).performClick()
+        assertEquals(listOf(true), h.client.recordedAllowVouch)
+        assertTrue("grantSigned:pc:vouch=true" in h.client.calls)
+    }
+
+    @Test
+    fun pendingMemberGrantNeverVouches() {
+        val h = signedGrant()
+        h.state.startApprove("tablet")
+        h.state.confirmApprove(grantScreen)
+        assertNull("no dialog for a pending member", h.state.pendingVouch)
+        assertEquals(listOf(false), h.client.recordedAllowVouch)
+    }
+
+    @Test
+    fun removedMachineCannotBeGranted() {
+        val h = show(signedGrant())
+        h.state.startApprove("old-phone")
+        assertNull(h.state.approval)
+        val hint = dev.vanlid.pqvolt.VouchText.removedHint("old-phone")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(hint, substring = true))
+        rule.onNodeWithText(hint, substring = true).assertExists()
+    }
+
+    @Test
+    fun vouchPendingMachine() {
+        val h = show(signedGrant())
+        h.state.startVouch(grantScreen, "tablet")
+        assertEquals(dev.vanlid.pqvolt.VouchRequest.Kind.VOUCH, h.state.pendingVouch?.kind)
+        seen("Vouch for tablet?")
+        rule.onNodeWithText(PENDING_SIGNING_FP).assertExists()
+        assertTrue(h.client.calls.none { it.startsWith("vouch:") })
+        rule.onNodeWithTag(VOUCH_CONFIRM_TAG).performClick()
+        assertTrue("vouch:tablet" in h.client.calls)
+        assertEquals("Vouched for tablet locally. Push to publish it.", h.state.message?.text)
+        assertEquals(SIGNED_REPO, h.state.message?.pushRepo)
+        assertTrue("a vouch is not a grant", h.client.recordedAllowVouch.isEmpty())
+    }
+
+    /** Spec 7: once the environment is unlocked, grant and vouch need no second fingerprint. */
+    @Test
+    fun noExtraPromptWhenUnlocked() {
+        val h = signedGrant()
+        h.state.startVouch(grantScreen, "tablet")
+        h.state.confirmVouch()
+        h.state.startApprove("pc")
+        h.state.confirmApprove(grantScreen)
+        h.state.confirmVouch()
+        assertTrue("vouch:tablet" in h.client.calls)
+        assertEquals(listOf(true), h.client.recordedAllowVouch)
+        assertEquals("one unlock for both", 1, h.client.calls.count { it == "unlock" })
+    }
+
+    @Test
+    fun unsignedGrantUnchanged() {
+        val h = Harness()
+        h.ids.ids["acme_vault"] = MACHINE
+        h.blobs.blobs["acme_vault"] = byteArrayOf(9, 9)
+        val g = Screen.Grant("acme_vault", "web", "prod")
+        h.state.open(g)
+        h.state.startApprove("laptop")
+        h.state.confirmApprove(g)
+        assertNull(h.state.pendingVouch)
+        assertTrue("unsigned vaults call Grant, never GrantSigned", h.client.recordedAllowVouch.isEmpty())
+        assertTrue("grant:laptop" in h.client.calls)
     }
 }

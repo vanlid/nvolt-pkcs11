@@ -15,22 +15,26 @@ struct ApproveSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if model.machineScanning {
+                if let v = model.pendingVouch {
+                    VouchView(request: v)
+                } else if model.machineScanning {
                     MachineScanView()
                 } else if let a = model.approval {
                     content(a)
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(model.machineScanning && model.approval != nil ? "Back" : "Cancel") {
-                        if model.machineScanning && model.approval != nil {
-                            model.cancelMachineScan()
-                        } else {
-                            model.cancelApprove()
+                if model.pendingVouch == nil {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(model.machineScanning && model.approval != nil ? "Back" : "Cancel") {
+                            if model.machineScanning && model.approval != nil {
+                                model.cancelMachineScan()
+                            } else {
+                                model.cancelApprove()
+                            }
                         }
+                        .accessibilityIdentifier("cancelApproveButton")
                     }
-                    .accessibilityIdentifier("cancelApproveButton")
                 }
             }
         }
@@ -96,6 +100,62 @@ struct ApproveSheet: View {
         }
         .navigationTitle("Grant \(a.machineID)?")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The vouch confirmation (25.4, signed vaults): the machine's signing,
+/// device and PQ key fingerprints, to compare with what the device shows.
+/// "Vouch and grant" (a grant of a machine that is not a member yet) or
+/// "Vouch" (a pending machine); Cancel writes nothing.
+private struct VouchView: View {
+    @Environment(AppModel.self) private var model
+    let request: VouchRequest
+
+    var body: some View {
+        List {
+            Section {
+                Text(request.kind == .grant ? VouchText.grantBody : VouchText.vouchBody)
+                    .accessibilityIdentifier("vouchBody")
+            }
+            Section("Signing key") {
+                fingerprint(request.info.signingFP, id: "vouchSigningFP")
+            }
+            Section("Device key") {
+                fingerprint(request.info.publicKeyFP, id: "vouchDeviceFP")
+            }
+            Section("PQ key") {
+                fingerprint(request.info.pqFP, id: "vouchPQFP")
+            }
+            Section {
+                Text(VouchText.compare).font(.callout)
+            }
+            Section {
+                VStack(spacing: 12) {
+                    Button { Task { await model.confirmVouch() } } label: {
+                        Text(request.kind == .grant ? "Vouch and grant" : "Vouch").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(request.info.signingFP.isEmpty)
+                    .accessibilityIdentifier(request.kind == .grant ? "vouchGrantButton" : "vouchConfirmButton")
+                    Button { model.cancelVouch() } label: {
+                        Text("Cancel").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("cancelVouchButton")
+                }
+                .disabled(model.isBusy)
+                .listRowBackground(Color.clear)
+            }
+        }
+        .navigationTitle(VouchText.title(request.info.id))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func fingerprint(_ fp: String, id: String) -> some View {
+        Text(fp.isEmpty ? "(none)" : fp)
+            .font(.callout.monospaced())
+            .textSelection(.enabled)
+            .accessibilityIdentifier(id)
     }
 }
 

@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AccessInfo
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.Screen
+import dev.vanlid.pqvolt.VouchRequest
+import dev.vanlid.pqvolt.VouchText
+import androidx.compose.ui.platform.testTag
 
 /**
  * Access to one environment (Go ListAccess, grantable first). Machines Grant
@@ -81,12 +84,14 @@ fun GrantScreen(state: AppState, s: Screen.Grant) {
                     onGrant = { state.startApprove(m.id) },
                     onToggle = { selected = if (m.id in selected) selected - m.id else selected + m.id },
                     onRewrap = { state.rewrap(s, m.id) },
+                    onVouch = { state.startVouch(s, m.id) },
                 )
                 HorizontalDivider()
             }
         }
     }
     state.approval?.let { ApproveDialog(state, s, it) }
+    state.pendingVouch?.let { VouchDialog(state, it) }
     if (confirm) {
         val ids = chosen.sorted().joinToString(", ")
         AlertDialog(
@@ -144,6 +149,7 @@ private fun AccessRow(
     onGrant: () -> Unit,
     onToggle: () -> Unit,
     onRewrap: () -> Unit,
+    onVouch: () -> Unit,
 ) {
     val muted = LocalContentColor.current.copy(alpha = 0.5f)
     val rowModifier = Modifier.fillMaxWidth().let {
@@ -160,7 +166,10 @@ private fun AccessRow(
             Text(m.id, style = MaterialTheme.typography.bodyLarge, color = color)
             val status = when {
                 m.hasAccess -> m.accessLabel
+                m.canGrant && m.memberStatus == "not-member" -> "no access · not a member yet: granting vouches for it"
                 m.canGrant -> "no access · ${m.willGetLabel} · tap to grant"
+                // Signed vault: re-admission is CLI-only (25.4).
+                m.memberStatus == "removed" -> VouchText.removedHint(m.id)
                 else -> m.reason.ifEmpty { "cannot be granted" }
             }
             val alg = if (m.hasAccess || m.classicalAlg.isEmpty()) "" else " · ${m.classicalAlg}"
@@ -175,7 +184,46 @@ private fun AccessRow(
         if (m.canRewrap) {
             OutlinedButton(onClick = onRewrap, enabled = enabled) { Text("Re-wrap as v2") }
         }
+        if (m.memberStatus == "pending") {
+            OutlinedButton(onClick = onVouch, enabled = enabled, modifier = Modifier.testTag(VOUCH_TAG)) { Text("Vouch") }
+        }
     }
+}
+
+const val VOUCH_TAG = "vouchButton"
+const val VOUCH_GRANT_TAG = "vouchGrantButton"
+const val VOUCH_CONFIRM_TAG = "vouchConfirmButton"
+
+/**
+ * The vouch confirmation (25.4, signed vaults): the machine's signing, device and PQ key fingerprints to compare
+ * with what the device shows. "Vouch and grant" (a machine that is not a member yet) or "Vouch" (a pending machine);
+ * Cancel writes nothing.
+ */
+@Composable
+private fun VouchDialog(state: AppState, v: VouchRequest) {
+    AlertDialog(
+        onDismissRequest = { state.cancelVouch() },
+        title = { Text(VouchText.title(v.info.id)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(if (v.kind == VouchRequest.Kind.GRANT) VouchText.GRANT_BODY else VouchText.VOUCH_BODY)
+                for ((label, fp) in listOf("Signing key" to v.info.signingFp, "Device key" to v.info.publicKeyFp, "PQ key" to v.info.pqFp)) {
+                    Text(label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
+                    Text(fp.ifEmpty { "(none)" }, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+                Text(VouchText.COMPARE, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            val grant = v.kind == VouchRequest.Kind.GRANT
+            TextButton(
+                onClick = { state.confirmVouch() },
+                enabled = !state.busy && v.info.signingFp.isNotEmpty(),
+                modifier = Modifier.testTag(if (grant) VOUCH_GRANT_TAG else VOUCH_CONFIRM_TAG),
+            ) { Text(if (grant) "Vouch and grant" else "Vouch") }
+        },
+        dismissButton = { TextButton(onClick = { state.cancelVouch() }) { Text("Cancel") } },
+    )
 }
 
 /** Where a device shows its machine code, for the dialog's instructions. */

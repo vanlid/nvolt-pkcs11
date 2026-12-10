@@ -23,8 +23,29 @@ struct GrantView: View {
         let grantable = all.filter(\.canGrant)
         let refused = all.filter { !$0.canGrant && !$0.hasAccess }
         let granted = all.filter(\.hasAccess)
+        let pending = all.filter { $0.memberStatus == "pending" }
         List {
             RotationPendingSection(ref: ref)
+            if !pending.isEmpty {
+                Section {
+                    ForEach(pending) { m in
+                        HStack {
+                            MachineLabel(m: m)
+                            Spacer()
+                            Button("Vouch") { Task { await model.startVouch(ref, machineID: m.id) } }
+                                .buttonStyle(.bordered)
+                                .disabled(model.isBusy)
+                                .accessibilityLabel("Vouch for \(m.id)")
+                                .accessibilityIdentifier("vouchButton")
+                        }
+                    }
+                } header: {
+                    Text("Waiting for a vouch")
+                } footer: {
+                    Text("These machines joined before the vault switched to signed changes: they cannot sign until a "
+                         + "member vouches for their signing key. Compare it with the device first.")
+                }
+            }
             Section {
                 if grantable.isEmpty {
                     Text("No machine without access that can be granted.").foregroundStyle(.secondary)
@@ -64,7 +85,9 @@ struct GrantView: View {
                     ForEach(refused) { m in
                         VStack(alignment: .leading) {
                             MachineLabel(m: m)
-                            Text(m.reason).font(.caption).foregroundStyle(.orange)
+                            // Signed vault: re-admission is CLI-only (25.4).
+                            Text(m.memberStatus == "removed" ? VouchText.removedHint(m.id) : m.reason)
+                                .font(.caption).foregroundStyle(.orange)
                                 .accessibilityIdentifier("reason-\(m.id)")
                         }
                         .foregroundStyle(.secondary)
@@ -124,8 +147,8 @@ struct GrantView: View {
         .navigationTitle("Grant")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.loadAccess(ref) }
-        .sheet(isPresented: Binding(get: { model.approval != nil || model.machineScanning },
-                                    set: { if !$0 { model.cancelApprove() } })) {
+        .sheet(isPresented: Binding(get: { model.approval != nil || model.machineScanning || model.pendingVouch != nil },
+                                    set: { if !$0 { model.cancelApprove(); model.cancelVouch() } })) {
             ApproveSheet().environment(model)
         }
         .sheet(isPresented: $confirming) {
@@ -226,6 +249,10 @@ private struct MachineLabel: View {
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("machineCode-\(m.id)")
+            if m.memberStatus == "not-member" {
+                Text("not a member yet: granting vouches for it").font(.caption).foregroundStyle(.orange)
+                    .accessibilityIdentifier("memberStatus-\(m.id)")
+            }
         }
     }
 }

@@ -172,3 +172,132 @@ final class AccessSyncTests: XCTestCase {
         XCTAssertFalse(mac.canRewrap)
     }
 }
+
+/// S5 Task 7 (signed vaults, 25.4): a grant vouches only after the
+/// confirmation; pending machines can be vouched for; removed ones are
+/// refused with the CLI hint; no extra Face ID once unlocked (fake client).
+@MainActor
+final class SignedGrantTests: XCTestCase {
+    private let fake = FakeVaultClient()
+    private let repo = FakeVaultClient.signedRepoID
+    private var ref: EnvRef { EnvRef(repo: repo, project: "app", env: "default") }
+    private let pc = "acme-pc-9zY+1Qa"
+    private let laptop = "acme-laptop-Lp0p+x1"
+    private let old = "acme-oldphone-R3m0v3d"
+
+    override func setUp() async throws {
+        try await super.setUp()
+        fake.seedSignedRepo(pinned: true)
+    }
+
+    private func makeModel() -> AppModel {
+        let fake = self.fake
+        var ids = FakeVaultClient.seededIdentities
+        ids[repo] = FakeVaultClient.seededSignedIdentity
+        return AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(ids),
+                        device: DeviceInfo(model: "iPhone"), biometry: AvailableBiometry()) { _ in fake }
+    }
+
+    func testNonMemberShowsVouchDialogFirst() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        XCTAssertEqual(model.access[ref]?.first { $0.id == pc }?.memberStatus, "not-member")
+        model.startApprove(ref, machineID: pc)
+        XCTAssertNotNil(model.approval)
+        await model.confirmApprove()
+        let v = try? XCTUnwrap(model.pendingVouch)
+        XCTAssertEqual(v?.kind, .grant)
+        XCTAssertEqual(v?.info.id, pc)
+        XCTAssertEqual(v?.info.signingFP, FakeVaultClient.newSigningFP)
+        XCTAssertFalse(v?.info.publicKeyFP.isEmpty ?? true)
+        XCTAssertFalse(v?.info.pqFP.isEmpty ?? true)
+        XCTAssertEqual(VouchText.title(pc), "Vouch for \(pc)?")
+        XCTAssertTrue(fake.recordedAllowVouch.isEmpty, "nothing granted before the confirmation")
+        XCTAssertEqual(fake.unlockCount, 0, "no Face ID before the confirmation")
+    }
+
+    func testCancelVouchCallsNothing() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        model.startApprove(ref, machineID: pc)
+        await model.confirmApprove()
+        model.cancelVouch()
+        XCTAssertNil(model.pendingVouch)
+        XCTAssertTrue(fake.recordedAllowVouch.isEmpty)
+        XCTAssertEqual(fake.unlockCount, 0)
+        XCTAssertEqual(model.access[ref]?.first { $0.id == pc }?.hasAccess, false)
+    }
+
+    func testVouchAndGrantPassesAllowVouchOnce() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        model.startApprove(ref, machineID: pc)
+        await model.confirmApprove()
+        await model.confirmVouch()
+        XCTAssertEqual(fake.recordedAllowVouch, [true])
+        XCTAssertEqual(model.message?.text, "Granted \(pc) on app/default locally. Push to publish it.")
+        XCTAssertEqual(model.access[ref]?.first { $0.id == pc }?.memberStatus, "member")
+        XCTAssertEqual(model.access[ref]?.first { $0.id == pc }?.hasAccess, true)
+    }
+
+    func testPendingOrMemberGrantNeverVouches() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        model.startApprove(ref, machineID: laptop)
+        await model.confirmApprove()
+        XCTAssertNil(model.pendingVouch, "no dialog for a pending member")
+        XCTAssertEqual(fake.recordedAllowVouch, [false])
+    }
+
+    func testRemovedMachineCannotBeGranted() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        let row = model.access[ref]?.first { $0.id == old }
+        XCTAssertEqual(row?.memberStatus, "removed")
+        XCTAssertEqual(row?.canGrant, false)
+        model.startApprove(ref, machineID: old)
+        XCTAssertNil(model.approval)
+        XCTAssertEqual(VouchText.removedHint(old), "Removed. Re-admit it from a computer: pqvolt machine grant \(old) --readmit")
+    }
+
+    func testVouchPendingMachine() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        await model.startVouch(ref, machineID: laptop)
+        XCTAssertEqual(model.pendingVouch?.kind, .vouch)
+        XCTAssertEqual(model.pendingVouch?.info.signingFP, FakeVaultClient.pendingSigningFP)
+        XCTAssertTrue(fake.vouchCalls.isEmpty)
+        await model.confirmVouch()
+        XCTAssertEqual(fake.vouchCalls, [laptop])
+        XCTAssertEqual(model.message?.text, "Vouched for \(laptop) locally. Push to publish it.")
+        XCTAssertEqual(model.message?.kind, .pushHint(repo: repo))
+        XCTAssertTrue(fake.recordedAllowVouch.isEmpty, "a vouch is not a grant")
+    }
+
+    /// Spec 7: once the environment is unlocked, grant and vouch need no Face ID.
+    func testNoExtraPromptWhenUnlocked() async {
+        let model = makeModel()
+        await model.unlock(ref)
+        XCTAssertEqual(fake.unlockCount, 1)
+        await model.loadAccess(ref)
+        await model.startVouch(ref, machineID: laptop)
+        await model.confirmVouch()
+        model.startApprove(ref, machineID: pc)
+        await model.confirmApprove()
+        await model.confirmVouch()
+        XCTAssertEqual(fake.vouchCalls, [laptop])
+        XCTAssertEqual(fake.recordedAllowVouch, [true])
+        XCTAssertEqual(fake.unlockCount, 1, "no second unlock")
+    }
+
+    func testUnsignedGrantUnchanged() async {
+        let model = makeModel()
+        let plain = EnvRef(repo: "vanlid_nvolt-test-vault", project: "demo", env: "default")
+        await model.loadAccess(plain)
+        model.startApprove(plain, machineID: "acme-laptop-Lp0p+x1")
+        await model.confirmApprove()
+        XCTAssertNil(model.pendingVouch)
+        XCTAssertTrue(fake.recordedAllowVouch.isEmpty, "unsigned vaults call Grant, never GrantSigned")
+        XCTAssertEqual(model.message?.text, "Granted acme-laptop-Lp0p+x1 on demo/default locally. Push to publish it.")
+    }
+}

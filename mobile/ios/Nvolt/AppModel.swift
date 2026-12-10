@@ -107,6 +107,30 @@ struct PendingTrust: Equatable {
     var readOnly = false
 }
 
+/// A vouch confirmation (25.4, signed vaults): granting a machine that is not
+/// a member yet (`.grant`: the grant vouches for it) or vouching for a
+/// pending machine (`.vouch`). Shows its signing, device and PQ key
+/// fingerprints; nothing is written before the user confirms.
+struct VouchRequest: Equatable {
+    enum Kind: Equatable { case grant, vouch }
+    let ref: EnvRef
+    let info: GrantInfo
+    let kind: Kind
+}
+
+/// The vouch confirmation's texts (the same on Android).
+enum VouchText {
+    static func title(_ id: String) -> String { "Vouch for \(id)?" }
+    static let grantBody = "This device is not a member of the vault yet. Granting access also vouches for it: it can then "
+        + "sign changes. Only continue if this is a device you trust."
+    static let vouchBody = "This machine is pending: it can read what it was granted but cannot sign changes until a member "
+        + "vouches for its signing key. Only continue if this is a device you trust."
+    static let compare = "Compare the signing key with what that device shows (pqvolt app: This device's code; a computer: "
+        + "`pqvolt machine show`)."
+    static func removedHint(_ id: String) -> String { "Removed. Re-admit it from a computer: pqvolt machine grant \(id) --readmit" }
+    static func vouched(_ id: String) -> String { "Vouched for \(id) locally. Push to publish it." }
+}
+
 /// The one revealed secret value (cleared on background, navigation, 30 s).
 struct RevealedValue: Equatable {
     let ref: EnvRef
@@ -139,6 +163,7 @@ final class AppModel {
             approval = nil
             machineScanning = false
             removalPlan = nil
+            pendingVouch = nil
         }
     }
     private(set) var busy = 0
@@ -215,6 +240,8 @@ final class AppModel {
     private(set) var ownMachines: [String: OwnMachine] = [:]
     /// The Remove machine confirmation (Machines screen): Go's plan; nil = closed.
     var removalPlan: RemovalPlan?
+    /// The vouch confirmation of the Grant screen (25.4, signed vaults); nil = closed.
+    private(set) var pendingVouch: VouchRequest?
 
     /// The QR scanner sheet is up.
     var scanning = false
@@ -897,9 +924,20 @@ final class AppModel {
     /// the first time). Not pushed: several grants in a row go out with one Push,
     /// as on Android (user ruling 2026-12-06).
     func grant(_ ref: EnvRef, machineID: String) async {
+        await grant(ref, machineID: machineID, allowVouch: nil)
+    }
+
+    /// `allowVouch` nil: Go Grant (unsigned vaults, as before); else Go
+    /// GrantSigned (signed vaults; true only after the vouch confirmation).
+    private func grant(_ ref: EnvRef, machineID: String, allowVouch: Bool?) async {
         await perform(ref.repo) {
             try await self.withUnlock(ref) {
-                try await $0.grant(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
+                if let allowVouch {
+                    try await $0.grantSigned(ref.repo, project: ref.project, environment: ref.env, machineID: machineID,
+                                             allowVouch: allowVouch)
+                } else {
+                    try await $0.grant(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
+                }
             }
             self.markUnpushed(ref.repo)
             self.message = UIMessage(text: "Granted \(machineID) on \(ref.title) locally. Push to publish it.",
@@ -992,8 +1030,55 @@ final class AppModel {
     func confirmApprove() async {
         guard let a = approval, !a.code.isEmpty else { return }
         if case .mismatch = a.result { return }
+        let status = access[a.ref]?.first { $0.id == a.machineID }?.memberStatus ?? ""
+        if status == "not-member" {
+            // Signed vault: this grant would vouch for the machine: ask first
+            // (the sheet stays up: the confirmation replaces the approval).
+            await perform(a.ref.repo) {
+                let info = try await self.client.grantInfo(a.ref.repo, machineID: a.machineID)
+                self.pendingVouch = VouchRequest(ref: a.ref, info: info, kind: .grant)
+                self.approval = nil
+            }
+            if pendingVouch == nil { approval = nil }
+            return
+        }
         approval = nil
-        await grant(a.ref, machineID: a.machineID)
+        // Signed vault: a member or pending member, never a vouch; unsigned: Grant as before.
+        await grant(a.ref, machineID: a.machineID, allowVouch: status.isEmpty ? nil : false)
+    }
+
+    // MARK: - Signed vaults: vouch (25.4)
+
+    /// "Vouch" on a pending machine: its fingerprints first (no unlock yet).
+    func startVouch(_ ref: EnvRef, machineID: String) async {
+        message = nil
+        await perform(ref.repo) {
+            let info = try await self.client.grantInfo(ref.repo, machineID: machineID)
+            self.pendingVouch = VouchRequest(ref: ref, info: info, kind: .vouch)
+        }
+    }
+
+    func cancelVouch() {
+        pendingVouch = nil
+    }
+
+    /// Confirmed: grant with the vouch (`allowVouch: true`, the only call that
+    /// passes it), or vouch for a pending machine. Local until Push; unlocks
+    /// the environment (Face ID) only when it is locked.
+    func confirmVouch() async {
+        guard let v = pendingVouch else { return }
+        pendingVouch = nil
+        switch v.kind {
+        case .grant:
+            await grant(v.ref, machineID: v.info.id, allowVouch: true)
+        case .vouch:
+            await perform(v.ref.repo) {
+                try await self.withUnlock(v.ref) { try await $0.vouch(v.ref.repo, machineID: v.info.id) }
+                self.markUnpushed(v.ref.repo)
+                self.message = UIMessage(text: VouchText.vouched(v.info.id), kind: .pushHint(repo: v.ref.repo))
+                try? await self.refreshAccess(v.ref)
+            }
+        }
     }
 
     /// This device's machine QR for `repo` (Go OwnMachine): the code from

@@ -45,6 +45,19 @@ struct MachineQRView: View {
                         .textSelection(.enabled)
                         .accessibilityIdentifier("ownMachineCode")
                 }
+                if !own.signingFP.isEmpty {
+                    Section {
+                        Text(own.signingFP)
+                            .font(.callout.monospaced())
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("ownSigningFP")
+                    } header: {
+                        Text("Signing key")
+                    } footer: {
+                        Text("Signed vault: a member who vouches for this \(model.device.noun) compares this with the signing key "
+                             + "its confirmation shows.")
+                    }
+                }
                 if let warning = warning(own) {
                     Section {
                         Label(warning, systemImage: "exclamationmark.triangle.fill")
@@ -66,6 +79,11 @@ struct MachineQRView: View {
     private func warning(_ own: OwnMachine) -> String? {
         if !own.inVault {
             return "This \(model.device.noun) is not in the repo's machine list (removed, or not synced yet): there is nothing to grant."
+        }
+        if !own.signingMatches {
+            return "The repo's machine file for \(own.id) publishes another signing key (\(SigningText.short(own.vaultSigningFP))) "
+                + "than this \(model.device.noun)'s own (\(SigningText.short(own.signingFP))). Someone replaced it: "
+                + "do not let anyone vouch for it. Remove the record and join again."
         }
         if !own.recordMatches {
             return "The repo's record for \(own.id) does not match this \(model.device.noun)'s keys (its code: "

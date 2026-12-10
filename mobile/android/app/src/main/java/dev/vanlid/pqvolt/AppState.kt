@@ -10,6 +10,7 @@ import dev.vanlid.pqvolt.vault.BlobStore
 import dev.vanlid.pqvolt.vault.Device
 import dev.vanlid.pqvolt.vault.DotEnvPreview
 import dev.vanlid.pqvolt.vault.GoNaming
+import dev.vanlid.pqvolt.vault.GrantInfo
 import dev.vanlid.pqvolt.vault.HostToken
 import dev.vanlid.pqvolt.vault.HostTokenStore
 import dev.vanlid.pqvolt.vault.KeyStatus
@@ -133,6 +134,28 @@ data class UiMessage(val text: String, val kind: Kind, val repoId: String? = nul
      * Discard local changes, never pins). UNVERIFIED (25.4): Go's "signed vault: ..." text, shown as is.
      */
     enum class Kind { INFO, ERROR, BIOMETRIC, CONFLICT, REWRITTEN, NOT_TRUSTED, UNVERIFIED }
+}
+
+/**
+ * A vouch confirmation (25.4, signed vaults): granting a machine that is not a member yet ([Kind.GRANT]: the grant
+ * vouches for it) or vouching for a pending machine ([Kind.VOUCH]). Shows its signing, device and PQ key
+ * fingerprints; nothing is written before the user confirms.
+ */
+data class VouchRequest(val screen: Screen.Grant, val info: GrantInfo, val kind: Kind) {
+    enum class Kind { GRANT, VOUCH }
+}
+
+/** The vouch confirmation's texts (the same on iOS). */
+object VouchText {
+    fun title(id: String) = "Vouch for $id?"
+    const val GRANT_BODY = "This device is not a member of the vault yet. Granting access also vouches for it: it can then " +
+        "sign changes. Only continue if this is a device you trust."
+    const val VOUCH_BODY = "This machine is pending: it can read what it was granted but cannot sign changes until a member " +
+        "vouches for its signing key. Only continue if this is a device you trust."
+    const val COMPARE = "Compare the signing key with what that device shows (pqvolt app: This phone's code; a computer: " +
+        "`pqvolt machine show`)."
+    fun removedHint(id: String) = "Removed. Re-admit it from a computer: pqvolt machine grant $id --readmit"
+    fun vouched(id: String) = "Vouched for $id locally. Push to publish it."
 }
 
 /** The trust dialog of a signed vault (25.4): first contact or a switch to signed (asks), or read-only vault info. */
@@ -274,6 +297,9 @@ class AppState(
     /** This phone's machine QR on [Screen.MachineQr] (null until loaded). */
     var ownMachine by mutableStateOf<OwnMachine?>(null); private set
 
+    /** The vouch confirmation of the Grant screen (25.4, signed vaults); null = closed. */
+    var pendingVouch by mutableStateOf<VouchRequest?>(null); private set
+
     /** The Remove machine confirmation (Machines screen): Go's plan; null = closed. */
     var removalPlan by mutableStateOf<RemovalPlan?>(null); private set
     /** Import .env: the key names the checked text adds / replaces (never values); null = not checked. */
@@ -336,6 +362,7 @@ class AppState(
         approveTarget = null
         ownMachine = null
         removalPlan = null
+        pendingVouch = null
         dotenvPreview = null
         pendingHost = null
         message = null
@@ -724,8 +751,14 @@ class AppState(
         message = UiMessage("Deleted $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
     }
 
-    fun grant(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
-        withUnlock(s.repoId, s.project, s.env) { it.grant(s.repoId, s.project, s.env, machine) }
+    fun grant(s: Screen.Grant, machine: String) = grantWith(s, machine, null)
+
+    /** [allowVouch] null: Go Grant (unsigned vaults, as before); else Go GrantSigned (true only after the vouch dialog). */
+    private fun grantWith(s: Screen.Grant, machine: String, allowVouch: Boolean?) = launchOp(s.repoId) {
+        withUnlock(s.repoId, s.project, s.env) {
+            if (allowVouch == null) it.grant(s.repoId, s.project, s.env, machine)
+            else it.grantSigned(s.repoId, s.project, s.env, machine, allowVouch)
+        }
         markUnpushed(s.repoId)
         message = UiMessage("Granted $machine on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
         if (screen == s) loadAccess(s)
@@ -796,7 +829,49 @@ class AppState(
         val a = approval ?: return
         if (a.result == Approval.Result.MISMATCH) return
         approval = null
-        grant(s, a.machineId)
+        val status = access.firstOrNull { it.id == a.machineId }?.memberStatus.orEmpty()
+        if (status == "not-member") {
+            // Signed vault: this grant would vouch for the machine: ask first.
+            launchOp(s.repoId) {
+                val info = GrantInfo.parse(withContext(io) { requireClient().grantInfo(s.repoId, a.machineId) })
+                if (screen == s) pendingVouch = VouchRequest(s, info, VouchRequest.Kind.GRANT)
+            }
+            return
+        }
+        // Signed vault: a member or pending member, never a vouch; unsigned: Grant as before.
+        grantWith(s, a.machineId, if (status.isEmpty()) null else false)
+    }
+
+    // --- signed vaults: vouch (25.4) ------------------------------------------------
+
+    /** "Vouch" on a pending machine: its fingerprints first (no unlock yet). */
+    fun startVouch(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
+        message = null
+        val info = GrantInfo.parse(withContext(io) { requireClient().grantInfo(s.repoId, machine) })
+        if (screen == s) pendingVouch = VouchRequest(s, info, VouchRequest.Kind.VOUCH)
+    }
+
+    fun cancelVouch() {
+        pendingVouch = null
+    }
+
+    /**
+     * Confirmed: grant with the vouch (allowVouch true: the only call that passes it), or vouch for a pending
+     * machine. Local until Push; unlocks the environment (fingerprint) only when it is locked.
+     */
+    fun confirmVouch() {
+        val v = pendingVouch ?: return
+        pendingVouch = null
+        when (v.kind) {
+            VouchRequest.Kind.GRANT -> grantWith(v.screen, v.info.id, true)
+            VouchRequest.Kind.VOUCH -> launchOp(v.screen.repoId) {
+                val s = v.screen
+                withUnlock(s.repoId, s.project, s.env) { it.vouch(s.repoId, v.info.id) }
+                markUnpushed(s.repoId)
+                message = UiMessage(VouchText.vouched(v.info.id), UiMessage.Kind.INFO, pushRepo = s.repoId)
+                if (screen == s) loadAccess(s)
+            }
+        }
     }
 
     /**

@@ -346,19 +346,20 @@ class FakeVaultClient : VaultClient {
         requireTrusted(repoId)
         grantInfos[machineId]?.let { return it }
         val st = memberStatus(repoId, machineId)
-        val fp = signedRepos[repoId]?.members?.firstOrNull { it.id == machineId }?.signingFp.orEmpty()
+        val fp = signedRepos[repoId]?.members?.firstOrNull { it.id == machineId }?.signingFp
+            ?: if (st == "not-member") NEW_SIGNING_FP else ""
         return """{"id":"$machineId","hostname":"mac","status":"$st","needs_vouch":${st == "not-member"},"readmit":${st == "removed"},""" +
             """"signing_fp":"$fp","public_key_fp":"$CLASSICAL_FP","pq_fp":"$PQ_FP"}"""
     }
 
     override fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean) {
-        recordedAllowVouch += allowVouch
         requireTrusted(repoId)
+        requireUnlocked(repoId, project, environment)
+        recordedAllowVouch += allowVouch // past the unlock: one entry per grant the app asked for
         when (memberStatus(repoId, machineId)) {
             "removed" -> throw Exception("signed vault: machine $machineId was removed: re-admit it with `pqvolt machine grant $machineId --readmit`")
             "not-member" -> if (!allowVouch) throw Exception("signed vault: machine $machineId is not a member of this vault: a member must vouch for it")
         }
-        requireUnlocked(repoId, project, environment)
         calls += "grantSigned:$machineId:vouch=$allowVouch"
         if (allowVouch && memberStatus(repoId, machineId) == "not-member") setMemberStatus(repoId, machineId, "member")
     }
@@ -381,6 +382,8 @@ const val SIGNED_LINK = "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fsign
 const val SIGNED_PLAIN_LINK = "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fsigned-vault"
 const val OWN_SIGNING_FP = "SHA256:PixelSignKey0123456789abcdefghijklmnopqrstuv="
 const val LAPTOP_SIGNING_FP = "SHA256:LaptopSignKey0123456789abcdefghijklmnopqrstu="
+/** The signing key a not-member's machine file publishes (GrantInfo). */
+const val NEW_SIGNING_FP = "SHA256:NewDeviceSignKey0123456789abcdefghijklmnopq="
 const val PENDING_SIGNING_FP = "SHA256:PendingSignKey0123456789abcdefghijklmnopqrst="
 const val CLASSICAL_FP = "SHA256:Classical0123456789abcdefghijklmnopqrstuvwxy="
 const val PQ_FP = "SHA256:MLKEM0123456789abcdefghijklmnopqrstuvwxyzABC="

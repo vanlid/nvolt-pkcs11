@@ -55,8 +55,20 @@ fun MachineQrScreen(state: AppState, s: Screen.MachineQr) {
             Modifier.padding(vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall,
         )
+        if (own.signingFp.isNotEmpty()) {
+            Text("Signing key:", Modifier.padding(top = 8.dp))
+            Text(own.signingFp, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+            Text(
+                "Signed vault: a member who vouches for this phone compares this with the signing key its confirmation shows.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         val warning = when {
             !own.inVault -> "This phone is not in the repo's machine list (removed, or not synced yet): there is nothing to grant."
+            !own.signingMatches -> "WARNING: the repo's machine file for ${own.id} publishes another signing key " +
+                "(${dev.vanlid.pqvolt.vault.SigningText.short(own.vaultSigningFp)}) than this phone's own " +
+                "(${dev.vanlid.pqvolt.vault.SigningText.short(own.signingFp)}). Someone replaced it: do not let anyone vouch " +
+                "for it. Remove the record and join again."
             !own.recordMatches -> "WARNING: the repo's record for ${own.id} does not match this phone's keys " +
                 "(its code: ${own.vaultCode.ifEmpty { "none" }}). Someone changed it: do not let anyone grant it. " +
                 "Remove the record and join again."
