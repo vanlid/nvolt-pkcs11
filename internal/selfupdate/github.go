@@ -6,9 +6,32 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
+
+// downloadPathRE is what may follow DownloadPrefix: exactly <tag>/<name>,
+// plain characters only (no %-escapes, query, fragment or extra segments).
+// "." and ".." segments are refused separately.
+var downloadPathRE = regexp.MustCompile(`^([A-Za-z0-9._+-]+)/([A-Za-z0-9._+-]+)$`)
+
+// releaseDownloadPath reports whether url is <prefix><tag>/<name>.
+func releaseDownloadPath(prefix, url string) bool {
+	if prefix == "" || !strings.HasPrefix(url, prefix) {
+		return false
+	}
+	m := downloadPathRE.FindStringSubmatch(strings.TrimPrefix(url, prefix))
+	if m == nil {
+		return false
+	}
+	for _, seg := range m[1:] {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 // Repo is the GitHub repository pqvolt releases are published in.
 const Repo = "pqvolt/pqvolt"
@@ -144,7 +167,7 @@ func (g *GitHub) Releases(ctx context.Context) ([]Release, error) {
 // Download fetches a release file (following GitHub's redirect to its asset
 // storage) into w.
 func (g *GitHub) Download(ctx context.Context, url string, max int64, w io.Writer) error {
-	if g.DownloadPrefix == "" || !strings.HasPrefix(url, g.DownloadPrefix) {
+	if !releaseDownloadPath(g.DownloadPrefix, url) {
 		return fmt.Errorf("%s is not a release download URL of %s", url, g.Repo)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

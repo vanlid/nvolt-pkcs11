@@ -124,3 +124,36 @@ func TestHTTPSOnlyRedirect(t *testing.T) {
 		t.Error("sixth redirect followed")
 	}
 }
+
+// Download takes only <prefix><tag>/<name>: no dot segments, encoded
+// characters, extra path segments, query or fragment that could move the
+// request out of the release's download path.
+func TestGitHubDownloadRefusesPathTricks(t *testing.T) {
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		_, _ = w.Write([]byte("x"))
+	}))
+	defer srv.Close()
+	prefix := srv.URL + "/pqvolt/pqvolt/releases/download/"
+	gh := &GitHub{API: srv.URL, Repo: "pqvolt/pqvolt", Client: srv.Client(), DownloadPrefix: prefix}
+	for _, rest := range []string{
+		"../../../evil/repo/releases/download/v1/file",
+		"v1/../../../../evil/file",
+		"%2e%2e/%2e%2e/evil/file",
+		"v1/sub/file",
+		"v1/file?x=1",
+		"v1/file#frag",
+		"v1/..",
+		"./file",
+		"v1/",
+		"file",
+	} {
+		if err := gh.Download(context.Background(), prefix+rest, 100, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "not a release download URL") {
+			t.Errorf("%s: err = %v", rest, err)
+		}
+	}
+	if hit {
+		t.Error("a refused URL was requested")
+	}
+}
