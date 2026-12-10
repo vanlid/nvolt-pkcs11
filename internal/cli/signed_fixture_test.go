@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"testing"
 
 	"github.com/iluxav/nvolt/internal/keyprovider"
@@ -198,7 +200,78 @@ func newSignedFixture(t *testing.T, org bool) *signedFixture {
 		f.clone(f.other)
 		f.as(f.laptop)
 	}
+	f.pin()
 	return f
+}
+
+// newMK is a random master key.
+func newMK(t *testing.T) []byte {
+	t.Helper()
+	mk := make([]byte, 32)
+	if _, err := rand.Read(mk); err != nil {
+		t.Fatal(err)
+	}
+	return mk
+}
+
+// apply writes signed writes (core) and commits them (org).
+func (f *signedFixture) apply(msg string, ws ...vaultops.SignedWrite) {
+	f.t.Helper()
+	if err := vaultops.Apply(vaultops.Changes{Writes: ws}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.gitCommitPush(msg)
+}
+
+// seedEnv creates env with secrets kv as the current home (a member)
+// through the core API, and returns its master key.
+func (f *signedFixture) seedEnv(env string, kv map[string]string) []byte {
+	f.t.Helper()
+	mk := newMK(f.t)
+	by := homeSigner(f.t, f.cur)
+	ws, err := f.open().CreateEnv(env, mk, by, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := vaultops.Apply(vaultops.Changes{Writes: ws}); err != nil {
+		f.t.Fatal(err)
+	}
+	keys := make([]string, 0, len(kv))
+	for k := range kv {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []vaultops.SignedWrite
+	for _, k := range keys {
+		w, err := f.open().PutSecret(env, k, kv[k], mk, by)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, w)
+	}
+	f.apply("seed "+env, out...)
+	return mk
+}
+
+// rotateCore rotates env from mk to a new key as the current home.
+func (f *signedFixture) rotateCore(env string, mk []byte) []byte {
+	f.t.Helper()
+	nk := newMK(f.t)
+	p, err := f.open().PrepareRotate(env, mk, nk, homeSigner(f.t, f.cur))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := vaultops.ApplyRotations(p); err != nil {
+		f.t.Fatal(err)
+	}
+	f.gitCommitPush("rotate " + env)
+	return nk
+}
+
+// pullOut runs pull as the current home.
+func (f *signedFixture) pullOut(env string) (string, error) {
+	f.t.Helper()
+	return captureStdout(func() error { return runPull(env, nil, false) })
 }
 
 // as switches to home h (environment and cwd).

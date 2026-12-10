@@ -8,6 +8,7 @@ import (
 	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/spf13/cobra"
 )
 
@@ -58,6 +59,29 @@ func runVaultShow() error {
 
 	// Show vault location
 	ui.PrintKeyValue("Vault Location", ui.Gray(vaultPath))
+
+	// Signed vault (release 1.0.25.4): its ID and every machine's status.
+	sc, err := openSigned(vaultPath, "")
+	if err != nil {
+		return err
+	}
+	status := map[string]string{}
+	if sc != nil {
+		defer sc.close()
+		fmt.Printf("Vault: signed, ID %s (%s)\n", sign.ShortVaultID(sc.sv.VaultID), sc.sv.VaultID)
+		ms, err := sc.sv.Machines()
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			status[m.Info.ID] = machineStatusLabel(m)
+		}
+		if err := sc.sv.Commit(sc.trustPath); err != nil {
+			return err
+		}
+	} else {
+		fmt.Println("Vault: unsigned")
+	}
 	fmt.Println()
 
 	// Get current machine info
@@ -103,6 +127,9 @@ func runVaultShow() error {
 			ui.PrintKeyValue("    Protection", keyprovider.FormatTags(keyprovider.MachineTags(m, "")))
 			ui.PrintKeyValue("    Fingerprint", ui.Gray(m.Fingerprint))
 			ui.PrintKeyValue("    Machine code", machineCodeLabel(m))
+			if st, ok := status[m.ID]; ok {
+				ui.PrintKeyValue("    Status", st)
+			}
 			ui.PrintKeyValue("    Created", ui.Gray(m.CreatedAt.Format(time.RFC3339)))
 			if m.Description != "" {
 				ui.PrintKeyValue("    Description", m.Description)

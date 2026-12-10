@@ -74,6 +74,12 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 		ui.Info(fmt.Sprintf("Loading projects: %s", ui.Cyan(strings.Join(projectNames, ", "))))
 	}
 
+	// Signed vaults (and the downgrade check of unsigned ones) first.
+	signedCtxs, err := openSignedProjects(projectsToLoad)
+	if err != nil {
+		return err
+	}
+
 	// Load this machine's decrypter ONCE for the whole run: for a PKCS#11
 	// machine this opens a single token session (one PIN entry) reused across
 	// every project's unwrap.
@@ -91,8 +97,26 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 
 	// Load and merge secrets from all projects
 	allSecrets := make(map[string]string)
-	for _, projectInfo := range projectsToLoad {
+	for i, projectInfo := range projectsToLoad {
 		paths := vault.GetVaultPaths(projectInfo.VaultPath, projectInfo.ProjectName)
+
+		if sc := signedCtxs[i]; sc != nil {
+			// Signed vault: same verified loader as pull.
+			got, err := signedSecrets(sc, environment, ck, pq)
+			if err != nil {
+				if skipLocalLayer(projectInfo, projects, err) {
+					continue
+				}
+				return fmt.Errorf("project '%s': %w", projectInfo.DisplayName, err)
+			}
+			if len(got) == 0 {
+				ui.Warning("%s", fmt.Sprintf("No secrets found for project '%s' in environment '%s'", projectInfo.DisplayName, environment))
+			}
+			for k, v := range got {
+				allSecrets[k] = v
+			}
+			continue
+		}
 
 		// Unwrap master key for this project
 		masterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)

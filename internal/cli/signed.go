@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/git"
@@ -277,6 +278,85 @@ func (c *signedCtx) close() {
 	if c != nil && c.keys != nil {
 		c.keys.close()
 	}
+}
+
+// openSignedProjects opens every project of a pull/run that is a signed
+// vault (nil for unsigned ones, after their downgrade check).
+func openSignedProjects(ps []ProjectResolvedInfo) ([]*signedCtx, error) {
+	out := make([]*signedCtx, len(ps))
+	for i, p := range ps {
+		sc, err := openSigned(p.VaultPath, p.ProjectName)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = sc
+	}
+	return out, nil
+}
+
+// signedSecrets reads every secret of env from a signed vault: this
+// machine's wrap (Signed.Unwrap: verified, current key) and each secret
+// (Signed.RevealSecret: verified, current key). Any file that fails fails
+// the read, with the core's text naming the file. The trust store learns
+// what was verified.
+func signedSecrets(sc *signedCtx, env string, ck hybrid.ClassicalKey, pq hybrid.PQKey) (map[string]string, error) {
+	mk, err := sc.sv.Unwrap(env, selfID(), ck, pq)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unwrap master key: %w", err)
+	}
+	defer clear(mk)
+	keys, err := secretKeys(sc.sv.SecretsDir, env)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, key := range keys {
+		v, err := sc.sv.RevealSecret(env, key, mk)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = v
+	}
+	if err := sc.sv.Commit(sc.trustPath); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// secretKeys lists the secret names of env (files <KEY>.enc.json), sorted.
+func secretKeys(secretsDir, env string) ([]string, error) {
+	ents, err := os.ReadDir(filepath.Join(secretsDir, env))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range ents {
+		if k, ok := strings.CutSuffix(e.Name(), ".enc.json"); ok && !e.IsDir() && k != "" {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// machineStatusLabel is a machine's status in a signed vault for listings:
+// member, pending, not a member, removed, or unverified (its file fails).
+func machineStatusLabel(m vaultops.MachineStatus) string {
+	if m.Problem != "" {
+		return "unverified"
+	}
+	switch m.Status {
+	case members.StatusMember:
+		return "member"
+	case members.StatusPending:
+		return "pending"
+	case members.StatusRemoved:
+		return "removed"
+	}
+	return "not a member"
 }
 
 // selfID is this machine's ID ("" when it has none).
