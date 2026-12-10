@@ -401,6 +401,11 @@ func pullAndPush(repoPath string, attempt int) (output string, err error) {
 	if err != nil {
 		return string(out), fmt.Errorf("failed to push: git push failed: %w\nOutput: %s", err, string(out))
 	}
+	// our own push is accepted history: the mark follows it, so a later
+	// rewrite of this very commit is caught too
+	if head, herr := HeadCommit(repoPath); herr == nil {
+		_ = MarkSeen(repoPath, head)
+	}
 	return "", nil
 }
 

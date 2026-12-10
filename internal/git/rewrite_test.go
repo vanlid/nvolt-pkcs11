@@ -2,6 +2,7 @@ package git
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,5 +103,66 @@ func TestCommitAndPushRefusesRewrittenRemote(t *testing.T) {
 	}
 	if out(t, f.a, "rev-parse", "HEAD") != before {
 		t.Fatal("commit not rolled back")
+	}
+}
+
+func TestAcceptRewrite(t *testing.T) {
+	f := newRaceFixture(t, false)
+	if err := SafePull(f.a); err != nil {
+		t.Fatal(err)
+	}
+	amendSeed(t, f)
+	if err := SafePull(f.a); !errors.Is(err, ErrHistoryRewritten) {
+		t.Fatalf("got %v", err)
+	}
+	info, err := RewriteStatus(f.a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Rewritten || len(info.Dropped) != 1 || !strings.HasSuffix(info.Dropped[0], "seed") {
+		t.Fatalf("info %+v", info)
+	}
+	if err := AcceptRewrite(f.a, info.Remote); err != nil {
+		t.Fatal(err)
+	}
+	if out(t, f.a, "rev-parse", "HEAD") != info.Remote {
+		t.Fatal("HEAD not at remote")
+	}
+	if err := SafePull(f.a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAcceptRewriteStaleAndLocalChanges(t *testing.T) {
+	f := newRaceFixture(t, false)
+	if err := SafePull(f.a); err != nil {
+		t.Fatal(err)
+	}
+	old := out(t, f.a, "rev-parse", "HEAD")
+	amendSeed(t, f)
+	file := filepath.Join(f.a, "local.txt")
+	write(t, file, "x\n")
+	info, err := RewriteStatus(f.a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.LocalChanges != 1 {
+		t.Fatalf("LocalChanges %d", info.LocalChanges)
+	}
+	mark := out(t, f.a, "rev-parse", markRef)
+	if err := AcceptRewrite(f.a, old); err == nil || !strings.Contains(err.Error(), "moved again") {
+		t.Fatalf("got %v", err)
+	}
+	if out(t, f.a, "rev-parse", markRef) != mark {
+		t.Fatal("mark moved")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("file gone")
+	}
+	if err := AcceptRewrite(f.a, info.Remote); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Fatal("file still there")
 	}
 }

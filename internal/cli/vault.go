@@ -405,5 +405,6 @@ func runVaultVerify() error {
 func init() {
 	vaultCmd.AddCommand(vaultShowCmd)
 	vaultCmd.AddCommand(vaultVerifyCmd)
+	vaultCmd.AddCommand(vaultAcceptRewriteCmd)
 	rootCmd.AddCommand(vaultCmd)
 }

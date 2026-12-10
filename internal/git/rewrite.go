@@ -50,43 +50,123 @@ func MarkSeen(repoPath, hash string) error {
 	return err
 }
 
+// markAndFetch initializes a missing mark from the upstream ref as it was
+// before the fetch, fetches, and returns the branch, the upstream ref name,
+// the mark ("" when none) and the new remote head.
+func markAndFetch(repoPath string) (branch, upstream, mark, head string, err error) {
+	branch, markRef, err := seenBranch(repoPath)
+	if err != nil {
+		return
+	}
+	if upstream, err = gitOut(repoPath, "rev-parse", "--symbolic-full-name", "@{u}"); err != nil {
+		return
+	}
+	mark = readRef(repoPath, markRef)
+	if mark == "" {
+		if mark = readRef(repoPath, upstream); mark != "" {
+			if _, err = gitOut(repoPath, "update-ref", markRef, mark); err != nil {
+				return
+			}
+		}
+	}
+	if _, err = gitOut(repoPath, "fetch", "-q"); err != nil {
+		err = fmt.Errorf("git fetch failed: %w", err)
+		return
+	}
+	head, err = gitOut(repoPath, "rev-parse", "--verify", upstream+"^{commit}")
+	return
+}
+
+func isAncestor(repoPath, a, b string) bool {
+	return exec.Command("git", "-C", repoPath, "merge-base", "--is-ancestor", a, b).Run() == nil
+}
+
 // FetchChecked fetches and requires the new remote head to be the mark (the
 // last remote head this clone accepted) or a descendant of it. A clone
 // without a mark takes it from the upstream ref as it was before the fetch.
 // It returns the new remote head and does not move the mark.
 func FetchChecked(repoPath string) (string, error) {
-	branch, markRef, err := seenBranch(repoPath)
+	branch, _, mark, head, err := markAndFetch(repoPath)
 	if err != nil {
 		return "", err
 	}
-	upstream, err := gitOut(repoPath, "rev-parse", "--symbolic-full-name", "@{u}")
-	if err != nil {
-		return "", err
+	if mark == "" || mark == head || isAncestor(repoPath, mark, head) {
+		return head, nil
 	}
-	mark := readRef(repoPath, markRef)
-	if mark == "" {
-		if mark = readRef(repoPath, upstream); mark != "" {
-			if _, err := gitOut(repoPath, "update-ref", markRef, mark); err != nil {
-				return "", err
+	short := mark
+	if len(short) > 7 {
+		short = short[:7]
+	}
+	return "", fmt.Errorf("%w: the remote branch %s no longer contains commit %s that this machine already pulled (force push or reset); nothing was pulled. If the rewrite was intended, review and accept it with 'pqvolt vault accept-rewrite'", ErrHistoryRewritten, branch, short)
+}
+
+// RewriteInfo describes a (possible) rewrite of the remote history.
+type RewriteInfo struct {
+	Rewritten    bool
+	Branch       string
+	Seen, Remote string
+	Dropped      []string // "<hash> <subject>" of commits this machine had and the remote no longer has
+	LocalChanges int      // changed files in the work tree plus files in unpushed commits
+}
+
+// RewriteStatus fetches (unchecked) and compares the remote head with the
+// mark. No state changes except the fetch.
+func RewriteStatus(repoPath string) (RewriteInfo, error) {
+	branch, _, mark, head, err := markAndFetch(repoPath)
+	if err != nil {
+		return RewriteInfo{}, err
+	}
+	info := RewriteInfo{Branch: branch, Seen: mark, Remote: head}
+	if mark == "" || mark == head || isAncestor(repoPath, mark, head) {
+		return info, nil
+	}
+	info.Rewritten = true
+	log, err := gitOut(repoPath, "log", "--format=%h %s", head+".."+mark)
+	if err != nil {
+		return info, err
+	}
+	for _, l := range strings.Split(log, "\n") {
+		if l != "" {
+			info.Dropped = append(info.Dropped, l)
+		}
+	}
+	files := map[string]bool{}
+	st, err := exec.Command("git", "-C", repoPath, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	if err != nil {
+		return info, fmt.Errorf("git status failed: %w", err)
+	}
+	for _, e := range strings.Split(string(st), "\x00") {
+		if len(e) > 3 {
+			files[e[3:]] = true
+		}
+	}
+	if d, err := gitOut(repoPath, "diff", "--name-only", mark, "HEAD"); err == nil {
+		for _, f := range strings.Split(d, "\n") {
+			if f != "" {
+				files[f] = true
 			}
 		}
 	}
-	if _, err := gitOut(repoPath, "fetch", "-q"); err != nil {
-		return "", fmt.Errorf("git fetch failed: %w", err)
-	}
-	head, err := gitOut(repoPath, "rev-parse", "--verify", upstream+"^{commit}")
+	info.LocalChanges = len(files)
+	return info, nil
+}
+
+// AcceptRewrite follows the rewritten history: refuses when the remote head
+// is no longer expectRemote, else hard-resets to it (local unpushed changes
+// are discarded), removes untracked files and moves the mark.
+func AcceptRewrite(repoPath, expectRemote string) error {
+	_, _, _, head, err := markAndFetch(repoPath)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if mark == "" || mark == head {
-		return head, nil
+	if head != expectRemote {
+		return fmt.Errorf("the remote moved again since the status was shown; run the command again")
 	}
-	if err := exec.Command("git", "-C", repoPath, "merge-base", "--is-ancestor", mark, head).Run(); err != nil {
-		short := mark
-		if len(short) > 7 {
-			short = short[:7]
-		}
-		return "", fmt.Errorf("%w: the remote branch %s no longer contains commit %s that this machine already pulled (force push or reset); nothing was pulled. If the rewrite was intended, review and accept it with 'pqvolt vault accept-rewrite'", ErrHistoryRewritten, branch, short)
+	if err := ResetHard(repoPath, expectRemote); err != nil {
+		return err
 	}
-	return head, nil
+	if _, err := gitOut(repoPath, "clean", "-fdq"); err != nil {
+		return err
+	}
+	return MarkSeen(repoPath, expectRemote)
 }
