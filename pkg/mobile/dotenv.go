@@ -53,7 +53,8 @@ type dotEnvPreviewJSON struct {
 func (c *Client) PreviewDotEnv(repoID, project, environment, text string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.refuseSigned(repoID, project, "Import .env", "pqvolt push -f .env -e "+environment); err != nil {
+	// Names only: the same in signed vaults once the vault ID is confirmed.
+	if err := c.checkSigned(repoID, project); err != nil {
 		return "", err
 	}
 	v, _, err := c.envVault(repoID, project, environment)
@@ -87,7 +88,8 @@ func (c *Client) PreviewDotEnv(repoID, project, environment, text string) (strin
 func (c *Client) ImportDotEnv(repoID, project, environment, text string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.refuseSigned(repoID, project, "Import .env", "pqvolt push -f .env -e "+environment); err != nil {
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
 		return err
 	}
 	v, _, err := c.envVault(repoID, project, environment)
@@ -97,6 +99,9 @@ func (c *Client) ImportDotEnv(repoID, project, environment, text string) error {
 	es, err := parseDotEnv(text)
 	if err != nil {
 		return err
+	}
+	if sr != nil {
+		return c.importDotEnvSigned(sr, repoID, project, environment, es)
 	}
 	mk, _, err := c.masterKey(repoID, project, environment)
 	if err != nil {
@@ -129,12 +134,16 @@ func (c *Client) ImportDotEnv(repoID, project, environment, text string) error {
 func (c *Client) ExportDotEnv(repoID, project, environment string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.refuseSigned(repoID, project, "Copy as .env", "pqvolt pull -e "+environment); err != nil {
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
 		return "", err
 	}
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
 		return "", err
+	}
+	if sr != nil {
+		return c.exportDotEnvSigned(sr, repoID, project, environment)
 	}
 	mk, _, err := c.masterKey(repoID, project, environment)
 	if err != nil {

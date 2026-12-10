@@ -180,7 +180,8 @@ func (c *Client) CreateEnvironment(repoID, project, environment, machineID strin
 	if err := c.sync(repoID); err != nil {
 		return err
 	}
-	if err := c.refuseSigned(repoID, project, "New environment", "pqvolt push -e "+environment); err != nil {
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
 		return err
 	}
 	v, _, err := c.envVault(repoID, project, environment)
@@ -200,6 +201,9 @@ func (c *Client) CreateEnvironment(repoID, project, environment, machineID strin
 			where = project + "/" + environment
 		}
 		return fmt.Errorf("environment %s already exists: ask a machine with access to grant this device", where)
+	}
+	if sr != nil {
+		return c.createEnvSigned(sr, repoID, project, environment, machineID, ck, s, sealedBlob)
 	}
 	epoch := c.lockEpoch()
 	m, err := ownRecord(v, machineID, ck, s, sealedBlob)
@@ -232,12 +236,16 @@ func (c *Client) CreateEnvironment(repoID, project, environment, machineID strin
 func (c *Client) Rotate(repoID, project, environment string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.refuseSigned(repoID, project, "Rotate key", "pqvolt rotate -e "+environment); err != nil {
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
 		return err
 	}
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
 		return err
+	}
+	if sr != nil {
+		return c.rotateSigned(sr, repoID, project, environment)
 	}
 	mk, self, err := c.masterKey(repoID, project, environment)
 	if err != nil {
@@ -260,28 +268,6 @@ func (c *Client) Rotate(repoID, project, environment string) error {
 	}
 	if err := c.storeKey(epoch, repoID, project, environment, self, newKey, nil); err != nil {
 		c.dropKey(repoID, project, environment) // the old key opens nothing now
-	}
-	return nil
-}
-
-// errSignedNotYet is the error of a 25.3 app operation that has no signed
-// variant yet (S5 follow-up) when the vault is signed: what it is and the
-// CLI command that does it there. Nothing has been written when it is
-// returned.
-func errSignedNotYet(what, cli string) error {
-	return fmt.Errorf("%s is not available for signed vaults in the app yet: use `%s` on a computer", what, cli)
-}
-
-// refuseSigned returns errSignedNotYet for a signed vault, the signed-vault
-// open error (vault ID not confirmed, downgrade) when there is one, and nil
-// for an unsigned vault.
-func (c *Client) refuseSigned(repoID, project, what, cli string) error {
-	sr, err := c.signedFor(repoID, project)
-	if err != nil {
-		return err
-	}
-	if sr != nil {
-		return errSignedNotYet(what, cli)
 	}
 	return nil
 }
@@ -326,6 +312,12 @@ type rmPlanJSON struct {
 // removalPlan collects what removing machineID would touch. selfID is this
 // device's machine ID in the repo ("" when it has none).
 func (c *Client) removalPlan(repoID, machineID, selfID string) (*rmPlanJSON, []rmEnv, vaultops.Vault, error) {
+	return c.removalPlanFor(nil, repoID, machineID, selfID)
+}
+
+// removalPlanFor is removalPlan; sr non-nil (a signed vault) counts as
+// holders only the wraps that verify (signedHoldersAfter).
+func (c *Client) removalPlanFor(sr *signedRepo, repoID, machineID, selfID string) (*rmPlanJSON, []rmEnv, vaultops.Vault, error) {
 	if err := checkName("machine id", machineID); err != nil {
 		return nil, nil, vaultops.Vault{}, err
 	}
@@ -387,7 +379,15 @@ func (c *Client) removalPlan(repoID, machineID, selfID string) (*rmPlanJSON, []r
 			if !fileExists(filepath.Join(v.WrappedKeysDir, env, machineID+".json")) {
 				continue
 			}
-			holders, err := v.HoldersAfter(env, []string{machineID})
+			var holders []string
+			if sr == nil {
+				holders, err = v.HoldersAfter(env, []string{machineID})
+			} else {
+				var esr *signedRepo
+				if esr, err = c.signedFor(repoID, project); err == nil {
+					holders, err = signedHoldersAfter(esr.sv, env, []string{machineID})
+				}
+			}
 			if err != nil {
 				return nil, nil, root, fmt.Errorf("%s: %w", env, err)
 			}
@@ -439,10 +439,11 @@ func (c *Client) removalPlan(repoID, machineID, selfID string) (*rmPlanJSON, []r
 func (c *Client) RemoveMachinePlan(repoID, machineID, selfID string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.refuseSigned(repoID, "", "Remove machine", "pqvolt machine rm "+machineID); err != nil {
+	sr, err := c.signedFor(repoID, "")
+	if err != nil {
 		return "", err
 	}
-	plan, _, _, err := c.removalPlan(repoID, machineID, selfID)
+	plan, _, _, err := c.removalPlanFor(sr, repoID, machineID, selfID)
 	if err != nil {
 		return "", err
 	}
@@ -471,10 +472,11 @@ func (c *Client) RemoveMachine(repoID, machineID, selfID string, rotate bool, ck
 	if err := c.sync(repoID); err != nil {
 		return err
 	}
-	if err := c.refuseSigned(repoID, "", "Remove machine", "pqvolt machine rm "+machineID); err != nil {
+	sr, err := c.signedFor(repoID, "")
+	if err != nil {
 		return err
 	}
-	plan, envs, root, err := c.removalPlan(repoID, machineID, selfID)
+	plan, envs, root, err := c.removalPlanFor(sr, repoID, machineID, selfID)
 	if err != nil {
 		return err
 	}
@@ -483,6 +485,9 @@ func (c *Client) RemoveMachine(repoID, machineID, selfID string, rotate bool, ck
 	}
 	if rotate && !plan.CanRotate {
 		return fmt.Errorf("remove machine: %s", plan.RotateReason)
+	}
+	if sr != nil {
+		return c.removeMachineSigned(sr, envs, repoID, machineID, selfID, rotate, ck, s, sealedBlob)
 	}
 	ch := vaultops.Changes{Remove: []string{filepath.Join(root.MachinesDir, machineID+".json")}}
 	if !rotate {
