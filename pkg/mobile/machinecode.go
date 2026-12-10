@@ -2,14 +2,17 @@ package mobile
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/link"
+	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 )
 
@@ -57,6 +60,14 @@ type ownMachineJSON struct {
 	Link      string `json:"link"`
 	InVault   bool   `json:"in_vault"`
 	VaultCode string `json:"vault_code"`
+	// Signed vaults only (absent otherwise): the fingerprint of this
+	// device's own signing key (its local seed copy, opened with its own
+	// keys) and of the signing key its machine file in the vault publishes.
+	// A member vouching for this device compares signing_fp with what its
+	// grant confirmation shows; they differ from each other when someone
+	// replaced the signing block in git.
+	SigningFP      string `json:"signing_fp,omitempty"`
+	VaultSigningFP string `json:"vault_signing_fp,omitempty"`
 }
 
 // OwnMachine returns this device's machine QR for repoID as JSON
@@ -97,7 +108,7 @@ func (c *Client) OwnMachine(repoID, machineID string, ck ClassicalKey, s Sealer,
 	if err != nil {
 		return "", fmt.Errorf("machine QR: %w", err)
 	}
-	_, ek, err := hybrid.NewMLKEMKeyFromSeed(seed)
+	pq, ek, err := hybrid.NewMLKEMKeyFromSeed(seed)
 	clear(seed)
 	if err != nil {
 		return "", fmt.Errorf("machine QR: %w", err)
@@ -123,6 +134,40 @@ func (c *Client) OwnMachine(repoID, machineID string, ck ClassicalKey, s Sealer,
 		}
 		out.InVault = true
 		out.VaultCode, _ = vaultops.MachineCode(m)
+		if m.Signing != nil {
+			out.VaultSigningFP = m.Signing.Fingerprint
+		}
+	}
+	if out.InVault && vaultops.IsSigned(v) {
+		out.SigningFP = c.ownSigningFP(repoID, machineID, ck, pq)
 	}
 	return jsonString(out)
+}
+
+// ownSigningFP is the fingerprint of this device's own signing key in
+// repoID: its local wrapped-seed copy (made at Join / TrustVault), opened
+// with ck and pq, never the machine file's block. "" when there is no local
+// copy or it does not open.
+func (c *Client) ownSigningFP(repoID, machineID string, ck ClassicalKey, pq hybrid.PQKey) string {
+	w, err := c.readLocalSeed(repoID, machineID)
+	if err != nil || w == nil || w.Scheme != members.SeedScheme {
+		return ""
+	}
+	dec := func(s string) []byte { b, _ := base64.StdEncoding.DecodeString(s); return b }
+	sealed := &hybrid.Sealed{
+		ClassicalAlg: w.Classical.Alg, ClassicalCT: dec(w.Classical.CT),
+		PQAlg: w.PQ.Alg, PQCT: dec(w.PQ.CT),
+		Nonce: dec(w.Nonce), Ciphertext: dec(w.Wrapped),
+	}
+	seed, err := hybrid.UnwrapSigningSeed(sealed, machineID, ck, pq)
+	if err != nil {
+		return ""
+	}
+	defer clear(seed)
+	k, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		return ""
+	}
+	defer k.Wipe()
+	return k.Public().Fingerprint()
 }

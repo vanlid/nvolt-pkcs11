@@ -116,3 +116,13 @@ func ParseLink(uri string) (string, error) {
 func BuildLink(repoURL, githubToken string) (string, error) {
 	return link.Encode(link.Link{Repo: repoURL, Token: githubToken})
 }
+
+// BuildLinkWithVault is BuildLink for a signed vault: the link also carries
+// the vault ID (nvolt://add?repo=<repo>&vault=<vault ID>[&token=<token>]),
+// so the device that scans it pins that ID (AddRepoWithVault) instead of
+// asking. The apps pass the ID this device pinned (VaultStatus "vault_id"
+// with "pinned"), never one read from repo content alone. vaultID "" is
+// BuildLink. The same builder as `pqvolt mobile link` (link.Encode).
+func BuildLinkWithVault(repoURL, vaultID, githubToken string) (string, error) {
+	return link.Encode(link.Link{Repo: repoURL, VaultID: vaultID, Token: githubToken})
+}

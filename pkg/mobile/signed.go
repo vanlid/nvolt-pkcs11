@@ -556,3 +556,26 @@ func (c *Client) publishPendingSigning(repoID, machineID string) error {
 	}
 	return c.writeLocalSeed(repoID, machineID, signed.Signing.WrappedSeed)
 }
+
+// ForgetTrust is `pqvolt vault forget-trust` for the apps: it removes this
+// device's trust store for the repo's vault (the pinned vault ID, the keys,
+// removals and key chains it remembered) and drops the repo's unlocked keys.
+// Use only when the vault was deliberately deleted and re-created at the
+// same remote (a pinned location refuses any other vault for ever). The next
+// operation then needs the vault ID confirmed again (VaultStatus, then
+// TrustVault), as on a first contact. Nothing pinned (or an unsigned vault):
+// nothing to do, no error. The clone and this device's identity stay.
+func (c *Client) ForgetTrust(repoID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, err := c.findRepo(repoID)
+	if err != nil {
+		return err
+	}
+	tp := c.trustPath(c.trustLocation(r))
+	if err := os.Remove(tp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	c.dropRepoKeys(r.ID)
+	return nil
+}
