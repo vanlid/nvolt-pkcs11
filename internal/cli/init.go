@@ -298,7 +298,7 @@ func initLocalModeFor(pending *pendingMachine, opts initOpts) (err error) {
 		}
 		if sc != nil {
 			defer sc.close()
-			return errSignedNotYet
+			return joinSigned(sc, pending, "", &settled)
 		}
 		if opts.vaultID != "" {
 			return errVaultIDUnsigned
@@ -578,7 +578,7 @@ func globalSigned(repoPath string, opts initOpts, pending *pendingMachine, settl
 			return true, err
 		}
 		defer sc.close()
-		return true, errSignedNotYet
+		return true, joinSigned(sc, pending, repoPath, settled)
 	case opts.vaultID != "" && newVault:
 		*signedPath = true
 		return true, errVaultIDNewVault
@@ -594,6 +594,107 @@ func globalSigned(repoPath string, opts initOpts, pending *pendingMachine, settl
 		return true, err
 	}
 	return false, nil
+}
+
+// joinSigned registers this machine in a signed vault whose ID was just
+// confirmed (sc): a pq key and signing block (added when missing), then its
+// self-signed machine file (vault.PublishMachineSigned). The machine is not
+// a member until a member grants (which vouches) or vouches for it. repoPath
+// is the org clone ("" for a project vault): committed and pushed.
+func joinSigned(sc *signedCtx, pending *pendingMachine, repoPath string, settled *bool) (err error) {
+	paths := vault.GetVaultPaths(sc.vaultPath, "")
+	machineInfo, _, err := settleIdentity(paths, pending, repoPath == "")
+	if err != nil {
+		return err
+	}
+	*settled = true
+	mi, err := signingIdentity(machineInfo)
+	if err != nil {
+		return err
+	}
+	var cp *git.Checkpoint
+	if repoPath != "" {
+		if cp, err = git.NewCheckpoint(repoPath); err != nil {
+			return err
+		}
+		defer func() {
+			if err == nil {
+				return
+			}
+			if rerr := cp.Rollback(); rerr != nil {
+				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
+			}
+		}()
+	}
+	published, err := publishOwnMachine(sc, mi)
+	if err != nil {
+		return err
+	}
+	if repoPath != "" {
+		unpushed, _ := git.HasUnpushedCommits(repoPath)
+		if published || unpushed {
+			ui.Step("Committing machine to repository")
+			if err := git.CommitAndPush(repoPath, fmt.Sprintf("Add machine %s to vault", mi.ID), vault.MachinesDir); err != nil {
+				return fmt.Errorf("failed to commit and push machine: %w", err)
+			}
+			ui.Success("Machine committed and pushed")
+		}
+	}
+	if err := sc.commit(); err != nil {
+		return err
+	}
+	if published {
+		ui.Success("Machine added to vault")
+	} else {
+		ui.Success("Machine already registered in vault")
+	}
+	ui.Info("%s", fmt.Sprintf("Signed vault %s (%s)", sign.ShortVaultID(sc.sv.VaultID), sc.sv.VaultID))
+	switch sc.sv.State.StatusOf(mi.ID) {
+	case members.StatusMember:
+	case members.StatusPending:
+		ui.Info("%s", fmt.Sprintf("Ask a member to vouch for this machine: pqvolt machine vouch %s", mi.ID))
+	default:
+		ui.Info("%s", fmt.Sprintf("Ask a member to grant you: pqvolt machine grant %s -e <env> (this also vouches for this machine)", mi.ID))
+	}
+	ui.Section("Next steps:")
+	if repoPath != "" {
+		ui.PrintGlobalUsage()
+	} else {
+		ui.PrintBasicUsage()
+	}
+	return nil
+}
+
+// publishOwnMachine publishes this machine's self-signed machine file in
+// the signed vault sc unless the vault already holds one that verifies with
+// this machine's current keys. A member whose vault entry names another
+// signing key is refused (that change needs its previous key).
+func publishOwnMachine(sc *signedCtx, mi *types.MachineInfo) (bool, error) {
+	paths := vault.GetVaultPaths(sc.vaultPath, "")
+	if data, err := os.ReadFile(paths.GetMachineInfoPath(mi.ID)); err == nil {
+		if m, pub, verr := members.VerifyMachineFile(data, mi.ID, sc.sv.VaultID); verr == nil &&
+			members.PublicOf(pub) == mi.Signing.Public && m.PQ != nil && mi.PQ != nil &&
+			m.PQ.PublicKey == mi.PQ.PublicKey && m.PublicKey == mi.PublicKey {
+			return false, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if sc.sv.State.StatusOf(mi.ID) == members.StatusMember {
+		if cur, ok := sc.sv.State.KeyOf(mi.ID); ok {
+			if own, err := members.PublicFrom(mi.Signing.Public); err != nil || !cur.Equal(own) {
+				return false, fmt.Errorf("signed vault: the vault lists another signing key for machine %s than this machine's; refusing to replace it", mi.ID)
+			}
+		}
+	}
+	signer, err := sc.keys.signer()
+	if err != nil {
+		return false, err
+	}
+	if err := vault.PublishMachineSigned(paths, mi, signer.Key, sc.sv.VaultID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // createSignedGlobal creates a signed org vault in the clone repoPath,

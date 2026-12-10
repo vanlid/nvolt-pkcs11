@@ -320,3 +320,32 @@ func (f *signedFixture) assertClean() {
 		f.t.Fatalf("VerifyAll: %+v", ps)
 	}
 }
+
+// redirectGitHub makes `git clone git@github.com:acme/vault.git` (what
+// `join acme/vault` clones) clone the fixture's bare remote.
+func (f *signedFixture) redirectGitHub() {
+	f.t.Helper()
+	cfg := os.Getenv("GIT_CONFIG_GLOBAL")
+	fh, err := os.OpenFile(cfg, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer fh.Close()
+	if _, err := fh.WriteString("[url \"" + f.bare + "\"]\n\tinsteadOf = git@github.com:acme/vault.git\n"); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// repoArg is the init/join argument: "acme/vault" (org) or "" (project).
+func (f *signedFixture) repoArg() string {
+	if f.org {
+		return "acme/vault"
+	}
+	return ""
+}
+
+// join runs `join` as the current home with stdin input.
+func (f *signedFixture) join(input string, opts initOpts) (string, error) {
+	f.t.Helper()
+	return withStdin(f.t, input, func() error { return runInit(f.repoArg(), nil, opts) })
+}
