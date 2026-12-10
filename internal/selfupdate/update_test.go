@@ -281,3 +281,19 @@ func assertOnly(t *testing.T, dir string, names ...string) {
 		t.Fatalf("%s holds %v, want %v", dir, got, names)
 	}
 }
+
+// Only the rolling dev release (tag "dev") is read by its title, and only as
+// a dev version: another tag that is not a version, or a "dev" release titled
+// like a stable release, is not a candidate.
+func TestCheckReadsOnlyTheDevReleaseByTitle(t *testing.T) {
+	src := &fakeSource{}
+	src.addRelease("not-a-version", "v1.0.99.1-p11", true, bins("odd"), linuxBins)
+	src.addRelease("dev", "v1.0.99.2-p11", true, bins("devstable"), linuxBins)
+	p, err := newUpdater(t, src, "v1.0.25.2-p11", "", VariantPlain).Check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.UpdateAvailable() {
+		t.Fatalf("picked %s from a release that is not a version tag", p.Manifest.Version)
+	}
+}

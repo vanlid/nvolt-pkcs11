@@ -45,16 +45,23 @@ type Plan struct {
 func (p *Plan) UpdateAvailable() bool { return p != nil && p.Manifest != nil }
 
 // releaseVersion: the tag, or for the rolling dev release (tag "dev") the
-// title, which carries the full dev version.
+// title, which carries the full dev version. Only that release is read by its
+// title, and only as a dev version; any other release must be tagged with its
+// version.
 func releaseVersion(r Release) (Version, bool) {
 	if v, err := ParseVersion(r.Tag); err == nil {
 		return v, true
 	}
-	if v, err := ParseVersion(r.Name); err == nil {
-		return v, true
+	if r.Tag == devReleaseTag {
+		if v, err := ParseVersion(r.Name); err == nil && v.Channel == Dev {
+			return v, true
+		}
 	}
 	return Version{}, false
 }
+
+// devReleaseTag is the tag of the rolling dev release (release.yml).
+const devReleaseTag = "dev"
 
 // Check lists the releases and picks the newest one this binary may update
 // to (FollowChannel/Allowed) whose release.json names a binary of this
