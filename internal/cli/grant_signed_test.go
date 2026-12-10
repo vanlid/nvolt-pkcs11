@@ -10,6 +10,7 @@ import (
 	nvcrypto "github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/members"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -171,5 +172,38 @@ func TestGrantUnsignedUnchanged(t *testing.T) {
 	hp, _ := vault.GetHomePaths()
 	if _, err := os.Stat(filepath.Join(hp.Root, "trust")); !os.IsNotExist(err) {
 		t.Fatal("trust store written for an unsigned vault")
+	}
+}
+
+// --fingerprint (machine code, 25.3) also binds a signed grant: a code that
+// is not the record's grants and vouches nothing; the right one goes on to
+// the vouch. The vouch prompt shows the machine code too.
+func TestGrantSignedFingerprint(t *testing.T) {
+	f := newSignedFixture(t, false)
+	f.seedEnv("prod", map[string]string{"API_KEY": "s3cret"})
+	f.joinOther()
+	code, err := vaultops.MachineCode(f.other.mi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := vaultops.MachineCode(f.laptop.mi)
+	if err != nil || wrong == code {
+		t.Fatalf("laptop code %q, %v", wrong, err)
+	}
+	before := snapshot(t, f.root())
+	withGrantFingerprint(t, wrong)
+	if _, err := f.grant("y\n", f.other.mi.ID, "prod", true, false); err == nil || !strings.Contains(err.Error(), "does not match --fingerprint") {
+		t.Fatalf("mismatching --fingerprint: %v", err)
+	}
+	assertUnchanged(t, "refused grant", before, snapshot(t, f.root()))
+	machineGrantFingerprint = code
+	out, err := f.grant("y\n", f.other.mi.ID, "prod", false, false)
+	if err != nil {
+		t.Fatalf("grant: %v\n%s", err, out)
+	}
+	for _, want := range []string{"Machine code matches --fingerprint", "Machine code", code, "Access granted"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output lacks %q:\n%s", want, out)
+		}
 	}
 }

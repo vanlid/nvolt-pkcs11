@@ -91,7 +91,8 @@ func verifiedMachineFile(sc *signedCtx, id string) (*types.MachineInfo, error) {
 }
 
 // printMachineKeys shows what a vouch pins: ID, hostname, signing,
-// classical and pq fingerprints.
+// classical and pq fingerprints, and the machine code the device shows
+// (`pqvolt machine show`, the apps' own machine QR).
 func printMachineKeys(m *types.MachineInfo) {
 	fmt.Println()
 	ui.PrintKeyValue("  Machine", ui.Cyan(m.ID))
@@ -103,6 +104,7 @@ func printMachineKeys(m *types.MachineInfo) {
 	if m.PQ != nil {
 		ui.PrintKeyValue("  PQ key", m.PQ.Fingerprint)
 	}
+	ui.PrintKeyValue("  Machine code", machineCodeLabel(m))
 }
 
 // grantSigned is `machine grant` in a signed vault. A member or pending
@@ -126,6 +128,9 @@ func grantSigned(sc *signedCtx, id, env, project string, yes, readmit bool) (err
 	switch st {
 	case members.StatusMember, members.StatusPending:
 		ui.PrintKeyValue("  Machine", ui.Cyan(id))
+		if m, err := verifiedMachineFile(sc, id); err == nil {
+			ui.PrintKeyValue("  Machine code", machineCodeLabel(m))
+		}
 		if !yes {
 			fmt.Printf("\n%s ", ui.Yellow("Are you sure you want to grant access?"))
 			if !askYesNo("(y/n): ") {

@@ -780,6 +780,14 @@ func runMachineGrantWith(machineID, environment, project string, yes, readmit bo
 		return err
 	} else if sc != nil {
 		defer sc.close()
+		// --fingerprint binds a signed grant to the device too: a
+		// mismatching machine code grants (and vouches) nothing.
+		if machineGrantFingerprint != "" {
+			if _, err := grantMachineCode(paths, machineID); err != nil {
+				return err
+			}
+			ui.Success("Machine code matches --fingerprint")
+		}
 		return grantSigned(sc, machineID, environment, project, yes, readmit)
 	}
 
