@@ -1133,4 +1133,81 @@ class FlowsTest {
         headerSync().assertIsEnabled()
         headerPush().assertIsEnabled()
     }
+
+    // --- 25.3: Edit for a revealed value -------------------------------------------
+
+    private fun revealAndEdit(h: Harness) {
+        openSecret()
+        absent("Edit") // only while the value is revealed
+        click("Reveal")
+        seen("s3cret-value")
+        click("Edit")
+        assertEquals("Edit fills New value", "s3cret-value".length, draftLength())
+        assertTrue(h.state.editFilled)
+    }
+
+    @Test
+    fun editFillsNewValueAndHideDropsIt() {
+        val h = show(joined())
+        revealAndEdit(h)
+        click("Hide")
+        assertEquals("Hide drops the Edit draft", 0, draftLength())
+        absent("Edit")
+        assertTrue(!h.state.editFilled)
+    }
+
+    @Test
+    fun editDraftDroppedOnAutoHide() {
+        val h = show(joined())
+        revealAndEdit(h)
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(29_000)
+        assertEquals("still within 30 s", 12, draftLength())
+        rule.mainClock.advanceTimeBy(2_000)
+        absent("s3cret-value")
+        assertEquals("the 30 s auto-hide drops the Edit draft", 0, draftLength())
+        assertTrue(!h.state.editFilled)
+    }
+
+    @Test
+    fun editDraftDroppedOnLockAndStop() {
+        val h = show(joined())
+        revealAndEdit(h)
+        rule.runOnIdle { h.state.lock() }
+        absent("s3cret-value")
+        assertEquals("Lock drops the Edit draft", 0, draftLength())
+
+        click("Reveal")
+        click("Edit")
+        assertEquals(12, draftLength())
+        rule.runOnIdle { h.state.onStop() }
+        assertEquals("stop drops the Edit draft", 0, draftLength())
+    }
+
+    @Test
+    fun editedDraftSavesAndLeavingDropsIt() {
+        val h = show(joined())
+        revealAndEdit(h)
+        click("Back")
+        click("API_KEY")
+        assertEquals("leaving the screen drops the Edit draft", 0, draftLength())
+        click("Reveal")
+        click("Edit")
+        click("Save")
+        assertEquals("s3cret-value", h.client.values["API_KEY"])
+        assertEquals(0, draftLength())
+    }
+
+    /** A draft the user only typed keeps the rc2 behaviour: Hide does not drop it. */
+    @Test
+    fun typedDraftSurvivesHide() {
+        show(joined())
+        openSecret()
+        rule.onNodeWithText("New value").performTextInput("v2")
+        click("Reveal")
+        click("Hide")
+        assertEquals(2, draftLength())
+    }
+
+
 }

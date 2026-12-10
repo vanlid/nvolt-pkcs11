@@ -3,6 +3,9 @@ package dev.vanlid.pqvolt.ui
 import android.content.ClipData
 import android.content.ClipDescription
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -49,10 +52,11 @@ class AppFlowsTest {
         client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
     }
 
+    private lateinit var state: AppState
+
     private fun launch() {
-        scenario = AppUnderTest.launch(
-            AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids, hostTokens = MemHostTokenStore()),
-        )
+        state = AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids, hostTokens = MemHostTokenStore())
+        scenario = AppUnderTest.launch(state)
     }
 
     /**
@@ -250,4 +254,31 @@ class AppFlowsTest {
         reveal()
         assertEquals(2, client.calls.count { it == "unlock" })
     }
+
+    // --- 25.3: Edit and Show QR -----------------------------------------------------
+
+    /** Edit fills New value; Hide drops that draft; so does going to the background. */
+    @Test
+    fun editDraftDroppedOnHideAndBackground() {
+        joined()
+        launch()
+        openSecret()
+        reveal()
+        rule.clickText("Edit")
+        rule.waitUntil(WAIT_MS) { state.editFilled }
+        val drops = state.editDrops
+        rule.clickText("Hide")
+        rule.waitUntil(WAIT_MS) { !state.editFilled && state.editDrops == drops + 1 }
+        rule.waitGone("Edit")
+
+        reveal()
+        rule.clickText("Edit")
+        rule.waitUntil(WAIT_MS) { state.editFilled }
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        rule.waitUntil(WAIT_MS) { !state.editFilled }
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        rule.waitGone("s3cret-value")
+    }
+
+
 }

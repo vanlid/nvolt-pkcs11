@@ -185,8 +185,12 @@ class AppState(
 
     fun isUnlocked(repoId: String, project: String, env: String) = EnvRef(repoId, project, env) in unlocked
 
-    /** Lock button: zeroes every unlocked environment's key (Go Client.Lock); the next reveal asks again. */
+    /**
+     * Lock button: zeroes every unlocked environment's key (Go Client.Lock); the next reveal asks again.
+     * The shown value (and a draft Edit filled from it) goes too.
+     */
     fun lock() = launchOp {
+        dropSecrets()
         unlocked = emptySet()
         val c = client ?: return@launchOp
         withContext(io) { c.lock() }
@@ -201,6 +205,17 @@ class AppState(
     var revealed by mutableStateOf<String?>(null); private set
     /** Bumped on every [onStop]; screens key typed drafts on it so they are dropped too. */
     var stops by mutableStateOf(0); private set
+
+    /**
+     * The Secret screen's "New value" draft holds what Edit copied from [revealed].
+     * Such a draft lives exactly as long as the value: Hide, the 30 s auto-hide,
+     * Lock, stop, leaving the screen and Save drop it ([editDrops]). A draft the
+     * user only typed keeps the rc2 behaviour (dropped on stop, leave and Save).
+     */
+    var editFilled by mutableStateOf(false); private set
+    /** Bumped whenever an Edit-filled draft is dropped; the Secret screen keys its draft on it. */
+    var editDrops by mutableStateOf(0); private set
+
 
     fun start() = launchOp {
         val (der, name) = withContext(io) { device.publicDer() to device.name }
@@ -552,7 +567,18 @@ class AppState(
     }
 
     fun hide() {
-        revealed = null
+        dropSecrets()
+    }
+
+    /**
+     * Edit: the revealed value for the "New value" draft (null when nothing is
+     * revealed: the button is shown only while it is). The draft it fills is
+     * dropped together with the value ([editDrops]).
+     */
+    fun edit(): String? {
+        val v = revealed ?: return null
+        editFilled = true
+        return v
     }
 
     /** Put in the local clone (Push publishes it). */
@@ -560,7 +586,7 @@ class AppState(
     fun save(s: Screen.Secret, key: String, value: String, onSaved: () -> Unit = {}) = launchOp(s.repoId) {
         val gen = stops
         withUnlock(s.repoId, s.project, s.env) { it.put(s.repoId, s.project, s.env, key, value) }
-        revealed = null
+        dropSecrets()
         markUnpushed(s.repoId)
         message = UiMessage("Saved $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
         if (stops != gen || screen != s) return@launchOp
@@ -751,6 +777,10 @@ class AppState(
 
     private fun dropSecrets() {
         revealed = null
+        if (editFilled) {
+            editFilled = false
+            editDrops++
+        }
     }
 
     private suspend fun reloadCurrent() {
