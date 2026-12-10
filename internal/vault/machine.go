@@ -205,15 +205,15 @@ func AddMachineToVault(paths *Paths, machineInfo *types.MachineInfo) error {
 	// The core writes machines/<id>.json and, for a P-256 or pq machine, the
 	// fail-closed hybrid marker first. An unsigned vault never carries the
 	// signing block (release 1.0.25.4) that machine-info.json may hold.
-	return coreVault(paths).AddMachine(publicMachineInfo(machineInfo))
+	return coreVault(paths).AddMachine(PublicMachineInfo(machineInfo))
 }
 
-// publicMachineInfo is machineInfo as it goes into a shared vault:
+// PublicMachineInfo is machineInfo as it goes into a shared vault:
 // key_source.path is a local file path (this machine's SSH key) and
 // key_source.fido2_pin a local PIN-entry preference: they mean nothing
 // elsewhere and stay out of the shared vault. The signing block is dropped
 // too (PublishMachineSigned adds it back in signed vaults).
-func publicMachineInfo(machineInfo *types.MachineInfo) *types.MachineInfo {
+func PublicMachineInfo(machineInfo *types.MachineInfo) *types.MachineInfo {
 	if machineInfo == nil {
 		return nil
 	}
@@ -241,7 +241,7 @@ func PublishMachineSigned(paths *Paths, mi *types.MachineInfo, signer *sign.Priv
 	if signer == nil || members.PublicOf(signer.Public()) != mi.Signing.Public {
 		return errors.New("publish machine: the signing key is not the machine's signing key")
 	}
-	pub := publicMachineInfo(mi)
+	pub := PublicMachineInfo(mi)
 	pub.Signing = mi.Signing
 	b, err := json.Marshal(pub)
 	if err != nil {

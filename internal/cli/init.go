@@ -1,13 +1,19 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/iluxav/nvolt/internal/git"
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/members"
+	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
+	"github.com/iluxav/nvolt/pkg/types"
 	"github.com/spf13/cobra"
 )
 
@@ -34,8 +40,111 @@ This command will:
 			return err
 		}
 
-		return runInit(repo, opts)
+		return runInit(repo, opts, initOptsFromFlags(cmd))
 	},
+}
+
+// initOpts are init/join's signed-vault options (release 1.0.25.4).
+type initOpts struct {
+	unsigned bool   // --unsigned: create an unsigned, upstream-compatible vault
+	vaultID  string // --vault-id: the signed vault ID a script expects
+}
+
+// addSignedInitFlags registers --unsigned and --vault-id on init and join.
+func addSignedInitFlags(cmd *cobra.Command) {
+	cmd.Flags().Bool("unsigned", false, "Create an unsigned, upstream-compatible vault (no signatures)")
+	cmd.Flags().String("vault-id", "", "Expected vault ID of a signed vault (scripts)")
+}
+
+func initOptsFromFlags(cmd *cobra.Command) initOpts {
+	unsigned, _ := cmd.Flags().GetBool("unsigned")
+	id, _ := cmd.Flags().GetString("vault-id")
+	return initOpts{unsigned: unsigned, vaultID: id}
+}
+
+// errUnsignedExisting: --unsigned names the format of a new vault only.
+var errUnsignedExisting = errors.New("--unsigned only applies when a new vault is created; this vault already exists")
+
+// errVaultIDNewVault: --vault-id expects to join a signed vault, but there is
+// none here yet (a script must not create a new vault instead).
+var errVaultIDUnsigned = errors.New("--vault-id: this vault is not signed (refusing: a script that expects a signed vault must not join an unsigned one)")
+
+// errVaultIDNewVault: --vault-id expects to join a signed vault, but there is
+// none here yet (a script must not create a new vault instead).
+var errVaultIDNewVault = errors.New("--vault-id: there is no vault here yet to check it against (create one without --vault-id)")
+
+// ensurePQForSigning gives this machine a post-quantum key through the
+// `machine upgrade` path when it has none (signed vaults need one).
+func ensurePQForSigning(mi *types.MachineInfo) (*types.MachineInfo, error) {
+	if mi.PQ != nil {
+		return mi, nil
+	}
+	ui.Info("Adding a post-quantum key to this machine (signed vaults need one)")
+	if err := runMachineUpgradeOpts("", false, true); err != nil {
+		return nil, fmt.Errorf("%w\n  (%v)", keyprovider.ErrNoPQForSigning, err)
+	}
+	up, err := vault.LoadMachineInfo()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load machine info: %w", err)
+	}
+	if up.PQ == nil {
+		return nil, keyprovider.ErrNoPQForSigning
+	}
+	return up, nil
+}
+
+// signingIdentity makes sure this machine can sign: a pq key (added when
+// missing) and a signing block. keys opens the signer later.
+func signingIdentity(mi *types.MachineInfo) (*types.MachineInfo, error) {
+	mi, err := ensurePQForSigning(mi)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := keyprovider.EnsureSigningInfo(mi); err != nil {
+		return nil, err
+	}
+	return mi, nil
+}
+
+// createSignedVault writes a new signed vault at vaultPath (vaultops
+// InitSigned: throwaway root, genesis with this machine only) and pins its
+// vault ID in this machine's trust store.
+func createSignedVault(vaultPath string, mi *types.MachineInfo, keys *machineKeys) (string, error) {
+	signer, err := keys.signer()
+	if err != nil {
+		return "", err
+	}
+	layout := members.LayoutProject
+	if vault.IsGlobalMode(vaultPath) {
+		layout = members.LayoutOrg
+	}
+	first := vault.PublicMachineInfo(mi)
+	first.Signing = mi.Signing
+	id, ch, err := vaultops.InitSigned(coreVaultFor(vaultPath, signedProject(vaultPath, "")), layout, first, signer)
+	if err != nil {
+		return "", err
+	}
+	if err := vaultops.Apply(ch); err != nil {
+		return "", err
+	}
+	if err := pinVaultID(vaultPath, id); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// forgetPin removes the trust file of vaultPath (a vault this run created
+// and then rolled back).
+func forgetPin(vaultPath string) {
+	if loc, err := vaultLocation(vaultPath); err == nil {
+		if tp, err := vault.TrustPath(loc); err == nil {
+			_ = os.Remove(tp)
+		}
+	}
+}
+
+func printSignedCreated(id string) {
+	ui.Success("%s", fmt.Sprintf("Signed vault created. Vault ID: %s (%s)", sign.ShortVaultID(id), id))
 }
 
 // pkcs11EnrollOpts carries the --pkcs11 enrollment parameters for init/join.
@@ -84,7 +193,7 @@ func pkcs11OptsFromFlags(cmd *cobra.Command) (*pkcs11EnrollOpts, error) {
 	return &pkcs11EnrollOpts{flagModule: flagModule, flagURI: flagURI, pinMode: pinMode}, nil
 }
 
-func runInit(repoSpec string, pkcs11Opts *pkcs11EnrollOpts) error {
+func runInit(repoSpec string, pkcs11Opts *pkcs11EnrollOpts, opts initOpts) error {
 	ui.PrintBanner("Initializing pqvolt vault...")
 
 	// Local mode puts the vault in ./.nvolt: refuse before anything is
@@ -131,10 +240,10 @@ func runInit(repoSpec string, pkcs11Opts *pkcs11EnrollOpts) error {
 
 	// Step 2: Determine mode (Local or Global) and initialize vault
 	if repoSpec != "" {
-		return initGlobalMode(repoSpec, pending)
+		return initGlobalMode(repoSpec, pending, opts)
 	}
 
-	return initLocalModeFor(pending)
+	return initLocalModeFor(pending, opts)
 }
 
 // refuseConfigHomeAsLocalVault refuses local-mode init/join when ./.nvolt is
@@ -153,11 +262,11 @@ func refuseConfigHomeAsLocalVault() error {
 
 // initLocalMode runs local-mode init/join for this machine's existing
 // identity.
-func initLocalMode() error { return initLocalModeFor(nil) }
+func initLocalMode() error { return initLocalModeFor(nil, initOpts{}) }
 
 // initLocalModeFor is local-mode init/join; pending is a fresh enrollment
 // still to be settled against the vault (nil: the existing identity).
-func initLocalModeFor(pending *pendingMachine) (err error) {
+func initLocalModeFor(pending *pendingMachine, opts initOpts) (err error) {
 	settled := pending == nil
 	defer func() {
 		if err != nil && !settled {
@@ -177,8 +286,23 @@ func initLocalModeFor(pending *pendingMachine) (err error) {
 	// Check if vault already exists
 	vaultExists := vault.IsVaultInitialized(vaultPath)
 	if vaultExists {
+		if opts.unsigned {
+			return errUnsignedExisting
+		}
 		ui.Success("Vault already initialized")
 		ui.Substep(ui.Gray(vaultPath))
+
+		sc, err := openSignedWith(vaultPath, "", opts.vaultID)
+		if err != nil {
+			return err
+		}
+		if sc != nil {
+			defer sc.close()
+			return errSignedNotYet
+		}
+		if opts.vaultID != "" {
+			return errVaultIDUnsigned
+		}
 
 		// Check if current machine is already in the vault
 		paths := vault.GetVaultPaths(vaultPath, "")
@@ -203,12 +327,39 @@ func initLocalModeFor(pending *pendingMachine) (err error) {
 		return nil
 	}
 
+	if opts.vaultID != "" {
+		return errVaultIDNewVault
+	}
 	// A new vault knows no key: a pending enrollment is a new identity.
 	machineInfo, _, err := settleIdentity(nil, pending, true)
 	if err != nil {
 		return err
 	}
 	settled = true
+
+	if !opts.unsigned {
+		// Signed by default (release 1.0.25.4); --unsigned keeps the
+		// upstream-compatible format below.
+		mi, err := signingIdentity(machineInfo)
+		if err != nil {
+			return err
+		}
+		keys := newMachineKeys()
+		defer keys.close()
+		ui.Step("Creating signed vault")
+		if err := vault.InitializeVaultDirectory(vaultPath); err != nil {
+			return fmt.Errorf("failed to initialize vault directory: %w", err)
+		}
+		id, err := createSignedVault(vaultPath, mi, keys)
+		if err != nil {
+			return err
+		}
+		printSignedCreated(id)
+		ui.Substep(ui.Gray(vaultPath))
+		ui.Section("Next steps:")
+		ui.PrintBasicUsage()
+		return nil
+	}
 
 	// Initialize vault directory
 	ui.Step("Creating vault directory")
@@ -232,9 +383,10 @@ func initLocalModeFor(pending *pendingMachine) (err error) {
 
 // initGlobalMode is global-mode init/join; pending is a fresh enrollment
 // still to be settled against the vault (nil: the existing identity).
-func initGlobalMode(repoSpec string, pending *pendingMachine) (err error) {
+func initGlobalMode(repoSpec string, pending *pendingMachine, opts initOpts) (err error) {
 	settled := pending == nil
-	var cloned string // the clone this run made, removed with a pending identity
+	var cloned string   // the clone this run made, removed with a pending identity
+	signedPath := false // a signed-vault step failed: a fresh clone is removed too
 	defer func() {
 		if err != nil && !settled {
 			if cloned != "" {
@@ -242,6 +394,8 @@ func initGlobalMode(repoSpec string, pending *pendingMachine) (err error) {
 			} else {
 				pending.discard()
 			}
+		} else if err != nil && signedPath && cloned != "" {
+			_ = os.RemoveAll(cloned)
 		}
 	}()
 	ui.PrintModeInfo("Global")
@@ -273,6 +427,13 @@ func initGlobalMode(repoSpec string, pending *pendingMachine) (err error) {
 	if repoExists {
 		ui.Success("Repository already cloned")
 		ui.Substep(ui.Gray(repoPath))
+
+		// Signed vaults (release 1.0.25.4): a new vault is signed unless
+		// --unsigned; an existing signed vault is joined after its vault ID
+		// is confirmed.
+		if handled, serr := globalSigned(repoPath, opts, pending, &settled, &signedPath); handled || serr != nil {
+			return serr
+		}
 
 		// Check if machines directory exists
 		machinesDir := filepath.Join(repoPath, vault.MachinesDir)
@@ -350,6 +511,10 @@ func initGlobalMode(repoSpec string, pending *pendingMachine) (err error) {
 	ui.Success("Repository cloned")
 	ui.Substep(ui.Gray(repoPath))
 
+	if handled, serr := globalSigned(repoPath, opts, pending, &settled, &signedPath); handled || serr != nil {
+		return serr
+	}
+
 	// Initialize machines directory at repo root
 	machinesDir := filepath.Join(repoPath, vault.MachinesDir)
 	if err := os.MkdirAll(machinesDir, vault.DirPerm); err != nil {
@@ -391,8 +556,99 @@ func initGlobalMode(repoSpec string, pending *pendingMachine) (err error) {
 	return nil
 }
 
+// globalSigned is global-mode init/join for signed vaults: a new vault (no
+// machine files, no genesis) is created signed unless --unsigned; an
+// existing signed vault is joined (joinSignedGlobal). handled false: the
+// unsigned code path continues (an existing unsigned vault, or --unsigned).
+func globalSigned(repoPath string, opts initOpts, pending *pendingMachine, settled, signedPath *bool) (handled bool, err error) {
+	paths := vault.GetVaultPaths(repoPath, "")
+	ms, err := vault.ListMachines(paths)
+	if err != nil && isSignedVault(repoPath) {
+		return true, err
+	}
+	signed := isSignedVault(repoPath)
+	newVault := !signed && len(ms) == 0
+	switch {
+	case opts.unsigned && !newVault:
+		return true, errUnsignedExisting
+	case signed:
+		*signedPath = true
+		sc, err := openSignedWith(repoPath, "", opts.vaultID)
+		if err != nil {
+			return true, err
+		}
+		defer sc.close()
+		return true, errSignedNotYet
+	case opts.vaultID != "" && newVault:
+		*signedPath = true
+		return true, errVaultIDNewVault
+	case opts.vaultID != "":
+		return true, errVaultIDUnsigned
+	case newVault && !opts.unsigned:
+		*signedPath = true
+		return true, createSignedGlobal(repoPath, pending, settled)
+	}
+	// Unsigned path: still check that this location was never pinned as
+	// signed (no silent downgrade).
+	if _, err := openSigned(repoPath, ""); err != nil {
+		return true, err
+	}
+	return false, nil
+}
+
+// createSignedGlobal creates a signed org vault in the clone repoPath,
+// commits and pushes it ("Create signed vault <SHORT>"). On failure the
+// clone is put back and the new pin forgotten.
+func createSignedGlobal(repoPath string, pending *pendingMachine, settled *bool) (err error) {
+	paths := vault.GetVaultPaths(repoPath, "")
+	machineInfo, _, err := settleIdentity(paths, pending, false)
+	if err != nil {
+		return err
+	}
+	*settled = true
+	mi, err := signingIdentity(machineInfo)
+	if err != nil {
+		return err
+	}
+	keys := newMachineKeys()
+	defer keys.close()
+	cp, cperr := git.NewCheckpoint(repoPath)
+	if cperr != nil {
+		cp = nil // no commit yet: nothing to roll back to
+	}
+	pinned := false
+	defer func() {
+		if err == nil || cp == nil {
+			return
+		}
+		if rerr := cp.Rollback(); rerr != nil {
+			err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
+		}
+		if pinned {
+			forgetPin(repoPath)
+		}
+	}()
+	ui.Step("Creating signed vault")
+	id, err := createSignedVault(repoPath, mi, keys)
+	if err != nil {
+		return err
+	}
+	pinned = true
+	ui.Step("Committing the new vault to the repository")
+	msg := "Create signed vault " + sign.ShortVaultID(id)
+	if err := git.CommitAndPush(repoPath, msg, signedCommitPaths(repoPath, vault.MachinesDir)...); err != nil {
+		return fmt.Errorf("failed to commit and push the new vault: %w", err)
+	}
+	printSignedCreated(id)
+	ui.Success("Global vault initialized")
+	ui.Section("Next steps:")
+	ui.PrintGlobalUsage()
+	return nil
+}
+
 func init() {
 	initCmd.Flags().StringP("repo", "r", "", "GitHub repository (org/repo) for global mode")
+	addSignedInitFlags(initCmd)
 	addAdoptIdentityFlag(initCmd)
 	addPKCS11EnrollFlags(initCmd)
 	rootCmd.AddCommand(initCmd)

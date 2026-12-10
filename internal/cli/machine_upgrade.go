@@ -348,6 +348,13 @@ func readSealedState(sealers *upgradeSealers, p string) (*sealedState, error) {
 }
 
 func runMachineUpgrade(sealerFlag string, force bool) error {
+	return runMachineUpgradeOpts(sealerFlag, force, false)
+}
+
+// runMachineUpgradeOpts is `machine upgrade`; homeOnly also accepts a
+// machine that is in no vault yet (signed init/join, release 1.0.25.4): the
+// key is then sealed and recorded in machine-info.json only.
+func runMachineUpgradeOpts(sealerFlag string, force, homeOnly bool) error {
 	initialized, err := vault.IsMachineInitialized()
 	if err != nil {
 		return err
@@ -490,7 +497,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 			vaults = append(vaults, v)
 		}
 	}
-	if len(vaults) == 0 {
+	if len(vaults) == 0 && !homeOnly {
 		return fmt.Errorf("machine %s is not in any vault (looked in ./.nvolt and %s)", mi.ID, hp.Orgs)
 	}
 
@@ -762,6 +769,14 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 		mi.PQ = pqInfo
 		mi.KeySource = &newSrc
 		return vault.SaveMachineInfo(hp.MachineInfo, mi)
+	}
+
+	if len(vaults) == 0 { // homeOnly: no vault lists this machine yet
+		if err := saveHome(); err != nil {
+			return fmt.Errorf("pq key sealed but machine-info.json not updated: %w", err)
+		}
+		ui.Success("%s", fmt.Sprintf("Machine %s has a post-quantum key: pq %s (sealer %s)", mi.ID, pqInfo.Fingerprint, sealerName))
+		return nil
 	}
 
 	// --- publish per vault ---
