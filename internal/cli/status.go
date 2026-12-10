@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/iluxav/nvolt/internal/config"
 	"github.com/iluxav/nvolt/internal/git"
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -30,7 +31,8 @@ var statusCmd = &cobra.Command{
 - Mode (local or global)
 - Organizations and projects
 - Environments and secrets
-- Registered machines
+- Registered machines, with short protection tags ([sw], [tpm], [tpm, sw-pin],
+  [hw], [p11], pq:<sealer>; README "Protection tags")
 
 The current project and environment are highlighted.
 
@@ -94,10 +96,23 @@ func runStatus() error {
 		modeStr = "Global"
 	}
 	fmt.Printf("%s %s (%s)\n", labelStyle.Render("Store:"), valueStyle.Render(modeStr), valueStyle.Render(vaultPath))
-	fmt.Printf("%s %s\n", labelStyle.Render("Machine:"), valueStyle.Render(machineID))
+	// The current machine's tags: from its token when it can be read (the
+	// level behind the Protection sentence), else from its record.
+	var currentTags string
+	var protection string
 	if currentMachine != nil {
-		if p := machineKeyProtection(currentMachine.KeySource); p != "" {
-			fmt.Printf("%s %s\n", labelStyle.Render("Protection:"), valueStyle.Render(p))
+		var level keyprovider.ProtectionLevel
+		protection, level = machineKeyProtection(currentMachine.KeySource)
+		currentTags = keyprovider.FormatTags(keyprovider.MachineTags(currentMachine, level))
+	}
+	machineLine := valueStyle.Render(machineID)
+	if currentTags != "" {
+		machineLine += " " + valueStyle.Render(currentTags)
+	}
+	fmt.Printf("%s %s\n", labelStyle.Render("Machine:"), machineLine)
+	if currentMachine != nil {
+		if protection != "" {
+			fmt.Printf("%s %s\n", labelStyle.Render("Protection:"), valueStyle.Render(protection))
 		}
 		if f := fido2PINStatus(currentMachine.KeySource); f != "" {
 			fmt.Printf("%s %s\n", labelStyle.Render("FIDO2 PIN:"), valueStyle.Render(f))
@@ -108,12 +123,12 @@ func runStatus() error {
 	fmt.Println()
 
 	if isGlobal {
-		return displayGlobalStatus(vaultPath)
+		return displayGlobalStatus(vaultPath, currentTags)
 	}
-	return displayLocalStatus(vaultPath)
+	return displayLocalStatus(vaultPath, currentTags)
 }
 
-func displayLocalStatus(vaultPath string) error {
+func displayLocalStatus(vaultPath, currentTags string) error {
 	paths := vault.GetVaultPaths(vaultPath, "")
 
 	// Get project name
@@ -191,10 +206,10 @@ func displayLocalStatus(vaultPath string) error {
 		return err
 	}
 
-	return displayMachines(paths)
+	return displayMachines(paths, currentTags)
 }
 
-func displayGlobalStatus(vaultPath string) error {
+func displayGlobalStatus(vaultPath, currentTags string) error {
 	// List all projects in the global vault
 	entries, err := os.ReadDir(vaultPath)
 	if err != nil {
@@ -290,7 +305,7 @@ func displayGlobalStatus(vaultPath string) error {
 
 	// Show machines using the root-level machines directory
 	paths := vault.GetVaultPaths(vaultPath, "")
-	return displayMachines(paths)
+	return displayMachines(paths, currentTags)
 }
 
 func displayMachineAccess(paths *vault.Paths, projectName string) error {
@@ -542,7 +557,10 @@ func printRotationPending(vaultPath string, isGlobal bool) {
 	}
 }
 
-func displayMachines(paths *vault.Paths) error {
+// displayMachines prints the Registered Machines table with each machine's
+// protection tags (the current machine's are currentTags, read from its
+// token when possible; the others' come from their vault records).
+func displayMachines(paths *vault.Paths, currentTags string) error {
 	machines, err := vault.ListMachines(paths)
 	if err != nil {
 		return err
@@ -577,17 +595,21 @@ func displayMachines(paths *vault.Paths) error {
 
 		machineDisplay := m.ID
 		statusDisplay := "registered"
+		tags := keyprovider.FormatTags(keyprovider.MachineTags(m, ""))
 
 		if isCurrent {
 			statusDisplay = "current"
+			if currentTags != "" {
+				tags = currentTags
+			}
 		}
 
-		rows = append(rows, []string{machineDisplay, statusDisplay})
+		rows = append(rows, []string{machineDisplay, statusDisplay, tags})
 	}
 
 	// Render table
 	fmt.Println(headerStyle.Render("Registered Machines"))
-	fmt.Println(renderTable([]string{"Machine ID", "Status"}, rows))
+	fmt.Println(renderTable([]string{"Machine ID", "Status", "Protection"}, rows))
 
 	return nil
 }

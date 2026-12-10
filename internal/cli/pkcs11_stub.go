@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"errors"
 
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/types"
 	"github.com/spf13/cobra"
@@ -71,8 +72,9 @@ func init() {
 }
 
 // machineKeyProtection is the default build's stub: without PKCS#11 support
-// the token cannot be read, so `status` shows no protection line.
-func machineKeyProtection(*types.KeySource) string { return "" }
+// the token cannot be read, so `status` shows no protection sentence (the
+// tags then come from the machine record).
+func machineKeyProtection(*types.KeySource) (string, keyprovider.ProtectionLevel) { return "", "" }
 
 // pinNoneNotice is the default build's stub: no PKCS#11 key sources here.
 func pinNoneNotice(*types.KeySource) string { return "" }

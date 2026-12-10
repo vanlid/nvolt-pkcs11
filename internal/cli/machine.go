@@ -13,6 +13,7 @@ import (
 	"github.com/iluxav/nvolt/internal/config"
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/git"
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -657,6 +658,7 @@ func runMachineList() error {
 	for _, m := range machines {
 		ui.PrintKeyValue("  ID", ui.Cyan(m.ID))
 		ui.PrintKeyValue("  Hostname", m.Hostname)
+		ui.PrintKeyValue("  Protection", keyprovider.FormatTags(keyprovider.MachineTags(m, "")))
 		ui.PrintKeyValue("  Fingerprint", ui.Gray(m.Fingerprint))
 		ui.PrintKeyValue("  Machine code", machineCodeLabel(m))
 		ui.PrintKeyValue("  Created", ui.Gray(m.CreatedAt.Format(time.RFC3339)))

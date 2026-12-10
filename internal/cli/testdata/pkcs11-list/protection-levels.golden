@@ -2,7 +2,7 @@ Module: built-in TPM (wolfPKCS11)
   Path:  embedded (compiled into pqvolt; --pkcs11-module embedded)
   TPM:   Mfg AMD (0), Vendor AMD, Fw 6.32 (0x20006), FIPS 140-2 0, CC-EAL4 0
   Token: wolfPKCS11
-    Protection: TPM-bound key, PIN in software
+    Protection: [tpm, sw-pin] TPM-bound key, PIN in software
     RSA-2048  id 01
       usable by pqvolt: yes (rsa-oaep-sha256)
       key: existed outside the token (imported)
@@ -10,7 +10,7 @@ Module: built-in TPM (wolfPKCS11)
 Module: SoftHSM
   Path:  /usr/lib/softhsm/libsofthsm2.so
   Token: dev
-    Protection: software token
+    Protection: [sw] software token
     EC P-256  id 02
       usable by pqvolt: yes (p256-ecdh)
       key: made on the token
@@ -22,7 +22,7 @@ Module: SoftHSM
 Module: libtpm2_pkcs11.so
   Path:  /usr/lib/x86_64-linux-gnu/pkcs11/libtpm2_pkcs11.so
   Token: nvolt
-    Protection: TPM-bound, PIN checked by TPM
+    Protection: [tpm] TPM-bound, PIN checked by TPM
     no key yet
     Create one on the token with (EC P-256 by default; --key-type rsa2048|rsa3072|p256|p384):
       pqvolt pkcs11 generate --pkcs11-module /usr/lib/x86_64-linux-gnu/pkcs11/libtpm2_pkcs11.so --token nvolt
@@ -30,7 +30,7 @@ Module: libtpm2_pkcs11.so
 Module: yubihsm_pkcs11.so
   Path:  /usr/lib/yubihsm_pkcs11.so
   Token: YubiHSM
-    Protection: PIN in hardware
+    Protection: [hw] PIN in hardware
     no key yet
     Create one on the token with (RSA-2048 by default; --key-type rsa2048|rsa3072|rsa4096|p256|p384|p521):
       pqvolt pkcs11 generate --pkcs11-module /usr/lib/yubihsm_pkcs11.so --token YubiHSM
