@@ -288,7 +288,7 @@ func TestListAccessMemberStatus(t *testing.T) {
 }
 
 // Unsigned vaults: the listings' JSON is exactly what 1.0.25.3 wrote (the
-// new fields are absent).
+// new fields are absent; "code" is 1.0.25.3's machine code).
 func TestListingsUnsignedUnchanged(t *testing.T) {
 	e := setupOrg(t, true)
 	s, err := e.phone.ListMachines(e.phID)
@@ -300,8 +300,31 @@ func TestListingsUnsignedUnchanged(t *testing.T) {
 		Hostname string `json:"hostname"`
 		KeyType  string `json:"key_type"`
 		HasPQ    bool   `json:"has_pq"`
+		Code     string `json:"code"`
 	}
-	want, _ := json.Marshal([]oldMachine{{"laptop", "laptop", "rsa", true}, {e.phoneI.id, "Pixel", "p256", true}})
+	code := func(id string) string {
+		t.Helper()
+		v, _, err := e.phone.vaultFor(e.phID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms, err := v.ListMachines()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range ms {
+			if m.ID == id {
+				c, err := vaultops.MachineCode(m)
+				if err != nil || c == "" {
+					t.Fatalf("code of %s: %q %v", id, c, err)
+				}
+				return c
+			}
+		}
+		t.Fatalf("no machine %s", id)
+		return ""
+	}
+	want, _ := json.Marshal([]oldMachine{{"laptop", "laptop", "rsa", true, code("laptop")}, {e.phoneI.id, "Pixel", "p256", true, code(e.phoneI.id)}})
 	if s != string(want) {
 		t.Fatalf("ListMachines\n got %s\nwant %s", s, want)
 	}
@@ -315,7 +338,7 @@ func TestListingsUnsignedUnchanged(t *testing.T) {
 	var rows []map[string]any
 	json.Unmarshal([]byte(a), &rows)
 	for _, r := range rows {
-		if len(r) != 10 {
+		if len(r) != 11 { // 1.0.25.3: 10 + the machine code
 			t.Fatalf("ListAccess fields %v", r)
 		}
 	}
