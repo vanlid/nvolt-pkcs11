@@ -90,7 +90,8 @@ func listDirs(dir string) ([]string, error) {
 
 // allFiles lists every file a signed vault holds (absolute paths): machines/,
 // members/, policy.json and, per project, wrapped_keys/<env>/, secrets/<env>/
-// (*.enc.json), keyinfo/ and rotation-pending/.
+// (*.enc.json only: other files there are not secrets, as in unsigned
+// vaults), keyinfo/ and rotation-pending/.
 func (s *Signed) allFiles() ([]string, error) {
 	var out []string
 	add := func(dir, suffix string) error {
@@ -113,7 +114,7 @@ func (s *Signed) allFiles() ([]string, error) {
 	}
 	for _, name := range projects {
 		p := s.project(name)
-		for _, base := range []struct{ dir, suffix string }{{p.WrappedKeysDir, ".json"}, {p.SecretsDir, ""}} {
+		for _, base := range []struct{ dir, suffix string }{{p.WrappedKeysDir, ".json"}, {p.SecretsDir, secretSuffix}} {
 			envs, err := listDirs(base.dir)
 			if err != nil {
 				return nil, err
