@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/git"
+	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
 )
@@ -23,24 +24,57 @@ discarded, asks for confirmation, then follows the new history.`,
 	},
 }
 
+// runVaultAcceptRewrite looks at every org vault under ~/.nvolt/orgs (the
+// refusal can come from any of them: machine upgrade pulls them all, also
+// from a project dir with its own .nvolt) and offers each rewritten one.
 func runVaultAcceptRewrite(yes bool) error {
-	vaultPath, err := findVaultPath()
+	cands, err := candidateVaults()
 	if err != nil {
 		return err
 	}
-	if !vault.IsGlobalMode(vaultPath) {
-		return fmt.Errorf("project vaults follow your own git; there is nothing to accept")
+	var repos []string
+	for _, v := range cands {
+		if v.global {
+			repos = append(repos, v.repoPath)
+		}
 	}
-	repoPath := vault.GetRepoPathFromVault(vaultPath)
-	info, err := git.RewriteStatus(repoPath)
-	if err != nil {
-		return err
+	if len(repos) == 0 {
+		if _, ok := vault.FindLocalVault(); ok {
+			return fmt.Errorf("project vaults follow your own git; there is nothing to accept")
+		}
+		return fmt.Errorf("vault not found. Run 'pqvolt init' first")
 	}
-	if !info.Rewritten {
+	rewritten := 0
+	var failed []string
+	for _, repoPath := range repos {
+		if has, err := git.HasRemoteBranches(repoPath); err == nil && !has {
+			continue // nothing pushed yet: nothing to compare
+		}
+		info, err := git.RewriteStatus(repoPath)
+		if err != nil {
+			ui.Warning("%s: %v", repoPath, err)
+			failed = append(failed, repoPath)
+			continue
+		}
+		if !info.Rewritten {
+			continue
+		}
+		rewritten++
+		if err := acceptOne(repoPath, info, yes); err != nil {
+			return err
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("could not check %s", strings.Join(failed, ", "))
+	}
+	if rewritten == 0 {
 		fmt.Println("history not rewritten; nothing to accept")
-		return nil
 	}
-	fmt.Printf("The remote branch %s was rewritten.\n  seen:   %s\n  remote: %s\n", info.Branch, info.Seen, info.Remote)
+	return nil
+}
+
+func acceptOne(repoPath string, info git.RewriteInfo, yes bool) error {
+	fmt.Printf("The remote branch %s of %s was rewritten.\n  seen:   %s\n  remote: %s\n", info.Branch, repoPath, info.Seen, info.Remote)
 	if len(info.Dropped) > 0 {
 		fmt.Println("Commits that disappeared:")
 		for _, d := range info.Dropped {
