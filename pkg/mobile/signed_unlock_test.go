@@ -40,6 +40,12 @@ func (k countingKey) Recover(ct []byte) ([]byte, error) {
 // pinned); they are applied, committed and pushed.
 func lapChange(t *testing.T, e *signedEnv, msg string, fn func(sv *vaultops.Signed) []vaultops.SignedWrite) {
 	t.Helper()
+	lapChanges(t, e, msg, func(sv *vaultops.Signed) vaultops.Changes { return vaultops.Changes{Writes: fn(sv)} })
+}
+
+// lapChanges is lapChange for any vaultops.Changes (rotations, removals).
+func lapChanges(t *testing.T, e *signedEnv, msg string, fn func(sv *vaultops.Signed) vaultops.Changes) {
+	t.Helper()
 	remoteCommit(t, e.url, msg, func(d string) {
 		v, _ := signedCoreVault(d, e.layout)
 		tr := trust.New("laptop")
@@ -50,7 +56,7 @@ func lapChange(t *testing.T, e *signedEnv, msg string, fn func(sv *vaultops.Sign
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := vaultops.Apply(vaultops.Changes{Writes: fn(sv)}); err != nil {
+		if err := vaultops.Apply(fn(sv)); err != nil {
 			t.Fatal(err)
 		}
 	})

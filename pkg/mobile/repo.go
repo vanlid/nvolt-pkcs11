@@ -431,7 +431,9 @@ func paths(v vaultops.Vault) *vault.Paths {
 	return &vault.Paths{Secrets: v.SecretsDir, WrappedKeys: v.WrappedKeysDir, Machines: v.MachinesDir}
 }
 
-// Reveal decrypts one secret. The environment must be unlocked.
+// Reveal decrypts one secret. The environment must be unlocked. In a signed
+// vault the secret file is verified first (Signed.RevealSecret: member and
+// environment signatures, current key; the S2 "signed vault: ..." texts).
 func (c *Client) Reveal(repoID, project, environment, key string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -442,11 +444,22 @@ func (c *Client) Reveal(repoID, project, environment, key string) (string, error
 	if err != nil {
 		return "", err
 	}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return "", err
+	}
 	mk, _, err := c.masterKey(repoID, project, environment)
 	if err != nil {
 		return "", err
 	}
 	defer clear(mk)
+	if sr != nil {
+		val, err := sr.sv.RevealSecret(environment, key, mk)
+		if err != nil {
+			return "", err
+		}
+		return val, sr.commit()
+	}
 	es, err := vault.LoadEncryptedSecret(paths(v), environment, key)
 	if err != nil {
 		return "", err
@@ -511,18 +524,37 @@ type machineJSON struct {
 	// fingerprint of the record's classical and ML-KEM public keys, short
 	// form), "" when the record's keys do not decode.
 	Code string `json:"code"`
+	// Status is the machine's status in a signed vault (member, pending,
+	// not-member, removed, unverified); absent in unsigned vaults.
+	Status string `json:"status,omitempty"`
+	// Problem is why its machine file does not verify (status unverified).
+	Problem string `json:"problem,omitempty"`
 }
 
 // ListMachines returns JSON [{"id","hostname","key_type","has_pq","code"}]
 // of the repo's machines (the hybrid marker is not a machine). code is the
 // machine code the device itself shows (OwnMachine, `pqvolt machine show`),
-// "" when the record's keys do not decode.
+// "" when the record's keys do not decode. In a signed vault every machine
+// file is listed with "status" (member, pending, not-member, removed,
+// unverified) and, for an unverified one, "problem" (both absent in unsigned
+// vaults).
 func (c *Client) ListMachines(repoID string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, _, err := c.vaultFor(repoID, "")
 	if err != nil {
 		return "", err
+	}
+	sr, err := c.signedFor(repoID, "")
+	if err != nil {
+		return "", err
+	}
+	if sr != nil {
+		out, err := signedMachines(sr.sv)
+		if err != nil {
+			return "", err
+		}
+		return jsonString(out)
 	}
 	ms, err := v.ListMachines()
 	if err != nil {
