@@ -221,7 +221,10 @@ final class NvoltUITests: XCTestCase {
         XCTAssertEqual(made.label,
                        "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io.")
         XCTAssertTrue(app.buttons["aboutRepoLink"].exists || app.links["aboutRepoLink"].exists)
-        tap(app.buttons["licenseLink"])
+        // Settings grew an "Other git hosts" section (25.3): License can be below the fold.
+        let license = app.buttons["licenseLink"]
+        for _ in 0..<3 where !(license.exists && license.isHittable) { app.swipeUp() }
+        tap(license)
         let text = app.staticTexts["licenseText"]
         XCTAssertTrue(text.waitForExistence(timeout: timeout))
         XCTAssertTrue(text.label.contains("Portions Copyright (c) 2025-2026 vanlid"))
