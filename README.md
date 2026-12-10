@@ -289,8 +289,11 @@ that may write it, so such edits are refused.
   is a first contact again.
 - **Compatibility.** Unsigned vaults (`init --unsigned`, existing vaults that never switch, upstream vaults) are not
   changed. A signed vault carries a second marker, `machines/!requires-pqvolt-signed.json`, and version-3 wraps and
-  secrets: upstream nvolt and pqvolt before 1.0.25.4 cannot write to it (they stop with an error). The mobile apps open
-  signed vaults from a later 25.4 step; `pqvolt mobile link` already puts the vault ID in the QR code. Known limits: a
+  secrets: upstream nvolt and pqvolt before 1.0.25.4 cannot write to it (they stop with an error). The apps' shared Go
+  core follows the same rules: it pins the vault ID from the QR code of `pqvolt mobile link` (or after showing it and the
+  member list), opens the phone's signing key in the same unlock as the master key (no extra Face ID or fingerprint
+  prompt), never vouches unless asked, and confirms a switch made elsewhere (the apps cannot switch a vault themselves).
+  The app screens for it come in a later 25.4 step. Known limits: a
   machine that never saw a removal record that was deleted before its first clone cannot know it; deleting a file is not
   detected (git history keeps it).
 

@@ -4,8 +4,10 @@
 // Kotlin/Swift). Lists cross as JSON strings; errors become exceptions.
 //
 // The apps clone vault repos into app-private storage (dataDir) with go-git
-// and a GitHub fine-grained token (other git hosts: SetHostToken). Unwrapped master keys live only in the
-// Client's memory and are zeroed by Lock.
+// and a GitHub fine-grained token (other git hosts: SetHostToken). Unwrapped
+// master keys (and, in signed vaults, the device's signing keys opened by the
+// same Unlock) live only in the Client's memory and are wiped by Lock. Signed
+// vaults (release 1.0.25.4): see signed.go.
 package mobile
 
 import (
