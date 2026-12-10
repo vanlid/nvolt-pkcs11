@@ -23,6 +23,16 @@ struct RepoView: View {
             } footer: {
                 Text("Edits, deletes and grants stay on this \(model.device.noun) until you Push.")
             }
+            if model.canShowQR(repo) {
+                Section {
+                    NavigationLink(value: Route.repoQR(repo)) {
+                        Label("Show QR", systemImage: "qrcode")
+                    }
+                    .accessibilityIdentifier("showQRButton")
+                } footer: {
+                    Text("Add this repo on another device by scanning (the same code as `pqvolt mobile link`).")
+                }
+            }
             Section("Projects") {
                 let projects = model.projects[repo] ?? []
                 if projects.isEmpty {

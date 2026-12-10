@@ -20,6 +20,8 @@ enum Route: Hashable {
     case secret(EnvRef, key: String?)
     case join(String)
     case grant(EnvRef)
+    /// Show QR: the repo's onboarding link (`pqvolt mobile link`) as a QR code.
+    case repoQR(String)
     case settings
     case license
 }
@@ -93,6 +95,8 @@ final class AppModel {
             // Leaving a screen drops what it showed.
             message = nil
             revealed = nil
+            // Show QR opens repo-only every time (like `--with-token`).
+            qrIncludeToken = false
         }
     }
     private(set) var busy = 0
@@ -130,6 +134,9 @@ final class AppModel {
     /// Set while the Secret screen's draft holds what Edit copied from the
     /// revealed value; the screen clears its draft when this goes back to nil.
     private(set) var editFill: EditFill?
+    /// Show QR: put this device's GitHub token in the QR too. Off whenever a
+    /// screen opens or the app leaves the foreground.
+    private(set) var qrIncludeToken = false
     /// Local changes per repo waiting for Push: the count from the last sync
     /// summary (local_unpushed), `unpushedUnknown` after a local edit since
     /// (Go has no cheap count); absent = nothing to push.
@@ -228,11 +235,14 @@ final class AppModel {
     /// UI tests (`-uiTestFakeClient`): fake client, nothing persisted.
     /// `scanResult` replaces the camera (`-uiTestScanResult <text>`);
     /// `rewrittenRepo` has its remote history rewritten (`-uiTestRewrittenRepo <repo ID>`,
-    /// FakeVaultClient.uiTestRewrite).
-    static func fake(scanResult: String? = nil, rewrittenRepo: String? = nil) -> AppModel {
+    /// FakeVaultClient.uiTestRewrite);
+    /// `token` pre-stores a GitHub token (`-uiTestGitHubToken <text>`).
+    static func fake(scanResult: String? = nil, rewrittenRepo: String? = nil, token: String? = nil) -> AppModel {
         let fake = FakeVaultClient()
         if let rewrittenRepo { fake.rewrite(repoID: rewrittenRepo, dropped: FakeVaultClient.uiTestRewriteDropped, localChanges: 2) }
-        let model = AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(),
+        let tokens = MemoryTokenStore()
+        if let token { try? tokens.save(token) }
+        let model = AppModel(tokens: tokens, hostTokens: MemoryHostTokenStore(),
                              identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                              device: .current, biometry: AvailableBiometry()) { _ in
             fake
@@ -770,6 +780,44 @@ final class AppModel {
         if let problem = applyHostTokens(to: client) { message = problem }
     }
 
+    // MARK: - Show QR (the same link as `pqvolt mobile link`)
+
+    /// Whether `repo` can be shown as a QR code: the link format is
+    /// GitHub-only, so repos on other git hosts have no QR.
+    func canShowQR(_ repo: String) -> Bool {
+        guard let url = repos.first(where: { $0.id == repo })?.url else { return false }
+        return (try? RepoLink.build(repo: url, token: nil)) != nil
+    }
+
+    /// The link Show QR encodes for `repo`: repo only, or with this device's
+    /// GitHub token while `qrIncludeToken` is on. Built by Go (BuildLink, the
+    /// CLI's builder); never a host token.
+    func repoLink(_ repo: String) throws -> String {
+        guard let url = repos.first(where: { $0.id == repo })?.url else {
+            throw VaultError("Unknown repo \(repo).")
+        }
+        var token: String?
+        if qrIncludeToken {
+            token = try tokens.load()
+            if token?.isEmpty ?? true { throw VaultError("No GitHub token is stored on this \(device.noun).") }
+        }
+        return try RepoLink.build(repo: url, token: token)
+    }
+
+    /// The "Include this device's token" toggle. Turning it on needs a
+    /// stored GitHub token; without one it stays off and says why.
+    func setQRIncludeToken(_ on: Bool) {
+        guard on else { qrIncludeToken = false; return }
+        let token = (try? tokens.load()) ?? nil
+        guard let token, !token.isEmpty else {
+            qrIncludeToken = false
+            message = UIMessage(text: "No GitHub token is stored on this \(device.noun): set one in Settings first.",
+                                kind: .token)
+            return
+        }
+        qrIncludeToken = true
+    }
+
     // MARK: - QR onboarding (`pqvolt mobile link`)
 
     func startScan() {
@@ -823,6 +871,8 @@ final class AppModel {
         guard action.lock else { return }
         if action.dropInFlight { backgroundEpoch += 1 }
         lock()
+        // A token QR never survives leaving the foreground.
+        qrIncludeToken = false
         privacyEpoch += 1
     }
 

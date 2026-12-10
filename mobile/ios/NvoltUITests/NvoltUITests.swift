@@ -418,5 +418,47 @@ final class NvoltUITests: XCTestCase {
         waitDraftCleared("background")
     }
 
+    /// Show QR: repo only by default; the token toggle shows the warning and
+    /// is off again when the screen is opened again.
+    func testShowQRTokenToggleDefaultsOff() {
+        launch(extra: ["-uiTestGitHubToken", "github_pat_UITEST123"])
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["showQRButton"])
+        let code = app.descendants(matching: .any).matching(identifier: "repoQRCode").firstMatch
+        XCTAssertTrue(code.waitForExistence(timeout: timeout))
+        XCTAssertEqual(code.value as? String, "repo only")
+        let toggle = app.switches["includeTokenToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        XCTAssertEqual(toggle.value as? String, "0", "off when the screen opens")
+        XCTAssertFalse(app.staticTexts["tokenWarning"].exists)
 
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: toggle)
+        XCTAssertEqual(XCTWaiter().wait(for: [on], timeout: timeout), .completed)
+        XCTAssertTrue(app.staticTexts["tokenWarning"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts["tokenWarning"].label.contains("photographs"))
+        XCTAssertEqual(code.value as? String, "repo and token")
+        // The token is never on screen as text.
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "UITEST123")).firstMatch.exists)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tap(app.buttons["showQRButton"])
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        XCTAssertEqual(toggle.value as? String, "0", "off again when the screen opens again")
+        XCTAssertEqual(code.value as? String, "repo only")
+    }
+
+    /// Without a stored GitHub token the toggle stays off and says why.
+    func testShowQRWithoutTokenStaysRepoOnly() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["showQRButton"])
+        let toggle = app.switches["includeTokenToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.contains("No GitHub token"), "message was \(message.label)")
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
 }

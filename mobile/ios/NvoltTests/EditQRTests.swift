@@ -85,5 +85,63 @@ final class EditQRTests: XCTestCase {
         XCTAssertNil(saved.editFill, "Save")
     }
 
+    // MARK: Show QR
 
+    func testRepoLinkIsRepoOnlyByDefault() async throws {
+        let model = await makeModel(token: token)
+        XCTAssertTrue(model.canShowQR(repo))
+        XCTAssertFalse(model.qrIncludeToken)
+        let link = try model.repoLink(repo)
+        XCTAssertEqual(link, "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Fvanlid%2Fnvolt-test-vault")
+        XCTAssertFalse(link.contains(token))
+        // The same link the scanner accepts.
+        XCTAssertEqual(try OnboardingLink.parse(link), OnboardingLink(repo: "https://github.com/vanlid/nvolt-test-vault", token: nil))
+    }
+
+    func testTokenOnlyWhenAskedAndResetOnReopen() async throws {
+        let model = await makeModel(token: token)
+        model.path = [.repo(repo), .repoQR(repo)]
+        model.setQRIncludeToken(true)
+        XCTAssertTrue(model.qrIncludeToken)
+        let link = try model.repoLink(repo)
+        XCTAssertEqual(try OnboardingLink.parse(link), OnboardingLink(repo: "https://github.com/vanlid/nvolt-test-vault", token: token))
+        XCTAssertEqual(link, try RepoLink.build(repo: "https://github.com/vanlid/nvolt-test-vault", token: token))
+
+        // Leaving and opening the screen again: off.
+        model.path.removeLast()
+        model.path.append(.repoQR(repo))
+        XCTAssertFalse(model.qrIncludeToken)
+        XCTAssertFalse(try model.repoLink(repo).contains("token="))
+
+        // Leaving the foreground: off.
+        model.setQRIncludeToken(true)
+        model.scenePhaseChanged(.inactive)
+        XCTAssertFalse(model.qrIncludeToken)
+    }
+
+    func testTokenToggleNeedsAStoredToken() async {
+        let model = await makeModel(token: nil)
+        model.setQRIncludeToken(true)
+        XCTAssertFalse(model.qrIncludeToken)
+        XCTAssertEqual(model.message?.kind, .token)
+    }
+
+    /// Other git hosts have no QR (the link format is GitHub-only), so no
+    /// host token can ever end up in one.
+    func testNoQRForOtherHosts() {
+        XCTAssertThrowsError(try RepoLink.build(repo: "https://gitlab.com/acme/vault", token: nil))
+        XCTAssertThrowsError(try RepoLink.build(repo: "https://gitlab.com/acme/vault", token: "glpat-SECRET")) { e in
+            XCTAssertFalse(e.localizedDescription.contains("SECRET"))
+        }
+    }
+
+    /// The drawn QR code decodes back to the link.
+    func testQRImageDecodesToTheLink() throws {
+        let link = try RepoLink.build(repo: "https://github.com/vanlid/nvolt-test-vault", token: token)
+        let image = try XCTUnwrap(RepoQRView.image(link)?.cgImage)
+        let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                                options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+        let found = detector.features(in: CIImage(cgImage: image)).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+        XCTAssertEqual(found, [link])
+    }
 }

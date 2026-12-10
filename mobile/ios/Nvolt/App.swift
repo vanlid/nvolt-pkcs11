@@ -17,9 +17,11 @@ struct NvoltApp: App {
                                     rewrite: ProcessInfo.processInfo.arguments.contains(AppModel.fixtureRewriteLaunchArgument))
         }
         if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) {
-            // `-uiTestScanResult <text>` / `-uiTestRewrittenRepo <repo ID>` land in the argument domain of UserDefaults.
+            // `-uiTestScanResult <text>` / `-uiTestRewrittenRepo <repo ID>` / `-uiTestGitHubToken <text>`
+            // land in the argument domain of UserDefaults.
             return AppModel.fake(scanResult: UserDefaults.standard.string(forKey: "uiTestScanResult"),
-                                 rewrittenRepo: UserDefaults.standard.string(forKey: "uiTestRewrittenRepo"))
+                                 rewrittenRepo: UserDefaults.standard.string(forKey: "uiTestRewrittenRepo"),
+                                 token: UserDefaults.standard.string(forKey: "uiTestGitHubToken"))
         }
         #endif
         return AppModel.live()
@@ -60,6 +62,7 @@ struct RootView: View {
                         case .secret(let ref, let key): SecretView(ref: ref, key: key).repoActionsToolbar(ref.repo)
                         case .join(let repo): JoinView(repo: repo)
                         case .grant(let ref): GrantView(ref: ref).repoActionsToolbar(ref.repo)
+                        case .repoQR(let repo): RepoQRView(repo: repo)
                         case .settings: SettingsView()
                         case .license: LicenseView()
                         }
