@@ -146,6 +146,27 @@ func wrapSeedInfo(m *types.MachineInfo, pub sign.PublicKey, seed []byte) (*types
 	}, nil
 }
 
+// RewrapSigningSeed is the signing block after a machine upgrade with its
+// keys still available (spec 4): the same signing key k (from seed), the seed
+// wrapped to m's new classical and pq keys. The machine file signed with k
+// afterwards is the change "signed by the previous key"; pq.replaces keeps
+// working as before.
+func RewrapSigningSeed(m *types.MachineInfo, k *sign.PrivateKey, seed []byte) (*types.SigningInfo, error) {
+	if m == nil || m.ID == "" || k == nil {
+		return nil, errors.New("members: machine without id or signing key")
+	}
+	d, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		return nil, err
+	}
+	same := d.Public().Equal(k.Public())
+	d.Wipe()
+	if !same {
+		return nil, errors.New("members: signing seed does not match the signing key")
+	}
+	return wrapSeedInfo(m, k.Public(), seed)
+}
+
 // UnwrapSeed opens m's wrapped signing seed with the machine's own keys and
 // checks that it derives the published signing key. The caller clears the
 // returned seed.

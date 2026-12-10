@@ -155,3 +155,29 @@ func TestMachineInfoJSONUnchangedWithoutSigning(t *testing.T) {
 		t.Fatalf("signing field without a signing block: %s", got)
 	}
 }
+
+func TestUpgradeKeepsSigningKey(t *testing.T) {
+	id := testVaultID(t)
+	a := newMachine(t, "a", "p256")
+	oldPQ := a.m.PQ.Fingerprint
+	// machine upgrade: new pq key, same signing key, seed wrapped to the new keys.
+	a.pq = newPQ(t, a.m)
+	a.m.PQ.Replaces = []string{oldPQ}
+	si, err := RewrapSigningSeed(a.m, a.key, a.seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.m.Signing = si
+	m, pub, err := VerifyMachineFile(a.file(t, id), a.m.ID, id)
+	if err != nil || !pub.Equal(a.key.Public()) || m.PQ.Fingerprint == oldPQ {
+		t.Fatal(err)
+	}
+	k, err := OpenSigningSeed(a.m, a.ck, a.pq)
+	if err != nil || !k.Public().Equal(a.key.Public()) {
+		t.Fatal(err)
+	}
+	other := newMachine(t, "b", "p256")
+	if _, err := RewrapSigningSeed(a.m, a.key, other.seed); err == nil {
+		t.Fatal("other seed accepted")
+	}
+}

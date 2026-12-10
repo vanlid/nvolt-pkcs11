@@ -194,3 +194,38 @@ func TestWrapV3FailsInOldParser(t *testing.T) {
 		t.Fatal("unsigned unwrap opened a v3 wrap")
 	}
 }
+
+// machine upgrade in a signed vault: new pq key (pq.replaces), same signing
+// key re-wrapped; grants and rewraps keep working without a new vouch.
+func TestRewrapAfterMachineUpgrade(t *testing.T) {
+	f := newSignedFixture(t, "org")
+	old := f.b.m.PQ.Fingerprint
+	addPQ(t, f.b.fixture)
+	f.b.m.PQ.Replaces = []string{old}
+	si, err := members.RewrapSigningSeed(f.b.m, f.b.key, f.b.seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.b.m.Signing = si
+	f.write("machines/"+f.b.m.ID+".json", f.b.machineFile(t, f.id))
+	s := f.open()
+	if _, err := s.CheckTarget(f.b.m.ID); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := s.RewrapExisting("prod", f.mk, f.a.signer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, ws...)
+	if mk, err := f.open().Unwrap("prod", f.b.m.ID, f.b.ck, f.b.pq); err != nil || !bytes.Equal(mk, f.mk) {
+		t.Fatal(err)
+	}
+	// A pq key that does not replace the vouched one is refused.
+	addPQ(t, f.b.fixture)
+	si, _ = members.RewrapSigningSeed(f.b.m, f.b.key, f.b.seed)
+	f.b.m.Signing = si
+	f.write("machines/"+f.b.m.ID+".json", f.b.machineFile(t, f.id))
+	if _, err := f.open().CheckTarget(f.b.m.ID); err == nil {
+		t.Fatal("unrelated pq key accepted")
+	}
+}

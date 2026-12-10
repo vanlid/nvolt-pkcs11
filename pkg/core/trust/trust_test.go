@@ -260,3 +260,49 @@ func TestSaveLoadRoundTripPerms(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeKeepsSigningKey(t *testing.T) {
+	a := key(t)
+	v := &vault{t: t, a: a}
+	ms := []members.Member{member("a", a, "SHA256:ca", "SHA256:pa")}
+	g, id, err := members.BuildGenesis(members.Genesis{Layout: members.LayoutOrg, Members: ms}, key(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.id, v.files = id, map[string][]byte{members.GenesisFile: g}
+	s := New("l")
+	st := v.state()
+	if _, err := s.CheckMachines(st, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The machine file after `machine upgrade`: new pq key, same signing key.
+	up := &types.MachineInfo{ID: "a", Fingerprint: "SHA256:ca", PQ: &types.PQInfo{Fingerprint: "SHA256:pa2", Replaces: []string{"SHA256:pa"}},
+		Signing: &types.SigningInfo{Fingerprint: a.Public().Fingerprint()}}
+	if ch, err := s.CheckMachines(st, map[string]*types.MachineInfo{"a": up}); err != nil || !ch || s.Machines["a"].PQFP != "SHA256:pa2" {
+		t.Fatal(ch, err, s.Machines["a"])
+	}
+}
+
+func TestNewSigningKeySameIDRefused(t *testing.T) {
+	v := newVault(t)
+	s := New("l")
+	b := key(t)
+	v.add(&members.Vouch{Member: member("b", b, "SHA256:cb", "SHA256:pb")})
+	if _, err := s.CheckMachines(v.state(), nil); err != nil {
+		t.Fatal(err)
+	}
+	// pq seed lost, new signing seed, same ID: another branch vouches the new
+	// key without a removal + readmit.
+	v2 := &vault{t: t, id: v.id, a: v.a, files: map[string][]byte{members.GenesisFile: v.files[members.GenesisFile]}}
+	v2.add(&members.Vouch{Member: member("b", key(t), "SHA256:cb", "SHA256:pb2")})
+	if _, err := s.CheckMachines(v2.state(), nil); !errors.Is(err, members.ErrKeyChanged) {
+		t.Fatalf("got %v", err)
+	}
+	// With the removal and a readmit referencing it, the new key is accepted.
+	rh := v.add(&members.Removal{Member: member("b", b, "SHA256:cb", "SHA256:pb")})
+	b2 := key(t)
+	v.add(&members.Readmit{Member: member("b", b2, "SHA256:cb", "SHA256:pb2"), Removal: rh})
+	if _, err := s.CheckMachines(v.state(), nil); err != nil || s.Machines["b"].SigningFP != b2.Public().Fingerprint() {
+		t.Fatal(err)
+	}
+}
