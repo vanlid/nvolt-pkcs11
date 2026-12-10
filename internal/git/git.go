@@ -30,14 +30,19 @@ func Clone(repoURL, targetPath string) error {
 	return nil
 }
 
-// Pull performs a git pull in the specified directory
+// Pull fetches with the rewritten-history check (FetchChecked), rebases onto
+// exactly the checked remote commit and records it as seen.
 func Pull(repoPath string) error {
-	cmd := exec.Command("git", "-C", repoPath, "pull", "--rebase")
+	head, err := FetchChecked(repoPath)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command("git", "-C", repoPath, "rebase", "-q", head)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git pull failed: %w\nOutput: %s", err, string(output))
 	}
-	return nil
+	return MarkSeen(repoPath, head)
 }
 
 // Add stages files for commit in the specified directory
