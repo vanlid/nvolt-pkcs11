@@ -23,6 +23,10 @@ func TestParseVersion(t *testing.T) {
 		{in: "v1.0.25.3-dev.x.g5b1e9b1", wantErr: true},
 		{in: "v1..2", wantErr: true},
 		{in: "v1.0.25.3-p11-rc1", wantErr: true},
+		// numbers that overflow int are refused, not read as 0
+		{in: "v1.0.25.3-rc99999999999999999999", wantErr: true},
+		{in: "v1.0.25.3-dev.99999999999999999999.gabcdef0", wantErr: true},
+		{in: "v99999999999999999999.0", wantErr: true},
 	}
 	for _, tt := range tests {
 		v, err := ParseVersion(tt.in)

@@ -77,13 +77,18 @@ func ParseVersion(s string) (Version, error) {
 		}
 		v.nums = append(v.nums, n)
 	}
+	var err error
 	switch {
 	case m[3] != "":
 		v.Channel = RC
-		v.rc, _ = strconv.Atoi(m[3])
+		v.rc, err = strconv.Atoi(m[3])
 	case m[4] != "":
 		v.Channel = Dev
-		v.devCommits, _ = strconv.Atoi(m[4])
+		v.devCommits, err = strconv.Atoi(m[4])
+	}
+	if err != nil {
+		// Fail closed: an out-of-range number must not read as 0.
+		return Version{}, fmt.Errorf("version %q: %w", s, err)
 	}
 	return v, nil
 }
