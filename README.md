@@ -292,8 +292,8 @@ that may write it, so such edits are refused.
   secrets: upstream nvolt and pqvolt before 1.0.25.4 cannot write to it (they stop with an error). The apps' shared Go
   core follows the same rules: it pins the vault ID from the QR code of `pqvolt mobile link` (or after showing it and the
   member list), opens the phone's signing key in the same unlock as the master key (no extra Face ID or fingerprint
-  prompt), never vouches unless asked, and confirms a switch made elsewhere (the apps cannot switch a vault themselves).
-  The app screens for it come in a later 25.4 step. Known limits: a
+  prompt), never vouches unless asked, and confirms a switch made elsewhere (the apps cannot switch a vault themselves);
+  see [Mobile apps](#mobile-apps). Known limits: a
   machine that never saw a removal record that was deleted before its first clone cannot know it; deleting a file is not
   detected (git history keeps it).
 
@@ -538,8 +538,9 @@ revoke it and link again if someone else may have seen the code.
 
 The apps show the same QR code for a GitHub repo they already have (repo screen > Show QR), built by the same code, so
 another phone or tablet can add the repo by scanning it, without a computer. The link format is
-`nvolt://add?repo=<repo>[&vault=<id>][&token=<token>]`; `vault` is reserved for the vault ID of signed vaults (not used
-yet, accepted and ignored by this release's apps).
+`nvolt://add?repo=<repo>[&vault=<id>][&token=<token>]`; `vault` is the vault ID of a signed vault: the app that scans
+it checks that the repo is that vault and trusts it without asking (an app shows its own repo's QR with the vault ID
+only once it trusts it). Apps before 1.0.25.4 ignore it.
 
 `pqvolt machine show --qr` prints this machine's **machine QR**: `nvolt://machine?id=<machine-id>&fp=<machine code>`
 (`&vault=<id>` reserved like above). It holds no key and nothing secret; git stays the way machines reach the vault
@@ -669,6 +670,18 @@ Face ID/Touch ID unlocks it.
   Check lists the key names it adds and replaces, Import writes them (Push publishes). Copy as .env asks first, then
   puts every value on the clipboard as `pqvolt pull -w` writes it (cleared after 60 s; never shown on screen). No share
   sheet.
+- [Signed vaults](#signed-vaults) (1.0.25.4): the repo screen shows "Signed vault <short ID>" (tap: the vault ID and
+  members) or "Unsigned vault". Scanning a QR code with the vault ID adds and trusts the vault ("Signed vault <ID>
+  added."); added by URL (or by a QR code without it), or switched to signed on a computer, the app shows the vault ID
+  (the 20-character short form large, the full ID small) and the members with their signing keys, to compare with
+  `pqvolt vault show` on a computer you trust, and asks once ("Trust this vault"). Until then the vault is not used
+  ("Review vault ID"). Files that do not verify are listed as "Unverified" with the reason and cannot be revealed,
+  copied or edited. Granting a machine that is not a member yet shows its signing, device and PQ key fingerprints and
+  asks before it vouches ("Vouch and grant"); machines waiting after a switch get "Vouch"; a removed machine is
+  re-admitted from a computer (`pqvolt machine grant <id> --readmit`). A device's code screen shows its own signing
+  key, for the other side to compare. New environment, Rotate key, Remove machine and .env import/export sign their
+  changes like the CLI. "Forget trust for this vault" (behind a confirmation) is the app's `pqvolt vault forget-trust`
+  for a vault re-created at the same address. Unlock stays one fingerprint or Face ID (it also opens the signing key).
 
 Install: `pqvolt-android.apk` (needs a phone with StrongBox) and `pqvolt-ios.ipa` (sideload; needs Face ID or Touch ID)
 from the [Releases](https://github.com/pqvolt/pqvolt/releases) page.
