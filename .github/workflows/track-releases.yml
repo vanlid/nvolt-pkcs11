@@ -5,14 +5,26 @@ name: Track wolf + upstream nvolt releases
 # move independently of this repo:
 #
 #   Job A (wolf-track):     detects new wolfSSL/wolfTPM/wolfPKCS11 releases
-#                            and opens a PR bumping build/pkcs11/versions.env.
+#                            and opens a PR into `develop` bumping
+#                            build/pkcs11/versions.env (25.3: "rc on develop,
+#                            stable on dist"; the pins are read from develop).
+#                            When a new release's notes list vulnerabilities
+#                            (CVE ids in a "Vulnerabilities" section), the PR
+#                            is titled "SECURITY: ...", labelled `security`,
+#                            and an issue (label `security`) is opened so it
+#                            notifies. A leftover bump branch without a PR is
+#                            force-updated and reused (.github/scripts/
+#                            wolf-bump-pr.sh).
 #   Job B (upstream-track):  detects a new iluxav/nvolt release not yet
 #                            merged into this fork and opens a tracking issue
 #                            (auto-merge is not attempted — too risky to do
 #                            unattended against fork-only PKCS#11/TPM code).
 #
+# Schedules run this file from the default branch (dist): changes here take
+# effect once they are on dist.
+#
 # Neither job rebuilds/republishes here; once a versions.env bump or an
-# upstream merge lands on the default branch, the existing release matrix
+# upstream merge lands on develop (dev build) or a tag, the existing release matrix
 # (.github/workflows/release.yml) builds and publishes the bundled binaries
 # as usual.
 #
@@ -44,9 +56,16 @@ jobs:
     permissions:
       contents: write        # push the bump branch
       pull-requests: write   # open the bump PR
+      issues: write          # security issue + `security` label for a security bump
+    env:
+      # Bump PRs target develop (rc on develop, stable on dist); the pins they
+      # bump are develop's, so a bump already merged there is not re-proposed.
+      BASE_BRANCH: develop
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ env.BASE_BRANCH }}
 
       - name: Fetch latest upstream wolf release tags
         id: fetch
@@ -117,7 +136,6 @@ jobs:
           WOLFSSL_LATEST: ${{ steps.fetch.outputs.wolfssl_latest }}
           WOLFTPM_LATEST: ${{ steps.fetch.outputs.wolftpm_latest }}
           WOLFPKCS11_LATEST: ${{ steps.fetch.outputs.wolfpkcs11_latest }}
-          BASE_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           source build/pkcs11/versions.env
@@ -144,12 +162,8 @@ jobs:
           branch="ci/bump-wolf-pins-${new_wolfssl}-${new_wolftpm}-${new_wolfpkcs11}"
           branch=$(printf '%s' "$branch" | tr -c 'A-Za-z0-9._-' '-')
 
-          # Idempotency: skip if a PR for this exact branch is already open.
-          existing=$(gh pr list --state open --json headRefName --jq '.[].headRefName')
-          if grep -qxF "$branch" <<<"$existing"; then
-            echo "PR already open for $branch — no-op."
-            exit 0
-          fi
+          # Idempotency (open PR / closed PR / leftover branch) is handled by
+          # .github/scripts/wolf-bump-pr.sh below.
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -180,8 +194,6 @@ jobs:
             -m "chore(pkcs11): bump wolfSSL/wolfTPM/wolfPKCS11 pins + fork build N" \
             -m "Advances FORK_BUILD ${FORK_BUILD:-1} -> ${new_fork_build}. Automated bump by .github/workflows/track-releases.yml (wolf-track job)."
 
-          git push origin "$branch"
-
           # Upstream release notes are untrusted text: fetched into files, parsed
           # by .github/scripts/wolf-vulns.sh (caps length, defuses @mentions) and
           # only ever passed on via --body-file, never spliced into the script text via a GitHub expression.
@@ -190,7 +202,10 @@ jobs:
             local name="$1" repo="$2" old="$3" new="$4" notes section
             [[ "$old" == "$new" ]] && return 0
             notes=$(mktemp)
-            gh release view "$new" -R "$repo" --json body -q .body > "$notes" 2>/dev/null || return 0
+            if ! gh release view "$new" -R "$repo" --json body -q .body > "$notes" 2>/dev/null; then
+              echo "::warning title=wolf-track::could not read the $name $new release notes; check them for vulnerabilities by hand"
+              return 0
+            fi
             section=$(.github/scripts/wolf-vulns.sh "$notes" || true)
             if [[ -n "$section" ]]; then
               {
@@ -218,7 +233,7 @@ jobs:
             echo "| wolfTPM | \`$WOLFTPM_TAG\` | \`$new_wolftpm\` |"
             echo "| wolfPKCS11 | \`$WOLFPKCS11_TAG\` | \`$new_wolfpkcs11\` |"
             echo
-            echo "Verify \`build/pkcs11/build-module.sh\` still builds against the new tags before merging — the release matrix (\`release.yml\`) will rebuild and publish \`pqvolt-*\` (pkcs11), \`pqvolt-*-no-pkcs11-static\` and \`pqvolt-*-tpm-static\` once this lands on \`$BASE_REF\`."
+            echo "Verify \`build/pkcs11/build-module.sh\` still builds against the new tags before merging — the release matrix (\`release.yml\`) will rebuild and publish \`pqvolt-*\` (pkcs11), \`pqvolt-*-no-pkcs11-static\` and \`pqvolt-*-tpm-static\` once this lands on \`$BASE_BRANCH\` (dev build) and in a release tag."
             if [[ -s "$vulns_file" ]]; then
               echo
               echo "## Upstream-reported vulnerabilities (copied from the release notes)"
@@ -227,11 +242,10 @@ jobs:
             fi
           } > "$body_file"
 
-          gh pr create \
-            --base "$BASE_REF" \
-            --head "$branch" \
-            --title "chore(pkcs11): bump wolfSSL/wolfTPM/wolfPKCS11 pins" \
-            --body-file "$body_file"
+          # Push (force-updating a leftover branch that has no PR), open the PR
+          # into develop; security-relevant (vulns_file non-empty): "SECURITY:"
+          # title, `security` label and a notifying issue.
+          .github/scripts/wolf-bump-pr.sh "$branch" "$BASE_BRANCH" "$body_file" "$vulns_file"
 
   # ---------------------------------------------------------------------
   # Job B: upstream nvolt (iluxav/nvolt) release tracking.
