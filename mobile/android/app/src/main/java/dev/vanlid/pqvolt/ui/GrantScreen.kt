@@ -29,6 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import dev.vanlid.pqvolt.Approval
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AccessInfo
 import dev.vanlid.pqvolt.AppState
@@ -36,7 +39,10 @@ import dev.vanlid.pqvolt.Screen
 
 /**
  * Access to one environment (Go ListAccess, grantable first). Machines Grant
- * would accept: tap to grant. Machines with access (not this phone): greyed
+ * would accept: tap to approve (25.3): the dialog shows the vault record's machine
+ * code; Grant is offered after "Scan device QR" matched it, or after "Codes match"
+ * (compared by eye), never after a mismatch. "Approve by scan" scans first and
+ * looks the machine up. Machines with access (not this phone): greyed
  * "has access (v1 | hybrid v2 | classical-v1, <classical alg>)", multi-selectable for Revoke (one button; the
  * confirm dialog has a "Rotate the key (recommended)" switch, on by default), plus an explicit "Re-wrap as v2" for a v1 wrap.
  * Refused machines show Go's reason. Grant, re-wrap and revoke need the env
@@ -55,10 +61,12 @@ fun GrantScreen(state: AppState, s: Screen.Grant) {
         Header(state, "Access to ${s.env}", "${s.repoId} · ${s.project.ifEmpty { "(project vault)" }}")
         RotationPendingBanner(state.rotationPending)
         Text(
-            "Tap a machine without access to grant it. Select machines with access to revoke them. Needs your fingerprint.",
+            "Tap a machine without access to grant it: compare its machine code with the device first. " +
+                "Select machines with access to revoke them. Needs your fingerprint.",
             Modifier.padding(vertical = 4.dp),
         )
         ActionRow {
+            OutlinedButton(onClick = { state.approveByScan(null) }, enabled = !state.busy) { Text("Approve by scan") }
             OutlinedButton(
                 onClick = { rotate = true; confirm = true }, // rotation is the default every time
                 enabled = chosen.isNotEmpty() && !state.busy,
@@ -70,7 +78,7 @@ fun GrantScreen(state: AppState, s: Screen.Grant) {
                     m,
                     enabled = !state.busy,
                     selected = m.id in chosen,
-                    onGrant = { state.grant(s, m.id) },
+                    onGrant = { state.startApprove(m.id) },
                     onToggle = { selected = if (m.id in selected) selected - m.id else selected + m.id },
                     onRewrap = { state.rewrap(s, m.id) },
                 )
@@ -78,6 +86,7 @@ fun GrantScreen(state: AppState, s: Screen.Grant) {
             }
         }
     }
+    state.approval?.let { ApproveDialog(state, s, it) }
     if (confirm) {
         val ids = chosen.sorted().joinToString(", ")
         AlertDialog(
@@ -156,9 +165,74 @@ private fun AccessRow(
             }
             val alg = if (m.hasAccess || m.classicalAlg.isEmpty()) "" else " · ${m.classicalAlg}"
             Text("${m.hostname} · ${m.keyType}$alg · $status", style = MaterialTheme.typography.bodySmall, color = color)
+            Text(
+                if (m.code.isNotEmpty()) "code ${m.code}" else "no machine code (its keys do not decode)",
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = muted,
+            )
         }
         if (m.canRewrap) {
             OutlinedButton(onClick = onRewrap, enabled = enabled) { Text("Re-wrap as v2") }
         }
     }
+}
+
+/** Where a device shows its machine code, for the dialog's instructions. */
+const val CODE_SOURCES =
+    "the pqvolt app: repo screen > This phone's code; a computer: `pqvolt machine show --qr`"
+
+/**
+ * Approving [a].machineId: its machine code from the vault record, then Scan device QR
+ * (camera) or Codes match (compared by eye with what the device shows). A matching scan
+ * offers Grant; a mismatch offers only Close.
+ */
+@Composable
+private fun ApproveDialog(state: AppState, s: Screen.Grant, a: Approval) {
+    AlertDialog(
+        onDismissRequest = { state.cancelApprove() },
+        title = { Text("Grant ${a.machineId}?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Machine code in the vault:")
+                Text(
+                    a.code.ifEmpty { "(none: its keys do not decode)" },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                when (a.result) {
+                    Approval.Result.UNCHECKED -> Text(
+                        "Check it against the device before you grant: scan its machine QR, or compare the code " +
+                            "it shows ($CODE_SOURCES). Anyone who can push to the repo can add a machine record; " +
+                            "the code ties it to the device in front of you.",
+                    )
+                    Approval.Result.MATCH -> Text("Match: the scanned code equals the vault's record.", color = MaterialTheme.colorScheme.primary)
+                    Approval.Result.MISMATCH -> Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Text(a.detail, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when (a.result) {
+                Approval.Result.MATCH -> TextButton(onClick = { state.confirmApprove(s) }, enabled = !state.busy) { Text("Grant") }
+                Approval.Result.UNCHECKED -> if (a.code.isNotEmpty()) {
+                    TextButton(onClick = { state.confirmApprove(s) }, enabled = !state.busy) { Text("Codes match, grant") }
+                }
+                Approval.Result.MISMATCH -> TextButton(onClick = { state.cancelApprove() }) { Text("Close") }
+            }
+        },
+        dismissButton = {
+            Row {
+                if (a.result == Approval.Result.UNCHECKED && a.code.isNotEmpty()) {
+                    TextButton(onClick = { state.approveByScan(a.machineId) }) { Text("Scan device QR") }
+                }
+                if (a.result != Approval.Result.MISMATCH) {
+                    TextButton(onClick = { state.cancelApprove() }) { Text("Cancel") }
+                }
+            }
+        },
+    )
 }

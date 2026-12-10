@@ -5,6 +5,7 @@ import dev.vanlid.pqvolt.vault.BlobStore
 import dev.vanlid.pqvolt.vault.Device
 import dev.vanlid.pqvolt.vault.HostToken
 import dev.vanlid.pqvolt.vault.HostTokenStore
+import dev.vanlid.pqvolt.vault.MachineLink
 import dev.vanlid.pqvolt.vault.MachineIdStore
 import dev.vanlid.pqvolt.vault.Naming
 import dev.vanlid.pqvolt.vault.OnboardingLink
@@ -65,7 +66,11 @@ class FakeVaultClient : VaultClient {
     var syncSummary = """{"pulled":0,"head":"","local_unpushed":0}"""
     /** ListAccess JSON (pkg/mobile accessJSON), in Go's order. */
     var access = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
-        """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""}]"""
+        """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":"","code":"$LAPTOP_CODE"}]"""
+    /** OwnMachine seam: this phone's code and the repo record's code ("" = not listed). */
+    var ownCode = PHONE_CODE
+    var ownVaultCode: String? = PHONE_CODE
+    var ownMachineError: String? = null
 
     override fun addRepo(url: String): String { calls += "addRepo:$url"; return "x" }
     /** SetHostToken calls in order ("host|user|token"); Go refuses [refuseHostToken] like a bad token. */
@@ -109,6 +114,12 @@ class FakeVaultClient : VaultClient {
     }
     override fun grant(repoId: String, project: String, environment: String, machineId: String) {
         requireUnlocked(repoId, project, environment); calls += "grant:$machineId"
+    }
+    override fun ownMachine(repoId: String, machineId: String, device: Device, sealedBlob: ByteArray): String {
+        calls += "ownMachine:$machineId"
+        ownMachineError?.let { throw Exception(it) }
+        val link = "nvolt://machine?id=" + java.net.URLEncoder.encode(machineId, "UTF-8") + "&fp=$ownCode"
+        return """{"id":"$machineId","code":"$ownCode","link":"$link","in_vault":${ownVaultCode != null},"vault_code":"${ownVaultCode.orEmpty()}"}"""
     }
     override fun syncWithSummary(repoId: String): String {
         calls += "sync"
@@ -237,6 +248,17 @@ class ManualDispatcher : CoroutineDispatcher() {
     }
 }
 
+/** Machine codes the flow tests use (any canonical codes; the fakes never compute one). */
+const val LAPTOP_CODE = "PX2W-YMBW-CDFX-KMH8-YBF0"
+const val PHONE_CODE = "S3TT-JA99-0ZVC-ZBZF-X15A"
+const val OTHER_CODE = "7151-T4PN-RHHE-HTWG-N2VY"
+
+/** Machine QRs the flow tests scan (FakeNamingContractTest checks Go agrees). */
+const val LAPTOP_QR = "nvolt://machine?id=laptop&fp=$LAPTOP_CODE"
+const val LAPTOP_OTHER_CODE_QR = "nvolt://machine?id=laptop&fp=$OTHER_CODE"
+const val P384_QR = "nvolt://machine?id=p384-box&fp=$OTHER_CODE"
+const val UNKNOWN_QR = "nvolt://machine?id=stranger-1&fp=$OTHER_CODE"
+
 /** QR links the flow tests scan (FakeNamingContractTest checks Go agrees). */
 const val LINK = "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fnew-vault"
 const val TOKEN_LINK = "$LINK&token=github_pat_SECRET123"
@@ -287,6 +309,13 @@ class FakeNaming : Naming {
             throw Exception("repo must be https://github.com/<owner>/<repo>")
         }
         return "nvolt://add?repo=" + java.net.URLEncoder.encode(repo, "UTF-8") + (token?.let { "&token=$it" } ?: "")
+    }
+
+    override fun parseMachineLink(uri: String): MachineLink {
+        val m = Regex("^nvolt://machine\\?id=([A-Za-z0-9._+-]+)&fp=([0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){4})$").find(uri.trim())
+        if (m != null) return MachineLink(m.groupValues[1], m.groupValues[2])
+        if (uri.startsWith("nvolt://add?")) throw Exception("this is a repo link (Add repo > Scan QR), not a machine QR")
+        throw Exception("not a pqvolt machine QR (want nvolt://machine?id=...)")
     }
 
     override fun parseLink(uri: String): OnboardingLink = when (uri) {

@@ -28,6 +28,12 @@ interface VaultClient {
     fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray
     fun unlock(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray)
     fun grant(repoId: String, project: String, environment: String, machineId: String)
+    /**
+     * This phone's own machine QR for [repoId] (Go OwnMachine): the machine code from the
+     * device's own keys (unseals the ML-KEM seed: biometric prompt). JSON
+     * {"id","code","link","in_vault","vault_code"}; parse it with [OwnMachine.parse].
+     */
+    fun ownMachine(repoId: String, machineId: String, device: Device, sealedBlob: ByteArray): String
     /** Sync (unchanged semantics and errors) returning pkg/mobile's summary JSON; render it with [Naming.syncMessage]. */
     fun syncWithSummary(repoId: String): String
     /** Per machine: access to project/environment, wrap scheme, can_grant/can_rewrap/reason (Go order). No Unlock needed. */
@@ -85,6 +91,21 @@ data class RewriteInfo(
     }
 }
 
+/**
+ * Go OwnMachine: this phone's [id] in a repo, its machine [code] (from its own keys) and the
+ * machine QR [link]; [inVault] whether the repo lists it, [vaultCode] the code of that record
+ * ("" when not listed). [vaultCode] != [code] means the record in git is not this phone's keys.
+ */
+data class OwnMachine(val id: String, val code: String, val link: String, val inVault: Boolean, val vaultCode: String) {
+    val recordMatches: Boolean get() = inVault && vaultCode == code
+
+    companion object {
+        fun parse(json: String): OwnMachine = org.json.JSONObject(json).let { o ->
+            OwnMachine(o.getString("id"), o.getString("code"), o.getString("link"), o.optBoolean("in_vault"), o.optString("vault_code"))
+        }
+    }
+}
+
 /** [VaultClient] over the real gomobile Client. */
 class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     private val c: Client = Mobile.newClient(dataDir, githubToken)
@@ -108,6 +129,8 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
         c.unlock(repoId, project, environment, machineId, device.classicalKey(), device.sealer(machineId), sealedBlob)
     override fun grant(repoId: String, project: String, environment: String, machineId: String) =
         c.grant(repoId, project, environment, machineId)
+    override fun ownMachine(repoId: String, machineId: String, device: Device, sealedBlob: ByteArray): String =
+        c.ownMachine(repoId, machineId, device.classicalKey(), device.sealer(machineId), sealedBlob)
     override fun syncWithSummary(repoId: String): String = c.syncWithSummary(repoId)
     override fun listAccess(repoId: String, project: String, environment: String): String = c.listAccess(repoId, project, environment)
     override fun rewrap(repoId: String, project: String, environment: String, machineId: String) =

@@ -299,4 +299,44 @@ class AppFlowsTest {
         assertTrue("off again on reopen", !state.qrIncludeToken)
         assertEquals(GoNaming.repoLink("https://github.com/acme/vault", null), state.qrLink)
     }
+
+    // --- 25.3: machine QR for approving -------------------------------------------
+
+    /**
+     * Approve by scan with the REAL Go parser (GoNaming.parseMachineLink): the camera
+     * cannot run here, so the decoded text goes straight into the scan seam
+     * (AppState.onMachineScanned, what the scanner calls). A match offers Grant.
+     */
+    @Test
+    fun approveByScanMatchGrants() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("web")
+        rule.clickText("prod")
+        rule.clickText("Grant access")
+        rule.waitText("code $LAPTOP_CODE", substring = true)
+        rule.runOnIdle { state.onMachineScanned(LAPTOP_OTHER_CODE_QR) }
+        rule.waitText("The codes differ", substring = true)
+        rule.clickText("Close")
+        rule.runOnIdle { state.onMachineScanned(LAPTOP_QR) }
+        rule.waitText("Match: the scanned code equals the vault's record.")
+        rule.clickText("Grant")
+        rule.waitText("Granted laptop", substring = true)
+        assertEquals(listOf("grant:laptop"), client.calls.filter { it.startsWith("grant:") })
+    }
+
+    /** This phone's code: the QR and the code from OwnMachine, with the fake device's sealer. */
+    @Test
+    fun ownMachineQrShown() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("This phone's code")
+        rule.waitText(PHONE_CODE)
+        rule.onNodeWithTag(MACHINE_QR_TAG).assertExists()
+        assertTrue("ownMachine:$MACHINE" in client.calls)
+    }
 }

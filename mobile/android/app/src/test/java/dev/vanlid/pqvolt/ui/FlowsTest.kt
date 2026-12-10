@@ -130,7 +130,7 @@ class FlowsTest {
 
     private val accessJson =
         """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
-            """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""},""" +
+            """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":"","code":"$LAPTOP_CODE"},""" +
             """{"id":"oldbox","hostname":"old","key_type":"p256","has_pq":false,"has_access":false,""" +
             """"classical_alg":"p256-ecdh","wrap_scheme":"","can_grant":false,"can_rewrap":false,"reason":"machine oldbox needs `pqvolt machine upgrade` (vault policy: hybrid)"},""" +
             """{"id":"mac-v1","hostname":"m1","key_type":"p256","has_pq":true,"has_access":true,""" +
@@ -140,7 +140,7 @@ class FlowsTest {
             """{"id":"x-srv","hostname":"srv","key_type":"x25519","has_pq":false,"has_access":true,""" +
             """"classical_alg":"x25519","wrap_scheme":"classical","can_grant":false,"can_rewrap":false,"reason":"has access"},""" +
             """{"id":"p384-box","hostname":"b384","key_type":"p384","has_pq":true,"has_access":false,""" +
-            """"classical_alg":"p384-ecdh","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":""},""" +
+            """"classical_alg":"p384-ecdh","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":"","code":"$LAPTOP_CODE"},""" +
             """{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true,"has_access":true,""" +
             """"classical_alg":"p256-ecdh","wrap_scheme":"v2","can_grant":false,"can_rewrap":false,"reason":"has access"}]"""
 
@@ -155,6 +155,7 @@ class FlowsTest {
     @Test
     fun grantShowsAccessAndOnlyGrantableAreSelectable() {
         val h = openGrant(joined())
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v1")) // codes make the rows taller
         seen("has access (v1, rsa-oaep-sha256)", substring = true)
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("has access (hybrid v2, p256-ecdh)", substring = true))
         seen("has access (hybrid v2, p256-ecdh)", substring = true)
@@ -175,12 +176,14 @@ class FlowsTest {
         assertTrue("no grant for granted or refused machines", h.client.calls.none { it.startsWith("grant:") })
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("laptop"))
         click("laptop")
+        click("Codes match, grant")
         assertEquals(listOf("grant:laptop"), h.client.calls.filter { it.startsWith("grant:") })
     }
 
     @Test
     fun rewrapIsExplicitAndUnlocks() {
         val h = openGrant(joined())
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v1")) // codes make the rows taller
         rule.onAllNodesWithText("Re-wrap as v2").assertCountEquals(1) // only the v1 machine
         click("Re-wrap as v2")
         assertEquals(listOf("unlock", "rewrap:mac-v1"), h.client.calls.filter { it == "unlock" || it.startsWith("rewrap") })
@@ -192,6 +195,7 @@ class FlowsTest {
 
     private fun selectAndRevoke(h: Harness, rotate: Boolean = true) {
         openGrant(h)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v1")) // codes make the rows taller
         click("mac-v1") // has access: toggles selection, never grants
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v2"))
         click("mac-v2")
@@ -218,6 +222,7 @@ class FlowsTest {
     fun revokeConfirmTextsArePlain() {
         val h = joined()
         openGrant(h)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("mac-v1")) // codes make the rows taller
         click("mac-v1")
         click("Revoke selected")
         seen("rotated", substring = true)
@@ -967,8 +972,151 @@ class FlowsTest {
         click("acme_vault"); click("web"); click("prod")
         click("Grant access")
         click("laptop")
+        seen("Grant laptop?")
+        seen(LAPTOP_CODE)
+        assertTrue("nothing granted before the code is confirmed", h.client.calls.none { it.startsWith("grant:") })
+        click("Codes match, grant")
         assertTrue("grant:laptop" in h.client.calls)
         seen("Granted laptop", substring = true)
+    }
+
+    // --- 25.3: machine QR for approving ------------------------------------------------
+
+    private fun openGrantScanning(h: Harness): Harness {
+        h.client.access = accessJson
+        showScanning(h)
+        click("acme_vault"); click("web"); click("prod")
+        click("Grant access")
+        return h
+    }
+
+    private fun grants(h: Harness) = h.client.calls.filter { it.startsWith("grant:") }
+
+    @Test
+    fun grantRowsShowMachineCodes() {
+        openGrant(joined())
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("laptop"))
+        seen("code $LAPTOP_CODE", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("oldbox"))
+        seen("no machine code (its keys do not decode)", substring = true)
+    }
+
+    @Test
+    fun approveByScanMatchOffersGrant() {
+        val h = openGrantScanning(joined())
+        click("Approve by scan")
+        scan(LAPTOP_QR)
+        seen("Grant laptop?")
+        seen("Match: the scanned code equals the vault's record.")
+        assertTrue(grants(h).isEmpty())
+        click("Grant")
+        assertEquals(listOf("grant:laptop"), grants(h))
+        seen("Granted laptop", substring = true)
+    }
+
+    @Test
+    fun approveByScanMismatchNeverOffersGrant() {
+        val h = openGrantScanning(joined())
+        click("Approve by scan")
+        scan(LAPTOP_OTHER_CODE_QR)
+        seen("The codes differ", substring = true)
+        absent("Grant")
+        absent("Codes match, grant")
+        absent("Scan device QR")
+        click("Close")
+        absent("Grant laptop?")
+        assertTrue(grants(h).isEmpty())
+    }
+
+    @Test
+    fun scanFromDialogMustBeThatMachine() {
+        val h = openGrantScanning(joined())
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("laptop"))
+        click("laptop")
+        click("Scan device QR")
+        scan(P384_QR) // another pending machine's QR
+        seen("The scanned QR is machine p384-box, not laptop", substring = true)
+        absent("Codes match, grant")
+        assertTrue(grants(h).isEmpty())
+        // the dialog's scan with the right QR matches
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("laptop"))
+        click("Close")
+        click("laptop")
+        click("Scan device QR")
+        scan(LAPTOP_QR)
+        click("Grant")
+        assertEquals(listOf("grant:laptop"), grants(h))
+    }
+
+    @Test
+    fun approveByScanRefusesUnknownGrantedAndNonMachineQrs() {
+        val h = openGrantScanning(joined())
+        click("Approve by scan")
+        scan(UNKNOWN_QR)
+        seen("Machine stranger-1 is not in this repo's machine list", substring = true)
+        click("Approve by scan")
+        scan(LINK)
+        seen("Not a pqvolt machine QR: this is a repo link", substring = true)
+        click("Approve by scan")
+        scan("nvolt://machine?id=mac-v2&fp=$OTHER_CODE")
+        seen("mac-v2 already has access", substring = true)
+        absent("Grant mac-v2?")
+        assertTrue(grants(h).isEmpty())
+    }
+
+    @Test
+    fun noCodeNoByEyeGrant() {
+        val h = joined()
+        h.client.access = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":false,"has_access":false,""" +
+            """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":"","code":""}]"""
+        show(h)
+        click("acme_vault"); click("web"); click("prod")
+        click("Grant access")
+        click("laptop")
+        seen("(none: its keys do not decode)")
+        absent("Codes match, grant")
+        absent("Scan device QR")
+    }
+
+    @Test
+    fun ownMachineQrShowsCode() {
+        val h = show(joined())
+        click("acme_vault")
+        click("This phone's code")
+        seen(PHONE_CODE)
+        seen("Machine: $MACHINE")
+        rule.onNodeWithTag(MACHINE_QR_TAG).assertIsDisplayed()
+        assertTrue("ownMachine:$MACHINE" in h.client.calls)
+        absent("does not match this phone's keys", substring = true)
+    }
+
+    @Test
+    fun ownMachineQrWarnsOnTamperedRecord() {
+        val h = joined()
+        h.client.ownVaultCode = OTHER_CODE
+        show(h)
+        click("acme_vault")
+        click("This phone's code")
+        seen(PHONE_CODE)
+        rule.onNodeWithText("does not match this phone's keys", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun ownMachineQrOnlyWhenJoined() {
+        show(Harness())
+        click("acme_vault")
+        absent("This phone's code")
+    }
+
+    @Test
+    fun ownMachineQrBiometricCancelShowsNoCode() {
+        val h = joined()
+        h.client.ownMachineError = "biometric: cancelled"
+        show(h)
+        click("acme_vault")
+        click("This phone's code")
+        seen("Fingerprint: cancelled", substring = true)
+        absent(PHONE_CODE)
     }
 
     // --- final-review fixes ---------------------------------------------------

@@ -38,7 +38,17 @@ interface Naming {
      * goes into a QR). Errors never contain the token.
      */
     fun repoLink(repo: String, token: String?): String
+
+    /**
+     * Strictly parses a scanned machine QR (`nvolt://machine?id=..&fp=..`,
+     * Go ParseMachineLink); throws with Go's error text otherwise (a repo
+     * link is refused with a message saying so).
+     */
+    fun parseMachineLink(uri: String): MachineLink
 }
+
+/** A scanned machine QR: the machine [id] and its machine [code] (canonical "XXXX-XXXX-XXXX-XXXX-XXXX"). */
+data class MachineLink(val id: String, val code: String)
 
 /**
  * Go RepoURLInfo: the canonical [url], the git [host] whose token AddRepo
@@ -79,6 +89,11 @@ object GoNaming : Naming {
     }
 
     override fun repoLink(repo: String, token: String?): String = Mobile.buildLink(repo, token.orEmpty())
+
+    override fun parseMachineLink(uri: String): MachineLink {
+        val o = JSONObject(Mobile.parseMachineLink(uri))
+        return MachineLink(o.getString("id"), o.getString("code"))
+    }
 }
 
 /**

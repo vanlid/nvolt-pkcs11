@@ -81,4 +81,19 @@ class FakeNamingContractTest {
         assertTrue("Go refuses the bad link", err != null)
         assertTrue("Go's error never contains the token", !err!!.message.orEmpty().contains("SECRET123"))
     }
+
+    @Test
+    fun machineLinks() {
+        for (uri in listOf(LAPTOP_QR, LAPTOP_OTHER_CODE_QR, P384_QR, UNKNOWN_QR)) {
+            assertEquals(uri, GoNaming.parseMachineLink(uri), fake.parseMachineLink(uri))
+        }
+        // the fakes' OwnMachine link is Go's BuildMachineLink
+        assertEquals(mobile.Mobile.buildMachineLink(MACHINE, PHONE_CODE), "nvolt://machine?id=" + java.net.URLEncoder.encode(MACHINE, "UTF-8") + "&fp=$PHONE_CODE")
+        for (bad in listOf(LINK, TOKEN_LINK, "nvolt://machine?id=laptop", "nvolt://machine?id=laptop&fp=PX2W")) {
+            val go = runCatching { GoNaming.parseMachineLink(bad) }.exceptionOrNull()
+            assertTrue(bad, go != null && runCatching { fake.parseMachineLink(bad) }.isFailure)
+            assertTrue("Go's error never contains the token", !go!!.message.orEmpty().contains("SECRET123"))
+        }
+        assertTrue(runCatching { GoNaming.parseMachineLink(LINK) }.exceptionOrNull()!!.message!!.contains("repo link"))
+    }
 }

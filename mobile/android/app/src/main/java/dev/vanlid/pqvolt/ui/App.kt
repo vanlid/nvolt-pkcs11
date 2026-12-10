@@ -16,6 +16,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
@@ -44,6 +45,13 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
                     scanner({ state.onScanned(it) }, { state.cancelScan() })
                     return@Column
                 }
+                if (state.machineScanning) {
+                    BackHandler { state.cancelMachineScan() }
+                    CompositionLocalProvider(LocalScanPurpose provides ScanPurpose.MACHINE) {
+                        scanner({ state.onMachineScanned(it) }, { state.cancelMachineScan() })
+                    }
+                    return@Column
+                }
                 state.pendingLink?.let { LinkConfirmDialog(it, state) }
                 BackHandler(enabled = state.stack.size > 1) { state.back() }
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -59,6 +67,7 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
                     is Screen.Join -> JoinScreen(state, s)
                     is Screen.Grant -> GrantScreen(state, s)
                     is Screen.RepoQr -> RepoQrScreen(state, s)
+                    is Screen.MachineQr -> MachineQrScreen(state, s)
                     Screen.License -> LicenseScreen(state)
                 }
             }

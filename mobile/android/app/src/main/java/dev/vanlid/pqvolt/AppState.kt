@@ -14,6 +14,7 @@ import dev.vanlid.pqvolt.vault.HostTokenStore
 import dev.vanlid.pqvolt.vault.MachineIdStore
 import dev.vanlid.pqvolt.vault.Naming
 import dev.vanlid.pqvolt.vault.OnboardingLink
+import dev.vanlid.pqvolt.vault.OwnMachine
 import dev.vanlid.pqvolt.vault.Rc1MachineId
 import dev.vanlid.pqvolt.vault.RepoUrlInfo
 import dev.vanlid.pqvolt.vault.RewriteInfo
@@ -42,6 +43,8 @@ sealed interface Screen {
     data class Grant(val repoId: String, val project: String, val env: String) : Screen
     /** Show QR: the repo's onboarding link (`pqvolt mobile link`) as a QR code. */
     data class RepoQr(val repoId: String) : Screen
+    /** This phone's machine QR and code in a repo, for another device's "Approve by scan" (25.3). */
+    data class MachineQr(val repoId: String) : Screen
     data object License : Screen
 }
 
@@ -61,6 +64,8 @@ data class AccessInfo(
     /** classical_alg: rsa-oaep-sha256 | p256-ecdh | p384-ecdh | p521-ecdh | x25519 ("" from older cores). */
     val classicalAlg: String = "",
     val hasPq: Boolean = false,
+    /** The machine code of the vault's record ("XXXX-XXXX-XXXX-XXXX-XXXX"; "" when its keys do not decode). */
+    val code: String = "",
 ) {
     /** wrap_scheme as shown: v1, hybrid v2, classical-v1 (or ""). */
     val wrapLabel: String
@@ -77,6 +82,16 @@ data class AccessInfo(
 
     /** What a grant would write for a machine without access. */
     val willGetLabel: String get() = if (hasPq) "will get a hybrid v2 wrap" else "will get a classical-v1 wrap"
+}
+
+/**
+ * Approving one machine on the Grant screen (25.3, machine QR for approving): the vault
+ * record's [code] is compared with the device, by scanning its machine QR or by eye.
+ * Grant is offered while [result] is UNCHECKED (by-eye "Codes match") or MATCH, never
+ * after a MISMATCH ([detail] says why).
+ */
+data class Approval(val machineId: String, val code: String, val result: Result = Result.UNCHECKED, val detail: String = "") {
+    enum class Result { UNCHECKED, MATCH, MISMATCH }
 }
 
 /** This phone vs one repo: is our machine JSON there, is our sealed blob here. */
@@ -218,6 +233,14 @@ class AppState(
     /** Bumped whenever an Edit-filled draft is dropped; the Secret screen keys its draft on it. */
     var editDrops by mutableStateOf(0); private set
 
+    /** The approval dialog of the Grant screen (null = closed). */
+    var approval by mutableStateOf<Approval?>(null); private set
+    /** The camera is scanning a machine QR (Approve by scan); [approveTarget] the machine it must be, null = any. */
+    var machineScanning by mutableStateOf(false); private set
+    private var approveTarget: String? = null
+    /** This phone's machine QR on [Screen.MachineQr] (null until loaded). */
+    var ownMachine by mutableStateOf<OwnMachine?>(null); private set
+
     /** Show QR: the link drawn (repo only unless [qrIncludeToken]); null when there is none. */
     var qrLink by mutableStateOf<String?>(null); private set
     /** Show QR: "Include this device's token". Off whenever a screen opens and on every stop. */
@@ -263,6 +286,10 @@ class AppState(
         dropSecrets()
         qrIncludeToken = false
         qrLink = null
+        approval = null
+        machineScanning = false
+        approveTarget = null
+        ownMachine = null
         pendingHost = null
         message = null
         grantHint = null
@@ -311,6 +338,7 @@ class AppState(
                 suggestedName = naming.suggestName(json, deviceName)
             }
             is Screen.RepoQr -> qrLink = repoLinkFor(s.repoId, null)
+            is Screen.MachineQr -> loadOwnMachine(s)
             is Screen.Secret, Screen.Settings, Screen.License -> Unit
         }
     }
@@ -621,6 +649,91 @@ class AppState(
         if (screen == s) loadAccess(s)
     }
 
+    // --- approving a machine (25.3: machine QR / machine code) ------------------
+
+    /** Tap on a grantable machine: opens its approval (the code is compared before Grant). */
+    fun startApprove(machine: String) {
+        val row = access.firstOrNull { it.id == machine && it.canGrant } ?: return
+        message = null
+        approval = Approval(row.id, row.code)
+    }
+
+    fun cancelApprove() {
+        approval = null
+    }
+
+    /** "Approve by scan": the camera reads the device's machine QR; [machine] null = any pending machine. */
+    fun approveByScan(machine: String? = approval?.machineId) {
+        message = null
+        approveTarget = machine
+        machineScanning = true
+    }
+
+    fun cancelMachineScan() {
+        machineScanning = false
+    }
+
+    /**
+     * A decoded machine QR (the scan seam). Parsed by Go ParseMachineLink only; the
+     * scanned ID is looked up in the pulled access list and the codes compared. A match
+     * offers Grant; a different code (or another machine than the one being approved) is a
+     * MISMATCH that never offers Grant. Nothing is granted here.
+     */
+    fun onMachineScanned(text: String) {
+        machineScanning = false
+        val target = approveTarget
+        approveTarget = null
+        val scanned = try {
+            naming.parseMachineLink(text)
+        } catch (e: Exception) {
+            message = UiMessage("Not a pqvolt machine QR: " + (e.message ?: "unreadable"), UiMessage.Kind.ERROR)
+            return
+        }
+        if (target != null && scanned.id != target) {
+            val code = access.firstOrNull { it.id == target }?.code.orEmpty()
+            approval = Approval(target, code, Approval.Result.MISMATCH,
+                "The scanned QR is machine ${scanned.id}, not $target. Do not grant $target on the strength of this scan.")
+            return
+        }
+        val row = access.firstOrNull { it.id == scanned.id }
+        when {
+            row == null -> message = UiMessage(
+                "Machine ${scanned.id} is not in this repo's machine list. Sync, or let that device join first.", UiMessage.Kind.ERROR)
+            row.id == machineId -> message = UiMessage("That is this phone's own machine QR.", UiMessage.Kind.ERROR)
+            row.hasAccess -> message = UiMessage("${row.id} already has access to this environment.", UiMessage.Kind.INFO)
+            !row.canGrant -> message = UiMessage("${row.id} cannot be granted: ${row.reason.ifEmpty { "refused" }}", UiMessage.Kind.ERROR)
+            row.code.isEmpty() || row.code != scanned.code -> approval = Approval(row.id, row.code, Approval.Result.MISMATCH,
+                "The codes differ: the vault's record for ${row.id} is not the device you scanned. Do not grant it; " +
+                    "someone may have changed the record. Ask that device to join again, or remove the record.")
+            else -> approval = Approval(row.id, row.code, Approval.Result.MATCH)
+        }
+    }
+
+    /** Grant from the approval dialog: after a matching scan, or the by-eye "Codes match". Never after a mismatch. */
+    fun confirmApprove(s: Screen.Grant) {
+        val a = approval ?: return
+        if (a.result == Approval.Result.MISMATCH) return
+        approval = null
+        grant(s, a.machineId)
+    }
+
+    /**
+     * This phone's machine QR (Go OwnMachine): the code from the phone's own keys, which
+     * needs the ML-KEM seed unsealed (one fingerprint). Not joined: says so.
+     */
+    private suspend fun loadOwnMachine(s: Screen.MachineQr) {
+        val c = requireClient()
+        val id = withContext(io) { ids.load(s.repoId) }
+        val blob = withContext(io) { blobs.load(s.repoId) }
+        if (id == null || blob == null) {
+            if (screen == s) message = UiMessage("This phone has not joined this repo yet: Join it first", UiMessage.Kind.ERROR)
+            return
+        }
+        val gen = stops
+        val own = OwnMachine.parse(withContext(io) { c.ownMachine(s.repoId, id, device, blob) })
+        if (stops == gen && screen == s) ownMachine = own
+    }
+
     /** Explicit "re-wrap as v2" for a machine whose wrap is v1 (Go Rewrap; needs the env unlocked, like Grant). */
     fun rewrap(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
         withUnlock(s.repoId, s.project, s.env) { it.rewrap(s.repoId, s.project, s.env, machine) }
@@ -876,6 +989,7 @@ class AppState(
         is Screen.Join -> s.repoId
         is Screen.Grant -> s.repoId
         is Screen.RepoQr -> s.repoId
+        is Screen.MachineQr -> s.repoId
         Screen.Repos, Screen.Settings, Screen.License -> null
     }
 
@@ -928,7 +1042,7 @@ class AppState(
                     AccessInfo(
                         getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_access"),
                         optString("wrap_scheme"), optBoolean("can_grant"), optBoolean("can_rewrap"), optString("reason"),
-                        optString("classical_alg"), optBoolean("has_pq"),
+                        optString("classical_alg"), optBoolean("has_pq"), optString("code"),
                     )
                 }
             }

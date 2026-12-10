@@ -58,10 +58,12 @@ fun ProjectsScreen(state: AppState, s: Screen.Repo) {
             OutlinedButton(onClick = { state.sync(s.repoId) }, enabled = !state.busy) { Text("Sync") }
             OutlinedButton(onClick = { state.push(s.repoId) }, enabled = !state.busy) { Text("Push") }
         }
-        // GitHub repos only: the link format (and so the QR) is GitHub-only.
-        if (state.canShowQr(s.repoId)) {
+        val showRepoQr = state.canShowQr(s.repoId) // GitHub repos only: the link format is GitHub-only.
+        val joined = state.joinStatus == JoinStatus.JOINED
+        if (showRepoQr || joined) {
             ActionRow {
-                OutlinedButton(onClick = { state.open(Screen.RepoQr(s.repoId)) }) { Text("Show QR") }
+                if (showRepoQr) OutlinedButton(onClick = { state.open(Screen.RepoQr(s.repoId)) }) { Text("Show QR") }
+                if (joined) OutlinedButton(onClick = { state.open(Screen.MachineQr(s.repoId)) }, enabled = !state.busy) { Text("This phone's code") }
             }
         }
         Text("Projects", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
