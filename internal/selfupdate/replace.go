@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -43,8 +44,14 @@ func renameAside(newPath, exe string) error {
 }
 
 // CleanupOld removes <exe>.old and <exe>.old-<n> left by an earlier Windows
-// update (best effort: one that still runs stays).
-func CleanupOld(exe string) {
+// update (best effort: one that still runs stays). On other systems it does
+// nothing: the Unix swap leaves no .old, so such a file is the user's own.
+func CleanupOld(exe string) { cleanupOld(exe, runtime.GOOS) }
+
+func cleanupOld(exe, goos string) {
+	if goos != "windows" {
+		return
+	}
 	dir, base := filepath.Split(exe)
 	ents, err := os.ReadDir(filepath.Clean(dir))
 	if err != nil {

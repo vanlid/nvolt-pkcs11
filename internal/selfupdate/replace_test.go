@@ -68,8 +68,21 @@ func TestCleanupOld(t *testing.T) {
 	writeFile(t, exe+".old", "x")
 	writeFile(t, exe+".old-123", "x")
 	writeFile(t, filepath.Join(dir, "other.old"), "x")
-	CleanupOld(exe)
+	cleanupOld(exe, "windows")
 	assertOnly(t, dir, "other.old", "pqvolt.exe")
+}
+
+// Only the Windows swap leaves <exe>.old behind; on Unix a pqvolt.old is the
+// user's own file (e.g. a manual backup) and stays.
+func TestCleanupOldOnlyOnWindows(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "pqvolt")
+	writeFile(t, exe, "x")
+	writeFile(t, exe+".old", "backup")
+	writeFile(t, exe+".old-1", "backup")
+	cleanupOld(exe, "linux")
+	cleanupOld(exe, "darwin")
+	assertOnly(t, dir, "pqvolt", "pqvolt.old", "pqvolt.old-1")
 }
 
 func TestReplaceUnix(t *testing.T) {
