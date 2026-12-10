@@ -299,13 +299,17 @@ pqvolt machine init --pkcs11                           # the key already on a to
 pqvolt machine add alice-laptop --pubkey alice-pub.pem</code>
                 </div>
 
-                <h3>machine grant / list</h3>
+                <h3>machine grant / list / show</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>pqvolt machine grant ci-server -e production
 pqvolt machine grant alice-laptop -p myproject -e staging
-pqvolt machine list</code>
+pqvolt machine grant ci-server -e production --fingerprint RVYK-WSBT-DU02-5QDS-7K3M
+pqvolt machine list
+pqvolt machine show --qr</code>
                 </div>
+                <p><code>machine grant</code> prints the machine's <strong>machine code</strong> and asks "Does the device show this code? [y/N]". On that device, <code>pqvolt machine show</code> prints its own code (the apps: repo screen &gt; This device's code). Grant only when they are equal: anyone who can push to the vault repo can add a machine record; the code ties it to the device in front of you. It is one fingerprint over both public keys (classical and ML-KEM; classical only without ML-KEM), shown by <code>machine list</code>, <code>vault show</code> and the apps' Grant screens. <code>--fingerprint &lt;code&gt;</code> is for scripts: compared instead of asked, a mismatch grants nothing. Without it only <code>y</code>/<code>yes</code> grants; a stdin with nothing to read refuses.</p>
+                <p><code>machine show --qr</code> prints the machine QR, <code>nvolt://machine?id=&lt;id&gt;&amp;fp=&lt;code&gt;[&amp;vault=&lt;id&gt;]</code> (<code>vault</code> reserved for signed vaults): no keys, nothing secret. An app scans it with "Approve by scan" and offers Grant only when the vault record's code matches. Git stays the transport: <code>join</code> writes the machine record, <code>grant</code> the wraps.</p>
                 <p>A machine with an ML-KEM key gets a hybrid wrap; one without gets a classical wrap, unless the <a href="#policy">vault policy</a> is <code>hybrid</code> (then it is refused).</p>
 
                 <h3>machine rm</h3>
@@ -514,7 +518,8 @@ pqvolt join org/secrets-repo</code>
                 <p>The Android and iOS apps open the same vaults. The phone is a machine of its own: its key is created in hardware on Join (Android StrongBox P-256, iOS Secure Enclave P-256), its ML-KEM seed is sealed there, and a fingerprint or Face ID/Touch ID unlocks it.</p>
                 <ul>
                     <li>Add a vault repo by URL or by scanning the QR code from <code>pqvolt mobile link</code>; a GitHub token gives the app access.</li>
-                    <li>Join, then grant the phone from a machine with access: <code>pqvolt machine grant &lt;phone-id&gt; -e &lt;env&gt;</code>.</li>
+                    <li>Join, then grant the phone from a machine with access: <code>pqvolt machine grant &lt;phone-id&gt; -e &lt;env&gt;</code>, comparing the machine code it prints with the phone's (repo screen &gt; This phone's code / This iPhone's code; one fingerprint or Face ID to read the phone's keys).</li>
+                    <li>Grant screen: every machine shows its machine code. Tap one: "Scan device QR" (its machine QR; Grant only when the code matches the vault's record, a mismatch offers only Close) or "Codes match, grant" after comparing by eye (no camera, SSH-only server). "Approve by scan" scans first and looks the machine up. Phone approves tablet without a computer: old device shows the repo QR, the new one scans it and joins, then shows its machine QR, the old one scans it and grants.</li>
                     <li>Reveal, copy (cleared after 60 s), add, edit and delete secrets; push and sync; grant, re-wrap as hybrid, revoke. Edit (while a value is revealed) copies it into "New value"; that draft is cleared when the value hides (30 s, Hide, Lock, leaving).</li>
                     <li>Show QR (repo screen, GitHub repos): the <code>pqvolt mobile link</code> QR code, for adding the repo on another device. Repo only by default; "Include this phone's token" (off whenever the screen opens) asks for a fresh fingerprint or Face ID, then adds the app's GitHub token, with the <code>--with-token</code> warning. Host tokens never go into a QR.</li>
                 </ul>

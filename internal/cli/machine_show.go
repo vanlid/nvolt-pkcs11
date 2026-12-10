@@ -37,7 +37,7 @@ its classical and post-quantum public keys, e.g. RVYK-WSBT-DU02-5QDS-7K3M.
 Whoever grants this machine access compares the code: ` + "`pqvolt machine grant`" + `
 prints the code of the record it is about to grant and asks whether this
 machine shows it; the pqvolt apps scan the QR code (--qr) with "Approve by
-scan" on their Access screen. The QR code holds only the machine ID and the
+scan" on their Grant screen. The QR code holds only the machine ID and the
 code (nvolt://machine?id=...&fp=...): no keys and nothing secret. Git stays
 the way the machine reaches the vault (join/upgrade publish it, grant writes
 the wraps); the code only checks that the record in the vault is this
@@ -83,7 +83,7 @@ func runMachineShow(w io.Writer, qr, plain bool) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(w, "Scan with the pqvolt app (Access screen > Approve by scan):")
+		fmt.Fprintln(w, "Scan with the pqvolt app (Grant screen > Approve by scan):")
 		fmt.Fprintln(w)
 		if err := writeQR(w, payload, plain); err != nil {
 			return err

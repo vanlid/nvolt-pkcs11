@@ -191,6 +191,14 @@ pqvolt join org/secrets-repo
 pqvolt machine grant <new-machine-id> -e production
 ```
 
+`machine grant` prints the new machine's **machine code** (e.g. `RVYK-WSBT-DU02-5QDS-7K3M`) and asks
+"Does the device show this code? [y/N]". On the new machine, `pqvolt machine show` prints its own code (an app shows it
+under repo screen > This device's code). Only grant when the two are equal: anyone who can push to the vault repo can add
+a machine record, and the code is what ties the record to the device in front of you. The code is one fingerprint over
+both of the machine's public keys (classical and ML-KEM; classical only for a machine without ML-KEM). Scripts pass
+`--fingerprint <code>` instead of answering: a mismatch refuses and grants nothing. Without `--fingerprint` only an
+answer of `y`/`yes` grants; a stdin with nothing to read refuses (a piped `y` still works, with a note on stderr).
+
 ### Hybrid (post-quantum) wraps
 
 ```bash
@@ -357,8 +365,9 @@ pqvolt vault policy --min-scheme hybrid
 |---|---|
 | `pqvolt machine init` | create this machine's identity without touching a vault |
 | `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA) |
-| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p` |
-| `pqvolt machine list` | list machines with access |
+| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p`; asks whether the device shows the printed machine code, `--fingerprint <code>` compares instead (scripts) |
+| `pqvolt machine show` | this machine's ID and machine code; `--qr` also prints its machine QR for the apps' "Approve by scan" |
+| `pqvolt machine list` | list machines with access, with their machine codes |
 | `pqvolt machine rm <name>...` | remove machines and their wraps everywhere, then rotate each affected environment's master key: `--no-rotate`, `--force` |
 | `pqvolt machine upgrade` | give this machine an ML-KEM-768 key and rewrap its own wraps as hybrid: `--sealer`, `--publish-sealed`, `--rotate-pq`, `--republish-pq`, `--force` |
 | `pqvolt machine forget [<id>]` | delete what this computer holds of a machine identity's keys: `--retired`, `--force`, `--yes` |
@@ -460,6 +469,18 @@ another phone or tablet can add the repo by scanning it, without a computer. The
 `nvolt://add?repo=<repo>[&vault=<id>][&token=<token>]`; `vault` is reserved for the vault ID of signed vaults (not used
 yet, accepted and ignored by this release's apps).
 
+`pqvolt machine show --qr` prints this machine's **machine QR**: `nvolt://machine?id=<machine-id>&fp=<machine code>`
+(`&vault=<id>` reserved like above). It holds no key and nothing secret; git stays the way machines reach the vault
+(`join` writes `machines/<id>.json`, `grant` writes the wraps). An app scans it with "Approve by scan" on its Grant
+screen, looks the ID up in its pulled copy of the vault and offers Grant only when the record's code is the same. The
+apps show their own machine QR too (repo screen > This device's code), so a phone can approve a tablet without a
+computer: old device shows the repo QR, new device scans it and joins, new device shows its machine QR, old device scans
+it and grants.
+
+The machine code: `SHA-256("nvolt/machine-fingerprint/v1" || len || classical SPKI DER || len || "ml-kem-768" || len ||
+ML-KEM public key)` (16-bit big-endian lengths; empty pq parts for a classical-only machine), first 100 bits in Crockford
+base32 as five groups of four. Test vectors: `testdata/vectors/machine-code/`.
+
 ## Using a hardware key (PKCS#11)
 
 pqvolt can keep this machine's private key on a token instead of in a file. The key is created on the device (or imported
@@ -546,7 +567,9 @@ Face ID/Touch ID unlocks it.
   `oauth2`, Bitbucket `x-token-auth`). Each token is stored on the phone for its host only and sent only to that host
   over https (never to GitHub, never through a redirect to another host). Settings lists the hosts and removes a token.
   QR codes stay GitHub-only.
-- Join, then have a machine with access grant the phone (`pqvolt machine grant <phone-id> -e <env>`).
+- Join, then have a machine with access grant the phone (`pqvolt machine grant <phone-id> -e <env>`, which asks
+  whether the phone shows the printed machine code: repo screen > This phone's code / This iPhone's code; one
+  fingerprint or Face ID to read the phone's keys).
 - Reveal, copy (cleared from the clipboard after 60 s), add, edit and delete secrets; push and sync. Edit (shown while a
   value is revealed) copies it into "New value" to change it; that draft is cleared when the value hides (30 s, Hide,
   Lock, leaving the app or the screen).
@@ -555,7 +578,11 @@ Face ID/Touch ID unlocks it.
   Face ID first, then adds the app's GitHub token with the same warning as `--with-token`: the other device then uses the same token, and revoking it cuts off both. Tokens of
   other git hosts never go into a QR. A code with the token is kept out of screenshots, screen recordings and the app
   switcher (Android: the whole app is; iOS: best effort for screenshots).
-- Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation).
+- Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation). Every machine on the
+  Grant screen shows its machine code; tapping one shows the code and offers "Scan device QR" (Grant only when the
+  scanned code matches the vault's record; a mismatch offers only Close) or "Codes match, grant" after comparing by eye
+  (no camera, or an SSH-only server: compare with `pqvolt machine show`). "Approve by scan" scans first and looks the
+  machine up.
 
 Install: `pqvolt-android.apk` (needs a phone with StrongBox) and `pqvolt-ios.ipa` (sideload; needs Face ID or Touch ID)
 from the [Releases](https://github.com/pqvolt/pqvolt/releases) page.

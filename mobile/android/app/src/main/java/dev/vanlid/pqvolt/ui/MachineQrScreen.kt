@@ -49,7 +49,7 @@ fun MachineQrScreen(state: AppState, s: Screen.MachineQr) {
         Text("Machine code:", Modifier.padding(top = 8.dp))
         Text(own.code, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
         Text(
-            "To grant this phone, another device scans this QR (pqvolt app: Access screen > Approve by scan), " +
+            "To grant this phone, another device scans this QR (pqvolt app: Grant screen > Approve by scan), " +
                 "or compares the code by eye (`pqvolt machine grant` prints it and asks). It covers both of this " +
                 "phone's public keys; nothing secret is in it.",
             Modifier.padding(vertical = 8.dp),
