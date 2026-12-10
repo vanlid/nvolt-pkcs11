@@ -68,6 +68,7 @@ func runVaultShow() error {
 		ui.PrintKeyValue("  ID", ui.Cyan(currentMachineInfo.ID))
 		ui.PrintKeyValue("  Hostname", currentMachineInfo.Hostname)
 		ui.PrintKeyValue("  Fingerprint", ui.Gray(currentMachineInfo.Fingerprint))
+		ui.PrintKeyValue("  Machine code", machineCodeLabel(currentMachineInfo))
 		fmt.Println()
 	}
 
@@ -98,6 +99,7 @@ func runVaultShow() error {
 			ui.Info(fmt.Sprintf("  Machine: %s", ui.Cyan(m.ID)))
 			ui.PrintKeyValue("    Hostname", m.Hostname)
 			ui.PrintKeyValue("    Fingerprint", ui.Gray(m.Fingerprint))
+			ui.PrintKeyValue("    Machine code", machineCodeLabel(m))
 			ui.PrintKeyValue("    Created", ui.Gray(m.CreatedAt.Format(time.RFC3339)))
 			if m.Description != "" {
 				ui.PrintKeyValue("    Description", m.Description)

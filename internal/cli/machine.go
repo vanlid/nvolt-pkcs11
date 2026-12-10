@@ -159,10 +159,22 @@ var machineGrantCmd = &cobra.Command{
 	Short: "Grant a machine access to an environment",
 	Long: `Grant a specific machine access to decrypt secrets in an environment.
 
+grant prints the machine's code (the combined fingerprint of its classical
+and post-quantum public keys in the vault) and asks "Does the device show
+this code? [y/N]". Compare it with ` + "`pqvolt machine show`" + ` (or the app's own
+machine QR) on that device: anyone with push access can write a machine
+record, the code is what ties it to the device. Only "y" or "yes" grants; no
+answer (also a stdin that is not a terminal and has nothing to read) refuses.
+
+--fingerprint <code> is for scripts: the code is compared instead of asked
+(case, spaces and dashes do not matter); a mismatch refuses and grants
+nothing.
+
 Examples:
   pqvolt machine grant ci-server
   pqvolt machine grant ci-server -e production
-  pqvolt machine grant alice-laptop -p myproject -e staging`,
+  pqvolt machine grant alice-laptop -p myproject -e staging
+  pqvolt machine grant ci-server --fingerprint RVYK-WSBT-DU02-5QDS-7K3M`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		machineID := args[0]
@@ -646,6 +658,7 @@ func runMachineList() error {
 		ui.PrintKeyValue("  ID", ui.Cyan(m.ID))
 		ui.PrintKeyValue("  Hostname", m.Hostname)
 		ui.PrintKeyValue("  Fingerprint", ui.Gray(m.Fingerprint))
+		ui.PrintKeyValue("  Machine code", machineCodeLabel(m))
 		ui.PrintKeyValue("  Created", ui.Gray(m.CreatedAt.Format(time.RFC3339)))
 		if m.Description != "" {
 			ui.PrintKeyValue("  Description", m.Description)
@@ -713,6 +726,14 @@ func runMachineGrant(machineID, environment, project string) error {
 		return fmt.Errorf("cannot grant access: %w", err)
 	}
 
+	// The machine code (combined fingerprint of the record's classical and
+	// pq keys) binds the grant to the device in front of the user: anyone
+	// with push access could have written machines/<id>.json.
+	code, err := grantMachineCode(paths, machineID)
+	if err != nil {
+		return err
+	}
+
 	// Display grant details
 	fmt.Println()
 	if project != "" {
@@ -720,16 +741,12 @@ func runMachineGrant(machineID, environment, project string) error {
 	}
 	ui.PrintKeyValue("  Environment", ui.Cyan(environment))
 	ui.PrintKeyValue("  Machine", ui.Cyan(machineID))
+	ui.PrintKeyValue("  Machine code", ui.Cyan(code))
 
-	// Confirm with user
-	fmt.Printf("\n%s ", ui.Yellow("Are you sure you want to grant access?"))
-	fmt.Print("(y/n): ")
-	var response string
-	fmt.Scanln(&response)
-
-	if response != "y" && response != "yes" {
-		ui.Warning("Aborted")
-		return errAborted("access not granted")
+	if machineGrantFingerprint != "" {
+		ui.Success("Machine code matches --fingerprint")
+	} else if err := confirmMachineCode(); err != nil {
+		return err
 	}
 
 	// Load master key for the environment
@@ -986,6 +1003,8 @@ func init() {
 	// Add flags to grant command
 	machineGrantCmd.Flags().StringP("env", "e", "default", "Environment name")
 	machineGrantCmd.Flags().StringP("project", "p", "", "Project name (auto-detected if not specified)")
+	machineGrantCmd.Flags().StringVar(&machineGrantFingerprint, "fingerprint", "",
+		"The machine code the device shows (`pqvolt machine show`); compared instead of asked, a mismatch grants nothing")
 
 	rootCmd.AddCommand(machineCmd)
 }

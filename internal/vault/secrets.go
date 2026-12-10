@@ -222,6 +222,9 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 			}
 			fmt.Printf("\nMachine '%s' (%s) does not have access to '%s' environment.\n",
 				machine.ID, machine.Hostname, environment)
+			if code, err := vaultops.MachineCode(machine); err == nil {
+				fmt.Printf("Machine code: %s (compare with `pqvolt machine show` on that device)\n", code)
+			}
 			fmt.Printf("Grant access? (y/n): ")
 
 			var response string
