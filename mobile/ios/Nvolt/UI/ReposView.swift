@@ -61,6 +61,13 @@ struct ReposView: View {
             }
         }
         .onChange(of: model.privacyEpoch) { hostToken = "" }
+        // A token typed for one host must never be offered under another:
+        // the Add field stays usable while the token question is shown, so a
+        // second URL replaces pendingHost and drops the drafts.
+        .onChange(of: model.pendingHost) {
+            hostToken = ""
+            hostUser = ""
+        }
         .navigationTitle(Brand.name)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
