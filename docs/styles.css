@@ -71,9 +71,24 @@ body {
     gap: var(--spacing-md);
 }
 
+.logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+}
+
 .logo img {
     height: 40px;
     width: auto;
+}
+
+/* The icon has no name in it (nvolt's logo did), so the name goes next to it. */
+.logo-text {
+    color: var(--text-primary);
+    font-weight: 800;
+    font-size: 1.4rem;
+    letter-spacing: -0.02em;
 }
 
 .nav-links {
