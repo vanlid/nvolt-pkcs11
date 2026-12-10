@@ -70,23 +70,30 @@ func (c *Client) DiscardLocal(repoID string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.fetch(g); err != nil {
-		return err
-	}
-	target, err := g.r.Reference(g.remoteRef(), true)
-	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		target, err = g.r.Head()
-	}
+	rem, err := c.checkedFetch(g)
 	if err != nil {
 		return err
 	}
-	if err := g.wt.Reset(&git.ResetOptions{Commit: target.Hash(), Mode: git.HardReset}); err != nil {
+	var target plumbing.Hash
+	if rem != nil {
+		target = rem.Hash
+	} else {
+		head, err := g.r.Head()
+		if err != nil {
+			return err
+		}
+		target = head.Hash()
+	}
+	if err := g.wt.Reset(&git.ResetOptions{Commit: target, Mode: git.HardReset}); err != nil {
 		return err
 	}
 	if err := g.wt.Clean(&git.CleanOptions{Dir: true}); err != nil {
 		return err
 	}
 	c.dropRepoKeys(r.ID)
+	if rem != nil {
+		return setSeen(g, rem.Hash)
+	}
 	return nil
 }
 
@@ -278,31 +285,30 @@ func (c *Client) sync(repoID string) error {
 // syncPull is sync that also returns the commits it fast-forwarded over
 // (reachable from the remote head but not from HEAD), the remote head first;
 // empty when HEAD already had everything the remote has.
-func (c *Client) syncPull(repoID string) ([]*object.Commit, error) {
+func (c *Client) syncPull(repoID string) (pulledOut []*object.Commit, err error) {
 	dir := c.repoDir(repoID)
 	g, err := c.open(dir)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.fetch(g); err != nil {
-		return nil, err
-	}
-	remRef, err := g.r.Reference(g.remoteRef(), true)
-	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return nil, nil // remote branch does not exist (yet)
-	}
+	remC, err := c.checkedFetch(g)
 	if err != nil {
 		return nil, err
 	}
+	if remC == nil {
+		return nil, nil // remote branch does not exist (yet)
+	}
+	// every successful return records the remote head as seen
+	defer func() {
+		if err == nil {
+			err = setSeen(g, remC.Hash)
+		}
+	}()
 	headRef, err := g.r.Head()
 	if err != nil {
 		return nil, err
 	}
 	headC, err := g.r.CommitObject(headRef.Hash())
-	if err != nil {
-		return nil, err
-	}
-	remC, err := g.r.CommitObject(remRef.Hash())
 	if err != nil {
 		return nil, err
 	}
@@ -479,6 +485,10 @@ func (c *Client) push(repoID, message string, paths []string) error {
 		RefSpecs:   []gitconfig.RefSpec{gitconfig.RefSpec(g.branch.String() + ":" + g.branch.String())},
 	})
 	if err == nil || errors.Is(err, git.NoErrAlreadyUpToDate) {
+		// our own push is accepted history: the mark follows it
+		if h, herr := g.r.Head(); herr == nil {
+			_ = setSeen(g, h.Hash())
+		}
 		return nil
 	}
 	if rerr := g.wt.Reset(&git.ResetOptions{Commit: headRef.Hash(), Mode: git.MixedReset}); rerr != nil {
