@@ -141,7 +141,8 @@ const markerPEMType = "NVOLT HYBRID KEYS REQUIRED - UPGRADE NVOLT"
 // on the marker (the first machine in directory order) before writing a wrap.
 //
 // Layouts: org vault = <root>/machines + <root>/<project>/wrapped_keys;
-// project vault = .nvolt/machines + .nvolt/wrapped_keys.
+// project vault = .nvolt/.nvolt/machines + .nvolt/.nvolt/wrapped_keys (as the
+// CLI writes it; the apps also read .nvolt/machines + .nvolt/wrapped_keys).
 func MarkerContent(projectVault bool) []byte {
 	id := "../../../machines/" + markerStem
 	if projectVault {

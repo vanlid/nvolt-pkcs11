@@ -22,7 +22,7 @@ import (
 
 // KeyInfoFileName is the project's master-key metadata file. It lives next
 // to secrets/ (org vault: <project>/keyinfo.json; project vault:
-// .nvolt/keyinfo.json).
+// .nvolt/.nvolt/keyinfo.json).
 const KeyInfoFileName = "keyinfo.json"
 
 // secretSuffix marks secret files in secrets/<env>/; other files there are

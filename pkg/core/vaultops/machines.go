@@ -28,7 +28,9 @@ const (
 //
 // Org vaults: MachinesDir is machines/ at the repo root, WrappedKeysDir and
 // SecretsDir live under the project dir and Project is that dir's name.
-// Project (.nvolt) vaults: all three live under .nvolt/ and Project is "".
+// Project (.nvolt) vaults: all three live under .nvolt/.nvolt/ as the CLI
+// writes them (or .nvolt/, an older layout the apps still read; see
+// pkg/mobile projectRoot) and Project is "".
 // The policy file and the hybrid marker belong to MachinesDir's directory.
 type Vault struct{ MachinesDir, WrappedKeysDir, SecretsDir, Project string }
 

@@ -119,7 +119,8 @@ func GetVaultPaths(vaultRoot, projectName string) *Paths {
 	var machinePrefix, secretPrefix, keysPrefix string
 
 	if mode == ModeLocal {
-		// Local mode: everything under .nvolt/
+		// Local mode: everything under <vaultRoot>/.nvolt/, so a project
+		// vault is <repo>/.nvolt/.nvolt/ (upstream nvolt layout, kept: 25.3)
 		machinePrefix = NvoltDir
 		secretPrefix = NvoltDir
 		keysPrefix = NvoltDir

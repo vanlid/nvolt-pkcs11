@@ -168,7 +168,9 @@ pqvolt run npm start               # run a command with the secrets in its envir
 git add .nvolt && git commit -m "secrets" && git push
 ```
 
-In local mode you commit and push `.nvolt/` yourself.
+In local mode you commit and push `.nvolt/` yourself. The vault files are in `.nvolt/.nvolt/` (`machines/`,
+`secrets/`, `wrapped_keys/`), the layout upstream nvolt uses; the apps read and write it as is. A project vault
+whose files sit directly in `.nvolt/` (an older layout the apps used) still works in the apps, in place.
 
 ### A dedicated vault repository (global mode)
 
