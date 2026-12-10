@@ -573,6 +573,10 @@ func globalSigned(repoPath string, opts initOpts, pending *pendingMachine, settl
 		return true, errUnsignedExisting
 	case signed:
 		*signedPath = true
+		// Verify the vault as the remote has it now.
+		if err := git.SafePull(repoPath); err != nil {
+			return true, fmt.Errorf("failed to pull latest changes: %w", err)
+		}
 		sc, err := openSignedWith(repoPath, "", opts.vaultID)
 		if err != nil {
 			return true, err
