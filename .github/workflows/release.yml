@@ -988,3 +988,70 @@ jobs:
             && echo "pqvolt-signer triggered for $TAG" \
             || echo "::warning title=pqvolt-signer::ntfy post failed; the signer's daily check will find $TAG"
           # <<< signer-trigger
+
+  # 25.3 (ledger "attest the signed APK", 2026-12-10): the signer (deploy/signer,
+  # on the Mac, pull model) signs the attested pqvolt-android-unsigned.apk and
+  # uploads pqvolt-android.apk + its SHA256SUMS line. The signer cannot attest
+  # (no GitHub OIDC there, by design), so this GitHub-hosted job, which holds NO
+  # key, waits for that result (up to 15 min), checks it like the signer does
+  # (.github/scripts/signed-apk.sh: the unsigned APK's attestation; the signed
+  # APK holds exactly its entries; one signer with the pinned certificate;
+  # SHA256SUMS = the attested one + the signed APK's line) and then attests
+  # pqvolt-android.apk and the final SHA256SUMS. Meaning: this tag's release
+  # workflow confirmed GitHub-built APK + our certificate, NOT that GitHub signed
+  # it. Fails (red, after the release is public) when the signer did not deliver
+  # within 15 min: re-run this job once it has. The signer's trust model is
+  # unchanged (it still verifies the unsigned APK's attestation itself).
+  # EXPECTED_CERT: same constant as deploy/signer/signer.conf and
+  # scripts/android-release.sh (.github/scripts/test-signed-apk.sh checks).
+  attest-signed-apk:
+    name: Attest the signed pqvolt-android.apk
+    needs: [version, attest, android-release, github-release, signer-trigger]
+    if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.version.outputs.is_dev == 'false' && needs.github-release.result == 'success' && needs.android-release.result == 'success' && needs.attest.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.version }}
+      EXPECTED_CERT: c5b2c963c131ca64970578faa16302b930cd10a95d91ce0910fb88aa2b9ff65a
+      ATTESTED_SUMS: ${{ needs.attest.outputs.sums_sha256 }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Wait for the signed APK (up to 15 min)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAIT_SECONDS: "900"
+        run: .github/scripts/signed-apk.sh wait "$TAG" "$RUNNER_TEMP/apk"
+
+      - name: Verify the unsigned APK's attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/signed-apk.sh verify-unsigned "$TAG" "$RUNNER_TEMP/apk"
+
+      # apksigner from the runner's Android SDK (build-tools 36.0.0, the version
+      # android-release and the signer use); installed when the image lacks it.
+      - name: apksigner
+        run: |
+          set -euo pipefail
+          a="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [ ! -x "$a" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" >/dev/null || true
+          fi
+          [ -x "$a" ] || { echo "::error::apksigner (build-tools 36.0.0) not available"; exit 1; }
+          echo "APKSIGNER=$a" >> "$GITHUB_ENV"
+
+      - name: Check the signed APK and SHA256SUMS
+        run: .github/scripts/signed-apk.sh check "$RUNNER_TEMP/apk"
+
+      - name: Attest pqvolt-android.apk and the final SHA256SUMS
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/apk/pqvolt-android.apk
+            ${{ runner.temp }}/apk/SHA256SUMS
