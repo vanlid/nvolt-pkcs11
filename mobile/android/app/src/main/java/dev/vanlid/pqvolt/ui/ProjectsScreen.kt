@@ -1,6 +1,7 @@
 package dev.vanlid.pqvolt.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -9,7 +10,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
@@ -24,6 +31,7 @@ import dev.vanlid.pqvolt.Screen
 fun ProjectsScreen(state: AppState, s: Screen.Repo) {
     val repo = state.repos.firstOrNull { it.id == s.repoId }
     val id = state.machineId
+    var newProject by remember(s) { mutableStateOf(false) }
     Column {
         Header(state, s.repoId, repo?.let { "${it.kind} vault" })
         when (state.joinStatus) {
@@ -57,6 +65,9 @@ fun ProjectsScreen(state: AppState, s: Screen.Repo) {
         ActionRow {
             OutlinedButton(onClick = { state.sync(s.repoId) }, enabled = !state.busy) { Text("Sync") }
             OutlinedButton(onClick = { state.push(s.repoId) }, enabled = !state.busy) { Text("Push") }
+            if (state.joinStatus == JoinStatus.JOINED) {
+                OutlinedButton(onClick = { state.open(Screen.Machines(s.repoId)) }, enabled = !state.busy) { Text("Machines") }
+            }
         }
         val showRepoQr = state.canShowQr(s.repoId) // GitHub repos only: the link format is GitHub-only.
         val joined = state.joinStatus == JoinStatus.JOINED
@@ -66,9 +77,17 @@ fun ProjectsScreen(state: AppState, s: Screen.Repo) {
                 if (joined) OutlinedButton(onClick = { state.open(Screen.MachineQr(s.repoId)) }, enabled = !state.busy) { Text("This phone's code") }
             }
         }
-        Text("Projects", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+        // Same rows as before 25.3 (small screens): New project sits next to the "Projects" title.
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Projects", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            // Org vaults only: a project vault has exactly one (unnamed) project.
+            if (joined && repo?.kind != "project") {
+                TextButton(onClick = { newProject = true }, enabled = !state.busy) { Text("New project") }
+            }
+        }
         ItemList(state.projects, label = { it.ifEmpty { "(project vault)" } }) { state.open(Screen.Envs(s.repoId, it)) }
     }
+    if (newProject) NewEnvironmentDialog(state, s.repoId, null) { newProject = false }
 }
 
 @Composable

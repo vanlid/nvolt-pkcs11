@@ -143,6 +143,97 @@ class FakeVaultClient : VaultClient {
     override fun rewrap(repoId: String, project: String, environment: String, machineId: String) {
         requireUnlocked(repoId, project, environment); calls += "rewrap:$machineId"
     }
+    // --- 25.3 app gaps -------------------------------------------------------
+
+    var createError: String? = null
+    override fun createEnvironment(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray) {
+        calls += "createEnvironment:$project/$environment:$machineId"
+        createError?.let { throw Exception(it) }
+        val have = Regex("\"([^\"]*)\"").findAll(envs).map { it.groupValues[1] }.toList()
+        if (project == "web" && environment in have) {
+            throw Exception("environment $project/$environment already exists: ask a machine with access to grant this device")
+        }
+        if (project == "web") envs = (have + environment).sorted().joinToString(",", "[", "]") { "\"$it\"" }
+        val ps = Regex("\"([^\"]*)\"").findAll(projects).map { it.groupValues[1] }.toList()
+        if (project !in ps) projects = (ps + project).sorted().joinToString(",", "[", "]") { "\"$it\"" }
+        unlocked += envKey(repoId, project, environment)
+    }
+
+    override fun rotate(repoId: String, project: String, environment: String) {
+        requireUnlocked(repoId, project, environment)
+        calls += "rotate:$project/$environment"
+        pending[envKey(repoId, project, environment)] = """{"pending":false,"removed":[]}"""
+    }
+
+    /** RemoveMachinePlan override (null: computed: [machineId] on web/prod, refused for this phone). */
+    var removalPlan: String? = null
+    override fun removeMachinePlan(repoId: String, machineId: String, selfId: String): String {
+        calls += "removeMachinePlan:$machineId"
+        removalPlan?.let { return it }
+        val self = machineId == selfId
+        val reason = if (self) "this device cannot remove its own machine: remove it from another device or computer" else ""
+        return """{"machine_id":"$machineId","hostname":"mac","envs":[{"project":"web","env":"prod","label":"web/prod",""" +
+            """"last_holder":false,"can_rotate":true}],"can_remove":${!self},"reason":"$reason","can_rotate":${!self},""" +
+            """"rotate_reason":"","managed":true}"""
+    }
+
+    override fun removeMachine(repoId: String, machineId: String, selfId: String, rotate: Boolean, device: Device, sealedBlob: ByteArray) {
+        calls += "removeMachine:$machineId:rotate=$rotate:self=$selfId"
+        val k = envKey(repoId, "web", "prod")
+        if (rotate) {
+            unlocked += k
+            pending[k] = """{"pending":false,"removed":[]}"""
+        } else {
+            pending[k] = """{"pending":true,"removed":[{"machine_id":"$machineId","removed_at":"2026-12-10T10:00:00Z","removed_by":"$selfId"}]}"""
+        }
+        val list = org.json.JSONArray(listMachines(repoId))
+        val kept = org.json.JSONArray()
+        for (i in 0 until list.length()) if (list.getJSONObject(i).getString("id") != machineId) kept.put(list.getJSONObject(i))
+        machines = kept.toString()
+        repoMachines.remove(repoId)
+    }
+
+    /** A small stand-in for Go's .env parser (pkg/core/dotenv, tested in Go): comments, `export `, quotes, later wins. */
+    private fun parseDotEnv(text: String): List<Pair<String, String>> {
+        val out = linkedMapOf<String, String>()
+        text.split("\n").forEachIndexed { i, raw ->
+            var line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+            if (line.startsWith("export ")) line = line.removePrefix("export ").trim()
+            val eq = line.indexOf('=')
+            if (eq < 0) throw Exception("invalid format at line ${i + 1} (expected KEY=VALUE)")
+            val k = line.substring(0, eq).trim()
+            if (k.isEmpty()) throw Exception("empty key at line ${i + 1}")
+            out[k] = line.substring(eq + 1).trim().trim('"', '\'')
+        }
+        if (out.isEmpty()) throw Exception("no KEY=VALUE lines found")
+        return out.toList()
+    }
+
+    private fun keyList() = Regex("\"([^\"]*)\"").findAll(keys).map { it.groupValues[1] }.toList()
+
+    override fun previewDotEnv(repoId: String, project: String, environment: String, text: String): String {
+        calls += "previewDotEnv"
+        val names = parseDotEnv(text).map { it.first }
+        val have = keyList()
+        fun arr(l: List<String>) = l.sorted().joinToString(",", "[", "]") { "\"$it\"" }
+        return """{"new":${arr(names.filter { it !in have })},"replace":${arr(names.filter { it in have })}}"""
+    }
+
+    override fun importDotEnv(repoId: String, project: String, environment: String, text: String) {
+        requireUnlocked(repoId, project, environment)
+        val es = parseDotEnv(text)
+        calls += "importDotEnv:${es.size}"
+        es.forEach { (k, v) -> values[k] = v }
+        keys = (keyList() + es.map { it.first }).toSortedSet().joinToString(",", "[", "]") { "\"$it\"" }
+    }
+
+    override fun exportDotEnv(repoId: String, project: String, environment: String): String {
+        requireUnlocked(repoId, project, environment)
+        calls += "exportDotEnv"
+        return keyList().sorted().joinToString("") { k -> "$k=${values[k] ?: "v-$k"}\n" }
+    }
+
     override fun push(repoId: String, message: String) { calls += "push"; pushError?.let { throw Exception(it) } }
     override fun discardLocal(repoId: String) { calls += "discardLocal"; syncError = null }
     /** RewriteStatus seam: what the remote rewrite dropped / how many local changes it would discard. */
@@ -316,6 +407,22 @@ class FakeNaming : Naming {
         if (m != null) return MachineLink(m.groupValues[1], m.groupValues[2])
         if (uri.startsWith("nvolt://add?")) throw Exception("this is a repo link (Add repo > Scan QR), not a machine QR")
         throw Exception("not a pqvolt machine QR (want nvolt://machine?id=...)")
+    }
+
+    override fun projectName(raw: String): String {
+        val p = raw.trim().map { if (it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_') it else '-' }.joinToString("")
+            .replace(Regex("-+"), "-").trim('-').lowercase()
+        if (p.isEmpty()) throw Exception("a project name needs at least one letter or digit")
+        if (p == "machines") throw Exception("\"machines\" is reserved for the machine list")
+        return p
+    }
+
+    override fun envNameError(name: String): String? = when {
+        name.isEmpty() -> "an environment name is required"
+        name.startsWith(".") -> "an environment name cannot start with '.'"
+        name.contains('/') || name.contains('\\') -> "an environment name cannot contain '/' or '\\'"
+        name.trim() != name -> "an environment name cannot start or end with a space"
+        else -> null
     }
 
     override fun parseLink(uri: String): OnboardingLink = when (uri) {

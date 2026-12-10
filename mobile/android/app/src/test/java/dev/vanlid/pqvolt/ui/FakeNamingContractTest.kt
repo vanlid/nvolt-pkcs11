@@ -96,4 +96,18 @@ class FakeNamingContractTest {
         }
         assertTrue(runCatching { GoNaming.parseMachineLink(LINK) }.exceptionOrNull()!!.message!!.contains("repo link"))
     }
+
+    @Test
+    fun projectAndEnvironmentNames() {
+        for (raw in listOf("My App", "web", "my-app", "@org/project", "!!!", "machines", "")) {
+            val go = runCatching { GoNaming.projectName(raw) }
+            val f = runCatching { fake.projectName(raw) }
+            assertEquals(raw, go.getOrNull(), f.getOrNull())
+            assertEquals(raw, go.isFailure, f.isFailure)
+        }
+        assertEquals("my-app", GoNaming.projectName("My App"))
+        for (name in listOf("staging", "qa", "prod", "a/b", "", ".hidden", " x")) {
+            assertEquals(name, GoNaming.envNameError(name), fake.envNameError(name))
+        }
+    }
 }

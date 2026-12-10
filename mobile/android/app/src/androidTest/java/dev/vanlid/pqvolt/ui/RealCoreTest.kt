@@ -1,7 +1,10 @@
 package dev.vanlid.pqvolt.ui
 
 import android.util.Base64
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -183,5 +186,34 @@ class RealCoreTest {
         rule.clickText(fx.getString("key"))
         rule.clickText("Reveal")
         rule.waitText(fx.getString("expected"))
+    }
+
+    /**
+     * 25.3 on the REAL Go core: New environment (Go checks this machine's record against the
+     * software key + fake sealer, makes a key, pushes to the file:// vault), then Import .env
+     * (Go's parser) and Copy as .env (Go's export).
+     */
+    @Test
+    fun newEnvironmentImportAndCopyOnRealCore() {
+        launch()
+        rule.clickText("Back") // to the environments
+        rule.clickText("New environment")
+        rule.onNode(hasSetTextAction() and hasText("Environment name")).performTextInput("staging")
+        rule.clickText("Create environment")
+        rule.waitText("Created ${fx.getString("project")}/staging with a new key for this phone only; pushed")
+        rule.waitText("Unlocked")
+        rule.clickText("Import .env")
+        rule.onNode(hasSetTextAction() and hasText(".env text")).performTextInput("# pasted\nexport NEW_ONE=\"a b\"\nOTHER='x'")
+        rule.clickText("Check")
+        rule.waitText("New: NEW_ONE, OTHER")
+        rule.clickText("Import 2 secret(s)")
+        rule.waitText("Imported 2 secret(s)", substring = true)
+        rule.clickText("NEW_ONE")
+        rule.clickText("Reveal")
+        rule.waitText("a b")
+        rule.clickText("Back")
+        rule.clickText("Copy as .env")
+        rule.clickText("Copy")
+        rule.waitText("Copied 2 secret(s)", substring = true)
     }
 }

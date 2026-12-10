@@ -45,6 +45,12 @@ interface Naming {
      * link is refused with a message saying so).
      */
     fun parseMachineLink(uri: String): MachineLink
+
+    /** New project: the name it is saved as (Go NormalizeProjectName, the CLI's `push -p` rule); throws with Go's reason. */
+    fun projectName(raw: String): String
+
+    /** New environment: null when [name] is acceptable, else Go's reason (ValidateEnvironmentName). */
+    fun envNameError(name: String): String?
 }
 
 /** A scanned machine QR: the machine [id] and its machine [code] (canonical "XXXX-XXXX-XXXX-XXXX-XXXX"). */
@@ -93,6 +99,15 @@ object GoNaming : Naming {
     override fun parseMachineLink(uri: String): MachineLink {
         val o = JSONObject(Mobile.parseMachineLink(uri))
         return MachineLink(o.getString("id"), o.getString("code"))
+    }
+
+    override fun projectName(raw: String): String = Mobile.normalizeProjectName(raw)
+
+    override fun envNameError(name: String): String? = try {
+        Mobile.validateEnvironmentName(name)
+        null
+    } catch (e: Exception) {
+        e.message?.takeIf { it.isNotBlank() } ?: "invalid environment name"
     }
 }
 

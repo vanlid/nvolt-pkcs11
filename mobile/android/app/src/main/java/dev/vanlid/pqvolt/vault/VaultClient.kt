@@ -47,6 +47,28 @@ interface VaultClient {
     fun revoke(repoId: String, project: String, environment: String, machineIdsJson: String, rotate: Boolean)
     /** {"pending":bool,"removed":[{"machine_id","removed_at","removed_by"}]}; needs no Unlock. */
     fun rotationPending(repoId: String, project: String, environment: String): String
+    /**
+     * New project / environment (25.3, the CLI's first `push -p -e`): after a sync, checks this phone's
+     * record against its own keys (unseals the ML-KEM seed: fingerprint), then makes a new master key
+     * wrapped for this phone only and keeps it unlocked. Local until Push.
+     */
+    fun createEnvironment(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray)
+    /** Rotates the environment's key (needs Unlock; clears rotation-pending). Local until Push. */
+    fun rotate(repoId: String, project: String, environment: String)
+    /** Go RemoveMachinePlan JSON; parse with [RemovalPlan.parse]. No Unlock. */
+    fun removeMachinePlan(repoId: String, machineId: String, selfId: String): String
+    /**
+     * Removes [machineId] from the repo (record + every wrap): rotate=true rotates each affected key once
+     * (environments not unlocked are unlocked with one fingerprint), rotate=false records rotation-pending.
+     * Local until Push.
+     */
+    fun removeMachine(repoId: String, machineId: String, selfId: String, rotate: Boolean, device: Device, sealedBlob: ByteArray)
+    /** Go PreviewDotEnv JSON {"new":[..],"replace":[..]} (key names only); parse with [DotEnvPreview.parse]. No Unlock. */
+    fun previewDotEnv(repoId: String, project: String, environment: String, text: String): String
+    /** Encrypts every KEY=VALUE of [text] (needs Unlock). Local until Push. */
+    fun importDotEnv(repoId: String, project: String, environment: String, text: String)
+    /** Every secret as .env text (needs Unlock): for the clipboard only, never shown or logged. */
+    fun exportDotEnv(repoId: String, project: String, environment: String): String
     fun push(repoId: String, message: String)
     fun discardLocal(repoId: String)
     /** Fetches and returns pkg/mobile's RewriteStatus JSON; parse it with [RewriteInfo.parse]. */
@@ -106,6 +128,44 @@ data class OwnMachine(val id: String, val code: String, val link: String, val in
     }
 }
 
+/** Go RemoveMachinePlan: what removing [machineId] touches ([envs] labels "project/env"), and whether it may. */
+data class RemovalPlan(
+    val machineId: String,
+    val hostname: String,
+    val envs: List<String>,
+    val canRemove: Boolean,
+    val reason: String,
+    val canRotate: Boolean,
+    val rotateReason: String,
+    val managed: Boolean,
+    /** project to env of each affected environment (same order as [envs]). */
+    val refs: List<Pair<String, String>> = emptyList(),
+) {
+    companion object {
+        fun parse(json: String): RemovalPlan = org.json.JSONObject(json).let { o ->
+            val a = o.optJSONArray("envs")
+            val es = List(a?.length() ?: 0) { a!!.getJSONObject(it) }
+            RemovalPlan(
+                o.getString("machine_id"), o.optString("hostname"), es.map { it.optString("label") },
+                o.optBoolean("can_remove"), o.optString("reason"), o.optBoolean("can_rotate"), o.optString("rotate_reason"),
+                o.optBoolean("managed"), es.map { it.optString("project") to it.optString("env") },
+            )
+        }
+    }
+}
+
+/** Go PreviewDotEnv: the key names a pasted .env adds ([new]) and overwrites ([replace]); never values. */
+data class DotEnvPreview(val new: List<String>, val replace: List<String>) {
+    val count: Int get() = new.size + replace.size
+
+    companion object {
+        fun parse(json: String): DotEnvPreview = org.json.JSONObject(json).let { o ->
+            fun list(k: String) = o.optJSONArray(k)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+            DotEnvPreview(list("new"), list("replace"))
+        }
+    }
+}
+
 /** [VaultClient] over the real gomobile Client. */
 class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     private val c: Client = Mobile.newClient(dataDir, githubToken)
@@ -139,6 +199,19 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
         c.revoke(repoId, project, environment, machineIdsJson, rotate)
     override fun rotationPending(repoId: String, project: String, environment: String): String =
         c.rotationPending(repoId, project, environment)
+    override fun createEnvironment(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray) =
+        c.createEnvironment(repoId, project, environment, machineId, device.classicalKey(), device.sealer(machineId), sealedBlob)
+    override fun rotate(repoId: String, project: String, environment: String) = c.rotate(repoId, project, environment)
+    override fun removeMachinePlan(repoId: String, machineId: String, selfId: String): String = c.removeMachinePlan(repoId, machineId, selfId)
+    override fun removeMachine(repoId: String, machineId: String, selfId: String, rotate: Boolean, device: Device, sealedBlob: ByteArray) =
+        // The sealer prompts only if Go needs to unseal (rotation of an environment not unlocked yet).
+        c.removeMachine(repoId, machineId, selfId, rotate, device.classicalKey(), device.sealer(selfId), sealedBlob)
+    override fun previewDotEnv(repoId: String, project: String, environment: String, text: String): String =
+        c.previewDotEnv(repoId, project, environment, text)
+    override fun importDotEnv(repoId: String, project: String, environment: String, text: String) =
+        c.importDotEnv(repoId, project, environment, text)
+    override fun exportDotEnv(repoId: String, project: String, environment: String): String =
+        c.exportDotEnv(repoId, project, environment)
     override fun push(repoId: String, message: String) = c.push(repoId, message)
     override fun discardLocal(repoId: String) = c.discardLocal(repoId)
     override fun rewriteStatus(repoId: String): String = c.rewriteStatus(repoId)

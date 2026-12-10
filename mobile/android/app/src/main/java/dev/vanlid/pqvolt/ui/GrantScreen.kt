@@ -59,7 +59,7 @@ fun GrantScreen(state: AppState, s: Screen.Grant) {
     val chosen = selected.intersect(selectable)
     Column {
         Header(state, "Access to ${s.env}", "${s.repoId} · ${s.project.ifEmpty { "(project vault)" }}")
-        RotationPendingBanner(state.rotationPending)
+        RotationPendingBanner(state.rotationPending, enabled = !state.busy) { state.rotate(s.repoId, s.project, s.env) }
         Text(
             "Tap a machine without access to grant it: compare its machine code with the device first. " +
                 "Select machines with access to revoke them. Needs your fingerprint.",

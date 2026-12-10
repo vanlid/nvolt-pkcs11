@@ -90,19 +90,26 @@ fun <T> ItemList(items: List<T>, label: (T) -> String, detail: (T) -> String? = 
     }
 }
 
-/** Machines removed from the env without a key rotation: they still know the old key. */
+/**
+ * Machines removed from the env without a key rotation: they still know the old key.
+ * [onRotate] (null: no button) rotates it now (Rotate key, 25.3).
+ */
 @Composable
-fun RotationPendingBanner(ids: List<String>) {
+fun RotationPendingBanner(ids: List<String>, enabled: Boolean = true, onRotate: (() -> Unit)? = null) {
     if (ids.isEmpty()) return
     Card(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
     ) {
-        Text(
-            "Rotation pending: ${ids.joinToString(", ")}. They were removed without a key rotation and can still " +
-                "decrypt this environment with the old key until it is rotated (Revoke selected, or `pqvolt rotate`).",
-            Modifier.padding(12.dp),
-        )
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                "Rotation pending: ${ids.joinToString(", ")}. They were removed without a key rotation and can still " +
+                    "decrypt this environment with the old key until it is rotated.",
+            )
+            if (onRotate != null) {
+                TextButton(onClick = onRotate, enabled = enabled) { Text("Rotate key now") }
+            }
+        }
     }
 }
 

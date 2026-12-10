@@ -3,7 +3,10 @@ package dev.vanlid.pqvolt.ui
 import android.content.ClipData
 import android.content.ClipDescription
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -338,5 +341,60 @@ class AppFlowsTest {
         rule.waitText(PHONE_CODE)
         rule.onNodeWithTag(MACHINE_QR_TAG).assertExists()
         assertTrue("ownMachine:$MACHINE" in client.calls)
+    }
+
+    // --- 25.3: app gaps (new project / environment, remove machine, .env) ----------
+
+    /** New project: the saved name is Go's (NormalizeProjectName via gomobile); created, pushed, key list opens. */
+    @Test
+    fun newProjectUsesGoNameAndOpensKeys() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("New project")
+        rule.onNode(hasSetTextAction() and hasText("Project name")).performTextInput("My App")
+        rule.waitText("Saved as ${GoNaming.projectName("My App")}")
+        rule.clickText("Create project")
+        rule.waitText("Created my-app/default with a new key for this phone only; pushed")
+        assertTrue("createEnvironment:my-app/default:$MACHINE" in client.calls)
+        rule.waitText("Unlocked")
+    }
+
+    /** Remove machine: the confirmation names the environments, rotation on by default. */
+    @Test
+    fun removeMachineWithRotation() {
+        joined()
+        client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true},""" +
+            """{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":true}]"""
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("Machines")
+        rule.clickText("Remove laptop")
+        rule.waitText("web/prod")
+        rule.waitText("rotated once", substring = true)
+        rule.clickText("Remove")
+        rule.waitText("Removed laptop and rotated the key of web/prod; pushed")
+        assertTrue("removeMachine:laptop:rotate=true:self=$MACHINE" in client.calls)
+    }
+
+    /** Import .env: masked field, Check lists names only, Import writes them. */
+    @Test
+    fun importDotEnvChecksThenImports() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("web")
+        rule.clickText("prod")
+        rule.clickText("Import .env")
+        rule.onNode(hasSetTextAction() and hasText(".env text")).performTextInput("export NEW_ONE=x\nAPI_KEY=y")
+        rule.clickText("Check")
+        rule.waitText("New: NEW_ONE")
+        rule.waitText("Replaces: API_KEY")
+        rule.clickText("Import 2 secret(s)")
+        rule.waitText("Imported 2 secret(s) into web/prod locally, not pushed yet")
+        rule.waitText("NEW_ONE")
     }
 }

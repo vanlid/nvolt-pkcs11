@@ -68,6 +68,8 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
                     is Screen.Grant -> GrantScreen(state, s)
                     is Screen.RepoQr -> RepoQrScreen(state, s)
                     is Screen.MachineQr -> MachineQrScreen(state, s)
+                    is Screen.Machines -> MachinesScreen(state, s)
+                    is Screen.ImportDotEnv -> ImportDotEnvScreen(state, s)
                     Screen.License -> LicenseScreen(state)
                 }
             }

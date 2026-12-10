@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import dev.vanlid.pqvolt.hw.HardwareUnavailable
 import dev.vanlid.pqvolt.vault.BlobStore
 import dev.vanlid.pqvolt.vault.Device
+import dev.vanlid.pqvolt.vault.DotEnvPreview
 import dev.vanlid.pqvolt.vault.GoNaming
 import dev.vanlid.pqvolt.vault.HostToken
 import dev.vanlid.pqvolt.vault.HostTokenStore
@@ -16,6 +17,7 @@ import dev.vanlid.pqvolt.vault.Naming
 import dev.vanlid.pqvolt.vault.OnboardingLink
 import dev.vanlid.pqvolt.vault.OwnMachine
 import dev.vanlid.pqvolt.vault.Rc1MachineId
+import dev.vanlid.pqvolt.vault.RemovalPlan
 import dev.vanlid.pqvolt.vault.RepoUrlInfo
 import dev.vanlid.pqvolt.vault.RewriteInfo
 import dev.vanlid.pqvolt.vault.TokenStore
@@ -45,6 +47,10 @@ sealed interface Screen {
     data class RepoQr(val repoId: String) : Screen
     /** This phone's machine QR and code in a repo, for another device's "Approve by scan" (25.3). */
     data class MachineQr(val repoId: String) : Screen
+    /** The repo's machines with Remove machine (25.3, `pqvolt machine rm`). */
+    data class Machines(val repoId: String) : Screen
+    /** Paste a .env into an environment (25.3, `pqvolt push -f`). */
+    data class ImportDotEnv(val repoId: String, val project: String, val env: String) : Screen
     data object License : Screen
 }
 
@@ -175,7 +181,7 @@ class AppState(
     /** The repo whose Sync/Push the screen header offers: only the screens below the repo screen. */
     val headerRepo: String?
         get() = when (val s = screen) {
-            is Screen.Envs, is Screen.Keys, is Screen.Secret, is Screen.Grant -> repoOf(s)
+            is Screen.Envs, is Screen.Keys, is Screen.Secret, is Screen.Grant, is Screen.Machines, is Screen.ImportDotEnv -> repoOf(s)
             else -> null
         }
 
@@ -241,6 +247,11 @@ class AppState(
     /** This phone's machine QR on [Screen.MachineQr] (null until loaded). */
     var ownMachine by mutableStateOf<OwnMachine?>(null); private set
 
+    /** The Remove machine confirmation (Machines screen): Go's plan; null = closed. */
+    var removalPlan by mutableStateOf<RemovalPlan?>(null); private set
+    /** Import .env: the key names the checked text adds / replaces (never values); null = not checked. */
+    var dotenvPreview by mutableStateOf<DotEnvPreview?>(null); private set
+
     /** Show QR: the link drawn (repo only unless [qrIncludeToken]); null when there is none. */
     var qrLink by mutableStateOf<String?>(null); private set
     /** Show QR: "Include this device's token". Off whenever a screen opens and on every stop. */
@@ -290,6 +301,8 @@ class AppState(
         machineScanning = false
         approveTarget = null
         ownMachine = null
+        removalPlan = null
+        dotenvPreview = null
         pendingHost = null
         message = null
         grantHint = null
@@ -339,7 +352,14 @@ class AppState(
             }
             is Screen.RepoQr -> qrLink = repoLinkFor(s.repoId, null)
             is Screen.MachineQr -> loadOwnMachine(s)
-            is Screen.Secret, Screen.Settings, Screen.License -> Unit
+            is Screen.Machines -> {
+                val id = withContext(io) { ids.load(s.repoId) }
+                val ms = parseMachines(withContext(io) { c.listMachines(s.repoId) })
+                if (screen != s) return@launchOp
+                machineId = id
+                machines = ms
+            }
+            is Screen.Secret, is Screen.ImportDotEnv, Screen.Settings, Screen.License -> Unit
         }
     }
 
@@ -817,6 +837,130 @@ class AppState(
         }
     }
 
+    // --- 25.3 app gaps: new project / environment, rotate, remove machine, .env ---
+
+    /** New project: the name it is saved as (Go's rule), or null with [projectNameError]. */
+    fun projectNameFor(raw: String): String? = runCatching { naming.projectName(raw) }.getOrNull()
+
+    fun projectNameError(raw: String): String? =
+        runCatching { naming.projectName(raw) }.exceptionOrNull()?.let { it.message ?: "invalid project name" }
+
+    /** New environment: null when [name] is usable, else Go's reason. */
+    fun envNameError(name: String): String? = naming.envNameError(name)
+
+    /** Pushes right after a change made here; a failed push keeps it local with Push now. */
+    private suspend fun pushNow(repoId: String, what: String, commit: String) {
+        try {
+            withContext(io) { requireClient().push(repoId, "pqvolt mobile: $commit") }
+            unpushed.remove(repoId)
+            message = UiMessage("$what; pushed", UiMessage.Kind.INFO)
+        } catch (e: Exception) {
+            markUnpushed(repoId)
+            val m = classify(e, repoId, machineId ?: "<machine-id>")
+            message = if (m.kind == UiMessage.Kind.CONFLICT) m else m.copy(text = "$what locally, push failed: ${m.text}", pushRepo = repoId)
+        }
+    }
+
+    /**
+     * Creates [project]/[env] (a new project of an org vault, or a new environment; project "" in a
+     * project vault): one fingerprint checks this phone's record against its own keys, then a new key
+     * is wrapped for this phone only and kept unlocked. Pushed at once (another device creating the
+     * same name meanwhile would otherwise end up with a second key), then its key list opens.
+     * [project] must already be [projectNameFor]'s form.
+     */
+    fun createEnvironment(repoId: String, project: String, env: String) = launchOp(repoId) {
+        naming.envNameError(env)?.let { throw IllegalArgumentException(it) }
+        val id = withContext(io) { ids.load(repoId) }
+        val blob = withContext(io) { blobs.load(repoId) }
+        if (id == null || blob == null) throw IllegalStateException("this phone has not joined this repo yet: Join it first")
+        val gen = stops
+        withContext(io) { requireClient().createEnvironment(repoId, project, env, id, device, blob) }
+        val ref = EnvRef(repoId, project, env)
+        if (stops == gen) unlocked = unlocked + ref
+        val title = if (project.isEmpty()) env else "$project/$env"
+        if (repoOf(screen) == repoId) open(Screen.Keys(repoId, project, env))
+        pushNow(repoId, "Created $title with a new key for this phone only", "create $title")
+    }
+
+    /** Rotates the env's key (one fingerprint if locked; clears rotation pending), then pushes. */
+    fun rotate(repoId: String, project: String, env: String) = launchOp(repoId) {
+        withUnlock(repoId, project, env) { it.rotate(repoId, project, env) }
+        val title = if (project.isEmpty()) env else "$project/$env"
+        val s = screen
+        if (repoOf(s) == repoId) loadPending(s, repoId, project, env)
+        pushNow(repoId, "Rotated the key of $title", "rotate $title")
+    }
+
+    /** Machines screen: opens the Remove machine confirmation with Go's plan (no unlock). */
+    fun startRemoveMachine(s: Screen.Machines, machine: String) = launchOp(s.repoId) {
+        val self = withContext(io) { ids.load(s.repoId) }.orEmpty()
+        val plan = RemovalPlan.parse(withContext(io) { requireClient().removeMachinePlan(s.repoId, machine, self) })
+        if (screen == s) removalPlan = plan
+    }
+
+    fun cancelRemoveMachine() {
+        removalPlan = null
+    }
+
+    /**
+     * Removes the planned machine (record + every wrap), rotating each affected key once (one
+     * fingerprint for the environments not unlocked yet) or recording rotation pending, then pushes.
+     */
+    fun confirmRemoveMachine(s: Screen.Machines, rotate: Boolean) {
+        val plan = removalPlan ?: return
+        removalPlan = null
+        launchOp(s.repoId) {
+            val id = withContext(io) { ids.load(s.repoId) }
+            val blob = withContext(io) { blobs.load(s.repoId) }
+            if (id == null || blob == null) throw IllegalStateException("this phone has not joined this repo yet: Join it first")
+            val gen = stops
+            withContext(io) { requireClient().removeMachine(s.repoId, plan.machineId, id, rotate, device, blob) }
+            if (rotate && stops == gen) unlocked = unlocked + plan.refs.map { EnvRef(s.repoId, it.first, it.second) }
+            val what = "Removed ${plan.machineId}" + when {
+                plan.envs.isEmpty() -> ""
+                rotate -> " and rotated the key of ${plan.envs.joinToString(", ")}"
+                else -> " without rotating (rotation pending)"
+            }
+            if (screen == s) machines = parseMachines(withContext(io) { requireClient().listMachines(s.repoId) })
+            pushNow(s.repoId, what, "remove machine ${plan.machineId}" + if (rotate && plan.envs.isNotEmpty()) " (keys rotated)" else "")
+        }
+    }
+
+    /** Import .env: Go's parse of [text] (key names only; no unlock). Errors name line numbers, never text. */
+    fun previewDotEnv(s: Screen.ImportDotEnv, text: String) = launchOp(s.repoId) {
+        dotenvPreview = null
+        val p = DotEnvPreview.parse(withContext(io) { requireClient().previewDotEnv(s.repoId, s.project, s.env, text) })
+        if (screen == s) dotenvPreview = p
+    }
+
+    /** Typing again invalidates the check. */
+    fun clearDotEnvPreview() {
+        dotenvPreview = null
+    }
+
+    /** Encrypts every KEY=VALUE of [text] locally (one fingerprint if locked), back to the key list. */
+    fun importDotEnv(s: Screen.ImportDotEnv, text: String, count: Int) = launchOp(s.repoId) {
+        val gen = stops
+        withUnlock(s.repoId, s.project, s.env) { it.importDotEnv(s.repoId, s.project, s.env, text) }
+        markUnpushed(s.repoId)
+        if (stops == gen && screen == s) back()
+        val title = if (s.project.isEmpty()) s.env else "${s.project}/${s.env}"
+        message = UiMessage("Imported $count secret(s) into $title locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
+    }
+
+    /**
+     * Copy as .env: every secret of the env (one fingerprint if locked) handed to [copy] (the UI's
+     * SecretClipboard: sensitive clip, cleared after 60 s). Never kept in state or shown.
+     */
+    fun copyDotEnv(s: Screen.Keys, copy: (String) -> Unit) = launchOp(s.repoId) {
+        val gen = stops
+        val text = withUnlock(s.repoId, s.project, s.env) { it.exportDotEnv(s.repoId, s.project, s.env) }
+        if (stops != gen || screen != s) return@launchOp // stopped or left meanwhile: nothing reaches the clipboard
+        copy(text)
+        val title = if (s.project.isEmpty()) s.env else "${s.project}/${s.env}"
+        message = UiMessage("Copied ${keys.size} secret(s) of $title as .env. The clipboard clears in 60 s.", UiMessage.Kind.INFO)
+    }
+
     // --- settings / lifecycle ----------------------------------------------
 
     /** Stores the token (StrongBox-encrypted) and recreates the Client with it. */
@@ -990,6 +1134,8 @@ class AppState(
         is Screen.Grant -> s.repoId
         is Screen.RepoQr -> s.repoId
         is Screen.MachineQr -> s.repoId
+        is Screen.Machines -> s.repoId
+        is Screen.ImportDotEnv -> s.repoId
         Screen.Repos, Screen.Settings, Screen.License -> null
     }
 
