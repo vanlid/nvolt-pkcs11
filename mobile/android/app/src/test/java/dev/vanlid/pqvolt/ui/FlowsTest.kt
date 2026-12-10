@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.vanlid.pqvolt.hw.BiometricFailure
 import dev.vanlid.pqvolt.hw.HardwareUnavailable
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -1225,6 +1226,7 @@ class FlowsTest {
 
         includeToken().performClick()
         includeToken().assertIsOn()
+        assertEquals("one fingerprint before the token shows", 1, (h.device as FakeDevice).confirms.size)
         assertEquals("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fvault&token=github_pat_x", h.state.qrLink)
         rule.onNodeWithText(QR_TOKEN_WARNING).assertExists()
         absent("github_pat_x", substring = true) // never shown as text
@@ -1239,6 +1241,33 @@ class FlowsTest {
         rule.runOnIdle { h.state.onStop() }
         includeToken().assertIsOff()
         assertTrue("a stop drops the token", h.state.qrLink?.contains("token") == false)
+    }
+
+    /** The token leaves the app only after a fresh fingerprint: cancel or failure keeps the QR repo-only. */
+    @Test
+    fun showQrTokenNeedsFingerprint() {
+        val device = FakeDevice().apply { confirmError = BiometricFailure(BiometricFailure.Kind.CANCELLED) }
+        val h = show(Harness(device = device))
+        click("acme_vault")
+        click("Show QR")
+        includeToken().performClick()
+        seen("Fingerprint cancelled", substring = true)
+        includeToken().assertIsOff()
+        assertEquals(1, device.confirms.size)
+        assertTrue(h.state.qrLink?.contains("token") == false)
+        absent(QR_TOKEN_WARNING)
+    }
+
+    @Test
+    fun showQrTokenFingerprintFailureStaysOff() {
+        val device = FakeDevice().apply { confirmError = BiometricFailure(BiometricFailure.Kind.FAILED) }
+        val h = show(Harness(device = device))
+        click("acme_vault")
+        click("Show QR")
+        includeToken().performClick()
+        seen("Fingerprint: authentication failed", substring = true)
+        includeToken().assertIsOff()
+        assertTrue(h.state.qrLink?.contains("token") == false)
     }
 
     @Test

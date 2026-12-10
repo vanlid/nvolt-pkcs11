@@ -34,11 +34,28 @@ class Biometric(
     private val timeoutSeconds: Long = 120,
 ) : CipherAuthenticator {
 
-    override fun authorize(cipher: Cipher, title: String): Cipher {
+    override fun authorize(cipher: Cipher, title: String): Cipher =
+        prompt(title, BiometricPrompt.CryptoObject(cipher)) { it.cryptoObject?.cipher }
+
+    /**
+     * A fresh BIOMETRIC_STRONG confirmation without a key operation: the same
+     * prompt, for what would read the stored GitHub token out of the app (Show
+     * QR with the token). Blocks (never on the main thread); throws
+     * [BiometricFailure] on cancel or failure.
+     */
+    fun confirm(title: String) {
+        prompt(title, null) { Unit }
+    }
+
+    private fun <T : Any> prompt(
+        title: String,
+        crypto: BiometricPrompt.CryptoObject?,
+        onSuccess: (BiometricPrompt.AuthenticationResult) -> T?,
+    ): T {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "biometric prompt requested on the main thread: call the pqvolt Client off the main thread"
         }
-        val result = CompletableFuture<Cipher>()
+        val result = CompletableFuture<T>()
         val main = Handler(Looper.getMainLooper())
         val prompt = AtomicReference<BiometricPrompt?>(null)
         main.post {
@@ -55,7 +72,7 @@ class Biometric(
                 }
                 val callback = object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
-                        val c = r.cryptoObject?.cipher
+                        val c = onSuccess(r)
                         if (c == null) {
                             result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.FAILED))
                         } else {
@@ -75,7 +92,7 @@ class Biometric(
                     .build()
                 prompt.set(
                     BiometricPrompt(activity, activity.mainExecutor, callback).also {
-                        it.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+                        if (crypto != null) it.authenticate(info, crypto) else it.authenticate(info)
                     },
                 )
             } catch (e: Exception) {

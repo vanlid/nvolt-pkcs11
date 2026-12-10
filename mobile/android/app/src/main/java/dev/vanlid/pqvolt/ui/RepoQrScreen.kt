@@ -41,7 +41,8 @@ const val QR_TOKEN_WARNING =
 /**
  * Show QR: the repo's onboarding link as a QR code for the pqvolt app on
  * another device (Add repo > Scan QR), the same link as `pqvolt mobile link`
- * (Go BuildLink). Repo only unless "Include this phone's token" is on; that
+ * (Go BuildLink). Repo only unless "Include this phone's token" is on (after a
+ * fresh fingerprint); that
  * switch is off whenever the screen opens and on every stop. The whole
  * window is FLAG_SECURE (MainActivity): no screenshots, blank in recents.
  */
@@ -82,7 +83,7 @@ fun RepoQrScreen(state: AppState, s: Screen.RepoQr) {
         if (withToken) {
             Text(QR_TOKEN_WARNING, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp))
         } else {
-            Text("Off: the code holds the repo URL only (nothing secret).", style = MaterialTheme.typography.bodySmall)
+            Text("Off: the code holds the repo URL only (nothing secret). Turning it on asks for your fingerprint first.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

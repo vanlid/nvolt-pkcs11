@@ -162,6 +162,14 @@ class FakeDevice(private val error: Exception? = null) : Device {
     override fun hasSealer(machineId: String) = machineId in sealers
     override fun classicalKey(): ClassicalKey = throw UnsupportedOperationException("fake")
     override fun sealer(machineId: String): Sealer = throw UnsupportedOperationException("fake")
+
+    /** confirmUser calls (titles); [confirmError] makes them fail (cancel/failure). */
+    val confirms = mutableListOf<String>()
+    var confirmError: Exception? = null
+    override fun confirmUser(title: String) {
+        confirms += title
+        confirmError?.let { throw it }
+    }
 }
 
 class MemMachineIdStore : MachineIdStore {

@@ -112,4 +112,7 @@ class SoftwareDevice(scalar: ByteArray, private val der: ByteArray) : Device {
         override fun seal(seed: ByteArray): ByteArray = seed.copyOf()
         override fun unseal(blob: ByteArray): ByteArray = blob.copyOf()
     }
+
+    /** No fingerprint on the emulator: the confirmation succeeds. */
+    override fun confirmUser(title: String) = Unit
 }

@@ -739,9 +739,11 @@ class AppState(
     }
 
     /**
-     * The "Include this device's token" switch. On: the GitHub token stored on
-     * this phone goes into the QR (Go BuildLink checks it); without a stored
-     * token the switch stays off and says why. Off: repo only again.
+     * The "Include this device's token" switch. On: after a fresh fingerprint
+     * (the token cannot otherwise be read out of the app) the GitHub token
+     * stored on this phone goes into the QR (Go BuildLink checks it); without
+     * a stored token, on cancel or failure the switch stays off and says why.
+     * On lasts for this screen visit only. Off: repo only again.
      */
     fun includeTokenInQr(on: Boolean) {
         val s = screen as? Screen.RepoQr ?: return
@@ -755,6 +757,19 @@ class AppState(
             val token = withContext(io) { tokens.load() }
             if (token.isNullOrEmpty()) {
                 message = UiMessage("No GitHub token is stored on this phone: set one in Settings first", UiMessage.Kind.ERROR)
+                return@launchOp
+            }
+            try {
+                withContext(io) { device.confirmUser("Show this phone's GitHub token in a QR code") }
+            } catch (e: Exception) {
+                if (e is HardwareUnavailable) throw e
+                val kind = (e as? dev.vanlid.pqvolt.hw.BiometricFailure)?.kind
+                message = if (kind == dev.vanlid.pqvolt.hw.BiometricFailure.Kind.CANCELLED) {
+                    UiMessage("Fingerprint cancelled. The QR code stays without the token.", UiMessage.Kind.INFO)
+                } else {
+                    UiMessage("Fingerprint: " + (e.message ?: "failed").removePrefix("biometric:").trim() +
+                        ". The QR code stays without the token.", UiMessage.Kind.BIOMETRIC)
+                }
                 return@launchOp
             }
             val link = repoLinkFor(s.repoId, token)
