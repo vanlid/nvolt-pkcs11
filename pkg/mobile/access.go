@@ -40,7 +40,7 @@ type accessJSON struct {
 // ListAccess returns, for the Grant screen, a JSON array with one entry per
 // registered machine of the repo:
 //
-//		{"id","hostname","key_type","has_pq",   (as ListMachines)
+//		{"id","hostname","key_type","has_pq","code",   (as ListMachines)
 //		 "has_access","wrap_scheme","classical_alg","can_grant","can_rewrap","reason"}
 //
 //	  - has_access: the machine has a wrap file in project/environment (wrap
@@ -75,12 +75,8 @@ func (c *Client) ListAccess(repoID, project, environment string) (string, error)
 	}
 	out := []accessJSON{}
 	for _, m := range ms {
-		kt := m.KeyType
-		if kt == "" {
-			kt = "rsa"
-		}
-		a := accessJSON{machineJSON: machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil}}
-		a.ClassicalAlg, _ = keytype.SchemeFor(kt)
+		a := accessJSON{machineJSON: newMachineJSON(m)}
+		a.ClassicalAlg, _ = keytype.SchemeFor(a.KeyType)
 		scheme, ok, perr := wrapScheme(v, environment, m.ID)
 		if perr != nil && !ok {
 			return "", perr // unreadable (not just unparsable)

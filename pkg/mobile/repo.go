@@ -458,10 +458,16 @@ type machineJSON struct {
 	Hostname string `json:"hostname"`
 	KeyType  string `json:"key_type"`
 	HasPQ    bool   `json:"has_pq"`
+	// Code is the machine code (vaultops.MachineCode: the combined
+	// fingerprint of the record's classical and ML-KEM public keys, short
+	// form), "" when the record's keys do not decode.
+	Code string `json:"code"`
 }
 
-// ListMachines returns JSON [{"id","hostname","key_type","has_pq"}] of the
-// repo's machines (the hybrid marker is not a machine).
+// ListMachines returns JSON [{"id","hostname","key_type","has_pq","code"}]
+// of the repo's machines (the hybrid marker is not a machine). code is the
+// machine code the device itself shows (OwnMachine, `pqvolt machine show`),
+// "" when the record's keys do not decode.
 func (c *Client) ListMachines(repoID string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -475,13 +481,18 @@ func (c *Client) ListMachines(repoID string) (string, error) {
 	}
 	out := []machineJSON{}
 	for _, m := range ms {
-		kt := m.KeyType
-		if kt == "" {
-			kt = "rsa"
-		}
-		out = append(out, machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil})
+		out = append(out, newMachineJSON(m))
 	}
 	return jsonString(out)
+}
+
+func newMachineJSON(m *types.MachineInfo) machineJSON {
+	kt := m.KeyType
+	if kt == "" {
+		kt = "rsa"
+	}
+	code, _ := vaultops.MachineCode(m)
+	return machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil, Code: code}
 }
 
 // Join registers this device as machineID, used unchanged (build it with
