@@ -222,16 +222,27 @@ func openSignedWith(vaultPath, project, flagID string) (*signedCtx, error) {
 	}
 	sv, err := vaultops.OpenSigned(cv, tr)
 	var np *vaultops.NotPinnedError
+	confirmed := false
 	if errors.As(err, &np) {
 		if err := confirmVaultTrust(np, flagID, tr, tp); err != nil {
 			return nil, err
 		}
+		confirmed = true
 		sv, err = vaultops.OpenSigned(cv, tr)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &signedCtx{sv: sv, trustPath: tp, vaultPath: vaultPath, keys: newMachineKeys()}, nil
+	sc := &signedCtx{sv: sv, trustPath: tp, vaultPath: vaultPath, keys: newMachineKeys()}
+	if confirmed {
+		// After an opt-in by another machine this one is a pending member:
+		// it publishes its signing key once (ruling: asking is enough).
+		if err := publishPendingSigning(sc); err != nil {
+			sc.close()
+			return nil, err
+		}
+	}
+	return sc, nil
 }
 
 // forProject is c's vault opened for another project of the same org vault
