@@ -18,7 +18,7 @@
 [![Release](https://img.shields.io/github/v/release/pqvolt/pqvolt?include_prereleases)](https://github.com/pqvolt/pqvolt/releases)
 [![License](https://img.shields.io/badge/license-MIT%20%2B%20Commons%20Clause-blue)](LICENSE)
 
-[Documentation](docs/docs.html) • [Releases](https://github.com/pqvolt/pqvolt/releases) • [Quick Start](#quick-start) • [Security](SECURITY.md)
+[Documentation](https://pqvolt.github.io/pqvolt/docs.html) • [Releases](https://github.com/pqvolt/pqvolt/releases) • [Quick Start](#quick-start) • [Security](SECURITY.md)
 
 </div>
 
@@ -652,7 +652,7 @@ nvolt (upstream, by iluxav):
 
 This fork (pqvolt, by vanlid):
 
-- 📖 [Documentation](docs/docs.html)
+- 📖 [Documentation](https://pqvolt.github.io/pqvolt/docs.html)
 - 🐛 [Issue Tracker](https://github.com/pqvolt/pqvolt/issues): problems with PKCS#11, hybrid keys or the apps go here
 - 🔒 [Security policy](SECURITY.md)
 - 📦 [Releases](https://github.com/pqvolt/pqvolt/releases)
