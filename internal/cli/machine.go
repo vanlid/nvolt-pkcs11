@@ -711,6 +711,12 @@ func runMachineGrant(machineID, environment, project string) error {
 	// Get vault paths
 	paths := vault.GetVaultPaths(vaultPath, project)
 
+	if sc, err := openSigned(vaultPath, project); err != nil {
+		return err
+	} else if sc != nil {
+		return errSignedNotYet
+	}
+
 	// Get current machine info for grantedBy
 	currentMachine, err := vault.LoadMachineInfo()
 	if err != nil {

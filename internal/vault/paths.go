@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -99,6 +100,16 @@ func GetHomePaths() (*HomePaths, error) {
 		Machines:    filepath.Join(root, MachinesDir),
 		Orgs:        filepath.Join(root, OrgsDir),
 	}, nil
+}
+
+// TrustPath is this machine's trust file of a signed vault's location
+// (trust.LocationKey): <nvolt root>/trust/<trust.FileName(location)>.
+func TrustPath(location string) (string, error) {
+	hp, err := GetHomePaths()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(hp.Root, "trust", trust.FileName(location)), nil
 }
 
 // GetVaultPaths returns the vault directory paths using unified prefix logic
