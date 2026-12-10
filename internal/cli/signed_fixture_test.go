@@ -3,6 +3,7 @@ package cli
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -421,4 +422,61 @@ func (f *signedFixture) repoArg() string {
 func (f *signedFixture) join(input string, opts initOpts) (string, error) {
 	f.t.Helper()
 	return withStdin(f.t, input, func() error { return runInit(f.repoArg(), nil, opts) })
+}
+
+// joinOther: "other" joins (vault ID given, no prompt) and the current home
+// goes back to laptop.
+func (f *signedFixture) joinOther() {
+	f.t.Helper()
+	f.as(f.other)
+	if out, err := f.join("", initOpts{vaultID: f.vaultID}); err != nil {
+		f.t.Fatalf("join as other: %v\n%s", err, out)
+	}
+	f.other.reload(f.t)
+	f.as(f.laptop)
+}
+
+// grant runs `machine grant` as the current home with stdin input.
+func (f *signedFixture) grant(input, id, env string, yes, readmit bool) (string, error) {
+	f.t.Helper()
+	return withStdin(f.t, input, func() error { return runMachineGrantWith(id, env, "", yes, readmit) })
+}
+
+// memberOther: other joins and laptop grants it env (vouch).
+func (f *signedFixture) memberOther(env string) {
+	f.t.Helper()
+	f.joinOther()
+	if out, err := f.grant("", f.other.mi.ID, env, true, false); err != nil {
+		f.t.Fatalf("grant other: %v\n%s", err, out)
+	}
+}
+
+// sync pulls the current home's org clone (no-op for a project vault).
+func (f *signedFixture) gitPull() {
+	f.t.Helper()
+	if f.org {
+		gitRun(f.t, f.vaultPath(), "pull", "-q")
+	}
+}
+
+func writeJSONFile(t *testing.T, path string, v any) {
+	t.Helper()
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertNoUnverified fails on any VerifyAll problem other than ignored
+// membership records (e.g. a vouch superseded by a re-admission).
+func (f *signedFixture) assertNoUnverified() {
+	f.t.Helper()
+	for _, p := range f.problems() {
+		if p.Kind != vaultops.ProblemIgnoredRecord {
+			f.t.Fatalf("VerifyAll: %+v", p)
+		}
+	}
 }

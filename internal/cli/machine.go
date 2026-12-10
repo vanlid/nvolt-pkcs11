@@ -181,7 +181,9 @@ Examples:
 		machineID := args[0]
 		environment, _ := cmd.Flags().GetString("env")
 		project, _ := cmd.Flags().GetString("project")
-		return runMachineGrant(machineID, environment, project)
+		yes, _ := cmd.Flags().GetBool("yes")
+		readmit, _ := cmd.Flags().GetBool("readmit")
+		return runMachineGrantWith(machineID, environment, project, yes, readmit)
 	},
 }
 
@@ -672,6 +674,12 @@ func runMachineList() error {
 }
 
 func runMachineGrant(machineID, environment, project string) error {
+	return runMachineGrantWith(machineID, environment, project, false, false)
+}
+
+// runMachineGrantWith is `machine grant`; yes and readmit (signed vaults)
+// answer the vouch / re-admission confirmations.
+func runMachineGrantWith(machineID, environment, project string, yes, readmit bool) error {
 	ui.Step("%s", fmt.Sprintf("Granting access to machine: %s", ui.Cyan(machineID)))
 
 	// Ensure machine is initialized
@@ -714,7 +722,8 @@ func runMachineGrant(machineID, environment, project string) error {
 	if sc, err := openSigned(vaultPath, project); err != nil {
 		return err
 	} else if sc != nil {
-		return errSignedNotYet
+		defer sc.close()
+		return grantSigned(sc, machineID, environment, project, yes, readmit)
 	}
 
 	// Get current machine info for grantedBy
@@ -1013,6 +1022,8 @@ func init() {
 	machineGrantCmd.Flags().StringP("project", "p", "", "Project name (auto-detected if not specified)")
 	machineGrantCmd.Flags().StringVar(&machineGrantFingerprint, "fingerprint", "",
 		"The machine code the device shows (`pqvolt machine show`); compared instead of asked, a mismatch grants nothing")
+	machineGrantCmd.Flags().Bool("yes", false, "Signed vaults: vouch for a new machine (or re-admit with --readmit) without asking")
+	machineGrantCmd.Flags().Bool("readmit", false, "Signed vaults: re-admit a removed machine (writes a re-admission record) and grant it")
 
 	rootCmd.AddCommand(machineCmd)
 }

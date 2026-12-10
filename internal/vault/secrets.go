@@ -98,6 +98,9 @@ func DecryptSecret(masterKey []byte, encrypted *types.EncryptedSecret) (string, 
 
 // SaveEncryptedSecret saves an encrypted secret to a file
 func SaveEncryptedSecret(paths *Paths, environment, key string, encrypted *types.EncryptedSecret) error {
+	if vaultops.IsSigned(coreVault(paths)) {
+		return errors.New("signed vault: use the signed push path")
+	}
 	// Ensure secrets directory exists
 	if err := EnsureSecretsDir(paths, environment); err != nil {
 		return err
@@ -158,6 +161,9 @@ func coreVault(paths *Paths) vaultops.Vault {
 // refused abort the whole call; machines that would only be granted after a
 // prompt are skipped with a notice instead of being asked about.
 func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte, grantedBy string, autoGrant bool) error {
+	if err := refuseSigned(paths); err != nil {
+		return err
+	}
 	v := coreVault(paths)
 	machines, err := v.ListMachines()
 	if err != nil {
@@ -246,6 +252,9 @@ func checkMustWrap(v vaultops.Vault, machines []*types.MachineInfo, needsPrompt 
 // WrapMasterKeyForExistingMachines wraps the master key ONLY for machines that already have access
 // This is used during push to update existing keys without granting new access
 func WrapMasterKeyForExistingMachines(paths *Paths, environment string, masterKey []byte, grantedBy string) error {
+	if err := refuseSigned(paths); err != nil {
+		return err
+	}
 	return coreVault(paths).RewrapExisting(environment, masterKey, grantedBy)
 }
 
@@ -253,7 +262,21 @@ func WrapMasterKeyForExistingMachines(paths *Paths, environment string, masterKe
 // Returns (wasGranted, error) where wasGranted indicates if access was newly granted
 // Returns (false, nil) if machine already has access (not an error)
 func GrantMachineAccess(paths *Paths, environment, machineID string, masterKey []byte, grantedBy string) (bool, error) {
+	if err := refuseSigned(paths); err != nil {
+		return false, err
+	}
 	return coreVault(paths).Grant(environment, machineID, masterKey, grantedBy)
+}
+
+// errSignedGrant: the unsigned wrap helpers never write into a signed vault
+// (release 1.0.25.4): their wraps and secrets would be unsigned.
+var errSignedGrant = errors.New("signed vault: use the signed grant path")
+
+func refuseSigned(paths *Paths) error {
+	if vaultops.IsSigned(coreVault(paths)) {
+		return errSignedGrant
+	}
+	return nil
 }
 
 // CoreVault exposes the shared core's view of paths, for cli commands that

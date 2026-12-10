@@ -79,7 +79,8 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 	if sc, err := openSigned(vaultPath, project); err != nil {
 		return err
 	} else if sc != nil {
-		return errSignedNotYet
+		defer sc.close()
+		return syncSigned(sc, rotate, environment, autoGrant, project)
 	}
 	if err := vault.CoreVault(paths).CheckNoRotationLeftovers(); err != nil {
 		return err
