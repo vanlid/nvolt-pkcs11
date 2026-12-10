@@ -1,0 +1,20 @@
+{
+  "schema": "nvolt-machine-code/1",
+  "description": "TEST ONLY. Expected machine codes (combined classical + ML-KEM fingerprint, short form) for the keys of the vectors in testdata/vectors. See testdata/vectors/README.md, section Machine codes.",
+  "label": "nvolt/machine-fingerprint/v1",
+  "codes": [
+    {"vector": "p256-classical-default.json", "code": "04QX-4S3C-HC1N-ACBF-PDSP"},
+    {"vector": "p256-default.json", "code": "PX2W-YMBW-CDFX-KMH8-YBF0"},
+    {"vector": "p256-prod.json", "code": "6E7M-008W-5G5S-20JZ-77YG"},
+    {"vector": "p384-classical-default.json", "code": "Y6T9-J4R0-2G44-Y5Y1-AN21"},
+    {"vector": "p384-default.json", "code": "HXHP-H8SP-9P1S-2RX5-1VPR"},
+    {"vector": "p521-classical-default.json", "code": "0VCZ-EN6V-NBTK-2M9T-N5GF"},
+    {"vector": "p521-default.json", "code": "X95J-GTVY-WCSF-35D4-GFTJ"},
+    {"vector": "rsa-default.json", "code": "ZBSN-GXS9-FE4B-CEM0-ZA61"},
+    {"vector": "rsa-prod.json", "code": "4XB7-C2HA-3CTJ-TCEK-32J3"},
+    {"vector": "rsa3072-default.json", "code": "FJTW-A1Q3-D29B-0R4S-K960"},
+    {"vector": "rsa4096-default.json", "code": "DDNN-XXRQ-8DHP-BPW8-H1T5"},
+    {"vector": "x25519-classical-default.json", "code": "S3TT-JA99-0ZVC-ZBZF-X15A"},
+    {"vector": "x25519-default.json", "code": "7151-T4PN-RHHE-HTWG-N2VY"}
+  ]
+}

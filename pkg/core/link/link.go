@@ -10,7 +10,11 @@
 // vault is reserved for the signed-vault ID of 1.0.25.4 (the app will pin it
 // from the QR). Today nothing emits it and nothing acts on it: Parse accepts
 // it (strict charset, at most once) and returns it in Link.Vault, so links
-// made by a newer CLI still scan. Stdlib only.
+// made by a newer CLI still scan.
+//
+// The machine QR (nvolt://machine?..., machine.go) lives here too, so the CLI
+// and the apps share one builder and one parser for both payloads. Stdlib
+// and pkg/core only (hybrid for the machine code, machineid for the ID rule).
 package link
 
 import (
@@ -149,6 +153,9 @@ func Parse(uri string) (Link, error) {
 		if c := uri[i]; c <= ' ' || c >= 0x7f {
 			return Link{}, errors.New("link contains whitespace, control or non-ASCII characters")
 		}
+	}
+	if strings.HasPrefix(uri, MachinePrefix) {
+		return Link{}, errors.New("this is a machine QR (use Approve by scan on the Grant screen), not a repo link")
 	}
 	if !strings.HasPrefix(uri, Prefix) {
 		return Link{}, errors.New("not a pqvolt link (want nvolt://add?repo=...)")

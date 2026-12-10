@@ -93,3 +93,22 @@ A vault with policy `hybrid` never writes these files.
 Opening with a different `project`, `environment` or `machine_id` must fail (context binding);
 the Go test checks all three.
 Go reference: `vaultops.Vault.Unwrap` and `hybrid.Unwrap`.
+
+## Machine codes (`machine-code/machine-codes.json`, schema `nvolt-machine-code/1`)
+
+The combined machine fingerprint (25.3, machine QR for approving) of each
+vector's keys, in its short form. It lives in a subdirectory so the wrap-vector
+count above stays 13. To compute one:
+
+1. `msg = "nvolt/machine-fingerprint/v1"` followed by, for each of the classical
+   public key (SPKI DER, `classical.public_key_spki_b64`), the pq algorithm
+   (`"ml-kem-768"`) and the pq public key (`pq.encapsulation_key_b64`, 1184 bytes):
+   a uint16 big-endian length, then the bytes. A classical-only machine has an
+   empty algorithm and an empty pq key (two zero lengths).
+2. `fp = SHA-256(msg)`.
+3. The code is the first 100 bits of `fp` (most significant bit first) as 20
+   Crockford base32 characters (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`), in five
+   dash-separated groups of four: `PX2W-YMBW-CDFX-KMH8-YBF0`.
+
+Go reference: `hybrid.MachineFingerprint`, `hybrid.MachineCode`; from a
+machine record: `vaultops.MachineCode`. Checked by `pkg/core` `TestMachineCodeVectors`.

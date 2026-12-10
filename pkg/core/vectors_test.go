@@ -190,3 +190,58 @@ func TestVectors(t *testing.T) {
 		})
 	}
 }
+
+// TestMachineCodeVectors checks testdata/vectors/machine-code: the machine
+// code (hybrid.MachineCode, label nvolt/machine-fingerprint/v1) of every
+// vector's keys. The file lives in a subdirectory so TestVectors' count of
+// wrap vectors stays 13.
+func TestMachineCodeVectors(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "vectors", "machine-code", "machine-codes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Schema string `json:"schema"`
+		Label  string `json:"label"`
+		Codes  []struct {
+			Vector string `json:"vector"`
+			Code   string `json:"code"`
+		} `json:"codes"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Schema != "nvolt-machine-code/1" || f.Label != hybrid.MachineFingerprintLabel {
+		t.Fatalf("schema %q label %q", f.Schema, f.Label)
+	}
+	if len(f.Codes) != 13 {
+		t.Fatalf("want a code for each of the 13 vectors, have %d", len(f.Codes))
+	}
+	for _, c := range f.Codes {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "vectors", c.Vector))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v vector
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		der, err := base64.StdEncoding.DecodeString(v.Classical.PublicKeySPKI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if v.PQ.EncapsulationKey == "" {
+			got, err = hybrid.MachineCode(der, "", nil)
+		} else {
+			ek, derr := base64.StdEncoding.DecodeString(v.PQ.EncapsulationKey)
+			if derr != nil {
+				t.Fatal(derr)
+			}
+			got, err = hybrid.MachineCode(der, v.PQ.Alg, ek)
+		}
+		if err != nil || got != c.Code {
+			t.Errorf("%s: code %q (%v), want %q", c.Vector, got, err, c.Code)
+		}
+	}
+}
