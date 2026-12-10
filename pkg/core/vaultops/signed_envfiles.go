@@ -110,6 +110,9 @@ func (s *Signed) verifyKeyInfo(env string, data []byte) (*model.EnvKeyInfo, []st
 	lp := s.prefix() + model.KeyInfoDir + "/" + env + ".json"
 	label := s.Label(env)
 	var ki model.EnvKeyInfo
+	if err := requireSig(lp, data); err != nil {
+		return nil, nil, err
+	}
 	if err := decodeContent(lp, data, &ki); err != nil {
 		return nil, nil, err
 	}
@@ -219,6 +222,9 @@ func (s *Signed) pendingLogical(env string) string {
 func (s *Signed) verifyPending(env string, data []byte, es *EnvState) (*model.EnvPending, error) {
 	lp := s.pendingLogical(env)
 	var p model.EnvPending
+	if err := requireSig(lp, data); err != nil {
+		return nil, err
+	}
 	if err := decodeContent(lp, data, &p); err != nil {
 		return nil, err
 	}

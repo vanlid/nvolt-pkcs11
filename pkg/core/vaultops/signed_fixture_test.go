@@ -105,6 +105,11 @@ func newSignedBase(t *testing.T, layout string) *signedFix {
 	if err := EnsureSignedMarker(f.v.MachinesDir); err != nil {
 		t.Fatal(err)
 	}
+	pol, err := buildPolicy(id, f.a.signer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write("policy.json", pol)
 	f.tr = trust.New("test")
 	if err := f.tr.Pin(id); err != nil {
 		t.Fatal(err)
@@ -201,6 +206,13 @@ func (f *signedFix) editJSON(lp string, edit func(m map[string]any)) {
 	edit(m)
 	b, _ := json.Marshal(m)
 	f.write(lp, b)
+}
+
+func apply(t *testing.T, ws ...SignedWrite) {
+	t.Helper()
+	if err := Apply(Changes{Writes: ws}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func layouts() []string { return []string{members.LayoutOrg, members.LayoutProject} }

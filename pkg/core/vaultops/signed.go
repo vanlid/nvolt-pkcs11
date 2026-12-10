@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/iluxav/nvolt/pkg/core/members"
@@ -15,6 +16,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/iluxav/nvolt/pkg/core/signedfile"
 	"github.com/iluxav/nvolt/pkg/core/trust"
+	"github.com/iluxav/nvolt/pkg/types"
 )
 
 // Signed-vault errors (release 1.0.25.4). Every refusal text starts with
@@ -279,6 +281,15 @@ func firstOr(xs []string) string {
 	return xs[0]
 }
 
+// requireSig refuses a file without a member signature ("not signed"),
+// before its content is looked at.
+func requireSig(lp string, data []byte) error {
+	if members.SigSigner(data) == "" {
+		return members.Unverified("signed vault: %s: not signed", lp)
+	}
+	return nil
+}
+
 // decodeContent decodes a signed file's content (signatures excluded)
 // strictly into v.
 func decodeContent(lp string, data []byte, v any) error {
@@ -312,4 +323,322 @@ func readOptional(path string) ([]byte, error) {
 		return nil, nil
 	}
 	return b, err
+}
+
+// CheckNotDowngraded refuses a location this machine pinned as a signed
+// vault that shows neither a genesis nor the signed marker (ErrDowngrade):
+// it must not be treated as unsigned. Callers that know the location run it
+// before choosing the unsigned code paths.
+func CheckNotDowngraded(v Vault, tr *trust.Store) error {
+	if tr == nil || tr.Pinned() == "" || IsSigned(v) {
+		return nil
+	}
+	return members.Errorf([]error{ErrDowngrade},
+		"signed vault: %s was trusted as signed vault %s but has no genesis or signed marker; refusing to treat it as unsigned",
+		tr.Location, sign.ShortVaultID(tr.Pinned()))
+}
+
+// VerifyFile verifies one file of the vault by its logical path (see the
+// signed-vault layout): machine files (self-signed, key = member key),
+// markers (exact content), membership records (accepted by resolution),
+// policy.json (a member), and per project wraps, secrets, keyinfo and
+// rotation-pending (a member and the environment key).
+func (s *Signed) VerifyFile(abs string) error {
+	lp, err := s.LogicalPath(abs)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return err
+	}
+	return s.verifyData(lp, data)
+}
+
+func (s *Signed) unknownFile(lp string) error {
+	return members.Unverified("signed vault: %s: not a signed vault file", lp)
+}
+
+func (s *Signed) verifyData(lp string, data []byte) error {
+	segs := strings.Split(lp, "/")
+	switch {
+	case len(segs) == 2 && segs[0] == filepath.Base(s.MachinesDir):
+		return s.verifyMachineEntry(segs[1], data)
+	case len(segs) == 2 && segs[0] == members.Dir:
+		return s.verifyRecordFile(lp, segs[1], data)
+	case lp == model.PolicyFileName:
+		_, err := s.verifyPolicy(data)
+		return err
+	}
+	sub := s
+	if s.State.Layout == members.LayoutOrg {
+		if len(segs) < 2 || reservedProjects[segs[0]] {
+			return s.unknownFile(lp)
+		}
+		sub, segs = s.forProject(segs[0]), segs[1:]
+	}
+	switch {
+	case len(segs) == 3 && segs[0] == "wrapped_keys" && strings.HasSuffix(segs[2], ".json"):
+		env, id := segs[1], strings.TrimSuffix(segs[2], ".json")
+		es, err := sub.EnvState(env)
+		if err != nil {
+			return err
+		}
+		_, err = sub.verifyWrap(env, id, data, es)
+		return err
+	case len(segs) == 3 && segs[0] == "secrets" && strings.HasSuffix(segs[2], secretSuffix):
+		env, key := segs[1], strings.TrimSuffix(segs[2], secretSuffix)
+		es, err := sub.EnvState(env)
+		if err != nil {
+			return err
+		}
+		_, err = sub.verifySecret(env, key, data, es)
+		return err
+	case len(segs) == 2 && segs[0] == model.KeyInfoDir && strings.HasSuffix(segs[1], ".json"):
+		_, err := sub.envStateFrom(strings.TrimSuffix(segs[1], ".json"), data)
+		return err
+	case len(segs) == 2 && segs[0] == model.PendingDir && strings.HasSuffix(segs[1], ".json"):
+		env := strings.TrimSuffix(segs[1], ".json")
+		es, err := sub.EnvState(env)
+		if err != nil {
+			return err
+		}
+		_, err = sub.verifyPending(env, data, es)
+		return err
+	}
+	return s.unknownFile(lp)
+}
+
+// verifyMachineEntry checks a file in machines/: a marker must have its
+// exact content; a machine file is checked by verifyMachine.
+func (s *Signed) verifyMachineEntry(name string, data []byte) error {
+	lp := "machines/" + name
+	project := isProjectVault(s.MachinesDir)
+	switch {
+	case model.IsMarker(name):
+		if !bytes.Equal(data, model.MarkerContent(project)) {
+			return members.Unverified("signed vault: %s: marker content changed", lp)
+		}
+		return nil
+	case model.IsSignedMarker(name):
+		if !bytes.Equal(data, model.SignedMarkerContent(project)) {
+			return members.Unverified("signed vault: %s: marker content changed", lp)
+		}
+		return nil
+	}
+	id, ok := strings.CutSuffix(name, ".json")
+	if !ok || id == "" {
+		return s.unknownFile(lp)
+	}
+	_, err := s.verifyMachine(id, data)
+	return err
+}
+
+// verifyMachine checks machines/<id>.json. A self-signed file is valid
+// (members.VerifyMachineFile); for a member its signing key must be the
+// member key. A pending member (opt-in) may still have an unsigned file:
+// its actual key fingerprints must equal the ones genesis pinned.
+func (s *Signed) verifyMachine(id string, data []byte) (*types.MachineInfo, error) {
+	lp := members.MachinePath(id)
+	status := s.State.StatusOf(id)
+	if status == members.StatusPending && members.SigSigner(data) == "" {
+		var m types.MachineInfo
+		if err := json.Unmarshal(data, &m); err != nil || m.ID != id {
+			return nil, members.Unverified("signed vault: %s: not a machine file", lp)
+		}
+		if err := s.checkPinnedKeys(&m); err != nil {
+			return nil, err
+		}
+		return &m, nil
+	}
+	m, pub, err := members.VerifyMachineFile(data, id, s.VaultID)
+	if err != nil {
+		return nil, err
+	}
+	switch status {
+	case members.StatusMember:
+		cur, _ := s.State.KeyOf(id)
+		if !cur.Equal(pub) {
+			return nil, keyChangedErr(id)
+		}
+		if e := s.keyProblems[id]; e != nil {
+			return nil, e
+		}
+	case members.StatusPending:
+		if err := s.checkPinnedKeys(m); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+func keyChangedErr(id string) error {
+	return members.Errorf([]error{ErrKeyChanged, ErrUnverified}, "signed vault: machine %s changed its key without a change signed by its previous key", id)
+}
+
+// checkPinnedKeys: m's actual classical and pq keys are the ones its member
+// entry names (by fingerprint).
+func (s *Signed) checkPinnedKeys(m *types.MachineInfo) error {
+	e := s.State.Machines[m.ID]
+	cfp, pqfp, err := members.KeyFingerprints(m)
+	if err != nil || e == nil || cfp != e.Member.PublicKeyFP || pqfp != e.Member.PQFP {
+		return members.Unverified("signed vault: %s: keys differ from the keys the vault pinned for %s", members.MachinePath(m.ID), m.ID)
+	}
+	return nil
+}
+
+func (s *Signed) verifyRecordFile(lp, name string, data []byte) error {
+	if name == members.GenesisFile {
+		_, err := members.ResolveFiles(map[string][]byte{name: data}, s.VaultID, nil)
+		return err
+	}
+	if h, ok := s.State.Accepted[lp]; ok {
+		if got, err := signedfile.Hash(data); err == nil && got == h {
+			return nil
+		}
+		return members.Unverified("signed vault: %s: record name does not match its content", lp)
+	}
+	for _, p := range s.State.Ignored {
+		if p.Path == lp {
+			return members.Unverified("signed vault: %s: %s", lp, p.Reason)
+		}
+	}
+	return members.Unverified("signed vault: %s: not an accepted membership record", lp)
+}
+
+// signedPolicy is policy.json in a signed vault.
+type signedPolicy struct {
+	MinScheme string `json:"min_scheme"`
+	Signed    bool   `json:"signed"`
+}
+
+// verifyPolicy checks policy.json: signed by a member, min_scheme hybrid and
+// signed true (a signed vault never switches back).
+func (s *Signed) verifyPolicy(data []byte) (*model.Policy, error) {
+	lp := model.PolicyFileName
+	var p signedPolicy
+	if err := requireSig(lp, data); err != nil {
+		return nil, err
+	}
+	if err := decodeContent(lp, data, &p); err != nil {
+		return nil, err
+	}
+	if _, err := s.verifyMemberSig(lp, data); err != nil {
+		return nil, err
+	}
+	if p.MinScheme != "hybrid" || !p.Signed {
+		return nil, members.Unverified("signed vault: %s: a signed vault's policy must keep min_scheme hybrid and signed true", lp)
+	}
+	return &model.Policy{MinScheme: p.MinScheme, Signed: p.Signed}, nil
+}
+
+// buildPolicy signs policy.json ({"min_scheme":"hybrid","signed":true}).
+func buildPolicy(vaultID string, by Signer) ([]byte, error) {
+	raw, err := json.Marshal(signedPolicy{MinScheme: "hybrid", Signed: true})
+	if err != nil {
+		return nil, err
+	}
+	return signedfile.Sign(raw, signedfile.RoleMember, vaultID, model.PolicyFileName, by.MachineID, by.Key)
+}
+
+func (s *Signed) wrapLogical(env, id string) string {
+	return s.prefix() + "wrapped_keys/" + env + "/" + id + ".json"
+}
+
+// verifyWrap checks a version-3 wrap: content, machine ID = file name,
+// member signature and env_sig by the environment key of its key_id.
+func (s *Signed) verifyWrap(env, id string, data []byte, es *EnvState) (*model.WrappedKeyV2, error) {
+	lp := s.wrapLogical(env, id)
+	var w model.WrappedKeyV2
+	if err := requireSig(lp, data); err != nil {
+		return nil, err
+	}
+	if err := decodeContent(lp, data, &w); err != nil {
+		return nil, err
+	}
+	if err := w.ValidateSigned(); err != nil {
+		return nil, members.Unverified("signed vault: %s: %v", lp, err)
+	}
+	if w.MachineID != id {
+		return nil, members.Unverified("signed vault: %s: machine_id does not match the file name", lp)
+	}
+	pub, ok := es.keyFor(w.KeyID)
+	if !ok {
+		if _, err := s.verifyMemberSig(lp, data); err != nil {
+			return nil, err
+		}
+		return nil, members.Unverified("signed vault: %s: environment signature missing or wrong for %s", lp, es.Label)
+	}
+	if err := s.verifyEnvFile(lp, es.Label, data, pub); err != nil {
+		return nil, err
+	}
+	return &w, nil
+}
+
+// MachineStatus is one file of machines/ with its membership status;
+// Problem is set (and Status unknown) when the file does not verify.
+type MachineStatus struct {
+	Info    *types.MachineInfo
+	Status  members.Status
+	Problem string
+}
+
+// Machines lists every machine file, verified or not (listing screens show
+// "unverified" instead of failing the list). Markers are skipped.
+func (s *Signed) Machines() ([]MachineStatus, error) {
+	entries, err := os.ReadDir(s.MachinesDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var out []MachineStatus
+	for _, e := range entries {
+		name := e.Name()
+		id, ok := strings.CutSuffix(name, ".json")
+		if e.IsDir() || !ok || model.IsAnyMarker(name) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(s.MachinesDir, name))
+		if err != nil {
+			return nil, err
+		}
+		ms := MachineStatus{Status: members.StatusUnknown}
+		m, verr := s.verifyMachine(id, data)
+		if verr != nil {
+			ms.Problem = verr.Error()
+			var loose types.MachineInfo
+			if json.Unmarshal(data, &loose) == nil {
+				m = &loose
+			} else {
+				m = &types.MachineInfo{}
+			}
+			m.ID = id
+		} else {
+			ms.Status = s.State.StatusOf(id)
+		}
+		ms.Info = m
+		out = append(out, ms)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Info.ID < out[j].Info.ID })
+	return out, nil
+}
+
+// Commit updates the trust store from this vault (key continuity of every
+// member with its verified machine file, every accepted removal) and saves
+// it to trustPath. S3/S4 call it after a successful read or write.
+func (s *Signed) Commit(trustPath string) error {
+	ms, err := s.Machines()
+	if err != nil {
+		return err
+	}
+	files := map[string]*types.MachineInfo{}
+	for _, m := range ms {
+		if m.Problem == "" && (m.Status == members.StatusMember || m.Status == members.StatusPending) {
+			files[m.Info.ID] = m.Info
+		}
+	}
+	_, cerr := s.Trust.CheckMachines(s.State, files)
+	if err := s.Trust.Save(trustPath); err != nil {
+		return err
+	}
+	return cerr
 }

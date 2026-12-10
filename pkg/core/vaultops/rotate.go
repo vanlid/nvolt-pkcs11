@@ -1,6 +1,7 @@
 package vaultops
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -293,6 +294,11 @@ type Changes struct {
 	// Pending records removals that still need a rotation (see
 	// RotationPending).
 	Pending []PendingRemoval
+	// Writes are signed-vault files (release 1.0.25.4) from vaultops.Signed.
+	// Markers among them are written first of all; the others after the
+	// rotations' secrets and wraps, before deletions; removals with the
+	// other deletions. Restored on failure like every other file.
+	Writes []SignedWrite
 }
 
 // Apply writes c as one unit (see ApplyRotations for the two phases, the
@@ -350,14 +356,19 @@ func Apply(c Changes) error {
 		}
 	}
 
+	signedMarkers, signedFiles, signedRemoves, err := stageSigned(c.Writes)
+	if err != nil {
+		return err
+	}
 	var writes []fileWrite
+	writes = append(writes, signedMarkers...)
 	needMarker := false
 	for _, p := range c.Rotations {
 		needMarker = needMarker || p.marker
 	}
 	if needMarker {
 		markerPath := filepath.Join(mdir, model.MarkerFileName)
-		if !exists(markerPath) {
+		if !exists(markerPath) && !hasPath(signedMarkers, markerPath) {
 			writes = append(writes, fileWrite{path: markerPath, data: model.MarkerContent(isProjectVault(mdir)), isMarker: true})
 		}
 	}
@@ -367,12 +378,16 @@ func Apply(c Changes) error {
 	for _, p := range c.Rotations {
 		writes = append(writes, p.wraps...)
 	}
+	writes = append(writes, signedFiles...)
 	removing := map[string]bool{}
 	addRemove := func(w fileWrite) {
 		if !removing[w.path] {
 			removing[w.path] = true
 			writes = append(writes, w)
 		}
+	}
+	for _, w := range signedRemoves {
+		addRemove(w)
 	}
 	for _, p := range c.Rotations {
 		for _, w := range p.removes {
@@ -420,6 +435,51 @@ func Apply(c Changes) error {
 	}
 
 	return applyWrites("rotate", writes)
+}
+
+// stageSigned turns signed-vault writes into fileWrites (old contents read
+// for restore): markers, other files and deletions. A path may appear once.
+func stageSigned(ws []SignedWrite) (markers, files, removes []fileWrite, err error) {
+	seen := map[string]bool{}
+	for _, w := range ws {
+		path := filepath.Clean(w.Path)
+		if w.Path == "" || seen[path] {
+			return nil, nil, nil, fmt.Errorf("signed vault: write planned twice or without a path: %q", w.Path)
+		}
+		seen[path] = true
+		old, rerr := os.ReadFile(path)
+		existed := rerr == nil
+		if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			return nil, nil, nil, fmt.Errorf("failed to read %s: %w", path, rerr)
+		}
+		if w.Remove {
+			if existed {
+				removes = append(removes, fileWrite{path: path, old: old, existed: true, remove: true})
+			}
+			continue
+		}
+		fw := fileWrite{path: path, data: w.Data, old: old, existed: existed, isMarker: model.IsAnyMarker(path)}
+		if fw.isMarker {
+			if existed && bytes.Equal(old, w.Data) {
+				continue
+			}
+			markers = append(markers, fw)
+			continue
+		}
+		files = append(files, fw)
+	}
+	// The hybrid marker before the signed one.
+	sort.SliceStable(markers, func(i, j int) bool { return markers[i].path < markers[j].path })
+	return markers, files, removes, nil
+}
+
+func hasPath(ws []fileWrite, path string) bool {
+	for _, w := range ws {
+		if w.path == path {
+			return true
+		}
+	}
+	return false
 }
 
 // applyWrites writes ws as one unit in two phases. Phase 1 stages every new

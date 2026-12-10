@@ -153,6 +153,9 @@ func (s *Signed) secretLogical(env, key string) string {
 // keyinfo history).
 func (s *Signed) verifySecret(env, key string, data []byte, es *EnvState) (*model.SecretV3, error) {
 	lp := s.secretLogical(env, key)
+	if err := requireSig(lp, data); err != nil {
+		return nil, err
+	}
 	sec, err := parseSecretV3(lp, data)
 	if err != nil {
 		return nil, err

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/iluxav/nvolt/pkg/core/atomicfile"
@@ -53,6 +54,27 @@ type WrappedKeyV2 struct {
 	WrappedKey string    `json:"wrapped_key"`
 	GrantedBy  string    `json:"granted_by"`
 	GrantedAt  time.Time `json:"granted_at"`
+	// KeyID is the master-key ID (sign.MasterKeyID) of a signed-vault wrap
+	// (version 3); empty, and absent from the JSON, in version-2 files.
+	KeyID string `json:"key_id,omitempty"`
+}
+
+// ValidateSigned checks a signed-vault wrap (version 3): scheme hybrid-v1
+// with known algorithms and a 32-hex-digit key_id.
+func (w *WrappedKeyV2) ValidateSigned() error {
+	if w.Version != 3 {
+		return fmt.Errorf("wrapped key: version %d is not a signed-vault wrap", w.Version)
+	}
+	if w.Scheme != SchemeV2 {
+		return fmt.Errorf("wrapped key v3: scheme must be %q", SchemeV2)
+	}
+	if err := w.validate(); err != nil {
+		return err
+	}
+	if len(w.KeyID) != 32 || strings.Trim(w.KeyID, "0123456789abcdef") != "" {
+		return errors.New("wrapped key v3: invalid key_id")
+	}
+	return nil
 }
 
 // ParseWrapped decodes a wrap file. Exactly one of v1/v2 is non-nil on success.
