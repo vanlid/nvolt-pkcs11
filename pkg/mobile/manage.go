@@ -214,7 +214,7 @@ func (c *Client) CreateEnvironment(repoID, project, environment, machineID strin
 		clear(mk)
 		return err
 	}
-	if err := c.storeKey(epoch, repoID, project, environment, machineID, mk); err != nil {
+	if err := c.storeKey(epoch, repoID, project, environment, machineID, mk, nil); err != nil {
 		return fmt.Errorf("environment created; %w", err)
 	}
 	return nil
@@ -252,7 +252,7 @@ func (c *Client) Rotate(repoID, project, environment string) error {
 		clear(newKey)
 		return err
 	}
-	if err := c.storeKey(epoch, repoID, project, environment, self, newKey); err != nil {
+	if err := c.storeKey(epoch, repoID, project, environment, self, newKey, nil); err != nil {
 		c.dropKey(repoID, project, environment) // the old key opens nothing now
 	}
 	return nil
@@ -518,7 +518,7 @@ func (c *Client) RemoveMachine(repoID, machineID, selfID string, rotate bool, ck
 	}
 	for i := range news {
 		r := &news[i]
-		if err := c.storeKey(epoch, repoID, r.project, r.env, selfID, r.key); err != nil {
+		if err := c.storeKey(epoch, repoID, r.project, r.env, selfID, r.key, nil); err != nil {
 			c.dropKey(repoID, r.project, r.env) // the old key opens nothing now
 			continue
 		}

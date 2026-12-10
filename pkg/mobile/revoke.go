@@ -116,7 +116,7 @@ func (c *Client) Revoke(repoID, project, environment, machineIDsJSON string, rot
 		clear(newKey)
 		return err
 	}
-	if err := c.storeKey(epoch, repoID, project, environment, self, newKey); err != nil {
+	if err := c.storeKey(epoch, repoID, project, environment, self, newKey, nil); err != nil {
 		c.dropKey(repoID, project, environment) // the old key opens nothing now
 	}
 	return nil

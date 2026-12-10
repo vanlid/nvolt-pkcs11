@@ -17,8 +17,10 @@ import (
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -804,6 +806,10 @@ func (c *Client) joinSigned(sr *signedRepo, machineID, hostname string, ck Class
 
 // Unlock unseals the device's ML-KEM seed from sealedBlob (the blob Join
 // returned) and unwraps env's master key for machineID into memory.
+//
+// Signed vault: the wrap is verified first, and the device's signing key is
+// opened in the same call with the same keys (one Sealer.Unseal: no extra
+// biometric prompt); Lock wipes both (see unlockSigned).
 func (c *Client) Unlock(repoID, project, environment, machineID string, ck ClassicalKey, s Sealer, sealedBlob []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -817,6 +823,10 @@ func (c *Client) Unlock(repoID, project, environment, machineID string, ck Class
 	if err != nil {
 		return err
 	}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return err
+	}
 	epoch := c.lockEpoch()
 	seed, err := seal.UnsealSeed(s, sealedBlob)
 	if err != nil {
@@ -826,6 +836,9 @@ func (c *Client) Unlock(repoID, project, environment, machineID string, ck Class
 	clear(seed)
 	if err != nil {
 		return fmt.Errorf("unlock: %w", err)
+	}
+	if sr != nil {
+		return c.unlockSigned(sr, epoch, project, environment, machineID, ck, pq)
 	}
 	mk, err := v.Unwrap(environment, machineID, ck, pq)
 	if err != nil {
@@ -838,7 +851,76 @@ func (c *Client) Unlock(repoID, project, environment, machineID string, ck Class
 		}
 		return err
 	}
-	return c.storeKey(epoch, repoID, project, environment, machineID, mk)
+	return c.storeKey(epoch, repoID, project, environment, machineID, mk, nil)
+}
+
+// unlockSigned is Unlock in a signed vault, after the one unseal: the wrap
+// is verified (Signed.Unwrap: member and environment signatures, current
+// key) and opened, then the device's signing seed (the local copy, else its
+// machine file's signing.wrapped_seed) is opened with the same classical key
+// and pq key: no second unseal, no extra prompt. Both are stored together. A
+// machine without a usable signing key yet (a pending member before
+// TrustVault published one) is unlocked for reading; writes then fail.
+func (c *Client) unlockSigned(sr *signedRepo, epoch uint64, project, env, machineID string, ck ClassicalKey, pq hybrid.PQKey) error {
+	repoID := sr.entry.ID
+	mk, err := sr.sv.Unwrap(env, machineID, ck, pq)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("machine %s has no access to %s yet: ask another machine to grant it", machineID, env)
+		}
+		return err
+	}
+	signer, err := c.openSigner(sr, machineID, ck, pq)
+	if err != nil {
+		clear(mk)
+		return err
+	}
+	if err := sr.commit(); err != nil {
+		clear(mk)
+		signer.Wipe()
+		return err
+	}
+	return c.storeKey(epoch, repoID, project, env, machineID, mk, signer)
+}
+
+// openSigner opens machineID's signing key with the device's keys: nil, nil
+// when its machine file carries no signing block yet. The seed must derive
+// the machine file's published signing key (members.OpenSigningSeed).
+func (c *Client) openSigner(sr *signedRepo, machineID string, ck ClassicalKey, pq hybrid.PQKey) (*sign.PrivateKey, error) {
+	ms, err := sr.sv.Machines()
+	if err != nil {
+		return nil, err
+	}
+	var m *types.MachineInfo
+	for _, x := range ms {
+		if x.Info.ID == machineID {
+			if x.Problem != "" {
+				return nil, errors.New(x.Problem)
+			}
+			m = x.Info
+		}
+	}
+	if m == nil {
+		return nil, fmt.Errorf("machine %s not found in vault", machineID)
+	}
+	if m.Signing == nil {
+		return nil, nil
+	}
+	local, err := c.readLocalSeed(sr.entry.ID, machineID)
+	if err != nil {
+		return nil, err
+	}
+	mm := *m
+	si := *m.Signing
+	if local != nil {
+		si.WrappedSeed = local
+	}
+	mm.Signing = &si
+	k, err := members.OpenSigningSeed(&mm, ck, pq)
+	if err != nil {
+		return nil, fmt.Errorf("signed vault: cannot open this device's signing key: %w", err)
+	}
+	return k, nil
 }
 
 // Grant wraps env's master key for machineID (v2 for machines with a pq

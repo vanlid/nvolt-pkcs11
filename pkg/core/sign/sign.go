@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
@@ -66,7 +67,10 @@ type Signature struct {
 }
 
 // PrivateKey is a hybrid signing key derived from a seed (NewKeyFromSeed).
+// Sign and Wipe may run concurrently (an app locking while a change is
+// signed): Wipe waits for a running Sign, and Sign fails after Wipe.
 type PrivateKey struct {
+	mu  sync.RWMutex
 	ed  ed25519.PrivateKey
 	ml  *mldsa65.PrivateKey
 	pub PublicKey
@@ -156,7 +160,12 @@ func (k *PrivateKey) Public() PublicKey {
 // Sign signs msg with both algorithms. ML-DSA-65 uses the deterministic
 // FIPS 204 variant with context MLDSAContext, so equal inputs give equal bytes.
 func (k *PrivateKey) Sign(msg []byte) (Signature, error) {
-	if k == nil || k.ed == nil || k.ml == nil {
+	if k == nil {
+		return Signature{}, errors.New("sign: key wiped")
+	}
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	if k.ed == nil || k.ml == nil {
 		return Signature{}, errors.New("sign: key wiped")
 	}
 	ml := make([]byte, mldsaSigSize)
@@ -171,6 +180,8 @@ func (k *PrivateKey) Wipe() {
 	if k == nil {
 		return
 	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	clear(k.ed)
 	k.ed = nil
 	if k.ml != nil {

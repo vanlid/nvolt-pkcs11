@@ -26,6 +26,7 @@ import (
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/seal"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 )
 
@@ -66,6 +67,16 @@ var errLocked = errors.New("environment is locked: unlock it first")
 type unlocked struct {
 	masterKey []byte
 	machineID string // grantedBy for grants made with this key
+	// signer is the device's signing key in a signed vault (nil in unsigned
+	// vaults, or when the machine has no signing key yet); opened by the same
+	// Unlock and wiped with the master key.
+	signer *sign.PrivateKey
+}
+
+// wipe zeroes the entry's master key and signing key.
+func (u *unlocked) wipe() {
+	clear(u.masterKey)
+	u.signer.Wipe()
 }
 
 // Client is the app's handle on its cloned vault repos. Safe for concurrent
@@ -105,7 +116,7 @@ func (c *Client) Lock() {
 	defer c.keysMu.Unlock()
 	c.epoch++
 	for k, u := range c.keys {
-		clear(u.masterKey)
+		u.wipe()
 		delete(c.keys, k)
 	}
 }
@@ -116,19 +127,24 @@ func (c *Client) lockEpoch() uint64 {
 	return c.epoch
 }
 
-// storeKey keeps mk unless Lock ran since epoch was read (then mk is zeroed).
-func (c *Client) storeKey(epoch uint64, repoID, project, env, machineID string, mk []byte) error {
+// storeKey keeps mk and signer (nil in unsigned vaults) unless Lock ran
+// since epoch was read (then both are wiped).
+func (c *Client) storeKey(epoch uint64, repoID, project, env, machineID string, mk []byte, signer *sign.PrivateKey) error {
 	c.keysMu.Lock()
 	defer c.keysMu.Unlock()
 	if c.epoch != epoch {
 		clear(mk)
+		signer.Wipe()
 		return errors.New("locked while unlocking: unlock again")
 	}
 	k := unlockKey(repoID, project, env)
 	if old, ok := c.keys[k]; ok {
 		clear(old.masterKey)
+		if old.signer != signer {
+			old.signer.Wipe()
+		}
 	}
-	c.keys[k] = &unlocked{masterKey: mk, machineID: machineID}
+	c.keys[k] = &unlocked{masterKey: mk, machineID: machineID, signer: signer}
 	return nil
 }
 
@@ -137,7 +153,7 @@ func (c *Client) dropRepoKeys(repoID string) {
 	defer c.keysMu.Unlock()
 	for k, u := range c.keys {
 		if strings.HasPrefix(k, repoID+"\x00") {
-			clear(u.masterKey)
+			u.wipe()
 			delete(c.keys, k)
 		}
 	}
@@ -148,7 +164,7 @@ func (c *Client) dropKey(repoID, project, env string) {
 	defer c.keysMu.Unlock()
 	k := unlockKey(repoID, project, env)
 	if u, ok := c.keys[k]; ok {
-		clear(u.masterKey)
+		u.wipe()
 		delete(c.keys, k)
 	}
 }
@@ -163,6 +179,27 @@ func (c *Client) masterKey(repoID, project, env string) (mk []byte, machineID st
 		return nil, "", errLocked
 	}
 	return bytes.Clone(u.masterKey), u.machineID, nil
+}
+
+// errSignerMissing: see errSignerMissingText.
+var errSignerMissing = errors.New(errSignerMissingText)
+
+// signerFor returns env's unlocked signing key as a vaultops.Signer. The key
+// stays owned by the unlocked entry: Lock (and dropKey, dropRepoKeys) wipe
+// it, after which a held handle's Sign fails (sign.PrivateKey makes Sign and
+// Wipe safe to run concurrently). errLocked when env is not unlocked;
+// errSignerMissing when it was unlocked without a signing key.
+func (c *Client) signerFor(repoID, project, env string) (vaultops.Signer, error) {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
+	u, ok := c.keys[unlockKey(repoID, project, env)]
+	if !ok {
+		return vaultops.Signer{}, errLocked
+	}
+	if u.signer == nil {
+		return vaultops.Signer{MachineID: u.machineID}, errSignerMissing
+	}
+	return vaultops.Signer{MachineID: u.machineID, Key: u.signer}, nil
 }
 
 // vector mirrors testdata/vectors/README.md (schema nvolt-vector/1).

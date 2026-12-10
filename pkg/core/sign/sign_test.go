@@ -232,3 +232,29 @@ func TestWipe(t *testing.T) {
 	}
 	k.Wipe() // idempotent
 }
+
+// An app may lock (Wipe) while a change is being signed: no race, and Sign
+// fails once the key is wiped.
+func TestWipeConcurrentWithSign(t *testing.T) {
+	seed, _ := GenerateSeed()
+	k, err := NewKeyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 20; i++ {
+			k.Sign([]byte("m"))
+		}
+	}()
+	k.Wipe()
+	<-done
+	if _, err := k.Sign([]byte("m")); err == nil {
+		t.Fatal("sign after wipe")
+	}
+	var nilKey *PrivateKey
+	if _, err := nilKey.Sign(nil); err == nil {
+		t.Fatal("nil key signed")
+	}
+}
