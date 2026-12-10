@@ -216,4 +216,45 @@ class RealCoreTest {
         rule.clickText("Copy")
         rule.waitText("Copied 2 secret(s)", substring = true)
     }
+
+    /**
+     * S5 on the REAL Go core: the fixture's signed vault was added without its vault ID (as a manual add).
+     * Opening it refuses ("confirm the vault ID first", Review vault ID, never Discard); the dialog shows Go's
+     * short and full vault ID; Trust pins it (TrustVault); then Unlock (master and signing key from one
+     * software unseal), verified Reveal, a signed Put and Push to the file:// remote. The host-side
+     * verification of the push is internal/tools/iosfixture TestSignedFixtureTrustUnlockPutVerify; the QR path
+     * needs a GitHub URL (SignedAppFlowsTest, fake client).
+     */
+    @Test
+    fun signedVaultTrustAndPut() {
+        launchApp(
+            fx.getString("signed_app_data"), fx.getString("signed_repo_id"),
+            fx.getString("signed_repo_url"), "owner/signed.git",
+        )
+        val short = fx.getString("signed_short")
+        rule.clickText(repoId)
+        rule.waitText("confirm the vault ID first", substring = true)
+        rule.waitText("Review vault ID")
+        rule.waitGone("Discard local changes")
+        rule.clickText("Review vault ID")
+        rule.waitText(short)
+        rule.waitText(fx.getString("signed_vault_id"))
+        rule.clickText("Trust this vault")
+        rule.waitText("Trusted signed vault $short.")
+        rule.waitText("Signed vault $short", substring = true)
+
+        rule.clickText(fx.getString("project"))
+        rule.clickText(fx.getString("environment"))
+        rule.clickText(fx.getString("key"))
+        rule.clickText("Reveal")
+        rule.waitText(fx.getString("expected")) // verified and decrypted by the Go core
+        rule.clickText("Back")
+        rule.clickText("Add secret")
+        rule.onNode(hasSetTextAction() and hasText("Name")).performTextInput("S5_NEW")
+        rule.onNode(hasSetTextAction() and hasText("Value")).performTextInput("signed-from-the-app")
+        rule.clickText("Save")
+        rule.waitText("Saved S5_NEW locally, not pushed yet")
+        rule.clickText("Push now")
+        rule.waitText("Pushed")
+    }
 }

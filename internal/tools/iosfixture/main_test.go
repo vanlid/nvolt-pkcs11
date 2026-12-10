@@ -13,7 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	git "github.com/go-git/go-git/v5"
+
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/trust"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/mobile"
 )
 
@@ -252,4 +257,106 @@ func skipOnWindows(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file:// remotes are not supported by go-git on Windows (fixture is for the iOS/Android tests)")
 	}
+}
+
+// The signed vault (25.4, S5 real-core UI tests): its app data has the repo
+// added but not pinned; after TrustVault with the fixture's vault ID the
+// laptop unlocks (signing key from the same keys), reveals, puts and
+// pushes, and the host's verification of a fresh clone finds no problem.
+func TestSignedFixtureTrustUnlockPutVerify(t *testing.T) {
+	skipOnWindows(t)
+	out := filepath.Join(t.TempDir(), "fixture")
+	if err := run(out); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(out, "fixture.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx Fixture
+	if err := json.Unmarshal(b, &fx); err != nil {
+		t.Fatal(err)
+	}
+	if fx.SignedRepoID != "owner_signed" || fx.SignedAppData != signedAppDataDir || sign.CheckVaultID(fx.SignedVaultID) != nil ||
+		fx.SignedShort != sign.ShortVaultID(fx.SignedVaultID) {
+		t.Fatalf("signed fields: %+v", fx)
+	}
+	scalar, _ := base64.StdEncoding.DecodeString(fx.LaptopP256Scalar)
+	priv, err := ecdh.P256().NewPrivateKey(scalar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, _ := base64.StdEncoding.DecodeString(fx.LaptopSealedBlob)
+	c := mobile.NewClient(filepath.Join(out, fx.SignedAppData), "")
+	id := fx.SignedRepoID
+	if _, err := c.ListProjects(id); err == nil || !strings.Contains(err.Error(), "confirm the vault ID first") {
+		t.Fatalf("unpinned list = %v", err)
+	}
+	js, err := c.VaultStatus(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Signed   bool   `json:"signed"`
+		VaultID  string `json:"vault_id"`
+		Short    string `json:"short"`
+		Pinned   bool   `json:"pinned"`
+		Switched bool   `json:"switched"`
+	}
+	if err := json.Unmarshal([]byte(js), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Signed || st.Pinned || st.Switched || st.VaultID != fx.SignedVaultID || st.Short != fx.SignedShort {
+		t.Fatalf("status %s", js)
+	}
+	if err := c.TrustVault(id, fx.SignedVaultID, fx.LaptopMachineID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Sync(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Unlock(id, fx.Project, fx.Environment, fx.LaptopMachineID, p256{priv}, fakeSealer{}, blob); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Reveal(id, fx.Project, fx.Environment, fx.Key); err != nil || got != fx.Expected {
+		t.Fatalf("reveal = %q, %v", got, err)
+	}
+	if err := c.Put(id, fx.Project, fx.Environment, "S5_NEW", "from the app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Push(id, "s5 put"); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(t.TempDir(), "clone")
+	if _, err := git.PlainClone(clone, false, &git.CloneOptions{URL: fx.SignedRepoURL}); err != nil {
+		t.Fatal(err)
+	}
+	if problems := verifySigned(t, clone, fx.SignedVaultID); len(problems) != 0 {
+		t.Fatalf("host verification: %v", problems)
+	}
+}
+
+// verifySigned is the host's `pqvolt vault verify` of the signed org vault
+// cloned at dir (project "demo"), pinned to vaultID.
+func verifySigned(t *testing.T, dir, vaultID string) []vaultops.Problem {
+	t.Helper()
+	v := vaultops.Vault{
+		MachinesDir:    filepath.Join(dir, "machines"),
+		WrappedKeysDir: filepath.Join(dir, project, "wrapped_keys"),
+		SecretsDir:     filepath.Join(dir, project, "secrets"),
+		Project:        project,
+	}
+	tr := trust.New("host")
+	if err := tr.Pin(vaultID); err != nil {
+		t.Fatal(err)
+	}
+	sv, err := vaultops.OpenSigned(v, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := sv.VerifyAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ps
 }

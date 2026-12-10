@@ -10,6 +10,10 @@ private struct Fixture: Decodable {
     let rewrite_repo_id: String
     let rewrite_branch: String
     let rewrite_dropped: String
+    // The signed vault (25.4): not pinned in its app data.
+    let signed_repo_id: String
+    let signed_short: String
+    let signed_vault_id: String
 }
 
 /// The screens on the REAL Go core (gomobile NvoltCore), not the fake
@@ -40,10 +44,12 @@ final class RealCoreUITests: XCTestCase {
         fixtureDir = dir
     }
 
-    /// `rewrite`: the fixture's rewritten-history vault (`-uiTestFixtureRewrite`).
-    private func launch(rewrite: Bool = false) {
+    /// `rewrite`: the fixture's rewritten-history vault (`-uiTestFixtureRewrite`);
+    /// `signed`: its signed vault (`-uiTestFixtureSigned`, 25.4).
+    private func launch(rewrite: Bool = false, signed: Bool = false) {
         app = XCUIApplication()
         app.launchArguments = ["-uiTestFixtureVault", fixtureDir] + (rewrite ? ["-uiTestFixtureRewrite"] : [])
+            + (signed ? ["-uiTestFixtureSigned"] : [])
         app.launch()
     }
 
@@ -198,5 +204,57 @@ final class RealCoreUITests: XCTestCase {
         let value = app.staticTexts["secretValue"]
         XCTAssertTrue(value.waitForExistence(timeout: timeout))
         XCTAssertEqual(value.label, "a b", "Go's parser drops export and the quotes")
+    }
+
+    /// S5 on the real Go core: the fixture's signed vault was added without
+    /// its vault ID (as a manual add): opening it refuses ("confirm the vault
+    /// ID first"), Review vault ID shows Go's short and full ID, Trust pins it
+    /// (TrustVault), then Unlock (master and signing key from the one software
+    /// unseal), verified Reveal, a signed Put and Push to the file:// remote.
+    /// (The host-side verification of what was pushed is
+    /// internal/tools/iosfixture TestSignedFixtureTrustUnlockPutVerify; the
+    /// QR path needs a GitHub URL: covered on the fake client, SignedUITests.)
+    func testSignedVaultTrustAndPut() {
+        launch(signed: true)
+        tap(app.buttons["repo-\(fixture.signed_repo_id)"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        let refused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "confirm the vault ID first"),
+                                                object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [refused], timeout: timeout), .completed, "message was \(message.label)")
+        XCTAssertFalse(app.buttons["discardLocalButton"].exists)
+        tap(app.buttons["reviewVaultIDButton"])
+        let short = app.staticTexts["vaultShortID"]
+        XCTAssertTrue(short.waitForExistence(timeout: timeout))
+        XCTAssertEqual(short.label, fixture.signed_short)
+        XCTAssertEqual(app.staticTexts["vaultFullID"].label, fixture.signed_vault_id)
+        let trust = app.buttons["trustVaultButton"]
+        for _ in 0..<4 where !(trust.exists && trust.isHittable) { app.swipeUp() }
+        trust.tap()
+        waitLabel(message, "Trusted signed vault \(fixture.signed_short).")
+
+        tap(app.buttons["project-\(fixture.project)"])
+        tap(app.buttons["env-\(fixture.environment)"])
+        tap(app.buttons["key-\(fixture.key)"])
+        tap(app.buttons["revealButton"])
+        let value = app.staticTexts["secretValue"]
+        XCTAssertTrue(value.waitForExistence(timeout: timeout), "reveal failed: \(message.label)")
+        XCTAssertEqual(value.label, fixture.expected, "verified and decrypted by the Go core")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        tap(app.buttons["addSecretButton"])
+        let name = app.textFields["newKeyField"]
+        XCTAssertTrue(name.waitForExistence(timeout: timeout))
+        name.tap()
+        name.typeText("S5_NEW")
+        // A vertical-axis TextField: a text view, not a text field.
+        let field = app.descendants(matching: .any).matching(identifier: "valueField").firstMatch
+        tap(field)
+        field.typeText("signed-from-the-app")
+        tap(app.buttons["saveButton"])
+        waitLabel(message, "Saved S5_NEW locally. Push to publish it.")
+        tap(app.buttons["pushNowButton"])
+        waitLabel(message, "Pushed")
+        XCTAssertTrue(app.buttons["key-S5_NEW"].waitForExistence(timeout: timeout))
     }
 }

@@ -13,16 +13,20 @@ struct NvoltApp: App {
         if ProcessInfo.processInfo.arguments.contains(AppModel.fixtureLaunchArgument),
            let dir = UserDefaults.standard.string(forKey: "uiTestFixtureVault") {
             // `-uiTestFixtureRewrite`: the fixture's rewritten-history vault instead (S0).
+            // `-uiTestFixtureSigned`: the fixture's signed vault (25.4).
             return AppModel.fixture(dir: dir,
-                                    rewrite: ProcessInfo.processInfo.arguments.contains(AppModel.fixtureRewriteLaunchArgument))
+                                    rewrite: ProcessInfo.processInfo.arguments.contains(AppModel.fixtureRewriteLaunchArgument),
+                                    signed: ProcessInfo.processInfo.arguments.contains(AppModel.fixtureSignedLaunchArgument))
         }
         if ProcessInfo.processInfo.arguments.contains(FakeVaultClient.launchArgument) {
             // `-uiTestScanResult <text>` / `-uiTestRewrittenRepo <repo ID>` / `-uiTestGitHubToken <text>`
             // land in the argument domain of UserDefaults.
+            // `-uiTestSignedRepo pinned|unpinned`: the fake's signed vault (25.4) already added.
             return AppModel.fake(scanResult: UserDefaults.standard.string(forKey: "uiTestScanResult"),
                                  rewrittenRepo: UserDefaults.standard.string(forKey: "uiTestRewrittenRepo"),
                                  token: UserDefaults.standard.string(forKey: "uiTestGitHubToken"),
-                                 confirmCancels: UserDefaults.standard.bool(forKey: "uiTestConfirmCancels"))
+                                 confirmCancels: UserDefaults.standard.bool(forKey: "uiTestConfirmCancels"),
+                                 signedRepo: UserDefaults.standard.string(forKey: "uiTestSignedRepo"))
         }
         #endif
         return AppModel.live()

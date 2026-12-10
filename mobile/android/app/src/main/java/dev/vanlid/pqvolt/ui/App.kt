@@ -101,6 +101,13 @@ private fun LinkConfirmDialog(link: OnboardingLink, state: AppState) {
         text = {
             Column {
                 Text(link.repo)
+                link.vaultId?.let {
+                    Text("Signed vault: $it", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Adding checks that the repository is this vault and trusts it from then on.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 if (link.hasToken) {
                     Text(
                         "A GitHub token (hidden) will be stored on this phone, encrypted with a StrongBox key, " +

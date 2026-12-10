@@ -14,6 +14,12 @@
 //	                        pulled it: that clone's first Sync refuses
 //	                        ("history rewritten"), the S0 Review rewrite UI tests
 //	<out>/appdata-rewrite/  a pkg/mobile data directory with rewrite.git added
+//	<out>/owner/signed.git  bare repo: a SIGNED org vault (1.0.25.4) created by
+//	                        "laptop" (genesis, member with a signing key wrapped
+//	                        to its software keys), demo/default with one secret
+//	<out>/appdata-signed/   a pkg/mobile data directory with signed.git added
+//	                        but its vault ID NOT pinned: the app shows the
+//	                        trust sheet first (S5 real-core UI tests)
 //	<out>/fixture.json      what the Swift test needs to play the laptop
 //
 // The apps' AddRepo accepts only https://github.com repos (rc2 decision), so
@@ -60,8 +66,11 @@ import (
 	"github.com/iluxav/nvolt/internal/mobiletest"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
+	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/mobile"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -89,6 +98,13 @@ type Fixture struct {
 	RewriteAppData string `json:"rewrite_app_data"`
 	RewriteBranch  string `json:"rewrite_branch"`
 	RewriteDropped string `json:"rewrite_dropped"`
+	// The signed vault (25.4): its repo URL, ID and app data (not pinned),
+	// its vault ID and the 20-character short form the trust sheet shows.
+	SignedRepoURL string `json:"signed_repo_url"`
+	SignedRepoID  string `json:"signed_repo_id"`
+	SignedAppData string `json:"signed_app_data"`
+	SignedVaultID string `json:"signed_vault_id"`
+	SignedShort   string `json:"signed_short"`
 }
 
 const (
@@ -99,6 +115,8 @@ const (
 	appDataDir  = "appdata"
 	// rewriteAppDataDir holds the clone of rewrite.git made before its rewrite.
 	rewriteAppDataDir = "appdata-rewrite"
+	// signedAppDataDir holds the clone of signed.git (vault ID not pinned).
+	signedAppDataDir = "appdata-signed"
 	// droppedSubject is the commit the rewrite removes from the remote.
 	droppedSubject = "fixture: the commit the rewrite drops"
 )
@@ -282,6 +300,24 @@ func runFor(out string, forSimulator bool) error {
 	if err := os.RemoveAll(filepath.Join(out, ".seed-rewrite")); err != nil {
 		return err
 	}
+	signedBare := filepath.Join(out, "owner", "signed.git")
+	signedURL := "file://" + signedBare
+	var vaultID string
+	if err := makeRepo(signedBare, filepath.Join(out, ".seed-signed"), signedURL, func(dir string) error {
+		var err error
+		vaultID, err = seedSignedVault(dir, m, expected)
+		return err
+	}); err != nil {
+		return fmt.Errorf("signed vault: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join(out, ".seed-signed")); err != nil {
+		return err
+	}
+	// AddRepo, not AddRepoWithVault: nothing is pinned, the app asks.
+	signedID, err := mobile.NewClient(filepath.Join(out, signedAppDataDir), "").AddRepo(signedURL)
+	if err != nil {
+		return fmt.Errorf("seed signed app data: %w", err)
+	}
 
 	fx := Fixture{
 		TestOnly:         true,
@@ -302,6 +338,11 @@ func runFor(out string, forSimulator bool) error {
 		RewriteAppData:   rewriteAppDataDir,
 		RewriteBranch:    rw.branch,
 		RewriteDropped:   rw.dropped,
+		SignedRepoURL:    signedURL,
+		SignedRepoID:     signedID,
+		SignedAppData:    signedAppDataDir,
+		SignedVaultID:    vaultID,
+		SignedShort:      sign.ShortVaultID(vaultID),
 	}
 	b, err := json.MarshalIndent(&fx, "", "  ")
 	if err != nil {
@@ -344,6 +385,74 @@ func seedVault(dir string, m *types.MachineInfo, value string) error {
 		return err
 	}
 	return vault.SaveEncryptedSecret(&vault.Paths{Secrets: v.SecretsDir}, environment, secretKey, es)
+}
+
+// seedSignedVault writes a signed org vault (project "demo") into dir, as
+// `pqvolt init` does on a 1.0.25.4 laptop: m (a copy) gets a signing key
+// wrapped to its own classical and ML-KEM keys, the genesis makes it the
+// first member, then env "default" gets a key (m's wrap) and
+// secretKey=value, all signed. It returns the vault ID.
+func seedSignedVault(dir string, laptop *types.MachineInfo, value string) (string, error) {
+	m := *laptop
+	seed, err := sign.GenerateSeed()
+	if err != nil {
+		return "", err
+	}
+	defer clear(seed)
+	if m.Signing, err = members.NewSigningInfo(&m, seed); err != nil {
+		return "", err
+	}
+	key, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		return "", err
+	}
+	defer key.Wipe()
+	v := vaultops.Vault{
+		MachinesDir:    filepath.Join(dir, "machines"),
+		WrappedKeysDir: filepath.Join(dir, project, "wrapped_keys"),
+		SecretsDir:     filepath.Join(dir, project, "secrets"),
+		Project:        project,
+	}
+	if err := os.MkdirAll(v.MachinesDir, 0o755); err != nil {
+		return "", err
+	}
+	by := vaultops.Signer{MachineID: m.ID, Key: key}
+	id, ch, err := vaultops.InitSigned(v, members.LayoutOrg, &m, by)
+	if err != nil {
+		return "", err
+	}
+	if err := vaultops.Apply(ch); err != nil {
+		return "", err
+	}
+	tr := trust.New("iosfixture")
+	if err := tr.Pin(id); err != nil {
+		return "", err
+	}
+	open := func() (*vaultops.Signed, error) { return vaultops.OpenSigned(v, tr) }
+	mk := randBytes(32)
+	defer clear(mk)
+	sv, err := open()
+	if err != nil {
+		return "", err
+	}
+	ws, err := sv.CreateEnv(environment, mk, by, nil)
+	if err != nil {
+		return "", err
+	}
+	if err := vaultops.Apply(vaultops.Changes{Writes: ws}); err != nil {
+		return "", err
+	}
+	if sv, err = open(); err != nil {
+		return "", err
+	}
+	w, err := sv.PutSecret(environment, secretKey, value, mk, by)
+	if err != nil {
+		return "", err
+	}
+	if err := vaultops.Apply(vaultops.Changes{Writes: []vaultops.SignedWrite{w}}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 type rewrittenRepo struct{ repoID, branch, dropped string }

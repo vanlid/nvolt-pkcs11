@@ -52,6 +52,9 @@ struct FixtureVault: Decodable {
     /// The rewritten-history vault (S0); absent in an older fixture.
     let rewrite_repo_id: String?
     let rewrite_app_data: String?
+    /// The signed vault (25.4, not pinned in its app data); absent in an older fixture.
+    let signed_repo_id: String?
+    let signed_app_data: String?
     let laptop_machine_id: String
     let laptop_p256_scalar_b64: String
     let laptop_sealed_blob_b64: String
@@ -80,8 +83,11 @@ extension AppModel {
     /// With `-uiTestFixtureVault`: open the fixture's rewritten-history vault
     /// (its clone predates a force push: the first Sync refuses) instead.
     static let fixtureRewriteLaunchArgument = "-uiTestFixtureRewrite"
+    /// With `-uiTestFixtureVault`: open the fixture's signed vault (25.4; its
+    /// vault ID not pinned yet: the trust sheet comes first) instead.
+    static let fixtureSignedLaunchArgument = "-uiTestFixtureSigned"
 
-    static func fixture(dir: String, rewrite: Bool = false) -> AppModel {
+    static func fixture(dir: String, rewrite: Bool = false, signed: Bool = false) -> AppModel {
         let data = FileManager.default.temporaryDirectory
             .appendingPathComponent("nvolt-uitest-\(UUID().uuidString)", isDirectory: true)
         var identities: [String: RepoIdentity] = [:]
@@ -91,6 +97,12 @@ extension AppModel {
             if rewrite {
                 guard let a = fx.rewrite_app_data, let r = fx.rewrite_repo_id else {
                     throw VaultError("fixture.json has no rewritten vault: regenerate it (internal/tools/iosfixture)")
+                }
+                (appData, id) = (a, r)
+            }
+            if signed {
+                guard let a = fx.signed_app_data, let r = fx.signed_repo_id else {
+                    throw VaultError("fixture.json has no signed vault: regenerate it (internal/tools/iosfixture)")
                 }
                 (appData, id) = (a, r)
             }
