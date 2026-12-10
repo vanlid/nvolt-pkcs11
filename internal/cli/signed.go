@@ -293,13 +293,29 @@ func (c *signedCtx) close() {
 
 // openSignedProjects opens every project of a pull/run that is a signed
 // vault (nil for unsigned ones, after their downgrade check).
+// Projects of one org vault share one trust store (one signedCtx opened
+// per vault, the others derived with forProject), so what each project's
+// read learns is saved together.
 func openSignedProjects(ps []ProjectResolvedInfo) ([]*signedCtx, error) {
 	out := make([]*signedCtx, len(ps))
+	opened := map[string]*signedCtx{}
 	for i, p := range ps {
+		if first, ok := opened[p.VaultPath]; ok {
+			if first == nil {
+				continue
+			}
+			sc, err := first.forProject(p.ProjectName)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = sc
+			continue
+		}
 		sc, err := openSigned(p.VaultPath, p.ProjectName)
 		if err != nil {
 			return nil, err
 		}
+		opened[p.VaultPath] = sc
 		out[i] = sc
 	}
 	return out, nil

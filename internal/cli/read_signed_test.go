@@ -119,3 +119,23 @@ func TestPullUnsignedUnchanged(t *testing.T) {
 		t.Fatalf("vault show: %v\n%s", err, out)
 	}
 }
+
+// pull -p a -p b of one signed org vault: both projects verified, and what
+// both reads learnt is saved (one trust store).
+func TestPullSignedComposesProjects(t *testing.T) {
+	f := newSignedFixture(t, true)
+	f.seedEnv("prod", map[string]string{"A": "1"})
+	if out, err := captureStdout(func() error { return runPush("", "prod", "web", []string{"W=2"}, false) }); err != nil {
+		t.Fatalf("push web: %v\n%s", err, out)
+	}
+	_ = os.Remove(f.trustFile())
+	f.pin()
+	out, err := captureStdout(func() error { return runPull("prod", []string{"app", "web"}, false) })
+	if err != nil || !strings.Contains(out, "A=1") || !strings.Contains(out, "W=2") {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+	tr := f.trustStore()
+	if !tr.KnowsEnv("app/prod") || !tr.KnowsEnv("web/prod") {
+		t.Fatalf("trust store envs: %v", tr.Envs)
+	}
+}
