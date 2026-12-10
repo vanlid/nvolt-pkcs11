@@ -107,6 +107,7 @@ func TestVerifyFileTable(t *testing.T) {
 				"machines/" + model.MarkerFileName, "machines/" + model.SignedMarkerFileName,
 				members.GenesisPath, "policy.json",
 				f.lp("keyinfo/prod.json"), f.lp("secrets/prod/API_KEY.enc.json"), f.lp("rotation-pending/prod.json"),
+				f.lp("wrapped_keys/prod/" + f.a.m.ID + ".json"), f.lp("wrapped_keys/prod/" + f.b.m.ID + ".json"),
 			} {
 				t.Run(lp, func(t *testing.T) {
 					if err := s.VerifyFile(f.abs(lp)); err != nil {
@@ -134,6 +135,11 @@ func TestVerifyFileTable(t *testing.T) {
 				{f.lp("rotation-pending/prod.json"), func() {
 					f.editJSON(f.lp("rotation-pending/prod.json"), func(m map[string]any) { delete(m, "env_sig") })
 				}, "signed vault: " + f.lp("rotation-pending/prod.json") + ": environment signature missing or wrong for " + s.Label("prod")},
+				{f.lp("wrapped_keys/prod/" + f.b.m.ID + ".json"), func() {
+					f.write(f.lp("wrapped_keys/prod/"+f.b.m.ID+".json"), f.read(f.lp("wrapped_keys/prod/"+f.a.m.ID+".json")))
+				}, "signed vault: " + f.lp("wrapped_keys/prod/"+f.b.m.ID+".json") + ": machine_id does not match the file name"},
+				{f.lp("wrapped_keys/prod/" + f.a.m.ID + ".json"), func() { resign(t, f, f.lp("wrapped_keys/prod/"+f.a.m.ID+".json"), c) },
+					"signed vault: " + f.lp("wrapped_keys/prod/"+f.a.m.ID+".json") + ": signer " + c.m.ID + " is not a member"},
 				{f.lp("secrets/prod/X.txt"), func() { f.write(f.lp("secrets/prod/X.txt"), []byte("{}")) },
 					"signed vault: " + f.lp("secrets/prod/X.txt") + ": not a signed vault file"},
 			} {

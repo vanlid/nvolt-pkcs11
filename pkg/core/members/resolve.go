@@ -523,6 +523,12 @@ func (s *State) StatusOf(id string) Status {
 	return StatusUnknown
 }
 
+// HasConflict reports whether id has two current keys (StatusOf: unknown).
+func (s *State) HasConflict(id string) bool {
+	is, ok := s.ids[id]
+	return ok && is.conflict
+}
+
 // KeyOf returns the current signing key of a member.
 func (s *State) KeyOf(id string) (sign.PublicKey, bool) {
 	if s.StatusOf(id) != StatusMember {

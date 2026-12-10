@@ -117,8 +117,8 @@ func newSignedBase(t *testing.T, layout string) *signedFix {
 	return f
 }
 
-// newSignedFixture: base + B vouched + keyinfo for prod + secret API_KEY
-// ("s3cret", written by A).
+// newSignedFixture: base + B vouched + keyinfo for prod + wraps for A and B
+// + secret API_KEY ("s3cret", written by A).
 func newSignedFixture(t *testing.T, layout string) *signedFix {
 	t.Helper()
 	f := newSignedBase(t, layout)
@@ -131,6 +131,13 @@ func newSignedFixture(t *testing.T, layout string) *signedFix {
 		t.Fatal(err)
 	}
 	f.write(lp, ki)
+	for _, m := range []*sMach{f.a, f.b} {
+		ws, _, err := f.open().Grant(f.env, m.m.ID, f.mk, f.a.signer())
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(t, ws...)
+	}
 	w, err := f.open().PutSecret(f.env, "API_KEY", "s3cret", f.mk, f.a.signer())
 	if err != nil {
 		t.Fatal(err)
