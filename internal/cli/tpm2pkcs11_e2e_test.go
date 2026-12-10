@@ -58,7 +58,7 @@ func TestTPM2PKCS11CLI(t *testing.T) {
 	}
 	run("pkcs11", "generate", "--pkcs11-module", mod, "--token", "nvolt-t2", "--key-type", "rsa2048", "--id", "01", "--pkcs11-pin-mode", "env")
 	uri := "pkcs11:token=nvolt-t2;id=%01;type=private"
-	run("init", "--pkcs11", "--pkcs11-module", mod, "--pkcs11-uri", uri, "--pkcs11-pin-mode", "env")
+	run("init", "--unsigned", "--pkcs11", "--pkcs11-module", mod, "--pkcs11-uri", uri, "--pkcs11-pin-mode", "env")
 	run("push", "-k", "T2_FOO=tpm2pkcs11")
 	if out := run("run", "-c", `printf 'got:%s\n' "$T2_FOO"`); !strings.Contains(out, "got:tpm2pkcs11") {
 		t.Fatalf("run:\n%s", out)

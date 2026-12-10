@@ -480,3 +480,18 @@ func (f *signedFixture) assertNoUnverified() {
 		}
 	}
 }
+
+// loadKeysForTest loads the current home's classical and pq keys.
+func loadKeysForTest(t *testing.T) (hybrid.ClassicalKey, hybrid.PQKey) {
+	t.Helper()
+	priv, err := vault.LoadPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi, _ := vault.LoadMachineInfo()
+	pq, err := keyprovider.LoadPQKey(mi.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vault.ClassicalKeyFromDecrypter(priv), pq
+}

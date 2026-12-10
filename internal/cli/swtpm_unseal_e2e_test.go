@@ -94,7 +94,7 @@ func TestSwtpmCLISealerTwoProcesses(t *testing.T) {
 	uri := "pkcs11:token=" + token + ";id=%01;type=private"
 	run("pkcs11", "generate", "--pkcs11-module", mod, "--token", token, "--pkcs11-pin-mode", "env")
 	run("machine", "init", "--pkcs11", "--pkcs11-module", mod, "--pkcs11-uri", uri, "--pkcs11-pin-mode", "env")
-	run("init")
+	run("init", "--unsigned")
 	run("push", "-k", "TWO_PROC=ok")
 	if out := run("run", "-c", `printf 'got:%s\n' "$TWO_PROC"`); !strings.Contains(out, "got:ok") {
 		t.Fatalf("classical run did not see the secret:\n%s", out)

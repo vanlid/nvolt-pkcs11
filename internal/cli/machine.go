@@ -209,6 +209,15 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 		ui.Success("Repository up to date")
 	}
 
+	// Signed vaults: machines registered by someone else have no pq or
+	// signing key, so they could never be members.
+	if sc, err := openSigned(vaultPath, ""); err != nil {
+		return err
+	} else if sc != nil {
+		sc.close()
+		return errMachineAddSigned
+	}
+
 	// Resolve the machine's public key: from --pubkey/--pkcs11 if given,
 	// otherwise generate a fresh software keypair (the original behavior).
 	externalPub, err := machineAddPublicKey(addSource)
@@ -307,6 +316,9 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 	return nil
 }
 
+// errMachineAddSigned: `machine add` in a signed vault.
+var errMachineAddSigned = errors.New("machine add cannot register machines in a signed vault (they have no post-quantum or signing key): run 'pqvolt join' on that machine instead")
+
 // ErrAborted is returned when the user declines a confirmation prompt (or
 // stdin gives no answer), so a script sees a failure instead of exit 0 for an
 // action that did not happen (rc2 item 25 F).
@@ -352,6 +364,12 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 		}
 		ui.Success("Repository up to date")
 	}
+
+	sc, err := openSigned(vaultPath, "")
+	if err != nil {
+		return err
+	}
+	defer sc.close()
 
 	rootPaths := vault.GetVaultPaths(vaultPath, "")
 	machines, err := vault.ListMachines(rootPaths)
@@ -407,7 +425,12 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 	var orphaned, cannot []string
 	isOrphaned := map[string]bool{}
 	for _, e := range affected {
-		holders, err := e.cv.HoldersAfter(e.env, ids)
+		var holders []string
+		if sc != nil {
+			holders, err = signedHoldersAfter(e.paths, e.env, ids, sc)
+		} else {
+			holders, err = e.cv.HoldersAfter(e.env, ids)
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", e.label(), err)
 		}
@@ -461,6 +484,20 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 	if response != "yes" {
 		ui.Warning("Aborted")
 		return errAborted("nothing removed")
+	}
+
+	if sc != nil {
+		if err := rmSigned(sc, ids, affected, isOrphaned, noRotate); err != nil {
+			return err
+		}
+		pinMode := ""
+		if cur, err := vault.LoadMachineInfo(); err == nil && cur.KeySource != nil {
+			pinMode = cur.KeySource.PinMode
+		}
+		for _, id := range ids {
+			offerForget(id, false, pinMode)
+		}
+		return nil
 	}
 
 	var ch vaultops.Changes
@@ -651,6 +688,23 @@ func runMachineList() error {
 		return fmt.Errorf("failed to list machines: %w", err)
 	}
 
+	// Signed vaults: each machine's membership status.
+	status := map[string]string{}
+	sc, err := openSigned(vaultPath, "")
+	if err != nil {
+		return err
+	}
+	if sc != nil {
+		defer sc.close()
+		ms, err := sc.sv.Machines()
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			status[m.Info.ID] = machineStatusLabel(m)
+		}
+	}
+
 	if len(machines) == 0 {
 		ui.Warning("No machines found in vault")
 		return nil
@@ -663,6 +717,9 @@ func runMachineList() error {
 		ui.PrintKeyValue("  Protection", keyprovider.FormatTags(keyprovider.MachineTags(m, "")))
 		ui.PrintKeyValue("  Fingerprint", ui.Gray(m.Fingerprint))
 		ui.PrintKeyValue("  Machine code", machineCodeLabel(m))
+		if st, ok := status[m.ID]; ok {
+			ui.PrintKeyValue("  Status", st)
+		}
 		ui.PrintKeyValue("  Created", ui.Gray(m.CreatedAt.Format(time.RFC3339)))
 		if m.Description != "" {
 			ui.PrintKeyValue("  Description", m.Description)
@@ -1005,6 +1062,7 @@ func init() {
 	machineCmd.AddCommand(machineRmCmd)
 	machineCmd.AddCommand(machineListCmd)
 	machineCmd.AddCommand(machineGrantCmd)
+	machineCmd.AddCommand(machineVouchCmd)
 
 	machineRmCmd.Flags().BoolVar(&machineRmNoRotate, "no-rotate", false, "Remove without rotating the master keys (records a pending rotation)")
 	machineRmCmd.Flags().BoolVar(&machineRmForce, "force", false, "Also remove the last machines that can open an environment (its secrets become unreadable)")

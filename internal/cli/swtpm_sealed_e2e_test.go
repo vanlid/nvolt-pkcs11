@@ -87,7 +87,7 @@ func TestSwtpmCLISealedSeedVaultCopy(t *testing.T) {
 	run(homeA, "pkcs11", "generate", "--pkcs11-module", mod, "--token", token, "--label", "nvolt-seal", "--pkcs11-pin-mode", "env")
 	enroll := []string{"--pkcs11", "--pkcs11-module", mod, "--pkcs11-uri", "pkcs11:token=" + token + ";id=%01;type=private", "--pkcs11-pin-mode", "env"}
 	run(homeA, append([]string{"machine", "init"}, enroll...)...)
-	run(homeA, "init")
+	run(homeA, "init", "--unsigned")
 	run(homeA, "push", "-k", "SEAL_FOO=bar")
 	run(homeA, "machine", "upgrade", "--sealer", "tpm", "--publish-sealed")
 

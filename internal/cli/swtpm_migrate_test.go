@@ -101,7 +101,7 @@ func TestSwtpmTokenStoreMigration(t *testing.T) {
 	enroll := []string{"--pkcs11", "--pkcs11-module", "embedded", "--pkcs11-uri", uri, "--pkcs11-pin-mode", "env"}
 	run(bin21, envDefault, "pkcs11", "generate", "--pkcs11-module", "embedded", "--token", "wolfPKCS11",
 		"--label", "nvolt-mig", "--id", "63", "--bits", "2048", "--pkcs11-pin-mode", "env")
-	run(bin21, envDefault, append([]string{"init"}, enroll...)...)
+	run(bin21, envDefault, append([]string{"init", "--unsigned"}, enroll...)...)
 	run(bin21, envDefault, "push", "-k", "MIG_A=one")
 	run(bin21, envDefault, "machine", "upgrade", "--sealer", "tpm")
 	run(bin21, envDefault, "push", "-k", "MIG_B=two")
