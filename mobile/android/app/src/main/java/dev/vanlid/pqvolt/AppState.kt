@@ -141,7 +141,19 @@ data class UiMessage(val text: String, val kind: Kind, val repoId: String? = nul
  * vouches for it) or vouching for a pending machine ([Kind.VOUCH]). Shows its signing, device and PQ key
  * fingerprints; nothing is written before the user confirms.
  */
-data class VouchRequest(val screen: Screen.Grant, val info: GrantInfo, val kind: Kind) {
+data class VouchRequest(
+    val screen: Screen.Grant,
+    val info: GrantInfo,
+    val kind: Kind,
+    /**
+     * The machine code the user confirmed with the device (review 25.4): [Kind.GRANT] the approval's code (scanned or
+     * compared by eye), [Kind.VOUCH] the code the dialog shows (compared by eye). Go writes the vouch only when it is
+     * still the code of the machine file.
+     */
+    val code: String,
+    /** [Kind.GRANT] after a matching scan of the device's machine QR. */
+    val scanned: Boolean = false,
+) {
     enum class Kind { GRANT, VOUCH }
 }
 
@@ -152,8 +164,12 @@ object VouchText {
         "sign changes. Only continue if this is a device you trust."
     const val VOUCH_BODY = "This machine is pending: it can read what it was granted but cannot sign changes until a member " +
         "vouches for its signing key. Only continue if this is a device you trust."
-    const val COMPARE = "Compare the signing key with what that device shows (pqvolt app: This phone's code; a computer: " +
-        "`pqvolt machine show`)."
+    const val COMPARE = "Compare the machine code with what that device shows (pqvolt app: This phone's code; a computer: " +
+        "`pqvolt machine show`). The code covers its signing key too: vouch only when they are equal."
+    const val SCANNED_MATCH = "The scanned machine QR matched this code, which covers the signing key too."
+    /** The record changed between the approval and the vouch confirmation. */
+    fun codeChanged(id: String) =
+        "The vault's record for $id changed since you compared its code: nothing was granted. Compare the code again."
     fun removedHint(id: String) = "Removed. Re-admit it from a computer: pqvolt machine grant $id --readmit"
     fun vouched(id: String) = "Vouched for $id locally. Push to publish it."
 }
@@ -233,6 +249,8 @@ class AppState(
     var keys by mutableStateOf<List<String>>(emptyList()); private set
     /** Keys screen of a signed vault (25.4): each key's verification status; empty for unsigned vaults. */
     var keyStatuses by mutableStateOf<List<KeyStatus>>(emptyList()); private set
+    /** The environment [keys] / [keyStatuses] belong to. */
+    private var keysFor: EnvRef? = null
     /** Whether a repo is signed (from its last VaultStatus); not UI state. */
     private val signedKnown = mutableMapOf<String, Boolean>()
 
@@ -316,6 +334,8 @@ class AppState(
     var qrLink by mutableStateOf<String?>(null); private set
     /** Show QR: "Include this device's token". Off whenever a screen opens and on every stop. */
     var qrIncludeToken by mutableStateOf(false); private set
+    /** Show QR: why no code is drawn (vault not checked, or not confirmed yet); null when [qrLink] is set. */
+    var qrError by mutableStateOf<String?>(null); private set
 
     fun start() = launchOp {
         val (der, name) = withContext(io) { device.publicDer() to device.name }
@@ -369,12 +389,17 @@ class AppState(
         grantHint = null
         joinStatus = JoinStatus.UNKNOWN
         projects = emptyList()
+        // Review 25.4 D-L4: never another screen's lists while the next one loads or fails (the key list is
+        // dropped when another environment's Keys screen loads: its Secret screens use its statuses).
+        envs = emptyList()
+        machines = emptyList()
         access = emptyList()
         rotationPending = emptyList()
         machineId = null
         suggestedName = null
         vaultStatus = null
         vaultStatusError = null
+        qrError = null
     }
 
     private fun load(s: Screen) = launchOp(repoOf(s)) {
@@ -395,6 +420,13 @@ class AppState(
             }
             is Screen.Envs -> envs = strings(withContext(io) { c.listEnvs(s.repoId, s.project) })
             is Screen.Keys -> {
+                // Review 25.4 D-L4: another environment's keys and statuses never show while this one loads or fails.
+                val ref = EnvRef(s.repoId, s.project, s.env)
+                if (keysFor != ref) {
+                    keys = emptyList()
+                    keyStatuses = emptyList()
+                    keysFor = ref
+                }
                 // Signed vault (25.4): every key with its verification status (spec 6: unverified files are
                 // listed and marked, not failed); unsigned: the names as before.
                 if (isSigned(s.repoId)) {
@@ -428,7 +460,7 @@ class AppState(
             }
             is Screen.RepoQr -> {
                 loadVaultStatus(s.repoId)
-                if (screen == s) qrLink = repoLinkFor(s.repoId, null)
+                if (screen == s) showRepoOnlyQr(s.repoId)
             }
             is Screen.MachineQr -> loadOwnMachine(s)
             is Screen.Machines -> {
@@ -751,13 +783,16 @@ class AppState(
         message = UiMessage("Deleted $key locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
     }
 
-    fun grant(s: Screen.Grant, machine: String) = grantWith(s, machine, null)
+    fun grant(s: Screen.Grant, machine: String) = grantWith(s, machine, null, "")
 
-    /** [allowVouch] null: Go Grant (unsigned vaults, as before); else Go GrantSigned (true only after the vouch dialog). */
-    private fun grantWith(s: Screen.Grant, machine: String, allowVouch: Boolean?) = launchOp(s.repoId) {
+    /**
+     * [allowVouch] null: Go Grant (unsigned vaults, as before); else Go GrantSigned (true only after the vouch dialog),
+     * with the machine [code] the user confirmed (review 25.4).
+     */
+    private fun grantWith(s: Screen.Grant, machine: String, allowVouch: Boolean?, code: String) = launchOp(s.repoId) {
         withUnlock(s.repoId, s.project, s.env) {
             if (allowVouch == null) it.grant(s.repoId, s.project, s.env, machine)
-            else it.grantSigned(s.repoId, s.project, s.env, machine, allowVouch)
+            else it.grantSigned(s.repoId, s.project, s.env, machine, allowVouch, code)
         }
         markUnpushed(s.repoId)
         message = UiMessage("Granted $machine on ${s.env} locally, not pushed yet", UiMessage.Kind.INFO, pushRepo = s.repoId)
@@ -827,19 +862,28 @@ class AppState(
     /** Grant from the approval dialog: after a matching scan, or the by-eye "Codes match". Never after a mismatch. */
     fun confirmApprove(s: Screen.Grant) {
         val a = approval ?: return
-        if (a.result == Approval.Result.MISMATCH) return
+        if (a.result == Approval.Result.MISMATCH || a.code.isEmpty()) return
         approval = null
+        // Review 25.4 D-N3: the listed record must still have the code the user compared.
+        if (access.firstOrNull { it.id == a.machineId }?.code != a.code) {
+            message = UiMessage(VouchText.codeChanged(a.machineId), UiMessage.Kind.ERROR, s.repoId)
+            return
+        }
         val status = access.firstOrNull { it.id == a.machineId }?.memberStatus.orEmpty()
         if (status == "not-member") {
             // Signed vault: this grant would vouch for the machine: ask first.
             launchOp(s.repoId) {
                 val info = GrantInfo.parse(withContext(io) { requireClient().grantInfo(s.repoId, a.machineId) })
-                if (screen == s) pendingVouch = VouchRequest(s, info, VouchRequest.Kind.GRANT)
+                // The code the user confirmed must still be the record's (review 25.4 C-M2 / D-N3).
+                if (info.code != a.code) throw IllegalStateException(VouchText.codeChanged(a.machineId))
+                if (screen == s) {
+                    pendingVouch = VouchRequest(s, info, VouchRequest.Kind.GRANT, a.code, scanned = a.result == Approval.Result.MATCH)
+                }
             }
             return
         }
         // Signed vault: a member or pending member, never a vouch; unsigned: Grant as before.
-        grantWith(s, a.machineId, if (status.isEmpty()) null else false)
+        grantWith(s, a.machineId, if (status.isEmpty()) null else false, a.code)
     }
 
     // --- signed vaults: vouch (25.4) ------------------------------------------------
@@ -848,7 +892,7 @@ class AppState(
     fun startVouch(s: Screen.Grant, machine: String) = launchOp(s.repoId) {
         message = null
         val info = GrantInfo.parse(withContext(io) { requireClient().grantInfo(s.repoId, machine) })
-        if (screen == s) pendingVouch = VouchRequest(s, info, VouchRequest.Kind.VOUCH)
+        if (screen == s) pendingVouch = VouchRequest(s, info, VouchRequest.Kind.VOUCH, info.code)
     }
 
     fun cancelVouch() {
@@ -861,12 +905,13 @@ class AppState(
      */
     fun confirmVouch() {
         val v = pendingVouch ?: return
+        if (v.code.isEmpty()) return
         pendingVouch = null
         when (v.kind) {
-            VouchRequest.Kind.GRANT -> grantWith(v.screen, v.info.id, true)
+            VouchRequest.Kind.GRANT -> grantWith(v.screen, v.info.id, true, v.code)
             VouchRequest.Kind.VOUCH -> launchOp(v.screen.repoId) {
                 val s = v.screen
-                withUnlock(s.repoId, s.project, s.env) { it.vouch(s.repoId, v.info.id) }
+                withUnlock(s.repoId, s.project, s.env) { it.vouch(s.repoId, v.info.id, v.code) }
                 markUnpushed(s.repoId)
                 message = UiMessage(VouchText.vouched(v.info.id), UiMessage.Kind.INFO, pushRepo = s.repoId)
                 if (screen == s) loadAccess(s)
@@ -1041,7 +1086,8 @@ class AppState(
 
     /**
      * Removes the planned machine (record + every wrap), rotating each affected key once (one
-     * fingerprint for the environments not unlocked yet) or recording rotation pending, then pushes.
+     * fingerprint for the environments not unlocked yet) or recording rotation pending (one fingerprint:
+     * Go unseals this phone's keys to check its own record, review 25.4 D-M1), then pushes.
      */
     fun confirmRemoveMachine(s: Screen.Machines, rotate: Boolean) {
         val plan = removalPlan ?: return
@@ -1109,13 +1155,16 @@ class AppState(
     }
 
     private suspend fun storeToken(t: String) {
-        unlocked = emptySet()
-        withContext(io) {
-            if (t.isEmpty()) tokens.clear() else tokens.save(t)
-            client?.lock()
-        }
-        client = newClient(t)
+        withContext(io) { if (t.isEmpty()) tokens.clear() else tokens.save(t) }
+        useToken(t)
         hasToken = t.isNotEmpty()
+    }
+
+    /** A new Client with [t] (nothing stored): every key is locked first. */
+    private suspend fun useToken(t: String) {
+        unlocked = emptySet()
+        withContext(io) { client?.lock() }
+        client = newClient(t)
     }
 
     // --- Show QR (the same link as `pqvolt mobile link`) --------------------------
@@ -1129,9 +1178,13 @@ class AppState(
     private fun repoLinkFor(repoId: String, token: String?): String {
         val url = repos.firstOrNull { it.id == repoId }?.url
             ?: throw IllegalStateException("unknown repo $repoId")
+        // Review 25.4 D-L1: without a vault status (still loading, or it failed: e.g. the vault ID no longer
+        // matches) no code is drawn, never one silently without the vault ID.
+        val status = vaultStatus ?: throw IllegalStateException(
+            vaultStatusError?.let { "The vault could not be checked, so no QR code is shown: $it" } ?: "Checking the vault…")
         // Signed vault (25.4): the link carries the vault ID this phone pinned, so the scanning device pins it
         // too (never an ID this phone has not trusted).
-        val st = vaultStatus?.takeIf { it.signed }
+        val st = status.takeIf { it.signed }
         if (st != null && !st.pinned) {
             throw IllegalStateException("Confirm this vault's ID first (tap its vault line on the repo screen): the QR code carries it.")
         }
@@ -1149,7 +1202,7 @@ class AppState(
         val s = screen as? Screen.RepoQr ?: return
         if (!on) {
             qrIncludeToken = false
-            qrLink = runCatching { repoLinkFor(s.repoId, null) }.getOrNull()
+            showRepoOnlyQr(s.repoId)
             return
         }
         launchOp(s.repoId) {
@@ -1185,7 +1238,14 @@ class AppState(
         if (!qrIncludeToken) return
         qrIncludeToken = false
         val s = screen as? Screen.RepoQr
-        qrLink = s?.let { runCatching { repoLinkFor(it.repoId, null) }.getOrNull() }
+        if (s != null) showRepoOnlyQr(s.repoId) else qrLink = null
+    }
+
+    /** The repo-only code of [repoId], or [qrError] saying why there is none. */
+    private fun showRepoOnlyQr(repoId: String) {
+        val r = runCatching { repoLinkFor(repoId, null) }
+        qrLink = r.getOrNull()
+        qrError = r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
     }
 
     // --- QR onboarding ------------------------------------------------------------
@@ -1219,15 +1279,32 @@ class AppState(
         pendingLink = null
     }
 
-    /** The user confirmed [pendingLink]: store its token (if any), then add the repo. */
+    /**
+     * The user confirmed [pendingLink]: add the repo, with the link's token (if any) in the Client; the token is
+     * stored only once the add succeeded. A failed add (e.g. the QR's vault ID does not match) puts the Client back
+     * on the stored token (review 25.4 D-L2).
+     */
     fun confirmLink() {
         val link = pendingLink ?: return
         pendingLink = null
         launchOp {
-            link.token?.let { storeToken(it) }
+            link.token?.let { useToken(it) }
             val c = requireClient()
             // A QR with a vault ID: Go pins it after checking the clone is that vault (no dialog).
-            val id = withContext(io) { c.addRepo(link.repo, link.vaultId) }
+            val id = try {
+                withContext(io) { c.addRepo(link.repo, link.vaultId) }
+            } catch (e: Exception) {
+                if (link.token != null) {
+                    // The stored token was never touched: back to it.
+                    val stored = runCatching { withContext(io) { tokens.load() } }.getOrNull()
+                    runCatching { useToken(stored.orEmpty()) }
+                }
+                throw e
+            }
+            link.token?.let { t ->
+                withContext(io) { tokens.save(t) }
+                hasToken = true
+            }
             if (link.vaultId != null) {
                 val st = VaultStatus.parse(withContext(io) { c.vaultStatus(id) })
                 message = UiMessage("Signed vault ${st.short} added." + (if (link.hasToken) " Token saved." else ""), UiMessage.Kind.INFO)
@@ -1259,7 +1336,9 @@ class AppState(
     /** The open repo's signed-vault state (errors kept for the vault line; nothing is pinned). */
     private suspend fun loadVaultStatus(repoId: String) {
         val r = runCatching { VaultStatus.parse(withContext(io) { requireClient().vaultStatus(repoId) }) }
-        r.getOrNull()?.let { signedKnown[repoId] = it.signed }
+        // Review 25.4 D-L7: a failed status forgets the cached signed/unsigned answer, so the next key list asks
+        // again (and fails closed) instead of listing a now-signed vault without its Unverified markers.
+        r.getOrNull()?.let { signedKnown[repoId] = it.signed } ?: signedKnown.remove(repoId)
         if (repoOf(screen) != repoId) return
         vaultStatus = r.getOrNull()
         vaultStatusError = r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
@@ -1322,6 +1401,9 @@ class AppState(
     fun onStop() {
         dropSecrets()
         dropQrToken()
+        // Review 25.4 D-N5 / D-N6: the .env check of a dropped text, and a scanned link (it may hold a token).
+        dotenvPreview = null
+        pendingLink = null
         unlocked = emptySet()
         stops++
         val c = client ?: return
@@ -1390,6 +1472,8 @@ class AppState(
             return when {
                 text.contains("biometric:") ->
                     UiMessage("Fingerprint: " + text.substringAfter("biometric:").trim() + ". Nothing was unlocked.", UiMessage.Kind.BIOMETRIC)
+                // Review 25.4: a link in the clone or a changed layout of a pinned vault.
+                VaultClient.isRepoBroken(text) -> UiMessage("$text\n\n${VaultClient.REPO_BROKEN_HINT}", UiMessage.Kind.ERROR, repoId)
                 // Signed vaults, before the conflict check: never Discard local changes.
                 VaultClient.isNotTrusted(text) ->
                     UiMessage(text, if (repoId != null) UiMessage.Kind.NOT_TRUSTED else UiMessage.Kind.UNVERIFIED, repoId)

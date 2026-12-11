@@ -96,10 +96,14 @@ interface VaultClient {
     fun listKeysStatus(repoId: String, project: String, environment: String): String
     /** Go GrantInfo JSON; parse with [GrantInfo.parse]. No Unlock. */
     fun grantInfo(repoId: String, machineId: String): String
-    /** Grant; [allowVouch] only after the user confirmed the vouch dialog (needs Unlock). Local until Push. */
-    fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean)
-    /** Vouches for a pending machine's signing key (needs an unlocked environment). Local until Push. */
-    fun vouch(repoId: String, machineId: String)
+    /**
+     * Grant; [allowVouch] only after the user confirmed the vouch dialog (needs Unlock). [code]: the machine code the
+     * user confirmed on the device (review 25.4); Go writes a vouch only when it is the code of the machine file at the
+     * time of the write. Local until Push.
+     */
+    fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean, code: String)
+    /** Vouches for a pending machine's signing key (needs an unlocked environment); [code] as for [grantSigned]. Local until Push. */
+    fun vouch(repoId: String, machineId: String, code: String)
 
     companion object {
         /** Substring of pkg/mobile's errLocked: the environment needs Unlock first. */
@@ -115,6 +119,17 @@ interface VaultClient {
 
         fun isSignedVault(text: String) = text.contains(SIGNED_VAULT)
         fun isNotTrusted(text: String) = NOT_TRUSTED.any { text.contains(it) }
+
+        /**
+         * Review 25.4: the clone holds a symbolic link, or a pinned vault's layout (org / project) changed in git.
+         * Every operation on the repo fails until it is removed and added again.
+         */
+        val REPO_BROKEN = listOf("symbolic link in the repository", "vault layout changed")
+        fun isRepoBroken(text: String) = REPO_BROKEN.any { text.contains(it) }
+        /** The hint shown below those errors (the same on iOS). */
+        const val REPO_BROKEN_HINT = "This device's copy of the repo cannot be used as it is: remove the repo and add it again " +
+            "(fix the repository on a computer first, unless the change was intended). The app cannot remove a single repo " +
+            "yet: uninstalling it removes every repo and this device's keys."
     }
 }
 
@@ -162,7 +177,7 @@ data class VaultStatus(
 data class KeyStatus(val name: String, val verified: Boolean, val problem: String) {
     companion object {
         fun parseList(json: String): List<KeyStatus> = org.json.JSONArray(json).let { a ->
-            List(a.length()) { i -> a.getJSONObject(i).run { KeyStatus(getString("name"), optBoolean("verified", true), optString("problem")) } }
+            List(a.length()) { i -> a.getJSONObject(i).run { KeyStatus(getString("name"), optBoolean("verified", false), optString("problem")) } }
         }
     }
 }
@@ -177,12 +192,17 @@ data class GrantInfo(
     val signingFp: String,
     val publicKeyFp: String,
     val pqFp: String,
+    /**
+     * The record's machine code (review 25.4: v2 in signed vaults, covering [signingFp] too): the device must show the
+     * same code, and the app passes the code the user confirmed to GrantSigned / Vouch. "" from older cores.
+     */
+    val code: String = "",
 ) {
     companion object {
         fun parse(json: String): GrantInfo = org.json.JSONObject(json).let { o ->
             GrantInfo(
                 o.getString("id"), o.optString("hostname"), o.optString("status"), o.optBoolean("needs_vouch"), o.optBoolean("readmit"),
-                o.optString("signing_fp"), o.optString("public_key_fp"), o.optString("pq_fp"),
+                o.optString("signing_fp"), o.optString("public_key_fp"), o.optString("pq_fp"), o.optString("code"),
             )
         }
     }
@@ -228,16 +248,29 @@ data class OwnMachine(
     /** Signed vaults (25.4): this phone's own signing key (its local seed) and the one its machine file publishes; "" otherwise. */
     val signingFp: String = "",
     val vaultSigningFp: String = "",
+    /**
+     * Signed vaults (review 25.4 D-M3): Go's signing state: "ok" (the vault publishes this phone's own signing key),
+     * "mismatch", "not-in-vault", "none" (no local copy), "unreadable" (the copy does not open); "" in an unsigned vault.
+     * Every state but "ok" means: nobody may vouch for this phone. [warning] is Go's explanation ("" for "ok").
+     */
+    val signing: String = "",
+    val warning: String = "",
 ) {
     val recordMatches: Boolean get() = inVault && vaultCode == code
-    /** The vault's signing block is this phone's own key (true when there is nothing to compare). */
-    val signingMatches: Boolean get() = signingFp.isEmpty() || vaultSigningFp.isEmpty() || signingFp == vaultSigningFp
+    /** A signed vault (Go reports a signing state only there). */
+    val signedVault: Boolean get() = signing.isNotEmpty()
+    /** Signed vaults: a member may vouch for this phone only in state "ok" (replaces the older signingMatches, D-M3). */
+    val signingOk: Boolean get() = signing == "ok"
+    /** The warning "This device's code" shows for the signing state (signed vaults, any state but "ok"). */
+    val signingWarning: String?
+        get() = if (!signedVault || signingOk) null
+        else warning.ifEmpty { "This device's signing key is not the vault's ($signing): do not let anyone vouch for it." }
 
     companion object {
         fun parse(json: String): OwnMachine = org.json.JSONObject(json).let { o ->
             OwnMachine(
                 o.getString("id"), o.getString("code"), o.getString("link"), o.optBoolean("in_vault"), o.optString("vault_code"),
-                o.optString("signing_fp"), o.optString("vault_signing_fp"),
+                o.optString("signing_fp"), o.optString("vault_signing_fp"), o.optString("signing"), o.optString("warning"),
             )
         }
     }
@@ -320,7 +353,8 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     override fun rotate(repoId: String, project: String, environment: String) = c.rotate(repoId, project, environment)
     override fun removeMachinePlan(repoId: String, machineId: String, selfId: String): String = c.removeMachinePlan(repoId, machineId, selfId)
     override fun removeMachine(repoId: String, machineId: String, selfId: String, rotate: Boolean, device: Device, sealedBlob: ByteArray) =
-        // The sealer prompts only if Go needs to unseal (rotation of an environment not unlocked yet).
+        // The sealer prompts only if Go needs to unseal: rotation of an environment not unlocked yet, and (review 25.4
+        // D-M1) every removal without rotation in an unsigned vault.
         c.removeMachine(repoId, machineId, selfId, rotate, device.classicalKey(), device.sealer(selfId), sealedBlob)
     override fun previewDotEnv(repoId: String, project: String, environment: String, text: String): String =
         c.previewDotEnv(repoId, project, environment, text)
@@ -339,7 +373,7 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     override fun listKeysStatus(repoId: String, project: String, environment: String): String =
         c.listKeysStatus(repoId, project, environment)
     override fun grantInfo(repoId: String, machineId: String): String = c.grantInfo(repoId, machineId)
-    override fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean) =
-        c.grantSigned(repoId, project, environment, machineId, allowVouch)
-    override fun vouch(repoId: String, machineId: String) = c.vouch(repoId, machineId)
+    override fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean, code: String) =
+        c.grantSigned(repoId, project, environment, machineId, allowVouch, code)
+    override fun vouch(repoId: String, machineId: String, code: String) = c.vouch(repoId, machineId, code)
 }

@@ -15,12 +15,22 @@ import org.json.JSONObject
  */
 class StrongBoxHostTokenStore(private val dir: File) : HostTokenStore {
 
+    /**
+     * Every readable token. A file that does not decrypt or parse is skipped (review 25.4 D-N7: one bad file no
+     * longer drops every host token); that host then asks for its token again. No StrongBox still fails.
+     */
     override fun list(): List<HostToken> =
         (dir.listFiles { f -> f.isFile && f.name.endsWith(EXT) } ?: emptyArray())
             .mapNotNull { f ->
-                val o = JSONObject(StrongBoxTokenStore.decrypt(f.readBytes()))
-                HostToken(o.getString("host"), o.optString("username"), o.getString("token"))
-                    .takeIf { fileName(it.host) == f.name }
+                try {
+                    val o = JSONObject(StrongBoxTokenStore.decrypt(f.readBytes()))
+                    HostToken(o.getString("host"), o.optString("username"), o.getString("token"))
+                        .takeIf { fileName(it.host) == f.name }
+                } catch (e: HardwareUnavailable) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
             }
             .sortedBy { it.host }
 

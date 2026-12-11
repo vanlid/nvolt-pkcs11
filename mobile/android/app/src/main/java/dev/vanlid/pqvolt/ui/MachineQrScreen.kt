@@ -30,6 +30,8 @@ const val MACHINE_QR_TAG = "machineQr"
  * one fingerprint to read the ML-KEM key), never from the repo. Nothing secret:
  * the QR holds the machine ID and the code only.
  */
+const val OWN_MACHINE_WARNING_TAG = "ownMachineWarning"
+
 @Composable
 fun MachineQrScreen(state: AppState, s: Screen.MachineQr) {
     Header(state, "This phone's code", s.repoId)
@@ -50,8 +52,8 @@ fun MachineQrScreen(state: AppState, s: Screen.MachineQr) {
         Text(own.code, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
         Text(
             "To grant this phone, another device scans this QR (pqvolt app: Grant screen > Approve by scan), " +
-                "or compares the code by eye (`pqvolt machine grant` prints it and asks). It covers both of this " +
-                "phone's public keys; nothing secret is in it.",
+                "or compares the code by eye (`pqvolt machine grant` prints it and asks). It covers this phone's " +
+                "public keys (in a signed vault its signing key too); nothing secret is in it.",
             Modifier.padding(vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall,
         )
@@ -59,23 +61,24 @@ fun MachineQrScreen(state: AppState, s: Screen.MachineQr) {
             Text("Signing key:", Modifier.padding(top = 8.dp))
             Text(own.signingFp, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
             Text(
-                "Signed vault: a member who vouches for this phone compares this with the signing key its confirmation shows.",
+                "Signed vault: the machine code above covers this signing key; a member who vouches for this phone compares the code.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
         val warning = when {
             !own.inVault -> "This phone is not in the repo's machine list (removed, or not synced yet): there is nothing to grant."
-            !own.signingMatches -> "WARNING: the repo's machine file for ${own.id} publishes another signing key " +
-                "(${dev.vanlid.pqvolt.vault.SigningText.short(own.vaultSigningFp)}) than this phone's own " +
-                "(${dev.vanlid.pqvolt.vault.SigningText.short(own.signingFp)}). Someone replaced it: do not let anyone vouch " +
-                "for it. Remove the record and join again."
+            // Signed vaults (review 25.4 D-M3): Go's signing state; anything but "ok" means nobody may vouch.
+            own.signingWarning != null -> "WARNING: " + own.signingWarning
             !own.recordMatches -> "WARNING: the repo's record for ${own.id} does not match this phone's keys " +
                 "(its code: ${own.vaultCode.ifEmpty { "none" }}). Someone changed it: do not let anyone grant it. " +
                 "Remove the record and join again."
             else -> null
         }
         warning?.let {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                modifier = Modifier.testTag(OWN_MACHINE_WARNING_TAG),
+            ) {
                 Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
             }
         }

@@ -96,13 +96,58 @@ class SignedClientTest {
         assertEquals("unsigned vaults: absent", "", acc[1].memberStatus)
         val own = OwnMachine.parse(
             """{"id":"p","code":"C","link":"l","in_vault":true,"vault_code":"C",""" +
-                """"signing_fp":"SHA256:aaaaaaaaaaaaaaaa","vault_signing_fp":"SHA256:bbbbbbbbbbbbbbbb"}""",
+                """"signing_fp":"SHA256:aaaaaaaaaaaaaaaa","vault_signing_fp":"SHA256:bbbbbbbbbbbbbbbb",""" +
+                """"signing":"mismatch","warning":"The vault publishes another signing key for this device"}""",
         )
         assertEquals("SHA256:aaaaaaaaaaaaaaaa", own.signingFp)
-        assertFalse(own.signingMatches)
+        assertFalse(own.signingOk)
+        assertEquals("The vault publishes another signing key for this device", own.signingWarning)
         val plain = OwnMachine.parse("""{"id":"p","code":"C","link":"l","in_vault":true,"vault_code":"C"}""")
         assertEquals("", plain.signingFp)
-        assertTrue("unsigned: nothing to compare", plain.signingMatches)
+        assertFalse(plain.signedVault)
+        assertNull("unsigned: nothing to compare", plain.signingWarning)
+        val ok = OwnMachine.parse("""{"id":"p","code":"C","link":"l","in_vault":true,"vault_code":"C","signing":"ok"}""")
+        assertTrue(ok.signingOk)
+        assertNull(ok.signingWarning)
+    }
+
+    /**
+     * Review 25.4 D-M3: a device without its own signing key while the vault publishes one (the case signingMatches
+     * let through) is "do not vouch", as is every state but "ok"; a missing warning still warns.
+     */
+    @Test
+    fun ownMachineEveryStateButOkWarns() {
+        val none = OwnMachine.parse(
+            """{"id":"p","code":"C","link":"l","in_vault":true,"vault_code":"D","vault_signing_fp":"SHA256:planted",""" +
+                """"signing":"none","warning":"The vault publishes a signing key for this device, but this device holds none"}""",
+        )
+        assertEquals("", none.signingFp)
+        assertFalse(none.signingOk)
+        assertEquals("The vault publishes a signing key for this device, but this device holds none", none.signingWarning)
+        for (state in listOf("mismatch", "not-in-vault", "none", "unreadable", "something-new")) {
+            val o = OwnMachine("p", "C", "l", true, "C", signing = state)
+            assertFalse(state, o.signingOk)
+            assertTrue(state, o.signingWarning != null)
+        }
+    }
+
+    /** Review 25.4: GrantInfo carries the record's code (v2 in signed vaults); older cores: none. */
+    @Test
+    fun grantInfoCode() {
+        val g = GrantInfo.parse(
+            """{"id":"pc","hostname":"pc","status":"not-member","needs_vouch":true,"readmit":false,"signing_fp":"SHA256:s",""" +
+                """"public_key_fp":"SHA256:c","pq_fp":"SHA256:q","code":"HXHP-H8SP-9P1S-2RX5-1VPR"}""",
+        )
+        assertEquals("HXHP-H8SP-9P1S-2RX5-1VPR", g.code)
+        assertEquals("", GrantInfo.parse("""{"id":"pc"}""").code)
+    }
+
+    /** Review 25.4 D-N1: a key status without "verified" is not verified (fail closed). */
+    @Test
+    fun keyStatusWithoutVerifiedIsUnverified() {
+        val ks = KeyStatus.parseList("""[{"name":"A","verified":true},{"name":"B"}]""")
+        assertTrue(ks[0].verified)
+        assertFalse(ks[1].verified)
     }
 
     /** Real Go: the vault ID of a QR link, and the fake gives Go's answers for the signed links the flow tests scan. */
@@ -142,6 +187,9 @@ class SignedClientTest {
         assertTrue(VaultClient.isNotTrusted("signed vault: confirm the vault ID first"))
         assertTrue(VaultClient.isNotTrusted("signed vault: not trusted yet: confirm vault ID QVNA-2J46-7LHW-RKMF-OLQC"))
         assertFalse(VaultClient.isNotTrusted("signed vault: secrets/default/X.enc.json: not signed"))
+        assertTrue(VaultClient.isRepoBroken("sync: symbolic link in the repository: machines/x.json is a symbolic link"))
+        assertTrue(VaultClient.isRepoBroken("vault layout changed: r was added as an org vault"))
+        assertFalse(VaultClient.isRepoBroken("signed vault: secrets/default/X.enc.json: not signed"))
     }
 
     @Test

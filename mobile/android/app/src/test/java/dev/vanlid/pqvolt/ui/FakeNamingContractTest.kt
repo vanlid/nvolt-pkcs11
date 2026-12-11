@@ -71,11 +71,12 @@ class FakeNamingContractTest {
 
     @Test
     fun links() {
-        for (uri in listOf(LINK, TOKEN_LINK)) {
+        for (uri in listOf(LINK, TOKEN_LINK, SIGNED_WRONG_TOKEN_LINK, SIGNED_TOKEN_LINK)) {
             val go = GoNaming.parseLink(uri)
             val f = fake.parseLink(uri)
             assertEquals(go.repo, f.repo)
             assertEquals(go.token, f.token)
+            assertEquals(go.vaultId, f.vaultId)
         }
         val err = runCatching { GoNaming.parseLink(BAD_LINK) }.exceptionOrNull()
         assertTrue("Go refuses the bad link", err != null)

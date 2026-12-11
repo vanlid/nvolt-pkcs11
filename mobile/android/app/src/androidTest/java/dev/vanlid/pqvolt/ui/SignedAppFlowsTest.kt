@@ -1,5 +1,6 @@
 package dev.vanlid.pqvolt.ui
 
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -109,16 +110,21 @@ class SignedAppFlowsTest {
         rule.clickText("pc")
         rule.clickText("Codes match, grant")
         rule.waitText("Vouch for pc?")
+        // Review 25.4: the dialog shows the code (it covers the signing key), and Vouch and grant passes it.
+        rule.onNodeWithTag(VOUCH_CODE_TAG).assertTextEquals(OTHER_CODE)
         assertTrue("nothing granted before the confirmation", client.recordedAllowVouch.isEmpty())
         rule.onNodeWithTag(VOUCH_GRANT_TAG).performClick()
         rule.waitText("Granted pc on prod locally, not pushed yet")
         assertEquals(listOf(true), client.recordedAllowVouch)
+        assertEquals(listOf(OTHER_CODE), client.recordedCodes)
 
         rule.onNodeWithTag(VOUCH_TAG).performClick()
         rule.waitText("Vouch for tablet?")
+        rule.onNodeWithTag(VOUCH_CODE_TAG).assertTextEquals(PHONE_CODE)
         rule.onNodeWithTag(VOUCH_CONFIRM_TAG).performClick()
         rule.waitText("Vouched for tablet locally. Push to publish it.")
         assertTrue("vouch:tablet" in client.calls)
+        assertEquals(listOf(OTHER_CODE, PHONE_CODE), client.recordedCodes)
         assertEquals("one fingerprint for both", 1, client.calls.count { it == "unlock" })
     }
 }

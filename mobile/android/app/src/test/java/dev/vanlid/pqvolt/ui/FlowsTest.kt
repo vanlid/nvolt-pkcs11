@@ -20,10 +20,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.vanlid.pqvolt.Screen
 import dev.vanlid.pqvolt.hw.BiometricFailure
 import dev.vanlid.pqvolt.hw.HardwareUnavailable
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -1428,6 +1430,129 @@ class FlowsTest {
         includeToken().assertIsOff()
         assertTrue(h.state.qrLink?.contains("token") == false)
     }
+
+    // --- review 25.4 app lows ----------------------------------------------------------
+
+    /**
+     * D-L1: a failed VaultStatus (e.g. the vault ID no longer matches) shows no code at all, never one silently
+     * without the vault ID, and names the reason.
+     */
+    @Test
+    fun showQrRefusedWhenTheVaultCheckFailed() {
+        val h = joined()
+        h.client.vaultStatusError = "signed vault: vault ID mismatch: this machine trusts AAAA, the vault is BBBB"
+        show(h)
+        h.state.open(Screen.Repo("acme_vault"))
+        h.state.open(Screen.RepoQr("acme_vault"))
+        rule.waitForIdle()
+        assertNull("no code", h.state.qrLink)
+        rule.onNodeWithTag(REPO_QR_TAG).assertDoesNotExist()
+        rule.onNodeWithTag(REPO_QR_ERROR_TAG).assertIsDisplayed()
+        seen("could not be checked", substring = true)
+        seen("vault ID mismatch", substring = true)
+        h.client.vaultStatusError = null
+        h.state.back()
+        h.state.open(Screen.RepoQr("acme_vault"))
+        rule.waitForIdle()
+        assertEquals("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fvault", h.state.qrLink)
+        assertNull(h.state.qrError)
+    }
+
+    /**
+     * D-L2: the QR's token is stored only after the add succeeded. A QR whose vault ID does not match is not
+     * added, and the stored token (and the Client) stay as they were.
+     */
+    @Test
+    fun failedQrAddKeepsTheStoredToken() {
+        val h = Harness()
+        h.state.onScanned(SIGNED_WRONG_TOKEN_LINK)
+        assertEquals(true, h.state.pendingLink?.hasToken)
+        h.state.confirmLink()
+        assertTrue(h.state.message?.text, h.state.message?.text?.contains("does not match") == true)
+        assertEquals("the stored token is unchanged", "github_pat_x", h.tokens.token)
+        assertEquals("the Client runs with the stored token again", "github_pat_x", h.tokensSeen.last())
+        assertTrue(h.state.message?.text?.contains("SECRET123") == false)
+
+        h.state.onScanned(SIGNED_TOKEN_LINK)
+        h.state.confirmLink()
+        assertEquals("github_pat_SECRET123", h.tokens.token)
+        assertEquals("github_pat_SECRET123", h.tokensSeen.last())
+    }
+
+    /** D-L4: the Keys screen of another environment never shows the previous one's keys, while loading or after a failure. */
+    @Test
+    fun keysOfAnotherEnvNeverShowThePreviousKeys() {
+        val h = joined()
+        h.client.envs = """["prod","staging"]"""
+        show(h)
+        click("acme_vault"); click("web"); click("prod")
+        seen("API_KEY")
+        assertEquals(listOf("API_KEY", "DB_URL"), h.state.keys)
+        click("Back")
+        h.client.listKeysError = "network down"
+        click("staging")
+        seen("network down", substring = true)
+        assertTrue("no keys of prod", h.state.keys.isEmpty())
+        absent("API_KEY")
+        rule.onNodeWithText("Copy as .env").assertIsNotEnabled()
+    }
+
+    /** D-L5: the Settings GitHub-token draft is dropped on stop, like the other secret drafts. */
+    @Test
+    fun settingsTokenDraftDroppedOnStop() {
+        val h = show(Harness())
+        click("Settings")
+        rule.onNodeWithText("GitHub token").performTextInput("github_pat_typed")
+        assertEquals(16, tokenDraftLength())
+        rule.runOnIdle { h.state.onStop() }
+        assertEquals("dropped on stop", 0, tokenDraftLength())
+        assertEquals("nothing stored", "github_pat_x", h.tokens.token)
+    }
+
+    /** D-N5 / D-N6: a stop drops the .env check (its text is gone) and a scanned link waiting for Add. */
+    @Test
+    fun stopDropsDotEnvCheckAndScannedLink() {
+        val h = joined()
+        h.state.open(Screen.Repo("acme_vault"))
+        val imp = Screen.ImportDotEnv("acme_vault", "web", "prod")
+        h.state.open(imp)
+        h.state.previewDotEnv(imp, "A=1")
+        assertEquals(1, h.state.dotenvPreview?.count)
+        h.state.onScanned(TOKEN_LINK)
+        assertEquals(true, h.state.pendingLink?.hasToken)
+        h.state.onStop()
+        assertNull(h.state.dotenvPreview)
+        assertNull(h.state.pendingLink)
+        assertEquals("github_pat_x", h.tokens.token)
+    }
+
+    /**
+     * D-L7: a failed VaultStatus forgets the cached signed/unsigned answer: a repo cached as unsigned that is
+     * signed now is never listed through ListKeys without its markers.
+     */
+    @Test
+    fun failedVaultStatusForgetsTheCachedKind() {
+        val h = joined()
+        val keys = Screen.Keys("acme_vault", "web", "prod")
+        h.state.open(Screen.Repo("acme_vault"))
+        h.state.open(Screen.Envs("acme_vault", "web"))
+        h.state.open(keys)
+        assertTrue("unsigned: ListKeys", "listKeysStatus" !in h.client.calls)
+        h.state.back(); h.state.back()
+        // Switched to signed elsewhere, and its status now fails on this phone.
+        h.client.signedRepos["acme_vault"] = SIGNED_STATUS.copy(pinned = true)
+        h.client.vaultStatusError = "network down"
+        h.state.open(Screen.Repo("acme_vault")) // the failed status load
+        h.client.vaultStatusError = null
+        h.client.calls.clear()
+        h.state.open(Screen.Envs("acme_vault", "web"))
+        h.state.open(keys)
+        assertTrue("asked again", "vaultStatus" in h.client.calls)
+        assertTrue("signed now: ListKeysStatus (markers)", "listKeysStatus" in h.client.calls)
+    }
+
+    private fun tokenDraftLength(): Int = rule.onNode(hasSetTextAction() and hasText("GitHub token"))
+        .fetchSemanticsNode().config[SemanticsProperties.EditableText].text.length
 
     /** Other git hosts have no QR: the link format is GitHub-only, so no host token goes into one. */
     @Test

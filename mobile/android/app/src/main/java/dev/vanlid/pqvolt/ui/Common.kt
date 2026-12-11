@@ -114,15 +114,19 @@ fun RotationPendingBanner(ids: List<String>, enabled: Boolean = true, onRotate: 
     }
 }
 
-/** Reviews a rewritten remote history: the branch, the commits that disappeared and what accepting discards. */
+const val REWRITE_REPO_TAG = "rewriteRepo"
+
+/** Reviews a rewritten remote history: the repo, the branch, the commits that disappeared and what accepting discards. */
 @Composable
 fun RewriteDialog(state: AppState) {
-    val (_, info) = state.pendingRewrite ?: return
+    val (repoId, info) = state.pendingRewrite ?: return
     AlertDialog(
         onDismissRequest = { state.cancelRewrite() },
         title = { Text("Review rewrite") },
         text = {
             Column {
+                // Review 25.4 D-N2: accepting discards local changes of this repo: name it.
+                Text("Repo $repoId", Modifier.testTag(REWRITE_REPO_TAG))
                 Text("Branch ${info.branch}")
                 Text("Commits no longer on the remote", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
                 if (info.dropped.isEmpty()) Text("None") else info.dropped.forEach { Text(it) }

@@ -29,6 +29,7 @@ import dev.vanlid.pqvolt.hw.QrEncoder
 
 const val REPO_QR_TAG = "repoQr"
 const val INCLUDE_TOKEN_TAG = "includeToken"
+const val REPO_QR_ERROR_TAG = "repoQrError"
 
 /** The CLI's warning (`pqvolt mobile link --with-token`), for a token that now leaves this phone. */
 const val QR_TOKEN_WARNING =
@@ -64,6 +65,8 @@ fun RepoQrScreen(state: AppState, s: Screen.RepoQr) {
                     },
             )
         }
+        // Review 25.4 D-L1: no code without a checked vault, and the reason is shown.
+        state.qrError?.let { Text(it, Modifier.padding(vertical = 8.dp).testTag(REPO_QR_ERROR_TAG), color = MaterialTheme.colorScheme.error) }
         Text("Repo: $url", style = MaterialTheme.typography.bodySmall)
         Text(
             "Scan it with the pqvolt app on another device (Add repo > Scan QR). It is the same code as " +

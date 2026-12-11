@@ -103,7 +103,13 @@ class FakeVaultClient : VaultClient {
     override fun listRepos() = repos
     override fun listProjects(repoId: String): String { requireTrusted(repoId); return projects }
     override fun listEnvs(repoId: String, project: String): String { requireTrusted(repoId); return envs }
-    override fun listKeys(repoId: String, project: String, environment: String): String { requireTrusted(repoId); return keys }
+    /** listKeys / listKeysStatus fail with this text (e.g. a network error), for every environment. */
+    var listKeysError: String? = null
+    override fun listKeys(repoId: String, project: String, environment: String): String {
+        requireTrusted(repoId)
+        listKeysError?.let { throw Exception(it) }
+        return keys
+    }
     override fun reveal(repoId: String, project: String, environment: String, key: String): String {
         requireTrusted(repoId)
         requireUnlocked(repoId, project, environment)
@@ -141,7 +147,10 @@ class FakeVaultClient : VaultClient {
         calls += "ownMachine:$machineId"
         ownMachineError?.let { throw Exception(it) }
         val link = "nvolt://machine?id=" + java.net.URLEncoder.encode(machineId, "UTF-8") + "&fp=$ownCode"
-        val signing = if (signedRepos.containsKey(repoId)) ""","signing_fp":"$ownSigningFp","vault_signing_fp":"$ownVaultSigningFp"""" else ""
+        val signing = if (signedRepos.containsKey(repoId)) {
+            ""","signing_fp":"$ownSigningFp","vault_signing_fp":"$ownVaultSigningFp","signing":"$ownSigning",""" +
+                """"warning":${org.json.JSONObject.quote(ownWarning)}"""
+        } else ""
         return """{"id":"$machineId","code":"$ownCode","link":"$link","in_vault":${ownVaultCode != null},"vault_code":"${ownVaultCode.orEmpty()}"$signing}"""
     }
     override fun syncWithSummary(repoId: String): String {
@@ -201,9 +210,21 @@ class FakeVaultClient : VaultClient {
             """"rotate_reason":"","managed":true}"""
     }
 
+    /**
+     * Biometric prompts Go's RemoveMachine would cause through the device's sealer so far: unsigned without
+     * rotation always (review 25.4 D-M1: the device keys check its own record), with rotation for a locked
+     * environment, signed when no environment of the repo is unlocked (the signing key).
+     */
+    var removePrompts = 0
     override fun removeMachine(repoId: String, machineId: String, selfId: String, rotate: Boolean, device: Device, sealedBlob: ByteArray) {
         calls += "removeMachine:$machineId:rotate=$rotate:self=$selfId"
         val k = envKey(repoId, "web", "prod")
+        removePrompts += when {
+            signedRepos.containsKey(repoId) -> if (unlocked.none { it.startsWith("$repoId/") }) 1 else 0
+            !rotate -> 1
+            k !in unlocked -> 1
+            else -> 0
+        }
         if (rotate) {
             unlocked += k
             pending[k] = """{"pending":false,"removed":[]}"""
@@ -295,6 +316,9 @@ class FakeVaultClient : VaultClient {
     val trustCalls = mutableListOf<Triple<String, String, String>>()
     var ownSigningFp = OWN_SIGNING_FP
     var ownVaultSigningFp = OWN_SIGNING_FP
+    /** OwnMachine's signing state in a signed vault (Go's "ok", "mismatch", "not-in-vault", "none", "unreadable") and warning. */
+    var ownSigning = "ok"
+    var ownWarning = ""
 
     private fun requireTrusted(repoId: String) {
         val st = signedRepos[repoId] ?: return
@@ -311,8 +335,11 @@ class FakeVaultClient : VaultClient {
             dev.vanlid.pqvolt.vault.VaultStatus.Member(machineId, status, fp)).sortedBy { it.id })
     }
 
+    /** VaultStatus fails with this text (e.g. a vault ID mismatch). */
+    var vaultStatusError: String? = null
     override fun vaultStatus(repoId: String): String {
         calls += "vaultStatus"
+        vaultStatusError?.let { throw Exception(it) }
         val st = signedRepos[repoId] ?: return """{"signed":false,"vault_id":"","short":"","pinned":false,"switched":false,"members":[]}"""
         val ms = st.members.joinToString(",") { """{"id":"${it.id}","status":"${it.status}","signing_fp":"${it.signingFp}"}""" }
         return """{"signed":true,"vault_id":"${st.vaultId}","short":"${st.short}","pinned":${st.pinned},"switched":${st.switched},"members":[$ms]}"""
@@ -335,6 +362,7 @@ class FakeVaultClient : VaultClient {
     override fun listKeysStatus(repoId: String, project: String, environment: String): String {
         calls += "listKeysStatus"
         requireTrusted(repoId)
+        listKeysError?.let { throw Exception(it) }
         return Regex("\"([^\"]*)\"").findAll(keys).map { it.groupValues[1] }.joinToString(",", "[", "]") { k ->
             val p = unverifiedKeys["$repoId/$project/$environment/$k"].orEmpty()
             """{"name":"$k","verified":${p.isEmpty()},"problem":${org.json.JSONObject.quote(p)}}"""
@@ -349,25 +377,51 @@ class FakeVaultClient : VaultClient {
         val fp = signedRepos[repoId]?.members?.firstOrNull { it.id == machineId }?.signingFp
             ?: if (st == "not-member") NEW_SIGNING_FP else ""
         return """{"id":"$machineId","hostname":"mac","status":"$st","needs_vouch":${st == "not-member"},"readmit":${st == "removed"},""" +
-            """"signing_fp":"$fp","public_key_fp":"$CLASSICAL_FP","pq_fp":"$PQ_FP"}"""
+            """"signing_fp":"$fp","public_key_fp":"$CLASSICAL_FP","pq_fp":"$PQ_FP","code":"${recordCode(machineId)}"}"""
     }
 
-    override fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean) {
+    /** The code of [machineId]'s record: [recordCodes], else the one in [access] ("" when none). */
+    fun recordCode(machineId: String): String = recordCodes[machineId] ?: org.json.JSONArray(access).let { a ->
+        (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.getString("id") == machineId }?.optString("code").orEmpty()
+    }
+    /** Records whose code changed in git (overrides [access]). */
+    val recordCodes = mutableMapOf<String, String>()
+    /** The code of every grantSigned / vouch call (review 25.4). */
+    val recordedCodes = mutableListOf<String>()
+
+    /** Go vaultops.CheckApproved (same wording): a vouch needs the confirmed code of the machine file as it is now. */
+    private fun checkApproved(machineId: String, approved: String) {
+        val code = recordCode(machineId)
+        if (approved.isEmpty()) {
+            throw Exception("signed vault: vouching for $machineId pins its signing key: confirm its machine code $code on that device " +
+                "first (pqvolt machine show, or the app's own machine QR)")
+        }
+        if (approved != code) {
+            throw Exception("signed vault: the machine file of $machineId has machine code $code, not the confirmed $approved: " +
+                "nothing was vouched (the file is not the device you checked, or it changed)")
+        }
+    }
+
+    override fun grantSigned(repoId: String, project: String, environment: String, machineId: String, allowVouch: Boolean, code: String) {
         requireTrusted(repoId)
         requireUnlocked(repoId, project, environment)
         recordedAllowVouch += allowVouch // past the unlock: one entry per grant the app asked for
+        recordedCodes += code
         when (memberStatus(repoId, machineId)) {
             "removed" -> throw Exception("signed vault: machine $machineId was removed: re-admit it with `pqvolt machine grant $machineId --readmit`")
             "not-member" -> if (!allowVouch) throw Exception("signed vault: machine $machineId is not a member of this vault: a member must vouch for it")
+                else checkApproved(machineId, code)
         }
         calls += "grantSigned:$machineId:vouch=$allowVouch"
         if (allowVouch && memberStatus(repoId, machineId) == "not-member") setMemberStatus(repoId, machineId, "member")
     }
 
-    override fun vouch(repoId: String, machineId: String) {
+    override fun vouch(repoId: String, machineId: String, code: String) {
         requireTrusted(repoId)
         if (!signedRepos.containsKey(repoId)) throw Exception("vouch: only signed vaults have members")
         if (unlocked.none { it.startsWith("$repoId/") }) throw Exception("environment is locked: unlock it first")
+        recordedCodes += code
+        checkApproved(machineId, code)
         calls += "vouch:$machineId"
         setMemberStatus(repoId, machineId, "member")
     }
@@ -380,6 +434,10 @@ const val SIGNED_VAULT_ID = "pqv1-qvna2j467lhwrkmfolqcw72p3p7d56bmjbt5g7up5b77bf
 const val SIGNED_SHORT = "QVNA-2J46-7LHW-RKMF-OLQC"
 const val SIGNED_LINK = "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fsigned-vault&vault=$SIGNED_VAULT_ID"
 const val SIGNED_PLAIN_LINK = "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fsigned-vault"
+/** A token QR naming another vault ID than [SIGNED_URL]'s: the add is refused (review 25.4 D-L2). */
+const val OTHER_VAULT_ID = "pqv1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const val SIGNED_WRONG_TOKEN_LINK = "$SIGNED_PLAIN_LINK&vault=$OTHER_VAULT_ID&token=github_pat_SECRET123"
+const val SIGNED_TOKEN_LINK = "$SIGNED_LINK&token=github_pat_SECRET123"
 const val OWN_SIGNING_FP = "SHA256:PixelSignKey0123456789abcdefghijklmnopqrstuv="
 const val LAPTOP_SIGNING_FP = "SHA256:LaptopSignKey0123456789abcdefghijklmnopqrstu="
 /** The signing key a not-member's machine file publishes (GrantInfo). */
@@ -577,6 +635,8 @@ class FakeNaming : Naming {
         TOKEN_LINK -> OnboardingLink("https://github.com/acme/new-vault", "github_pat_SECRET123")
         SIGNED_LINK -> OnboardingLink(SIGNED_URL, null, SIGNED_VAULT_ID)
         SIGNED_PLAIN_LINK -> OnboardingLink(SIGNED_URL, null)
+        SIGNED_WRONG_TOKEN_LINK -> OnboardingLink(SIGNED_URL, "github_pat_SECRET123", OTHER_VAULT_ID)
+        SIGNED_TOKEN_LINK -> OnboardingLink(SIGNED_URL, "github_pat_SECRET123", SIGNED_VAULT_ID)
         else -> throw Exception("invalid nvolt link: repo must be an https://github.com/<owner>/<repo> URL")
     }
 }

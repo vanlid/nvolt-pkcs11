@@ -193,11 +193,14 @@ private fun AccessRow(
 const val VOUCH_TAG = "vouchButton"
 const val VOUCH_GRANT_TAG = "vouchGrantButton"
 const val VOUCH_CONFIRM_TAG = "vouchConfirmButton"
+const val VOUCH_CODE_TAG = "vouchCode"
+const val VOUCH_SCANNED_TAG = "vouchScanned"
 
 /**
- * The vouch confirmation (25.4, signed vaults): the machine's signing, device and PQ key fingerprints to compare
- * with what the device shows. "Vouch and grant" (a machine that is not a member yet) or "Vouch" (a pending machine);
- * Cancel writes nothing.
+ * The vouch confirmation (25.4, signed vaults): the machine code (review 25.4: it covers the signing key too) and
+ * the signing, device and PQ key fingerprints to compare with what the device shows. "Vouch and grant" (a machine
+ * that is not a member yet) or "Vouch" (a pending machine) passes the confirmed code to Go, which refuses a machine
+ * file that changed since; Cancel writes nothing.
  */
 @Composable
 private fun VouchDialog(state: AppState, v: VouchRequest) {
@@ -207,18 +210,26 @@ private fun VouchDialog(state: AppState, v: VouchRequest) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(if (v.kind == VouchRequest.Kind.GRANT) VouchText.GRANT_BODY else VouchText.VOUCH_BODY)
+                Text("Machine code", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    v.code.ifEmpty { "(none)" }, Modifier.testTag(VOUCH_CODE_TAG),
+                    style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
+                )
+                if (v.scanned) {
+                    Text(VouchText.SCANNED_MATCH, Modifier.testTag(VOUCH_SCANNED_TAG), color = MaterialTheme.colorScheme.primary)
+                }
+                Text(VouchText.COMPARE, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
                 for ((label, fp) in listOf("Signing key" to v.info.signingFp, "Device key" to v.info.publicKeyFp, "PQ key" to v.info.pqFp)) {
                     Text(label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
                     Text(fp.ifEmpty { "(none)" }, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 }
-                Text(VouchText.COMPARE, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
             val grant = v.kind == VouchRequest.Kind.GRANT
             TextButton(
                 onClick = { state.confirmVouch() },
-                enabled = !state.busy && v.info.signingFp.isNotEmpty(),
+                enabled = !state.busy && v.info.signingFp.isNotEmpty() && v.code.isNotEmpty(),
                 modifier = Modifier.testTag(if (grant) VOUCH_GRANT_TAG else VOUCH_CONFIRM_TAG),
             ) { Text(if (grant) "Vouch and grant" else "Vouch") }
         },

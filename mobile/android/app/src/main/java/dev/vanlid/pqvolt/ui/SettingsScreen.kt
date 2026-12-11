@@ -30,7 +30,8 @@ const val REPO_URL = "https://github.com/pqvolt/pqvolt"
 /** GitHub fine-grained token (contents read/write on the vault repos), stored StrongBox-encrypted. */
 @Composable
 fun SettingsScreen(state: AppState) {
-    var token by remember { mutableStateOf("") }
+    // Review 25.4 D-L5: the typed token is dropped on every stop, like the other secret drafts.
+    var token by remember(state.stops) { mutableStateOf("") }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Header(state, "Settings")
         Text(if (state.hasToken) "A token is stored." else "No token stored.", Modifier.padding(vertical = 4.dp))

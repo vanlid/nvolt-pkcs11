@@ -1,6 +1,7 @@
 package dev.vanlid.pqvolt.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
@@ -309,6 +310,78 @@ class SignedFlowsTest {
         assertTrue("no fingerprint before the confirmation", "unlock" !in h.client.calls)
     }
 
+    /**
+     * Review 25.4: the vouch dialog shows the record's code (v2: it covers the signing key) and "Vouch and grant"
+     * passes the code the user compared with the device.
+     */
+    @Test
+    fun vouchAndGrantPassesTheConfirmedCode() {
+        val h = show(signedGrant())
+        h.state.startApprove("pc")
+        click("Codes match, grant")
+        assertEquals(OTHER_CODE, h.state.pendingVouch?.code)
+        assertFalse("compared by eye", h.state.pendingVouch!!.scanned)
+        rule.onNodeWithTag(VOUCH_CODE_TAG).assertTextEquals(OTHER_CODE)
+        rule.onNodeWithTag(VOUCH_SCANNED_TAG).assertDoesNotExist()
+        seen(dev.vanlid.pqvolt.VouchText.COMPARE)
+        rule.onNodeWithTag(VOUCH_GRANT_TAG).performClick()
+        assertEquals(listOf(OTHER_CODE), h.client.recordedCodes)
+        assertEquals(listOf(true), h.client.recordedAllowVouch)
+    }
+
+    /** A matching scan of the device's machine QR: the dialog says so; the scanned code is the one passed. */
+    @Test
+    fun scanMatchThenVouchPassesScannedCode() {
+        val h = show(signedGrant())
+        h.state.approveByScan("pc")
+        h.state.onMachineScanned("nvolt://machine?id=pc&fp=$OTHER_CODE")
+        assertEquals(dev.vanlid.pqvolt.Approval.Result.MATCH, h.state.approval?.result)
+        h.state.confirmApprove(grantScreen)
+        assertTrue(h.state.pendingVouch!!.scanned)
+        rule.onNodeWithTag(VOUCH_SCANNED_TAG).assertExists()
+        rule.onNodeWithTag(VOUCH_GRANT_TAG).performClick()
+        assertEquals(listOf(OTHER_CODE), h.client.recordedCodes)
+    }
+
+    /** The machine file changed after the user compared the code: no dialog, nothing granted. */
+    @Test
+    fun recordChangedBeforeTheDialogRefuses() {
+        val h = signedGrant()
+        h.state.startApprove("pc")
+        h.client.recordCodes["pc"] = LAPTOP_CODE
+        h.state.confirmApprove(grantScreen)
+        assertNull(h.state.pendingVouch)
+        assertEquals(dev.vanlid.pqvolt.VouchText.codeChanged("pc"), h.state.message?.text)
+        assertTrue(h.client.recordedAllowVouch.isEmpty())
+    }
+
+    /** The machine file changed while the dialog was up: Go refuses the vouch (ErrApproval), nothing is granted. */
+    @Test
+    fun recordChangedUnderTheDialogIsRefusedByGo() {
+        val h = signedGrant()
+        h.state.startApprove("pc")
+        h.state.confirmApprove(grantScreen)
+        assertNotNull(h.state.pendingVouch)
+        h.client.recordCodes["pc"] = LAPTOP_CODE
+        h.state.confirmVouch()
+        assertTrue(h.state.message?.text, h.state.message?.text?.contains("not the confirmed") == true)
+        assertEquals(UiMessage.Kind.UNVERIFIED, h.state.message?.kind)
+        assertTrue(h.client.calls.none { it.startsWith("grantSigned:pc") })
+    }
+
+    /** D-N3: a refreshed access list with another code for the machine: Grant from the approval refuses. */
+    @Test
+    fun approvalRefusedWhenTheListedCodeChanged() {
+        val h = signedGrant()
+        h.state.startApprove("tablet")
+        h.client.access = h.client.access.replace(PHONE_CODE, LAPTOP_CODE)
+        h.state.sync(SIGNED_REPO)
+        assertEquals(LAPTOP_CODE, h.state.access.first { it.id == "tablet" }.code)
+        h.state.confirmApprove(grantScreen)
+        assertEquals(dev.vanlid.pqvolt.VouchText.codeChanged("tablet"), h.state.message?.text)
+        assertTrue("nothing granted", h.client.recordedAllowVouch.isEmpty())
+    }
+
     @Test
     fun cancelVouchCallsNothing() {
         val h = show(signedGrant())
@@ -357,8 +430,10 @@ class SignedFlowsTest {
         seen("Vouch for tablet?")
         rule.onNodeWithText(PENDING_SIGNING_FP).assertExists()
         assertTrue(h.client.calls.none { it.startsWith("vouch:") })
+        rule.onNodeWithTag(VOUCH_CODE_TAG).assertTextEquals(PHONE_CODE)
         rule.onNodeWithTag(VOUCH_CONFIRM_TAG).performClick()
         assertTrue("vouch:tablet" in h.client.calls)
+        assertEquals("the code the dialog showed", listOf(PHONE_CODE), h.client.recordedCodes)
         assertEquals("Vouched for tablet locally. Push to publish it.", h.state.message?.text)
         assertEquals(SIGNED_REPO, h.state.message?.pushRepo)
         assertTrue("a vouch is not a grant", h.client.recordedAllowVouch.isEmpty())
@@ -376,6 +451,47 @@ class SignedFlowsTest {
         assertTrue("vouch:tablet" in h.client.calls)
         assertEquals(listOf(true), h.client.recordedAllowVouch)
         assertEquals("one unlock for both", 1, h.client.calls.count { it == "unlock" })
+    }
+
+    /**
+     * Review 25.4 D-M3: Go's signing state decides "This phone's code": every state but "ok" warns (the case the old
+     * signingMatches let through: no local key, a key planted in the vault).
+     */
+    @Test
+    fun ownMachineSigningStateWarns() {
+        val h = signed(pinned = true)
+        h.client.ownSigning = "none"
+        h.client.ownSigningFp = ""
+        h.client.ownWarning = "The vault publishes a signing key for this device, but this device holds none: someone else put it there."
+        show(h)
+        h.state.open(Screen.MachineQr(SIGNED_REPO))
+        assertEquals(h.client.ownWarning, h.state.ownMachine?.signingWarning)
+        rule.onNodeWithTag(OWN_MACHINE_WARNING_TAG).performScrollTo().assertIsDisplayed()
+        seen("holds none", substring = true)
+        h.client.ownSigning = "ok"
+        h.client.ownSigningFp = OWN_SIGNING_FP
+        h.client.ownWarning = ""
+        h.state.back()
+        h.state.open(Screen.MachineQr(SIGNED_REPO))
+        assertNull(h.state.ownMachine?.signingWarning)
+        rule.onNodeWithTag(OWN_MACHINE_WARNING_TAG).assertDoesNotExist()
+    }
+
+    /** Review 25.4: a link in the clone / a changed layout: Go's text with the "remove and re-add" hint. */
+    @Test
+    fun repoBrokenErrorsCarryTheHint() {
+        val link = "symbolic link in the repository: machines/x.json is a symbolic link; pqvolt refuses vault repos " +
+            "with links (they could point outside the clone): remove it from the repository"
+        for (text in listOf(link, "sync conflict: $link", "vault layout changed: r was added as an org vault and now looks like a project vault")) {
+            val m = AppState.classify(Exception(text), "r", "m")
+            assertEquals(text, UiMessage.Kind.ERROR, m.kind)
+            assertTrue(m.text, m.text.startsWith(text) && m.text.endsWith(dev.vanlid.pqvolt.vault.VaultClient.REPO_BROKEN_HINT))
+        }
+        val h = Harness()
+        h.client.syncError = link
+        h.state.sync("acme_vault")
+        assertEquals(UiMessage.Kind.ERROR, h.state.message?.kind)
+        assertTrue(h.state.message!!.text.contains("remove the repo and add it again"))
     }
 
     @Test

@@ -212,6 +212,33 @@ class GapsFlowsTest {
         assertFalse(h.state.isUnlocked("acme_vault", "web", "prod"))
     }
 
+    /**
+     * Review 25.4 D-M1 (prompt counter): without rotation Go now unseals this phone's keys (one fingerprint, through
+     * the device the app always passes), also when the environment is unlocked; with rotation of an unlocked
+     * environment, none.
+     */
+    @Test
+    fun removeWithoutRotationPromptsOnce() {
+        val h = joined()
+        h.client.unlock("acme_vault", "web", "prod", MACHINE, h.device, byteArrayOf(9, 9)) // the environment is unlocked
+        openMachines(h)
+        click("Remove laptop")
+        click("Rotate the keys (recommended)")
+        click("Remove")
+        assertEquals("one fingerprint without rotation", 1, h.client.removePrompts)
+        seen("Removed laptop without rotating (rotation pending); pushed")
+    }
+
+    @Test
+    fun removeWithRotationOfUnlockedEnvNeedsNoPrompt() {
+        val h = joined()
+        h.client.unlock("acme_vault", "web", "prod", MACHINE, h.device, byteArrayOf(9, 9)) // the environment is unlocked
+        openMachines(h)
+        click("Remove laptop")
+        click("Remove")
+        assertEquals(0, h.client.removePrompts)
+    }
+
     @Test
     fun removeRefusedPlanOffersOnlyClose() {
         val h = joined()
