@@ -157,6 +157,27 @@ final class VaultTrustTests: XCTestCase {
         XCTAssertEqual(model.vaultStatuses[repo]?.pinned, false)
     }
 
+    /// Review 25.4: a link in the clone and a changed layout of a pinned
+    /// vault are errors with the "remove and re-add" hint (never Discard,
+    /// never a trust sheet).
+    func testRepoBrokenErrorsCarryTheHint() async {
+        let link = "symbolic link in the repository: machines/x.json is a symbolic link; pqvolt refuses vault repos "
+            + "with links (they could point outside the clone): remove it from the repository"
+        let layout = "vault layout changed: \(repo) was added as an org vault and now looks like a project vault; refused"
+        for text in [link, "sync conflict: " + link, layout] {
+            let m = AppModel.classify(VaultError(text), repo: repo)
+            XCTAssertEqual(m.kind, .error, text)
+            XCTAssertTrue(m.text.hasPrefix(text), m.text)
+            XCTAssertTrue(m.text.hasSuffix(VaultErrorText.repoBrokenHint), m.text)
+        }
+        XCTAssertTrue(VaultErrorText.repoBrokenHint.contains("remove the repo and add it again"))
+        let model = makeModel()
+        fake.setSyncError("vanlid_nvolt-test-vault", link)
+        await model.sync("vanlid_nvolt-test-vault")
+        XCTAssertEqual(model.message?.kind, .error)
+        XCTAssertTrue(model.message?.text.contains("remove the repo and add it again") ?? false)
+    }
+
     func testShowQRCarriesPinnedVaultID() async throws {
         fake.seedSignedRepo(pinned: true)
         let model = makeModel(joined: true)
@@ -170,7 +191,8 @@ final class VaultTrustTests: XCTestCase {
                                              short: FakeVaultClient.signedShort, pinned: false, switched: false, members: [])
         await model.loadVaultStatus(repo)
         XCTAssertThrowsError(try model.repoLink(repo))
-        // Unsigned repos: the 25.3 link.
+        // Unsigned repos: the 25.3 link (once their status is loaded, as Show QR does).
+        await model.loadVaultStatus("vanlid_nvolt-test-vault")
         XCTAssertFalse(try model.repoLink("vanlid_nvolt-test-vault").contains("vault="))
     }
 }

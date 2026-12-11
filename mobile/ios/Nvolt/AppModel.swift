@@ -116,6 +116,13 @@ struct VouchRequest: Equatable {
     let ref: EnvRef
     let info: GrantInfo
     let kind: Kind
+    /// The machine code the user confirmed with the device (review 25.4):
+    /// `.grant` the approval's code (scanned or compared by eye), `.vouch`
+    /// the code the dialog shows (compared by eye). Go writes the vouch only
+    /// when it is still the code of the machine file.
+    let code: String
+    /// `.grant` after a matching scan of the device's machine QR.
+    var scanned = false
 }
 
 /// The vouch confirmation's texts (the same on Android).
@@ -125,8 +132,13 @@ enum VouchText {
         + "sign changes. Only continue if this is a device you trust."
     static let vouchBody = "This machine is pending: it can read what it was granted but cannot sign changes until a member "
         + "vouches for its signing key. Only continue if this is a device you trust."
-    static let compare = "Compare the signing key with what that device shows (pqvolt app: This device's code; a computer: "
-        + "`pqvolt machine show`)."
+    static let compare = "Compare the machine code with what that device shows (pqvolt app: This device's code; a computer: "
+        + "`pqvolt machine show`). The code covers its signing key too: vouch only when they are equal."
+    static let scannedMatch = "The scanned machine QR matched this code, which covers the signing key too."
+    /// The record changed between the approval and the vouch confirmation.
+    static func codeChanged(_ id: String) -> String {
+        "The vault's record for \(id) changed since you compared its code: nothing was granted. Compare the code again."
+    }
     static func removedHint(_ id: String) -> String { "Removed. Re-admit it from a computer: pqvolt machine grant \(id) --readmit" }
     static func vouched(_ id: String) -> String { "Vouched for \(id) locally. Push to publish it." }
 }
@@ -409,6 +421,10 @@ final class AppModel {
         if VaultErrorText.isToken(text) {
             return UIMessage(text: text + "\n\nCheck the GitHub token in Settings (fine-grained, contents: read/write on this repo).",
                              kind: .token)
+        }
+        // Review 25.4: a link in the clone or a changed layout of a pinned vault.
+        if VaultErrorText.isRepoBroken(text) {
+            return UIMessage(text: text + "\n\n" + VaultErrorText.repoBrokenHint, kind: .error)
         }
         // Signed vaults, before the conflict check: never Discard local changes.
         if VaultErrorText.isNotTrusted(text) {
@@ -931,17 +947,17 @@ final class AppModel {
     /// the first time). Not pushed: several grants in a row go out with one Push,
     /// as on Android (user ruling 2026-12-06).
     func grant(_ ref: EnvRef, machineID: String) async {
-        await grant(ref, machineID: machineID, allowVouch: nil)
+        await grant(ref, machineID: machineID, allowVouch: nil, code: "")
     }
 
     /// `allowVouch` nil: Go Grant (unsigned vaults, as before); else Go
     /// GrantSigned (signed vaults; true only after the vouch confirmation).
-    private func grant(_ ref: EnvRef, machineID: String, allowVouch: Bool?) async {
+    private func grant(_ ref: EnvRef, machineID: String, allowVouch: Bool?, code: String) async {
         await perform(ref.repo) {
             try await self.withUnlock(ref) {
                 if let allowVouch {
                     try await $0.grantSigned(ref.repo, project: ref.project, environment: ref.env, machineID: machineID,
-                                             allowVouch: allowVouch)
+                                             allowVouch: allowVouch, code: code)
                 } else {
                     try await $0.grant(ref.repo, project: ref.project, environment: ref.env, machineID: machineID)
                 }
@@ -1037,13 +1053,22 @@ final class AppModel {
     func confirmApprove() async {
         guard let a = approval, !a.code.isEmpty else { return }
         if case .mismatch = a.result { return }
+        // Review 25.4 D-N3: the listed record must still have the code the user compared.
+        guard access[a.ref]?.first(where: { $0.id == a.machineID })?.code == a.code else {
+            approval = nil
+            message = UIMessage(text: VouchText.codeChanged(a.machineID), kind: .error)
+            return
+        }
         let status = access[a.ref]?.first { $0.id == a.machineID }?.memberStatus ?? ""
         if status == "not-member" {
             // Signed vault: this grant would vouch for the machine: ask first
             // (the sheet stays up: the confirmation replaces the approval).
             await perform(a.ref.repo) {
                 let info = try await self.client.grantInfo(a.ref.repo, machineID: a.machineID)
-                self.pendingVouch = VouchRequest(ref: a.ref, info: info, kind: .grant)
+                // The code the user confirmed must still be the record's (review 25.4 C-M2 / D-N3).
+                guard info.code == a.code else { throw VaultError(VouchText.codeChanged(a.machineID)) }
+                self.pendingVouch = VouchRequest(ref: a.ref, info: info, kind: .grant, code: a.code,
+                                                 scanned: a.result == .match)
                 self.approval = nil
             }
             if pendingVouch == nil { approval = nil }
@@ -1051,7 +1076,7 @@ final class AppModel {
         }
         approval = nil
         // Signed vault: a member or pending member, never a vouch; unsigned: Grant as before.
-        await grant(a.ref, machineID: a.machineID, allowVouch: status.isEmpty ? nil : false)
+        await grant(a.ref, machineID: a.machineID, allowVouch: status.isEmpty ? nil : false, code: a.code)
     }
 
     // MARK: - Signed vaults: vouch (25.4)
@@ -1061,7 +1086,7 @@ final class AppModel {
         message = nil
         await perform(ref.repo) {
             let info = try await self.client.grantInfo(ref.repo, machineID: machineID)
-            self.pendingVouch = VouchRequest(ref: ref, info: info, kind: .vouch)
+            self.pendingVouch = VouchRequest(ref: ref, info: info, kind: .vouch, code: info.code)
         }
     }
 
@@ -1073,14 +1098,14 @@ final class AppModel {
     /// passes it), or vouch for a pending machine. Local until Push; unlocks
     /// the environment (Face ID) only when it is locked.
     func confirmVouch() async {
-        guard let v = pendingVouch else { return }
+        guard let v = pendingVouch, !v.code.isEmpty else { return }
         pendingVouch = nil
         switch v.kind {
         case .grant:
-            await grant(v.ref, machineID: v.info.id, allowVouch: true)
+            await grant(v.ref, machineID: v.info.id, allowVouch: true, code: v.code)
         case .vouch:
             await perform(v.ref.repo) {
-                try await self.withUnlock(v.ref) { try await $0.vouch(v.ref.repo, machineID: v.info.id) }
+                try await self.withUnlock(v.ref) { try await $0.vouch(v.ref.repo, machineID: v.info.id, code: v.code) }
                 self.markUnpushed(v.ref.repo)
                 self.message = UIMessage(text: VouchText.vouched(v.info.id), kind: .pushHint(repo: v.ref.repo))
                 try? await self.refreshAccess(v.ref)
@@ -1225,7 +1250,8 @@ final class AppModel {
 
     /// Removes the planned machine (record and every wrap), rotating each
     /// affected key once (one Face ID for the environments not unlocked yet)
-    /// or recording rotation pending, then pushes.
+    /// or recording rotation pending (one Face ID: this device's keys, review
+    /// 25.4 D-M1), then pushes.
     func confirmRemoveMachine(_ repo: String, rotate: Bool) async {
         guard let plan = removalPlan else { return }
         removalPlan = nil
@@ -1234,7 +1260,9 @@ final class AppModel {
                 throw VaultError("This \(self.device.noun) has not joined this repo yet: Join it first.")
             }
             let refs = plan.envs.map { EnvRef(repo: repo, project: $0.project, env: $0.env) }
-            var needsUnlock = rotate && refs.contains { !self.unlocked.contains($0) }
+            // Unsigned (review 25.4 D-M1): without rotation Go needs this device's keys (one Face ID), like
+            // Revoke; with rotation the environments not unlocked yet need them.
+            var needsUnlock = !rotate || refs.contains { !self.unlocked.contains($0) }
             // Signed vault (25.4): the removal record and a rotation-pending entry are signed too, so this
             // device's keys are needed unless every affected environment (and one at least) is unlocked.
             if self.vaultStatuses[repo]?.signed == true {
@@ -1325,11 +1353,16 @@ final class AppModel {
     /// The one token path (Settings and QR): Keychain, then a new client.
     private func applyToken(_ token: String) throws {
         if token.isEmpty { try tokens.clear() } else { try tokens.save(token) }
+        try swapClient(token: token)
+        hasToken = !token.isEmpty
+    }
+
+    /// A new client with `token` (nothing stored): every key is locked first.
+    private func swapClient(token: String) throws {
         client.lock()
         unlocked.removeAll()
         revealed = nil
         client = try makeClient(token)
-        hasToken = !token.isEmpty
         if let problem = applyHostTokens(to: client) { message = problem }
     }
 
@@ -1357,7 +1390,15 @@ final class AppModel {
         // Signed vault (25.4): the link carries the vault ID this device pinned,
         // so the scanning device pins it too (never an ID it has not trusted).
         var vaultID: String?
-        if let status = vaultStatuses[repo], status.signed {
+        // Review 25.4 D-L1: without a vault status (still loading, or it failed: e.g. the vault ID no longer
+        // matches) the code is not drawn, never silently without the vault ID.
+        guard let status = vaultStatuses[repo] else {
+            if let problem = vaultStatusErrors[repo] {
+                throw VaultError("The vault could not be checked, so no QR code is shown: \(problem)")
+            }
+            throw VaultError("Checking the vault…")
+        }
+        if status.signed {
             guard status.pinned else {
                 throw VaultError("Confirm this vault's ID first (tap its vault line on the repo screen): the QR code carries it.")
             }
@@ -1424,15 +1465,31 @@ final class AppModel {
         pendingLink = nil
     }
 
-    /// Confirmed: store the link's token (if any) through the Settings
-    /// token path, then add (clone) the repo.
+    /// Confirmed: add (clone) the repo, with the link's token (if any) in
+    /// the client; the token is stored (the Settings token path) only once
+    /// the add succeeded. A failed add (e.g. the QR's vault ID does not
+    /// match) restores the client with the stored token (review 25.4 D-L2).
     func confirmLink() async {
         guard let link = pendingLink else { return }
         pendingLink = nil
         await perform {
-            if let token = link.token { try self.applyToken(token) }
-            // A QR with a vault ID: Go pins it after checking the clone is that vault (no sheet).
-            let id = try await self.client.addRepo(link.repo, vaultID: link.vaultID)
+            if let token = link.token { try self.swapClient(token: token) }
+            let id: String
+            do {
+                // A QR with a vault ID: Go pins it after checking the clone is that vault (no sheet).
+                id = try await self.client.addRepo(link.repo, vaultID: link.vaultID)
+            } catch {
+                if link.token != nil {
+                    // The stored token was never touched: back to it.
+                    let stored = (try? self.tokens.load()) ?? nil
+                    try? self.swapClient(token: stored ?? "")
+                }
+                throw error
+            }
+            if let token = link.token {
+                try self.tokens.save(token)
+                self.hasToken = true
+            }
             self.repos = try await self.client.listRepos()
             if link.vaultID != nil {
                 let status = try await self.client.vaultStatus(id)
@@ -1457,7 +1514,11 @@ final class AppModel {
     func scenePhaseChanged(_ phase: ScenePhase) {
         let action = Self.lifecycleAction(for: phase)
         guard action.lock else { return }
-        if action.dropInFlight { backgroundEpoch += 1 }
+        if action.dropInFlight {
+            backgroundEpoch += 1
+            // A scanned link (it may hold a token) does not wait in the background (review 25.4 D-N6).
+            pendingLink = nil
+        }
         lock()
         // A token QR never survives leaving the foreground.
         qrIncludeToken = false
@@ -1534,6 +1595,6 @@ private struct UnavailableClient: VaultClient {
     func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus] { try fail() }
     func grantInfo(_ repoID: String, machineID: String) async throws -> GrantInfo { try fail() }
     func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,
-                     allowVouch: Bool) async throws { try fail() }
-    func vouch(_ repoID: String, machineID: String) async throws { try fail() }
+                     allowVouch: Bool, code: String) async throws { try fail() }
+    func vouch(_ repoID: String, machineID: String, code: String) async throws { try fail() }
 }

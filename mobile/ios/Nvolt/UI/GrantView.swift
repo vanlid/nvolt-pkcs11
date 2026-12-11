@@ -177,6 +177,8 @@ private struct RevokeSheet: View {
     let env: String
     @Binding var rotate: Bool
     let onRevoke: () -> Void
+    /// Review 25.4 D-N4: one tap revokes; a second before the sheet closes does nothing.
+    @State private var revoked = false
 
     var body: some View {
         NavigationStack {
@@ -193,9 +195,14 @@ private struct RevokeSheet: View {
                 }
                 Section {
                     VStack(spacing: 12) {
-                        Button(role: .destructive, action: onRevoke) {
+                        Button(role: .destructive) {
+                            guard !revoked else { return }
+                            revoked = true
+                            onRevoke()
+                        } label: {
                             Text("Revoke").frame(maxWidth: .infinity)
                         }
+                        .disabled(revoked)
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
                         .accessibilityIdentifier("revokeConfirmButton")

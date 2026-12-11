@@ -19,7 +19,7 @@ struct MessageBanner: View {
         .sheet(isPresented: Binding(get: { model.pendingRewrite != nil },
                                     set: { if !$0 { model.cancelRewrite() } })) {
             if let p = model.pendingRewrite {
-                RewriteSheet(info: p.info,
+                RewriteSheet(repo: p.repo, info: p.info,
                              onAccept: { Task { await model.acceptRewrite() } },
                              onCancel: { model.cancelRewrite() })
             }
@@ -121,6 +121,8 @@ struct MessageBanner: View {
 /// Reviews a rewritten remote history: the branch, the commits that
 /// disappeared and what accepting discards. Accept / Cancel are full-width, stacked.
 private struct RewriteSheet: View {
+    /// Review 25.4 D-N2: accepting discards local changes of this repo: name it.
+    let repo: String
     let info: RewriteInfo
     let onAccept: () -> Void
     let onCancel: () -> Void
@@ -128,6 +130,9 @@ private struct RewriteSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Repo") {
+                    Text(repo).font(.body.monospaced()).accessibilityIdentifier("rewriteRepo")
+                }
                 Section("Branch") {
                     Text(info.branch).font(.body.monospaced())
                 }

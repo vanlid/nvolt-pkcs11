@@ -37,7 +37,8 @@ struct MachineQRView: View {
                 } footer: {
                     Text("To grant this \(model.device.noun), another device scans this QR (pqvolt app: Grant screen > "
                          + "Approve by scan), or compares the code by eye (`pqvolt machine grant` prints it and asks). "
-                         + "It covers both of this \(model.device.noun)'s public keys; nothing secret is in it.")
+                         + "It covers this \(model.device.noun)'s public keys (in a signed vault its signing key too); "
+                         + "nothing secret is in it.")
                 }
                 Section("Machine code") {
                     Text(own.code)
@@ -54,8 +55,8 @@ struct MachineQRView: View {
                     } header: {
                         Text("Signing key")
                     } footer: {
-                        Text("Signed vault: a member who vouches for this \(model.device.noun) compares this with the signing key "
-                             + "its confirmation shows.")
+                        Text("Signed vault: the machine code above covers this signing key; a member who vouches for this "
+                             + "\(model.device.noun) compares the code.")
                     }
                 }
                 if let warning = warning(own) {
@@ -80,11 +81,8 @@ struct MachineQRView: View {
         if !own.inVault {
             return "This \(model.device.noun) is not in the repo's machine list (removed, or not synced yet): there is nothing to grant."
         }
-        if !own.signingMatches {
-            return "The repo's machine file for \(own.id) publishes another signing key (\(SigningText.short(own.vaultSigningFP))) "
-                + "than this \(model.device.noun)'s own (\(SigningText.short(own.signingFP))). Someone replaced it: "
-                + "do not let anyone vouch for it. Remove the record and join again."
-        }
+        // Signed vaults (review 25.4 D-M3): Go's signing state; anything but "ok" means nobody may vouch.
+        if let w = own.signingWarning { return w }
         if !own.recordMatches {
             return "The repo's record for \(own.id) does not match this \(model.device.noun)'s keys (its code: "
                 + "\(own.vaultCode.isEmpty ? "none" : own.vaultCode)). Someone changed it: do not let anyone grant it. "

@@ -103,8 +103,10 @@ struct ApproveSheet: View {
     }
 }
 
-/// The vouch confirmation (25.4, signed vaults): the machine's signing,
-/// device and PQ key fingerprints, to compare with what the device shows.
+/// The vouch confirmation (25.4, signed vaults): the machine code (review
+/// 25.4: it covers the signing key too) and the signing, device and PQ key
+/// fingerprints, to compare with what the device shows. The confirmed code
+/// goes to Go, which refuses a machine file that changed since.
 /// "Vouch and grant" (a grant of a machine that is not a member yet) or
 /// "Vouch" (a pending machine); Cancel writes nothing.
 private struct VouchView: View {
@@ -117,6 +119,22 @@ private struct VouchView: View {
                 Text(request.kind == .grant ? VouchText.grantBody : VouchText.vouchBody)
                     .accessibilityIdentifier("vouchBody")
             }
+            Section {
+                Text(request.code.isEmpty ? "(none)" : request.code)
+                    .font(.title2.monospaced().bold())
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("vouchCode")
+                if request.scanned {
+                    Label(VouchText.scannedMatch, systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                        .accessibilityIdentifier("vouchScanned")
+                }
+            } header: {
+                Text("Machine code")
+            }
+            Section {
+                Text(VouchText.compare).font(.callout).accessibilityIdentifier("vouchCompare")
+            }
             Section("Signing key") {
                 fingerprint(request.info.signingFP, id: "vouchSigningFP")
             }
@@ -127,15 +145,12 @@ private struct VouchView: View {
                 fingerprint(request.info.pqFP, id: "vouchPQFP")
             }
             Section {
-                Text(VouchText.compare).font(.callout)
-            }
-            Section {
                 VStack(spacing: 12) {
                     Button { Task { await model.confirmVouch() } } label: {
                         Text(request.kind == .grant ? "Vouch and grant" : "Vouch").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(request.info.signingFP.isEmpty)
+                    .disabled(request.info.signingFP.isEmpty || request.code.isEmpty)
                     .accessibilityIdentifier(request.kind == .grant ? "vouchGrantButton" : "vouchConfirmButton")
                     Button { model.cancelVouch() } label: {
                         Text("Cancel").frame(maxWidth: .infinity)

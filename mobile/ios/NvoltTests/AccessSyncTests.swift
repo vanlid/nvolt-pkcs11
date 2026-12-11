@@ -216,6 +216,82 @@ final class SignedGrantTests: XCTestCase {
         XCTAssertEqual(fake.unlockCount, 0, "no Face ID before the confirmation")
     }
 
+    /// Review 25.4: the vouch dialog shows the record's code (v2: it covers
+    /// the signing key) and "Vouch and grant" passes the code the user
+    /// compared with the device.
+    func testVouchAndGrantPassesTheConfirmedCode() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        let code = FakeVaultClient.codes[pc]!
+        model.startApprove(ref, machineID: pc)
+        XCTAssertEqual(model.approval?.code, code)
+        await model.confirmApprove()
+        XCTAssertEqual(model.pendingVouch?.code, code)
+        XCTAssertEqual(model.pendingVouch?.info.code, code)
+        XCTAssertEqual(model.pendingVouch?.scanned, false, "compared by eye")
+        await model.confirmVouch()
+        XCTAssertEqual(fake.recordedCodes, [code])
+        XCTAssertEqual(fake.recordedAllowVouch, [true])
+    }
+
+    /// A matching scan of the device's machine QR leads to the dialog with
+    /// "scanned"; the scanned code is the one passed.
+    func testScanMatchThenVouchPassesScannedCode() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        let code = FakeVaultClient.codes[pc]!
+        model.approveByScan(ref, machineID: pc)
+        model.machineScanned("nvolt://machine?id=acme-pc-9zY%2B1Qa&fp=\(code)")
+        XCTAssertEqual(model.approval?.result, .match)
+        await model.confirmApprove()
+        XCTAssertEqual(model.pendingVouch?.scanned, true)
+        await model.confirmVouch()
+        XCTAssertEqual(fake.recordedCodes, [code])
+    }
+
+    /// The machine file changed after the user compared the code: the dialog
+    /// is not shown (GrantInfo has another code) and nothing is granted.
+    func testRecordChangedBeforeTheDialogRefuses() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        model.startApprove(ref, machineID: pc)
+        fake.setRecordCode(pc, FakeVaultClient.otherCode)
+        await model.confirmApprove()
+        XCTAssertNil(model.pendingVouch)
+        XCTAssertNil(model.approval)
+        XCTAssertEqual(model.message?.text, VouchText.codeChanged(pc))
+        XCTAssertTrue(fake.recordedAllowVouch.isEmpty)
+    }
+
+    /// The machine file changed while the dialog was up: Go refuses the
+    /// vouch (ErrApproval) and nothing is granted.
+    func testRecordChangedUnderTheDialogIsRefusedByGo() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        model.startApprove(ref, machineID: pc)
+        await model.confirmApprove()
+        XCTAssertNotNil(model.pendingVouch)
+        fake.setRecordCode(pc, FakeVaultClient.otherCode)
+        await model.confirmVouch()
+        XCTAssertTrue(model.message?.text.contains("not the confirmed") ?? false, model.message?.text ?? "")
+        XCTAssertEqual(model.message?.kind, .unverified)
+        await model.loadAccess(ref)
+        XCTAssertEqual(model.access[ref]?.first { $0.id == pc }?.hasAccess, false)
+    }
+
+    /// D-N3: a refreshed access list with another code for the machine:
+    /// Grant from the approval sheet refuses.
+    func testApprovalRefusedWhenTheListedCodeChanged() async {
+        let model = makeModel()
+        await model.loadAccess(ref)
+        model.startApprove(ref, machineID: laptop)
+        fake.setRecordCode(laptop, FakeVaultClient.otherCode)
+        await model.loadAccess(ref)
+        await model.confirmApprove()
+        XCTAssertEqual(model.message?.text, VouchText.codeChanged(laptop))
+        XCTAssertTrue(fake.recordedAllowVouch.isEmpty, "nothing granted")
+    }
+
     func testCancelVouchCallsNothing() async {
         let model = makeModel()
         await model.loadAccess(ref)
@@ -267,8 +343,10 @@ final class SignedGrantTests: XCTestCase {
         XCTAssertEqual(model.pendingVouch?.kind, .vouch)
         XCTAssertEqual(model.pendingVouch?.info.signingFP, FakeVaultClient.pendingSigningFP)
         XCTAssertTrue(fake.vouchCalls.isEmpty)
+        XCTAssertEqual(model.pendingVouch?.code, FakeVaultClient.codes[laptop])
         await model.confirmVouch()
         XCTAssertEqual(fake.vouchCalls, [laptop])
+        XCTAssertEqual(fake.recordedCodes, [FakeVaultClient.codes[laptop]!], "the code the dialog showed")
         XCTAssertEqual(model.message?.text, "Vouched for \(laptop) locally. Push to publish it.")
         XCTAssertEqual(model.message?.kind, .pushHint(repo: repo))
         XCTAssertTrue(fake.recordedAllowVouch.isEmpty, "a vouch is not a grant")

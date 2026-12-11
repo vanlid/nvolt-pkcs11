@@ -92,14 +92,49 @@ final class SignedClientTests: XCTestCase {
         XCTAssertEqual(as_[1].memberStatus, "", "unsigned vaults: absent")
         let own = try decode(OwnMachine.self, #"""
             {"id":"p","code":"BV9J","link":"nvolt://machine?id=p&fp=BV9J","in_vault":true,"vault_code":"BV9J",
-             "signing_fp":"SHA256:aaaaaaaaaaaaaaaa","vault_signing_fp":"SHA256:bbbbbbbbbbbbbbbb"}
+             "signing_fp":"SHA256:aaaaaaaaaaaaaaaa","vault_signing_fp":"SHA256:bbbbbbbbbbbbbbbb",
+             "signing":"mismatch","warning":"The vault publishes another signing key for this device"}
             """#)
         XCTAssertEqual(own.signingFP, "SHA256:aaaaaaaaaaaaaaaa")
         XCTAssertEqual(own.vaultSigningFP, "SHA256:bbbbbbbbbbbbbbbb")
-        XCTAssertFalse(own.signingMatches)
+        XCTAssertFalse(own.signingOK)
+        XCTAssertEqual(own.signingWarning, "The vault publishes another signing key for this device")
         let plain = try decode(OwnMachine.self, #"{"id":"p","code":"C","link":"l","in_vault":true,"vault_code":"C"}"#)
         XCTAssertEqual(plain.signingFP, "")
-        XCTAssertTrue(plain.signingMatches, "unsigned: nothing to compare")
+        XCTAssertFalse(plain.signedVault)
+        XCTAssertNil(plain.signingWarning, "unsigned: nothing to compare")
+        let ok = try decode(OwnMachine.self, #"{"id":"p","code":"C","link":"l","in_vault":true,"vault_code":"C","signing":"ok"}"#)
+        XCTAssertTrue(ok.signingOK)
+        XCTAssertNil(ok.signingWarning)
+    }
+
+    /// Review 25.4 D-M3: a device without its own signing key while the vault
+    /// publishes one (the case `signingMatches` let through) is "do not vouch",
+    /// as is every state but "ok"; a missing warning still warns.
+    func testOwnMachineEveryStateButOKWarns() throws {
+        let noLocal = try decode(OwnMachine.self, #"""
+            {"id":"p","code":"C","link":"l","in_vault":true,"vault_code":"D","vault_signing_fp":"SHA256:planted",
+             "signing":"none","warning":"The vault publishes a signing key for this device, but this device holds none"}
+            """#)
+        XCTAssertEqual(noLocal.signingFP, "")
+        XCTAssertFalse(noLocal.signingOK)
+        XCTAssertEqual(noLocal.signingWarning, "The vault publishes a signing key for this device, but this device holds none")
+        for state in ["mismatch", "not-in-vault", "none", "unreadable", "something-new"] {
+            let o = OwnMachine(id: "p", code: "C", link: "l", inVault: true, vaultCode: "C", signing: state)
+            XCTAssertFalse(o.signingOK, state)
+            XCTAssertNotNil(o.signingWarning, state)
+        }
+    }
+
+    /// Review 25.4: GrantInfo carries the record's code (v2 in signed vaults).
+    func testGrantInfoCode() throws {
+        let g = try decode(GrantInfo.self, #"""
+            {"id":"pc","hostname":"pc","status":"not-member","needs_vouch":true,"readmit":false,"signing_fp":"SHA256:s",
+             "public_key_fp":"SHA256:c","pq_fp":"SHA256:q","code":"HXHP-H8SP-9P1S-2RX5-1VPR"}
+            """#)
+        XCTAssertEqual(g.code, "HXHP-H8SP-9P1S-2RX5-1VPR")
+        let old = try decode(GrantInfo.self, #"{"id":"pc"}"#)
+        XCTAssertEqual(old.code, "", "older cores: no code, the dialog cannot vouch")
     }
 
     func testOnboardingLinkVaultID() throws {

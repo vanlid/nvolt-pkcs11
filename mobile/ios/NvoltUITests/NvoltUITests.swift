@@ -454,6 +454,41 @@ final class NvoltUITests: XCTestCase {
         XCTAssertEqual(code.value as? String, "repo only")
     }
 
+    /// Review 25.4 D-L6: where iOS gives no screenshot-hidden layer, the token
+    /// QR is not drawn and a visible warning says why; repo-only still draws.
+    func testShowQRTokenRefusedWithoutScreenshotHiding() {
+        launch(extra: ["-uiTestGitHubToken", "github_pat_UITEST123", "-uiTestNoScreenshotHiding", "YES"])
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["showQRButton"])
+        let code = app.descendants(matching: .any).matching(identifier: "repoQRCode").firstMatch
+        XCTAssertTrue(code.waitForExistence(timeout: timeout))
+        XCTAssertEqual(code.value as? String, "repo only")
+        let toggle = app.switches["includeTokenToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let refused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "not shown"), object: code)
+        XCTAssertEqual(XCTWaiter().wait(for: [refused], timeout: timeout), .completed, "value was \(String(describing: code.value))")
+        XCTAssertTrue(code.label.contains("does not let pqvolt keep the code out of screenshots"), code.label)
+    }
+
+    /// Review 25.4 D-L3: with a sheet open, leaving and coming back to the
+    /// app drops the cover window again: the sheet is usable.
+    func testSheetUsableAfterBackground() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["machinesButton"])
+        tap(app.buttons["remove-acme-mac-AbC12_x"])
+        XCTAssertTrue(app.navigationBars["Remove machine?"].waitForExistence(timeout: timeout))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: timeout))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: timeout))
+        XCTAssertFalse(app.otherElements["privacyCover"].waitForExistence(timeout: 2), "cover gone when active")
+        let toggle = app.switches["removeRotateToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        XCTAssertTrue(toggle.isHittable, "the sheet is not covered")
+    }
+
     /// Cancelling the Face ID confirmation leaves the code repo-only.
     func testShowQRTokenNeedsFaceID() {
         launch(extra: ["-uiTestGitHubToken", "github_pat_UITEST123", "-uiTestConfirmCancels", "YES"])

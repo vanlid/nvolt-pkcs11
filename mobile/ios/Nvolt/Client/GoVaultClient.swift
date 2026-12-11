@@ -281,7 +281,8 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
     func removeMachine(_ repoID: String, machineID: String, identity: RepoIdentity, rotate: Bool,
                        unlockReason: String?) async throws {
         guard let reason = unlockReason else {
-            // Nothing to unlock: Go needs no device key (rotation pending, or every env unlocked).
+            // Nothing to unlock: every affected env is unlocked and rotated (unsigned), or signs (signed).
+            // Unsigned without rotation Go refuses nil keys (review 25.4 D-M1): the model always asks then.
             try await run { c in
                 try c.removeMachine(repoID, machineID: machineID, selfID: identity.machineID, rotate: rotate,
                                     ck: nil, s: nil, sealedBlob: identity.sealedBlob)
@@ -347,14 +348,15 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
     }
 
     func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,
-                     allowVouch: Bool) async throws {
+                     allowVouch: Bool, code: String) async throws {
         try await run { c in
-            try c.grantSigned(repoID, project: project, environment: environment, machineID: machineID, allowVouch: allowVouch)
+            try c.grantSigned(repoID, project: project, environment: environment, machineID: machineID, allowVouch: allowVouch,
+                              code: code)
         }
     }
 
-    func vouch(_ repoID: String, machineID: String) async throws {
-        try await run { c in try c.vouch(repoID, machineID: machineID) }
+    func vouch(_ repoID: String, machineID: String, code: String) async throws {
+        try await run { c in try c.vouch(repoID, machineID: machineID, code: code) }
     }
 }
 

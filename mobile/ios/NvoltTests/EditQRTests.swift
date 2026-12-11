@@ -14,15 +14,19 @@ final class EditQRTests: XCTestCase {
     private var ref: EnvRef { EnvRef(repo: repo, project: "demo", env: "default") }
     private let token = "github_pat_11ABCDEFG0123456789_abcdefXYZ"
     private var tokens: MemoryTokenStore!
+    private var fake: FakeVaultClient!
 
     private func makeModel(token: String? = nil, confirmError: Error? = nil) async -> AppModel {
         let fake = FakeVaultClient()
+        self.fake = fake
         tokens = MemoryTokenStore()
         if let token { try? tokens.save(token) }
         let model = AppModel(tokens: tokens, hostTokens: MemoryHostTokenStore(),
                              identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                              device: .current, biometry: AvailableBiometry(confirmError: confirmError)) { _ in fake }
         await model.loadRepos()
+        // As Show QR does when it opens (the code needs the vault status).
+        await model.loadVaultStatus(repo)
         return model
     }
 
@@ -154,6 +158,46 @@ final class EditQRTests: XCTestCase {
         XCTAssertThrowsError(try RepoLink.build(repo: "https://gitlab.com/acme/vault", token: "glpat-SECRET")) { e in
             XCTAssertFalse(e.localizedDescription.contains("SECRET"))
         }
+    }
+
+    /// Review 25.4 D-L1: no vault status (still loading, or it failed, e.g.
+    /// the vault ID no longer matches): no code at all, never one silently
+    /// without the vault ID; the failure is named.
+    func testNoQRWithoutVaultStatus() async throws {
+        let model = await makeModel(token: token)
+        XCTAssertNoThrow(try model.repoLink(repo))
+        // Not loaded yet (a fresh model): refused with a "checking" text.
+        let f: FakeVaultClient = fake
+        let fresh = AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(),
+                             identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+                             device: .current, biometry: AvailableBiometry()) { _ in f }
+        await fresh.loadRepos()
+        XCTAssertThrowsError(try fresh.repoLink(repo)) { e in
+            XCTAssertTrue(e.localizedDescription.hasPrefix("Checking the vault"), e.localizedDescription)
+        }
+        // The status load failed: refused, with Go's reason.
+        fake.setVaultStatusError(repo, "signed vault: vault ID mismatch: this machine trusts AAAA, the vault is BBBB")
+        await model.loadVaultStatus(repo)
+        XCTAssertThrowsError(try model.repoLink(repo)) { e in
+            XCTAssertTrue(e.localizedDescription.contains("could not be checked"), e.localizedDescription)
+            XCTAssertTrue(e.localizedDescription.contains("vault ID mismatch"), e.localizedDescription)
+        }
+        fake.setVaultStatusError(repo, nil)
+        await model.loadVaultStatus(repo)
+        XCTAssertNoThrow(try model.repoLink(repo))
+    }
+
+    /// Review 25.4 D-L6: a token QR is drawn only inside the screenshot-hidden
+    /// layer; without that layer (or while recorded) it is refused, visibly.
+    func testTokenQRNeedsTheScreenshotLayer() {
+        XCTAssertEqual(RepoQRView.codeState(withToken: false, captured: false, hidingAvailable: false), .plain)
+        XCTAssertEqual(RepoQRView.codeState(withToken: false, captured: true, hidingAvailable: false), .plain)
+        XCTAssertEqual(RepoQRView.codeState(withToken: true, captured: false, hidingAvailable: true), .hidden)
+        XCTAssertEqual(RepoQRView.codeState(withToken: true, captured: true, hidingAvailable: true), .refusedCaptured)
+        XCTAssertEqual(RepoQRView.codeState(withToken: true, captured: false, hidingAvailable: false), .refusedNoHiding)
+        XCTAssertTrue(RepoQRView.noHidingText.contains("not shown"))
+        // The simulator's iOS has the layer (the app's normal path).
+        XCTAssertTrue(ScreenshotHidden<EmptyView>.isAvailable)
     }
 
     /// The drawn QR code decodes back to the link.

@@ -168,6 +168,33 @@ final class MachineQRTests: XCTestCase {
         XCTAssertFalse(tampered.recordMatches)
     }
 
+    /// Review 25.4 D-M3: in a signed vault Go's signing state decides; the
+    /// screen warns for every state but "ok" (the case the old
+    /// `signingMatches` let through: no local key, a key planted in the vault).
+    func testOwnMachineSignedStates() async throws {
+        let fake = FakeVaultClient()
+        let signed = FakeVaultClient.signedRepoID
+        fake.seedSignedRepo(pinned: true)
+        var ids = FakeVaultClient.seededIdentities
+        ids[signed] = FakeVaultClient.seededSignedIdentity
+        let m = AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(ids),
+                         device: .current, biometry: AvailableBiometry()) { _ in fake }
+        await m.loadOwnMachine(signed)
+        let ok = try XCTUnwrap(m.ownMachines[signed])
+        XCTAssertTrue(ok.signingOK)
+        XCTAssertNil(ok.signingWarning)
+        let planted = "The vault publishes a signing key for this device, but this device holds none: someone else put it there."
+        fake.setOwnSigning("none", warning: planted)
+        await m.loadOwnMachine(signed)
+        let none = try XCTUnwrap(m.ownMachines[signed])
+        XCTAssertEqual(none.signingFP, "", "no local key")
+        XCTAssertFalse(none.vaultSigningFP.isEmpty, "the vault publishes one")
+        XCTAssertEqual(none.signingWarning, planted)
+        // an unsigned vault has no signing state and no such warning
+        await m.loadOwnMachine(repo)
+        XCTAssertNil(m.ownMachines[repo]?.signingWarning)
+    }
+
     func testOwnMachineNeedsAJoin() async {
         let model = await makeModel()
         await model.loadOwnMachine("vanlid_new-vault")

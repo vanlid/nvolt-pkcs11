@@ -120,9 +120,11 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         get { mu.withLock { nextPushError } }
         set { mu.withLock { nextPushError = newValue } }
     }
-    private let syncErrors = [
+    private var syncErrors = [
         "vanlid_broken-token": "GitHub token missing or invalid: authentication required",
     ]
+    /// Tests: every Sync / Push of `repoID` fails with `text` (nil: clears it).
+    func setSyncError(_ repoID: String, _ text: String?) { mu.withLock { syncErrors[repoID] = text } }
     private var unlocked: Set<EnvKey> = []
     private var gate: (@Sendable () async -> Void)?
     /// Tests: awaited at the start of every Unlock, before anything is
@@ -135,6 +137,10 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     /// Tests: the code of `id`'s record in the repo (nil = keys that do not decode).
     func setRecordCode(_ id: String, _ code: String?) { mu.withLock { recordCodes[id] = code } }
     private var ownMachineCalls = 0
+    private var ownSigning: (state: String, warning: String) = ("ok", "")
+    /// Tests: OwnMachine's signing state in a signed vault (Go's "ok",
+    /// "mismatch", "not-in-vault", "none", "unreadable") and warning.
+    func setOwnSigning(_ state: String, warning: String) { mu.withLock { ownSigning = (state, warning) } }
     /// Tests: OwnMachine calls so far (each one is a Face ID in the real app).
     var ownMachineCount: Int { mu.withLock { ownMachineCalls } }
 
@@ -464,11 +470,13 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             ownMachineCalls += 1
             let listed = (machines[repoID] ?? []).contains { $0.id == identity.machineID }
             let id = identity.machineID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._"))) ?? ""
-            let signedFP = signed[repoID] != nil && listed ? Self.ownSigningFP : ""
+            let isSigned = signed[repoID] != nil
+            let signedFP = isSigned && listed && ownSigning.state == "ok" ? Self.ownSigningFP : ""
             return OwnMachine(id: identity.machineID, code: Self.ownCode,
                               link: "nvolt://machine?id=\(id)&fp=\(Self.ownCode)", inVault: listed,
                               vaultCode: listed ? recordCodes[identity.machineID] ?? "" : "",
-                              signingFP: signedFP, vaultSigningFP: signedFP)
+                              signingFP: signedFP, vaultSigningFP: isSigned && listed ? Self.ownSigningFP : "",
+                              signing: isSigned ? ownSigning.state : "", warning: isSigned ? ownSigning.warning : "")
         }
     }
 
@@ -559,6 +567,10 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             let keys = plan.envs.map { EnvKey(repo: repoID, project: $0.project, env: $0.env) }
             if rotate, unlockReason == nil, let k = keys.first(where: { !unlocked.contains($0) }) {
                 throw VaultError("remove machine: classical key and sealer are required to unlock \(k.project)/\(k.env)")
+            }
+            // Go (review 25.4 D-M1): unsigned without rotation needs this device's keys.
+            if !rotate, unlockReason == nil, signed[repoID] == nil {
+                throw VaultError("remove machine: this device's keys are required (Face ID / fingerprint) to remove a machine")
             }
             for k in keys {
                 wraps[k]?[machineID] = nil
@@ -674,6 +686,7 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     private var unverified: [String: String] = [:]
     private var infos: [String: GrantInfo] = [:]
     private var allowVouchLog: [Bool] = []
+    private var codeLog: [String] = []
     private var trustLog: [(repo: String, vaultID: String, machineID: String)] = []
     private var vouchLog: [String] = []
     private var forgetLog: [String] = []
@@ -698,11 +711,18 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     }
     /// Tests: the allowVouch flag of every GrantSigned call.
     var recordedAllowVouch: [Bool] { mu.withLock { allowVouchLog } }
+    /// Tests: the code of every GrantSigned / Vouch call (review 25.4).
+    var recordedCodes: [String] { mu.withLock { codeLog } }
     var trustCalls: [(repo: String, vaultID: String, machineID: String)] { mu.withLock { trustLog } }
     var vouchCalls: [String] { mu.withLock { vouchLog } }
     var forgetTrustCalls: [String] { mu.withLock { forgetLog } }
     /// Tests: Unlock calls so far (each one is a Face ID in the real app).
     var unlockCount: Int { mu.withLock { unlockCalls } }
+    /// Tests: every Face ID the real app would show so far (Unlock,
+    /// OwnMachine, CreateEnvironment, RemoveMachine with the device keys).
+    var promptCount: Int {
+        mu.withLock { unlockCalls + ownMachineCalls + createLog.count + removeLog.filter(\.unlocked).count }
+    }
 
     /// UI tests (`-uiTestSignedRepo`): `signedRepoID` already added, this
     /// iPhone a member (`seededMachineID`, identity `seededSignedIdentity`)
@@ -754,8 +774,15 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
     }
 
     func vaultStatus(_ repoID: String) async throws -> VaultStatus {
-        try await locked { signed[repoID] ?? .unsigned }
+        try await locked {
+            if let e = statusErrors[repoID] { throw VaultError(e) }
+            return signed[repoID] ?? .unsigned
+        }
     }
+
+    private var statusErrors: [String: String] = [:]
+    /// Tests: VaultStatus of `repoID` fails with `text` (nil: clears it).
+    func setVaultStatusError(_ repoID: String, _ text: String?) { mu.withLock { statusErrors[repoID] = text } }
 
     func trustVault(_ repoID: String, vaultID: String, machineID: String) async throws {
         try await locked {
@@ -801,21 +828,38 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             return GrantInfo(id: m.id, hostname: m.hostname, status: st, needsVouch: st == "not-member",
                              readmit: st == "removed", signingFP: fp,
                              publicKeyFP: "SHA256:Classical\(m.id.count)abcdefghijklmnopqrstuvwxyz0123=",
-                             pqFP: "SHA256:MLKEM\(m.id.count)abcdefghijklmnopqrstuvwxyz0123456=")
+                             pqFP: "SHA256:MLKEM\(m.id.count)abcdefghijklmnopqrstuvwxyz0123456=",
+                             code: recordCodes[m.id] ?? "")
         }
     }
 
     func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,
-                     allowVouch: Bool) async throws {
+                     allowVouch: Bool, code: String) async throws {
         try await locked {
             try requireTrusted(repoID)
             try requireUnlocked(EnvKey(repo: repoID, project: project, env: environment))
             allowVouchLog.append(allowVouch) // past the unlock: one entry per grant the app asked for
+            codeLog.append(code)
+            if allowVouch, memberStatusLocked(repoID, machineID) == "not-member" { try checkApprovedLocked(machineID, code) }
             try grantLocked(repoID, project: project, environment: environment, machineID: machineID, allowVouch: allowVouch)
         }
     }
 
-    func vouch(_ repoID: String, machineID: String) async throws {
+    /// Go vaultops.CheckApproved (same wording): a vouch needs the confirmed
+    /// code of the machine file as it is now.
+    private func checkApprovedLocked(_ machineID: String, _ approved: String) throws {
+        let code = recordCodes[machineID] ?? ""
+        if approved.isEmpty {
+            throw VaultError("signed vault: vouching for \(machineID) pins its signing key: confirm its machine code \(code) "
+                + "on that device first (pqvolt machine show, or the app's own machine QR)")
+        }
+        if approved != code {
+            throw VaultError("signed vault: the machine file of \(machineID) has machine code \(code), not the confirmed "
+                + "\(approved): nothing was vouched (the file is not the device you checked, or it changed)")
+        }
+    }
+
+    func vouch(_ repoID: String, machineID: String, code: String) async throws {
         try await locked {
             try requireTrusted(repoID)
             guard signed[repoID] != nil else { throw VaultError("vouch: only signed vaults have members") }
@@ -826,6 +870,8 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             guard st == "pending" || st == "not-member" else {
                 throw VaultError("signed vault: machine \(machineID) is \(st): nothing to vouch for")
             }
+            codeLog.append(code)
+            try checkApprovedLocked(machineID, code)
             setMemberStatus(repoID, machineID, "member")
             vouchLog.append(machineID)
             local[repoID, default: 0] += 1

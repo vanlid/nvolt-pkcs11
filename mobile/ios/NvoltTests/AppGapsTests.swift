@@ -162,8 +162,46 @@ final class AppGapsTests: XCTestCase {
         await model.confirmRemoveMachine(repo, rotate: false)
         XCTAssertEqual(model.message?.text, "Removed \(mac) without rotating (rotation pending); pushed")
         XCTAssertEqual(model.rotationPending[ref]?.bannerText, "Rotation pending: \(mac)")
-        XCTAssertEqual(fake.removeCalls.last?.unlocked, false, "no Face ID without rotation")
+        // Review 25.4 D-M1: Go needs this device's keys without rotation too (like Revoke): one Face ID.
+        XCTAssertEqual(fake.removeCalls.last?.unlocked, true, "one Face ID without rotation")
         XCTAssertFalse(model.isUnlocked(ref))
+    }
+
+    /// Review 25.4 D-M1 (prompt counter): removing a machine without rotation
+    /// asks for exactly one Face ID, also when every environment is unlocked;
+    /// cancelling it removes nothing.
+    func testRemoveWithoutRotationAlwaysAsksOnce() async {
+        let model = makeModel()
+        await model.unlock(ref)
+        let before = fake.promptCount
+        await model.startRemoveMachine(repo, machineID: mac)
+        await model.confirmRemoveMachine(repo, rotate: false)
+        XCTAssertEqual(fake.promptCount, before + 1, "one Face ID, although demo/default is unlocked")
+        XCTAssertEqual(fake.removeCalls.count, 1)
+        XCTAssertTrue(model.message?.text.hasPrefix("Removed \(mac) without rotating") ?? false, model.message?.text ?? "")
+    }
+
+    /// The fake refuses nil device keys without rotation as Go does: the
+    /// model never sends them (the error never shows).
+    func testRemoveWithoutRotationNeverSendsNoKeys() async throws {
+        let fake = FakeVaultClient()
+        let id = try XCTUnwrap(FakeVaultClient.seededIdentities[repo])
+        do {
+            try await fake.removeMachine(repo, machineID: mac, identity: id, rotate: false, unlockReason: nil)
+            XCTFail("Go refuses nil keys without rotation")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("this device's keys are required"), error.localizedDescription)
+        }
+    }
+
+    /// With rotation and every affected environment unlocked: no Face ID (25.3, unchanged).
+    func testRemoveWithRotationUnlockedCountsNoPrompt() async {
+        let model = makeModel()
+        await model.unlock(ref)
+        let before = fake.promptCount
+        await model.startRemoveMachine(repo, machineID: mac)
+        await model.confirmRemoveMachine(repo, rotate: true)
+        XCTAssertEqual(fake.promptCount, before)
     }
 
     func testRemoveOwnMachineIsRefusedInThePlan() async {

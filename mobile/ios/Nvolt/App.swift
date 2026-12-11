@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct NvoltApp: App {
@@ -38,8 +39,13 @@ struct NvoltApp: App {
                 .environment(model)
                 // Not in front (app switcher, background, Control Center):
                 // master keys zeroed, values dropped (Review Focus 3) ...
-                .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(phase) }
-                // ... and the app switcher snapshot shows only the cover.
+                .onChange(of: scenePhase) { _, phase in
+                    model.scenePhaseChanged(phase)
+                    PrivacyCoverWindows.update(active: phase == .active)
+                }
+                // ... and the app switcher snapshot shows only the cover: over
+                // the root here, over sheets, alerts and dialogs too in its own
+                // window (review 25.4 D-L3: sheets sit above the root view).
                 .overlay {
                     if scenePhase != .active { PrivacyCover() }
                 }
@@ -84,6 +90,35 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { model.scanning || model.pendingLink != nil },
                                     set: { if !$0 { model.cancelOnboarding() } })) {
             OnboardingSheet().environment(model)
+        }
+    }
+}
+
+/// A window with the privacy cover above every other window of the app
+/// (sheets, alerts, confirmation dialogs) while it is not active. It never
+/// becomes the key window and is dropped when the app is active again.
+@MainActor
+enum PrivacyCoverWindows {
+    private static var windows: [UIWindow] = []
+
+    /// Whether the cover windows are up (tests).
+    static var isShown: Bool { !windows.isEmpty }
+
+    static func update(active: Bool) {
+        if active {
+            windows.forEach { $0.isHidden = true }
+            windows = []
+            return
+        }
+        guard windows.isEmpty else { return }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            let w = UIWindow(windowScene: scene)
+            w.windowLevel = .alert + 1
+            let host = UIHostingController(rootView: PrivacyCover())
+            host.view.backgroundColor = .clear
+            w.rootViewController = host
+            w.isHidden = false
+            windows.append(w)
         }
     }
 }

@@ -116,9 +116,40 @@ final class SignedUITests: XCTestCase {
         pc.tap()
         tap(app.buttons["approveByEyeButton"])
         XCTAssertTrue(app.navigationBars["Vouch for acme-pc-9zY+1Qa?"].waitForExistence(timeout: timeout))
+        // Review 25.4: the code (it covers the signing key) is what the user compares.
+        XCTAssertEqual(app.staticTexts["vouchCode"].label, "HXHP-H8SP-9P1S-2RX5-1VPR")
+        XCTAssertTrue(app.staticTexts["vouchCompare"].label.contains("covers its signing key"))
+        XCTAssertFalse(app.descendants(matching: .any)["vouchScanned"].exists, "compared by eye")
+        // The code sections come first now: the fingerprints may be below the fold.
+        scrollTo(app.staticTexts["vouchPQFP"])
         XCTAssertTrue(app.staticTexts["vouchSigningFP"].exists)
         XCTAssertTrue(app.staticTexts["vouchDeviceFP"].exists)
         XCTAssertTrue(app.staticTexts["vouchPQFP"].exists)
+        let vouch = app.buttons["vouchGrantButton"]
+        scrollTo(vouch)
+        vouch.tap()
+        waitLabel(app.staticTexts["messageText"], "Granted acme-pc-9zY+1Qa on app/default locally. Push to publish it.")
+    }
+
+    /// Review 25.4 D-M2: a matching scan of the device's machine QR leads to
+    /// the vouch dialog, which says the scan covered the signing key.
+    func testScanMatchThenVouchAndGrant() {
+        launch(scan: "nvolt://machine?id=acme-pc-9zY%2B1Qa&fp=HXHP-H8SP-9P1S-2RX5-1VPR", signedRepo: "pinned")
+        tap(app.buttons["repo-vanlid_signed-vault"])
+        tap(app.buttons["project-app"])
+        tap(app.buttons["env-default"])
+        let grant = app.buttons["grantLink"]
+        scrollTo(grant)
+        grant.tap()
+        let pc = app.buttons["machine-acme-pc-9zY+1Qa"]
+        scrollTo(pc)
+        pc.tap()
+        tap(app.buttons["approveScanButton"])
+        tap(app.buttons["fakeMachineScanDeliver"])
+        tap(app.buttons["approveGrantButton"])
+        XCTAssertTrue(app.navigationBars["Vouch for acme-pc-9zY+1Qa?"].waitForExistence(timeout: timeout))
+        XCTAssertEqual(app.staticTexts["vouchCode"].label, "HXHP-H8SP-9P1S-2RX5-1VPR")
+        XCTAssertTrue(app.descendants(matching: .any)["vouchScanned"].exists)
         let vouch = app.buttons["vouchGrantButton"]
         scrollTo(vouch)
         vouch.tap()
@@ -135,6 +166,7 @@ final class SignedUITests: XCTestCase {
         grant.tap()
         tap(app.buttons["vouchButton"])
         XCTAssertTrue(app.navigationBars["Vouch for acme-laptop-Lp0p+x1?"].waitForExistence(timeout: timeout))
+        XCTAssertEqual(app.staticTexts["vouchCode"].label, "PX2W-YMBW-CDFX-KMH8-YBF0")
         let vouch = app.buttons["vouchConfirmButton"]
         scrollTo(vouch)
         vouch.tap()

@@ -25,6 +25,29 @@ struct RepoQRView: View {
             + "read/write). If someone else may have seen the code, revoke the token on GitHub and set a new one."
     }
 
+    /// What the code area shows (review 25.4 D-L6: a token QR is never
+    /// drawn where the app cannot keep it out of screenshots).
+    enum CodeState: Equatable {
+        /// Repo only: drawn plainly.
+        case plain
+        /// With the token, inside the screenshot-hidden layer.
+        case hidden
+        /// With the token while the screen is recorded or mirrored: not drawn.
+        case refusedCaptured
+        /// With the token, but the screenshot-hiding layer is not available on
+        /// this iOS version: not drawn (a visible message instead).
+        case refusedNoHiding
+    }
+
+    static func codeState(withToken: Bool, captured: Bool, hidingAvailable: Bool) -> CodeState {
+        guard withToken else { return .plain }
+        if captured { return .refusedCaptured }
+        return hidingAvailable ? .hidden : .refusedNoHiding
+    }
+
+    static let noHidingText = "This iOS version does not let pqvolt keep the code out of screenshots, so the code with "
+        + "the token is not shown. Turn the token off for the repo-only code, or give the other device its own token."
+
     var body: some View {
         let link = Result { try model.repoLink(repo) }
         let url = model.repos.first(where: { $0.id == repo })?.url ?? repo
@@ -69,14 +92,19 @@ struct RepoQRView: View {
     @ViewBuilder
     private func code(_ text: String) -> some View {
         let withToken = model.qrIncludeToken
+        let state = Self.codeState(withToken: withToken, captured: sceneCaptured,
+                                   hidingAvailable: ScreenshotHidden<EmptyView>.isAvailable)
         HStack {
             Spacer()
             Group {
-                if withToken && sceneCaptured {
+                if state == .refusedCaptured {
                     // Recording or mirroring: never show the token.
                     Text("Hidden while the screen is recorded or mirrored.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
+                } else if state == .refusedNoHiding {
+                    Label(Self.noHidingText, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
                 } else if let image = Self.image(text) {
                     let qr = Image(uiImage: image)
                         .interpolation(.none)
@@ -95,9 +123,9 @@ struct RepoQRView: View {
             }
             .frame(width: 280, height: 280)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("QR code")
+            .accessibilityLabel(state == .refusedNoHiding ? Self.noHidingText : "QR code")
             // Never the link itself: VoiceOver would read the token aloud.
-            .accessibilityValue(withToken ? "repo and token" : "repo only")
+            .accessibilityValue(state == .plain ? "repo only" : state == .hidden ? "repo and token" : "not shown")
             .accessibilityIdentifier("repoQRCode")
             Spacer()
         }
@@ -118,10 +146,21 @@ struct RepoQRView: View {
 
 /// Hosts `content` in a secure text field's canvas, which iOS leaves out of
 /// screenshots and screen recordings (the same layer that hides a password
-/// field). Not a public API for this: if the canvas is not found, the content
-/// is shown plainly (the app-switcher cover and the recording check above
-/// still apply).
+/// field). Not a public API for this: RepoQRView checks `isAvailable` first
+/// and draws no token QR without it (review 25.4 D-L6); should the canvas
+/// still be missing here, an empty view is returned, never the content.
 struct ScreenshotHidden<Content: View>: UIViewRepresentable {
+    /// Whether a secure text field has the canvas this relies on. UI tests:
+    /// `-uiTestNoScreenshotHiding YES` makes it false (Debug builds only).
+    @MainActor static var isAvailable: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "uiTestNoScreenshotHiding") { return false }
+        #endif
+        let field = UITextField()
+        field.isSecureTextEntry = true
+        return field.subviews.first != nil
+    }
+
     @ViewBuilder let content: () -> Content
 
     final class Coordinator {
@@ -136,7 +175,7 @@ struct ScreenshotHidden<Content: View>: UIViewRepresentable {
         context.coordinator.host = host
         let field = UITextField()
         field.isSecureTextEntry = true
-        guard let canvas = field.subviews.first else { return host.view }
+        guard let canvas = field.subviews.first else { return UIView() }
         canvas.subviews.forEach { $0.removeFromSuperview() }
         canvas.isUserInteractionEnabled = false
         host.view.translatesAutoresizingMaskIntoConstraints = false

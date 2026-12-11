@@ -157,6 +157,8 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
 /// for `id` ("" when not listed). They differ when someone changed the record.
 struct OwnMachine: Decodable, Equatable, Sendable {
     let id: String
+    /// Signed vaults (review 25.4): the v2 code, which also covers this
+    /// device's own signing key (when it holds one).
     let code: String
     /// The machine QR payload (`nvolt://machine?id=..&fp=..`), built by Go.
     let link: String
@@ -164,13 +166,18 @@ struct OwnMachine: Decodable, Equatable, Sendable {
     let vaultCode: String
     /// Signed vaults (25.4): this device's own signing key (from its local
     /// seed) and the one its machine file in the vault publishes; "" otherwise.
-    /// A member vouching for this device compares `signingFP` with its
-    /// confirmation dialog.
     let signingFP: String
     let vaultSigningFP: String
+    /// Signed vaults (review 25.4 D-M3): Go's signing state: "ok" (the vault
+    /// publishes this device's own signing key), "mismatch", "not-in-vault",
+    /// "none" (no local copy), "unreadable" (the copy does not open); ""
+    /// in an unsigned vault. Every state but "ok" means: nobody may vouch
+    /// for this device. `warning` is Go's explanation ("" for "ok").
+    let signing: String
+    let warning: String
 
     enum CodingKeys: String, CodingKey {
-        case id, code, link
+        case id, code, link, signing, warning
         case inVault = "in_vault"
         case vaultCode = "vault_code"
         case signingFP = "signing_fp"
@@ -178,7 +185,7 @@ struct OwnMachine: Decodable, Equatable, Sendable {
     }
 
     init(id: String, code: String, link: String, inVault: Bool, vaultCode: String, signingFP: String = "",
-         vaultSigningFP: String = "") {
+         vaultSigningFP: String = "", signing: String = "", warning: String = "") {
         self.id = id
         self.code = code
         self.link = link
@@ -186,6 +193,8 @@ struct OwnMachine: Decodable, Equatable, Sendable {
         self.vaultCode = vaultCode
         self.signingFP = signingFP
         self.vaultSigningFP = vaultSigningFP
+        self.signing = signing
+        self.warning = warning
     }
 
     init(from decoder: Decoder) throws {
@@ -197,11 +206,23 @@ struct OwnMachine: Decodable, Equatable, Sendable {
         vaultCode = try c.decodeIfPresent(String.self, forKey: .vaultCode) ?? ""
         signingFP = try c.decodeIfPresent(String.self, forKey: .signingFP) ?? ""
         vaultSigningFP = try c.decodeIfPresent(String.self, forKey: .vaultSigningFP) ?? ""
+        signing = try c.decodeIfPresent(String.self, forKey: .signing) ?? ""
+        warning = try c.decodeIfPresent(String.self, forKey: .warning) ?? ""
     }
 
     var recordMatches: Bool { inVault && vaultCode == code }
-    /// The vault's signing block is this device's own key (true when there is nothing to compare).
-    var signingMatches: Bool { signingFP.isEmpty || vaultSigningFP.isEmpty || signingFP == vaultSigningFP }
+    /// A signed vault (Go reports a signing state only there).
+    var signedVault: Bool { !signing.isEmpty }
+    /// Signed vaults: a member may vouch for this device only in state "ok"
+    /// (replaces the older `signingMatches`, which passed a device without
+    /// its own signing key: review 25.4 D-M3).
+    var signingOK: Bool { signing == "ok" }
+    /// The warning "This device's code" shows for the signing state (signed
+    /// vaults, any state but "ok"); Go's text, or a fallback if it sent none.
+    var signingWarning: String? {
+        guard signedVault, !signingOK else { return nil }
+        return warning.isEmpty ? "This device's signing key is not the vault's (\(signing)): do not let anyone vouch for it." : warning
+    }
 }
 
 /// Signing-key fingerprints as the apps show them: the first 12 characters
@@ -311,9 +332,13 @@ struct GrantInfo: Decodable, Equatable, Sendable {
     let signingFP: String
     let publicKeyFP: String
     let pqFP: String
+    /// The record's machine code (review 25.4: v2 in signed vaults, covering
+    /// `signingFP` too): the device must show the same code, and the app
+    /// passes the code the user confirmed to GrantSigned / Vouch.
+    let code: String
 
     enum CodingKeys: String, CodingKey {
-        case id, hostname, status, readmit
+        case id, hostname, status, readmit, code
         case needsVouch = "needs_vouch"
         case signingFP = "signing_fp"
         case publicKeyFP = "public_key_fp"
@@ -321,7 +346,7 @@ struct GrantInfo: Decodable, Equatable, Sendable {
     }
 
     init(id: String, hostname: String, status: String, needsVouch: Bool, readmit: Bool, signingFP: String,
-         publicKeyFP: String, pqFP: String) {
+         publicKeyFP: String, pqFP: String, code: String = "") {
         self.id = id
         self.hostname = hostname
         self.status = status
@@ -330,6 +355,7 @@ struct GrantInfo: Decodable, Equatable, Sendable {
         self.signingFP = signingFP
         self.publicKeyFP = publicKeyFP
         self.pqFP = pqFP
+        self.code = code
     }
 
     init(from decoder: Decoder) throws {
@@ -342,6 +368,7 @@ struct GrantInfo: Decodable, Equatable, Sendable {
         signingFP = try c.decodeIfPresent(String.self, forKey: .signingFP) ?? ""
         publicKeyFP = try c.decodeIfPresent(String.self, forKey: .publicKeyFP) ?? ""
         pqFP = try c.decodeIfPresent(String.self, forKey: .pqFP) ?? ""
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
     }
 }
 
@@ -621,10 +648,14 @@ protocol VaultClient: Sendable {
     /// What the vouch confirmation shows for `machineID` (no unlock).
     func grantInfo(_ repoID: String, machineID: String) async throws -> GrantInfo
     /// Grant; `allowVouch` only after the user confirmed the vouch dialog.
+    /// `code`: the machine code the user confirmed on the device (review
+    /// 25.4); Go writes a vouch only when it is the code of the machine file
+    /// at the time of the write.
     func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,
-                     allowVouch: Bool) async throws
-    /// Vouches for a pending machine's signing key (needs an unlocked environment). Local until Push.
-    func vouch(_ repoID: String, machineID: String) async throws
+                     allowVouch: Bool, code: String) async throws
+    /// Vouches for a pending machine's signing key (needs an unlocked
+    /// environment). `code` as for grantSigned. Local until Push.
+    func vouch(_ repoID: String, machineID: String, code: String) async throws
 }
 
 extension VaultClient {
@@ -660,6 +691,16 @@ enum VaultErrorText {
     static let notTrusted = ["not trusted yet", "confirm the vault ID first"]
 
     static func isSignedVault(_ text: String) -> Bool { text.contains(signedVault) }
+
+    /// Review 25.4: the clone holds a symbolic link, or a pinned vault's
+    /// layout (org / project) changed in git. Every operation on the repo
+    /// fails until it is removed and added again.
+    static let repoBroken = ["symbolic link in the repository", "vault layout changed"]
+    static func isRepoBroken(_ text: String) -> Bool { repoBroken.contains { text.contains($0) } }
+    /// The hint shown below those errors (the same on Android).
+    static let repoBrokenHint = "This device's copy of the repo cannot be used as it is: remove the repo and add it again "
+        + "(fix the repository on a computer first, unless the change was intended). The app cannot remove a single repo "
+        + "yet: uninstalling it removes every repo and this device's keys."
     static func isNotTrusted(_ text: String) -> Bool { notTrusted.contains { text.contains($0) } }
 }
 
