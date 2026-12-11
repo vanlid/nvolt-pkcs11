@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/iluxav/nvolt/internal/git"
 	"github.com/iluxav/nvolt/internal/keyprovider"
@@ -125,10 +126,24 @@ func createSignedVault(vaultPath string, mi *types.MachineInfo, keys *machineKey
 		return "", err
 	}
 	if err := vaultops.Apply(ch); err != nil {
-		return "", err
+		return "", err // Apply restores what it wrote
 	}
 	if err := pinVaultID(vaultPath, id); err != nil {
-		return "", err
+		// Review B-L3: no signed vault without this machine's pin. Every
+		// file Apply wrote is new (a fresh vault): remove them again.
+		var left []string
+		for _, w := range ch.Writes {
+			if w.Remove {
+				continue
+			}
+			if rerr := os.Remove(w.Path); rerr != nil && !os.IsNotExist(rerr) {
+				left = append(left, w.Path)
+			}
+		}
+		if len(left) > 0 {
+			return "", fmt.Errorf("pinning the new vault ID failed: %w (could not remove %s; delete them before running init again)", err, strings.Join(left, ", "))
+		}
+		return "", fmt.Errorf("pinning the new vault ID failed, nothing was created: %w", err)
 	}
 	return id, nil
 }
@@ -348,10 +363,17 @@ func initLocalModeFor(pending *pendingMachine, opts initOpts) (err error) {
 		defer keys.close()
 		ui.Step("Creating signed vault")
 		if err := vault.InitializeVaultDirectory(vaultPath); err != nil {
+			_ = os.RemoveAll(vaultPath) // did not exist before this run
 			return fmt.Errorf("failed to initialize vault directory: %w", err)
 		}
 		id, err := createSignedVault(vaultPath, mi, keys)
 		if err != nil {
+			// Review B-L3: the directory did not exist before this run;
+			// left behind, the next init would take it for an existing
+			// vault and continue unsigned.
+			if rerr := os.RemoveAll(vaultPath); rerr != nil {
+				return fmt.Errorf("%w (could not remove %s: %v; delete it before running init again)", err, vaultPath, rerr)
+			}
 			return err
 		}
 		printSignedCreated(id)

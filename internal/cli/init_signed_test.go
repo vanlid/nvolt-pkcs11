@@ -153,3 +153,39 @@ func TestUnsignedFlagOnExistingVaultRefused(t *testing.T) {
 		}
 	})
 }
+
+// Review B-L3: when pinning the new vault ID fails, init leaves no signed
+// vault behind, and a later init succeeds.
+func TestInitLocalPinFailureCreatesNothing(t *testing.T) {
+	f := newSignedBareFixture(t, false)
+	hp, err := vault.GetHomePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	trustDir := filepath.Join(hp.Root, "trust")
+	if err := os.RemoveAll(trustDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(trustDir, []byte("not a directory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.initVault(initOpts{})
+	if err == nil || !strings.Contains(err.Error(), "nothing was created") {
+		t.Fatalf("init with a broken trust store: %v\n%s", err, out)
+	}
+	// Nothing at all is left: a leftover vault directory would make the next
+	// init continue as an existing, unsigned vault.
+	if _, err := os.Stat(filepath.Join(f.projDir, ".nvolt")); !os.IsNotExist(err) {
+		t.Fatalf("vault directory left behind: %v", err)
+	}
+	if err := os.Remove(trustDir); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.initVault(initOpts{})
+	if err != nil {
+		t.Fatalf("init after fixing the trust store: %v\n%s", err, out)
+	}
+	if f.trustStore().Pinned() == "" || !strings.Contains(out, "Signed vault created") {
+		t.Fatalf("second init did not create a signed vault:\n%s", out)
+	}
+}
