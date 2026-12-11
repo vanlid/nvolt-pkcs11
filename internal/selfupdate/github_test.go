@@ -40,6 +40,33 @@ func TestGitHubReleases(t *testing.T) {
 	if a := rels[0].Assets; len(a) != 1 || a[0].Name != "release.json" || !strings.HasSuffix(a[0].URL, "/release.json") {
 		t.Fatalf("assets = %+v", a)
 	}
+	if rels[0].HTMLURL != "https://github.com/pqvolt/pqvolt/releases/tag/v1.0.25.3-rc1" || rels[1].HTMLURL != "" {
+		t.Fatalf("html_url = %q, %q", rels[0].HTMLURL, rels[1].HTMLURL)
+	}
+}
+
+// L3 (rc1 review): the release page is kept only when it is exactly
+// https://github.com/<repo>/releases/tag/<tag>.
+func TestReleasePage(t *testing.T) {
+	const ok = "https://github.com/pqvolt/pqvolt/releases/tag/v1.0.25.3-rc1"
+	if got := releasePage("pqvolt/pqvolt", "v1.0.25.3-rc1", ok); got != ok {
+		t.Fatalf("good page dropped: %q", got)
+	}
+	for _, u := range []string{
+		"",
+		"https://evil.example/pqvolt/pqvolt/releases/tag/v1.0.25.3-rc1",
+		"http://github.com/pqvolt/pqvolt/releases/tag/v1.0.25.3-rc1",
+		"https://github.com/evil/pqvolt/releases/tag/v1.0.25.3-rc1",
+		"https://github.com/pqvolt/pqvolt/releases/tag/v1.0.25.3-rc2",
+		ok + "/../../../x",
+		ok + "?x=1",
+		"https://github.com.evil.example/pqvolt/pqvolt/releases/tag/v1.0.25.3-rc1",
+		"javascript:alert(1)",
+	} {
+		if got := releasePage("pqvolt/pqvolt", "v1.0.25.3-rc1", u); got != "" {
+			t.Errorf("%q kept as %q", u, got)
+		}
+	}
 }
 
 func TestGitHubReleasesErrors(t *testing.T) {
@@ -113,14 +140,23 @@ func TestHTTPSOnlyRedirect(t *testing.T) {
 		}
 		return r
 	}
-	if err := httpsOnlyRedirect(req("https://objects.githubusercontent.com/x"), []*http.Request{req("https://github.com/a")}); err != nil {
-		t.Errorf("https redirect refused: %v", err)
+	for _, u := range []string{"https://objects.githubusercontent.com/x", "https://release-assets.githubusercontent.com/x?sig=1", "https://github.com/pqvolt/pqvolt/releases/download/v1/x"} {
+		if err := httpsOnlyRedirect(req(u), []*http.Request{req("https://github.com/a")}); err != nil {
+			t.Errorf("%s refused: %v", u, err)
+		}
+	}
+	// L3 (rc1 review): only GitHub's download hosts.
+	for _, u := range []string{"https://evil.example/x", "https://githubusercontent.com/x", "https://objects.githubusercontent.com.evil.example/x",
+		"https://objects.githubusercontent.com:8443/x", "https://user@objects.githubusercontent.com/x", "https://api.github.com/x", "https://www.github.com/x"} {
+		if err := httpsOnlyRedirect(req(u), []*http.Request{req("https://github.com/a")}); err == nil {
+			t.Errorf("redirect to %s followed", u)
+		}
 	}
 	if err := httpsOnlyRedirect(req("http://objects.githubusercontent.com/x"), []*http.Request{req("https://github.com/a")}); err == nil {
 		t.Error("http redirect followed")
 	}
 	via := make([]*http.Request, 5)
-	if err := httpsOnlyRedirect(req("https://x/y"), via); err == nil {
+	if err := httpsOnlyRedirect(req("https://github.com/y"), via); err == nil {
 		t.Error("sixth redirect followed")
 	}
 }

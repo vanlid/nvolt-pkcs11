@@ -42,7 +42,7 @@ type Release struct {
 	Name       string
 	Draft      bool
 	Prerelease bool
-	HTMLURL    string
+	HTMLURL    string // https://github.com/<repo>/releases/tag/<tag>, or "" (any other URL is dropped)
 	Assets     []ReleaseAsset
 }
 
@@ -94,8 +94,18 @@ func NewGitHub() *GitHub {
 	}
 }
 
-// httpsOnlyRedirect follows at most 5 redirects, all to https URLs (GitHub
-// redirects downloads to its asset storage; never to plain http).
+// redirectHosts are the hosts a release download may be redirected to:
+// github.com and GitHub's asset storage (L3 of the rc1 review). The sha256
+// in the signed release.json protects the bytes anyway; this keeps a
+// download from being sent anywhere else.
+var redirectHosts = map[string]bool{
+	"github.com":                           true,
+	"objects.githubusercontent.com":        true,
+	"release-assets.githubusercontent.com": true,
+}
+
+// httpsOnlyRedirect follows at most 5 redirects, all to https URLs on
+// redirectHosts (default port only).
 func httpsOnlyRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 5 {
 		return fmt.Errorf("stopped after %d redirects", len(via))
@@ -103,7 +113,20 @@ func httpsOnlyRedirect(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("refusing a redirect to %s (not https)", req.URL.Redacted())
 	}
+	if req.URL.User != nil || req.URL.Port() != "" || !redirectHosts[req.URL.Host] {
+		return fmt.Errorf("refusing a redirect to %s (not a GitHub download host)", req.URL.Redacted())
+	}
 	return nil
+}
+
+// releasePage is a release's html_url when it is exactly
+// https://github.com/<repo>/releases/tag/<tag> (the CLI prints it, the iOS
+// app opens it), else "".
+func releasePage(repo, tag, url string) string {
+	if tag != "" && url == "https://github.com/"+repo+"/releases/tag/"+tag {
+		return url
+	}
+	return ""
 }
 
 const maxReleasesJSON = 16 << 20
@@ -155,7 +178,7 @@ func (g *GitHub) Releases(ctx context.Context) ([]Release, error) {
 	}
 	out := make([]Release, 0, len(raw))
 	for _, r := range raw {
-		rel := Release{Tag: r.TagName, Name: r.Name, Draft: r.Draft, Prerelease: r.Prerelease, HTMLURL: r.HTMLURL}
+		rel := Release{Tag: r.TagName, Name: r.Name, Draft: r.Draft, Prerelease: r.Prerelease, HTMLURL: releasePage(g.Repo, r.TagName, r.HTMLURL)}
 		for _, a := range r.Assets {
 			rel.Assets = append(rel.Assets, ReleaseAsset{Name: a.Name, URL: a.URL, Size: a.Size})
 		}
