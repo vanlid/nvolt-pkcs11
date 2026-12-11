@@ -10,6 +10,7 @@ import (
 	"github.com/iluxav/nvolt/internal/git"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 	"github.com/iluxav/nvolt/pkg/core/dotenv"
 	"github.com/spf13/cobra"
 )
@@ -203,9 +204,8 @@ func runPull(environment string, projects []string, write bool) error {
 		if environment != "default" {
 			envFile = fmt.Sprintf(".env.%s", environment)
 		}
-		err := os.WriteFile(envFile, []byte(output), 0o600) // secrets: owner only (review 25.4 B-L4)
-		if err != nil {
-			return fmt.Errorf("failed to write .env file: %w", err)
+		if err := writeEnvFile(envFile, output); err != nil {
+			return err
 		}
 		ui.Success("%s", fmt.Sprintf("Written to %s", ui.Cyan(envFile)))
 	} else {
@@ -214,6 +214,28 @@ func runPull(environment string, projects []string, write bool) error {
 		fmt.Print(output)
 	}
 
+	return nil
+}
+
+// writeEnvFile writes the pulled secrets to envFile with mode 0600. A
+// symbolic link (or anything but a regular file) there is refused: a cloned
+// repo could ship .env as a link to a tracked or world-readable file. The
+// file is replaced atomically, so an existing file's looser mode does not
+// stay (review rc1 M10).
+func writeEnvFile(envFile, output string) error {
+	if fi, err := os.Lstat(envFile); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symbolic link: not writing secrets through it (remove the link first)", envFile)
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file: not writing secrets there", envFile)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("failed to check %s: %w", envFile, err)
+	}
+	if err := atomicfile.Write(envFile, []byte(output), 0o600, 0o700); err != nil {
+		return fmt.Errorf("failed to write .env file: %w", err)
+	}
 	return nil
 }
 
