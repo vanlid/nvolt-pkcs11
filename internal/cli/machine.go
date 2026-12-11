@@ -193,6 +193,9 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 		}
 		ui.Success("Repository up to date")
 	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
+	}
 
 	// Resolve the machine's public key: from --pubkey/--pkcs11 if given,
 	// otherwise generate a fresh software keypair (the original behavior).
@@ -336,6 +339,9 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 			return fmt.Errorf("failed to pull latest changes: %w", err)
 		}
 		ui.Success("Repository up to date")
+	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
 	}
 
 	rootPaths := vault.GetVaultPaths(vaultPath, "")
@@ -628,6 +634,9 @@ func runMachineList() error {
 			ui.Warning("%s", fmt.Sprintf("Could not pull %s, showing the local copy (may be out of date): %v", repoPath, firstLine(err.Error())))
 		}
 	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		ui.Warning("%s", firstLine(err.Error()))
+	}
 
 	// List machines (machines are at root level)
 	paths := vault.GetVaultPaths(vaultPath, "")
@@ -691,6 +700,10 @@ func runMachineGrant(machineID, environment, project string) error {
 			}
 			project = detectedProject
 		}
+	}
+
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
 	}
 
 	// Get vault paths

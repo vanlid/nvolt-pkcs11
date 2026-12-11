@@ -3,7 +3,10 @@ package cli
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/iluxav/nvolt/internal/git"
@@ -82,5 +85,66 @@ func TestVaultAcceptRewriteFindsTheRewrittenOrgVault(t *testing.T) {
 	}
 	if err := git.SafePull(f.vaultPath); err != nil {
 		t.Fatalf("pull after accept: %v", err)
+	}
+}
+
+// S0 in project vaults (user ruling 2026-12-11): a project vault in a git repo
+// whose default branch was rewritten and followed with plain git is refused by
+// pull and push; accept-rewrite moves only the mark (HEAD and files stay).
+func TestProjectVaultRewriteRefusedUntilAccepted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("not verified on Windows yet; the rule itself is covered by internal/git there")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	gitCfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(gitCfg, []byte("[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gitCfg)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	f := newLocalUpgradeFixture(t)
+	if out, err := upgrade(t, "auto", false); err != nil {
+		t.Fatalf("upgrade: %v\n%s", err, out)
+	}
+	repo := filepath.Dir(f.vaultPath)
+	bare := filepath.Join(t.TempDir(), "app.git")
+	gitRun(t, filepath.Dir(bare), "init", "--bare", bare)
+	gitRun(t, repo, "init")
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-m", "app with vault")
+	gitRun(t, repo, "remote", "add", "origin", bare)
+	gitRun(t, repo, "push", "-u", "origin", "main")
+	gitRun(t, repo, "fetch", "origin") // origin/main; no origin/HEAD (fallback)
+
+	if out, err := captureStdout(func() error { return runPull("prod", nil, false) }); err != nil || !strings.Contains(out, "FOO=bar-prod") {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+
+	other := filepath.Join(t.TempDir(), "other")
+	gitRun(t, filepath.Dir(other), "clone", bare, other)
+	gitRun(t, other, "commit", "--amend", "-m", "rewritten")
+	gitRun(t, other, "push", "--force", "origin", "HEAD")
+	gitRun(t, repo, "fetch", "origin")
+	gitRun(t, repo, "reset", "--hard", "origin/main") // the user's git follows
+
+	if _, err := captureStdout(func() error { return runPull("prod", nil, false) }); !errors.Is(err, git.ErrHistoryRewritten) {
+		t.Fatalf("pull: want ErrHistoryRewritten, got %v", err)
+	}
+	if _, err := captureStdout(func() error { return runPush("", "prod", "", []string{"NEW=1"}, false) }); !errors.Is(err, git.ErrHistoryRewritten) {
+		t.Fatalf("push: want ErrHistoryRewritten, got %v", err)
+	}
+	head := gitRun(t, repo, "rev-parse", "HEAD")
+	out, err := captureStdout(func() error { return runVaultAcceptRewrite(true) })
+	if err != nil || !strings.Contains(out, "app with vault") || !strings.Contains(out, "files stay as they are") {
+		t.Fatalf("accept: %v\n%s", err, out)
+	}
+	if gitRun(t, repo, "rev-parse", "HEAD") != head {
+		t.Fatal("accept-rewrite moved HEAD")
+	}
+	if out, err := captureStdout(func() error { return runPull("prod", nil, false) }); err != nil || !strings.Contains(out, "FOO=bar-prod") {
+		t.Fatalf("pull after accept: %v\n%s", err, out)
 	}
 }

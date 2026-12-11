@@ -69,6 +69,12 @@ func runPull(environment string, projects []string, write bool) error {
 		ui.Success("Repository up to date")
 	}
 
+	for _, p := range projectsToLoad {
+		if err := checkProjectHistory(p.VaultPath); err != nil {
+			return err
+		}
+	}
+
 	// Load this machine's decrypter ONCE for the whole pull: for a PKCS#11
 	// machine this opens a single token session (one PIN entry) reused across
 	// every project's unwrap, rather than one session per project.

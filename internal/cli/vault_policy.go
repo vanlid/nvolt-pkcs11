@@ -78,6 +78,9 @@ func runVaultPolicy(scheme string, set bool) (err error) {
 		}
 	}
 
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
+	}
 	cur, err := model.LoadPolicy(dir)
 	if err != nil {
 		return err
