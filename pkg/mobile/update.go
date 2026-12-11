@@ -20,8 +20,10 @@ import (
 // releases, and for each release of a channel the app follows that can be
 // newer, verify release.json.sig with the family's compiled-in keys BEFORE
 // release.json is read, then pick a strictly higher build (never a
-// downgrade, never across families). A newer release with a release.json
-// that does not verify fails the whole check; nothing older is tried.
+// downgrade, never across families). Releases are read newest first: a
+// release.json that does not verify, met before any release verified, fails
+// the whole check (nothing older is tried); below a verified one it is only
+// listed as skipped.
 //
 // The app's identity (family, base, build, commit) comes from its build
 // config; the channel (stable or rc, release family only) is the app's

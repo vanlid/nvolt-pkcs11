@@ -561,3 +561,65 @@ func TestDownloadVerified(t *testing.T) {
 		t.Fatal("empty plan accepted")
 	}
 }
+
+// M3 (rc1 review): newest tag first, stop at the first verified candidate;
+// an older release that does not verify is Skipped once a newer one
+// verified (a rotated-out key), and the newest one still fails closed.
+func TestCheckNewestFirstAndKeyRotation(t *testing.T) {
+	ctx := context.Background()
+	oldKey, newKey := testOtherKey, testReleaseKey // the binary trusts only newKey
+	t.Run("up to date on the newest; an older release signed with the old key is skipped", func(t *testing.T) {
+		src := &fakeSource{}
+		src.addRelease(rel{tag: "v1.0.25.3-rc1", base: "1.0.25.3", n: 20, bins: bins(20), signer: oldKey})
+		src.addRelease(rel{tag: "v1.0.25.3-rc2", base: "1.0.25.3", n: 25, bins: bins(25), signer: newKey})
+		p, err := newUpdater(t, src, "1.0.25.3", 25, release.FamilyRelease, release.RC, release.VariantPlain).Check(ctx)
+		if err != nil || p.UpdateAvailable() {
+			t.Fatalf("%+v %v", p, err)
+		}
+		if len(p.Skipped) != 1 || !strings.HasPrefix(p.Skipped[0], "v1.0.25.3-rc1: ") || !strings.Contains(p.Skipped[0], "older than v1.0.25.3-rc2") {
+			t.Fatalf("skipped = %q", p.Skipped)
+		}
+	})
+	t.Run("the newest is the update; older releases are not even read", func(t *testing.T) {
+		src := &fakeSource{}
+		src.addRelease(rel{tag: "v1.0.25.3-rc2", base: "1.0.25.3", n: 25, bins: bins(25), signer: newKey})
+		src.addRelease(rel{tag: "v1.0.25.3-rc1", base: "1.0.25.3", n: 20, bins: bins(20), signer: oldKey})
+		src.addRelease(rel{tag: "v1.0.25.2", base: "1.0.25.2", n: 10, bins: bins(10), signer: oldKey})
+		p, err := newUpdater(t, src, "1.0.25.2", 10, release.FamilyRelease, release.RC, release.VariantPlain).Check(ctx)
+		if err != nil || p.Release.Tag != "v1.0.25.3-rc2" || len(p.Skipped) != 0 {
+			t.Fatalf("%+v %v", p, err)
+		}
+		for _, u := range src.fetched {
+			if !strings.Contains(u, "/v1.0.25.3-rc2/") {
+				t.Fatalf("read %s", u)
+			}
+		}
+	})
+	t.Run("the newest does not verify: the whole check fails, whatever the listing order", func(t *testing.T) {
+		src := &fakeSource{}
+		src.addRelease(rel{tag: "v1.0.25.3-rc3", base: "1.0.25.3", n: 30, bins: bins(30), signer: oldKey})
+		src.addRelease(rel{tag: "v1.0.25.3-rc2", base: "1.0.25.3", n: 25, bins: bins(25), signer: newKey})
+		src.releases[0], src.releases[1] = src.releases[1], src.releases[0]
+		_, err := newUpdater(t, src, "1.0.25.3", 20, release.FamilyRelease, release.RC, release.VariantPlain).Check(ctx)
+		if !errors.Is(err, release.ErrBadReleaseSig) || !strings.Contains(err.Error(), "release v1.0.25.3-rc3") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("signature uploaded, release.json not yet: skipped, the older one is used", func(t *testing.T) {
+		src := &fakeSource{}
+		src.addRelease(rel{tag: "v1.0.25.3-rc1", base: "1.0.25.3", n: 20, bins: bins(20)})
+		src.addRelease(rel{tag: "v1.0.25.3-rc2", base: "1.0.25.3", n: 25, bins: bins(25)})
+		r := &src.releases[1]
+		var kept []ReleaseAsset
+		for _, a := range r.Assets {
+			if a.Name != release.ManifestName {
+				kept = append(kept, a)
+			}
+		}
+		r.Assets = kept
+		p, err := newUpdater(t, src, "1.0.25.3", 10, release.FamilyRelease, release.RC, release.VariantPlain).Check(ctx)
+		if err != nil || p.Release.Tag != "v1.0.25.3-rc1" || len(p.Skipped) != 1 || !strings.Contains(p.Skipped[0], "v1.0.25.3-rc2: no release.json") {
+			t.Fatalf("%+v %v", p, err)
+		}
+	})
+}

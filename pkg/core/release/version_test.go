@@ -130,3 +130,25 @@ func TestFollows(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareTags(t *testing.T) {
+	// Newest first.
+	order := []string{"v1.0.26", "v1.0.25.3", "v1.0.25.3-rc10", "v1.0.25.3-rc2", "v1.0.25.3-rc1", "v1.0.25.2-p11", "v1.0.25.2-rc3"}
+	for i := range order {
+		for j := range order {
+			want := 0
+			switch {
+			case i < j:
+				want = 1
+			case i > j:
+				want = -1
+			}
+			if got := CompareTags(order[i], order[j]); got != want {
+				t.Errorf("CompareTags(%s, %s) = %d, want %d", order[i], order[j], got, want)
+			}
+		}
+	}
+	if CompareTags("dev", "dev") != 0 || CompareTags("nightly", "v1.0.1-rc1") != -1 || CompareTags("v1.0.1-rc1", "nightly") != 1 {
+		t.Error("dev or an unknown tag misordered")
+	}
+}

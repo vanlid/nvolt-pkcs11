@@ -25,6 +25,7 @@ package release
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -192,4 +193,46 @@ func ParseTag(tag string) (Channel, string, bool) {
 		return Stable, m[1], true
 	}
 	return "", "", false
+}
+
+// CompareTags orders two release tags by how new they are: by base, then a
+// stable (v<base>, v<base>-p11: promoted from an rc) above every rc of its
+// base, then the higher rc number. dev equals dev; tags that do not parse
+// sort below every valid one.
+func CompareTags(a, b string) int {
+	ra, okA := tagRank(a)
+	rb, okB := tagRank(b)
+	switch {
+	case !okA && !okB:
+		return 0
+	case !okA:
+		return -1
+	case !okB:
+		return 1
+	}
+	if c := compareBase(ra.base, rb.base); c != 0 {
+		return c
+	}
+	return signum(ra.n - rb.n)
+}
+
+type tagRankT struct {
+	base []int
+	n    int // rc number; stable and dev: above every rc
+}
+
+func tagRank(tag string) (tagRankT, bool) {
+	if tag == DevTag {
+		return tagRankT{n: math.MaxInt}, true
+	}
+	if m := rcTagRE.FindStringSubmatch(tag); m != nil {
+		b, err := parseBase(m[1])
+		n, err2 := strconv.Atoi(m[2])
+		return tagRankT{base: b, n: n}, err == nil && err2 == nil
+	}
+	if m := stableTagRE.FindStringSubmatch(tag); m != nil {
+		b, err := parseBase(m[1])
+		return tagRankT{base: b, n: math.MaxInt}, err == nil
+	}
+	return tagRankT{}, false
 }

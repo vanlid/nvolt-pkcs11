@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 
 	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/iluxav/nvolt/pkg/core/sign"
@@ -53,19 +54,24 @@ type Plan struct {
 // UpdateAvailable reports whether the plan has a release to pull.
 func (p *Plan) UpdateAvailable() bool { return p != nil && p.Manifest != nil }
 
-// Check lists the releases and, for each release of a channel this binary
-// follows that can be newer, downloads its release.json and release.json.sig
-// and checks them with release.VerifyWithKeys (the signature with u.Keys
-// BEFORE release.json is read, then that it is for that very release). The
-// verified releases go through release.Candidates (strictly higher build,
-// a promoted stable before the rc of the same build), and the first that has
-// a binary of this platform and variant is picked.
+// Check lists the releases and walks those of a channel this binary follows
+// that can be newer, newest tag first (release.CompareTags). For each it
+// downloads release.json and release.json.sig and checks them with
+// release.VerifyWithKeys (the signature with u.Keys BEFORE release.json is
+// read, then that it is for that very release). The first verified release
+// that is a candidate (release.Candidates: strictly higher build) and has a
+// file to pull (the CLI binary of Platform and Variant, or Pick) is the
+// update; nothing older is read.
 //
-// Fail closed: a release with a release.json but no valid signature, or a
-// signed release.json for another release, is an error for the whole check,
-// never a fall back to an older release. A newer release without
-// release.json (not signed yet, or published before self-update existed) or
-// without this platform/variant is listed in Plan.Skipped.
+// Fail closed for what it would install: a release with a release.json that
+// does not verify (no or a bad signature, or a signed release.json of
+// another release), met before any release verified, is an error for the
+// whole check, never a fall back to an older release. Once a newer release
+// has verified, an older one that does not verify (signed with a rotated-out
+// key, say) can never be the update and is listed in Plan.Skipped (M3 of the
+// rc1 review). A release without release.json (not signed yet: the signer
+// uploads release.json.sig first; or published before self-update existed)
+// or without this platform/variant is listed in Plan.Skipped too.
 func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 	if len(u.Keys) == 0 {
 		return nil, errors.New("self-update: no trusted release-signing key")
@@ -76,8 +82,7 @@ func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 	}
 	plan := &Plan{Current: u.Current, Family: u.Family, Channel: release.Effective(u.Family, u.Setting)}
 	seen := map[string]bool{}
-	byManifest := map[*release.Manifest]Release{}
-	var verified []*release.Manifest
+	var todo []Release
 	for _, r := range rels {
 		if r.Draft || seen[r.Tag] {
 			continue
@@ -90,22 +95,32 @@ func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 		if ch != release.Dev && release.CompareBase(base, u.Current.Base) < 0 {
 			continue // an older base can hold no newer build
 		}
+		todo = append(todo, r)
+	}
+	sort.SliceStable(todo, func(i, j int) bool { return release.CompareTags(todo[i].Tag, todo[j].Tag) > 0 })
+	pick := u.Pick
+	if pick == nil {
+		pick = func(m *release.Manifest) (release.Asset, error) { return m.CLIAsset(u.Platform, u.Variant) }
+	}
+	newestVerified := ""
+	for _, r := range todo {
 		if _, ok := r.Asset(release.ManifestName); !ok {
 			plan.Skipped = append(plan.Skipped, r.Tag+": no release.json (not signed yet, or published before self-update existed)")
 			continue
 		}
 		m, err := u.manifest(ctx, r)
 		if err != nil {
-			return nil, fmt.Errorf("release %s: %w; not updating", r.Tag, err)
+			if newestVerified == "" {
+				return nil, fmt.Errorf("release %s: %w; not updating", r.Tag, err)
+			}
+			plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: %v (older than %s, which verified)", r.Tag, err, newestVerified))
+			continue
 		}
-		byManifest[m] = r
-		verified = append(verified, m)
-	}
-	for _, m := range release.Candidates(u.Current, u.Family, u.Setting, verified) {
-		r := byManifest[m]
-		pick := u.Pick
-		if pick == nil {
-			pick = func(m *release.Manifest) (release.Asset, error) { return m.CLIAsset(u.Platform, u.Variant) }
+		if newestVerified == "" {
+			newestVerified = r.Tag
+		}
+		if len(release.Candidates(u.Current, u.Family, u.Setting, []*release.Manifest{m})) == 0 {
+			continue // not newer than this build
 		}
 		a, err := pick(m)
 		if err != nil {

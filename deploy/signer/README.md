@@ -83,7 +83,9 @@ into pqvolt (`pkg/core/release/keys.go`).
      `release.json` and writes it in `release-json.sh`'s exact layout), in a
      process without the GitHub token or the ntfy secrets;
   3. checks the new signature (`pqvolt release-key verify --key`) and uploads
-     `release.json` and `release.json.sig` when the published ones differ.
+     `release.json.sig`, then `release.json` (clients skip a release without
+     `release.json`, so none sees one without its signature) when the published
+     ones differ.
      Signing is deterministic: a later pass rebuilds the same bytes, so a pass
      that died between the uploads is completed, and a replaced file is put back
      (alert "release.json replaced"). Neither file is listed in `SHA256SUMS`

@@ -106,8 +106,10 @@ file with its kind, sha256 and size. `pqvolt self-update` (and, next, the apps) 
 
 self-update verifies the signature **before** it reads `release.json`, then that it is for the
 release it was downloaded from and of a channel the binary follows, takes only a strictly higher
-build, and checks the downloaded binary's size and sha256 against it. A missing or bad signature stops
-the update; nothing older is tried. Check a signature yourself with a pqvolt binary:
+build, and checks the downloaded binary's size and sha256 against it. Releases are read newest first:
+a missing or bad signature on the newest release stops the update (nothing older is tried); an older
+release that does not verify, below one that did (a rotated-out key), is only listed as skipped. A
+release without `release.json` yet is skipped (the signer uploads `release.json.sig` first). Check a signature yourself with a pqvolt binary:
 
 ```bash
 pqvolt release-key verify --family release release.json   # pqvolt-dev releases: --family dev

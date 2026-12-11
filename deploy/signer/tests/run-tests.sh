@@ -208,6 +208,7 @@ run_once || bad "signer exited non-zero"
 a=$(assets v1.0.25.2-rc2)
 check "release.json and release.json.sig uploaded" test -s "$a/release.json" -a -s "$a/release.json.sig"
 check "release.json.sig verifies with the release key" pqvolt release-key verify --key "$RKEY" "$a/release.json"
+check "release.json.sig uploaded before release.json" test "$(grep -E 'UPLOAD v1.0.25.2-rc2 release\.json' "$MOCK_GH_DIR/uploads.log" | cut -d' ' -f3 | tr '\n' ' ')" = "release.json.sig release.json "
 sha=$(sha256sum "$a/$SIGNED" | cut -d' ' -f1)
 check "release.json lists the signed APK (sha256, size)" jq -e --arg s "$sha" --argjson z "$(wc -c <"$a/$SIGNED")" \
   'any(.assets[]; .name == "pqvolt-android.apk" and .sha256 == $s and .size == $z and .kind == "app" and .variant == "signed")' "$a/release.json"

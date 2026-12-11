@@ -143,8 +143,9 @@ What it checks: each release's `release.json` (the build, and every file with it
 `release.json.sig`, a hybrid signature (Ed25519 + ML-DSA-65, both must verify) by **pqvolt's release key**, which lives
 on the maintainer's signing machine, not on GitHub; `pqvolt-dev` trusts only the separate dev key that signs dev builds.
 The public keys are compiled into the binary. The signature is checked before `release.json` is read; then that it
-belongs to that release, then the downloaded binary's size and sha256. A missing or bad signature stops the update
-(nothing older is tried). See [Verifying a release](SECURITY.md#verifying-a-release).
+belongs to that release, then the downloaded binary's size and sha256. Releases are read newest first: a bad signature
+on the newest one stops the update (nothing older is tried); an older release with a bad signature, below one that
+verified, is only listed as skipped. See [Verifying a release](SECURITY.md#verifying-a-release).
 
 It downloads the build of the same platform and variant as the running binary (`pqvolt-<os>-<arch>`, `-no-pkcs11-static`
 or `-tpm-static`) and replaces the binary in place (a symlink such as the `nvolt` alias is followed; on Windows the

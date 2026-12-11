@@ -68,8 +68,8 @@ func TestSelfUpdateReplacesARealBinary(t *testing.T) {
 			sum := sha256.Sum256(newBytes)
 			b, _ := release.ParseBuild("1.0.25.3", "6", fmt.Sprintf("%040x", 6))
 			m := &release.Manifest{Release: tc.tag, Channel: ch, Build: b, Assets: []release.Asset{{
-				Name: "pqvolt-" + selfupdate.Platform(), Kind: release.KindCLI, Platform: selfupdate.Platform(),
-				Variant: selfupdate.BuildVariant(), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(newBytes))}}}
+				Name: "pqvolt-linux-amd64", Kind: release.KindCLI, Platform: "linux-amd64",
+				Variant: release.VariantPlain, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(newBytes))}}}
 			rj := m.Marshal()
 			sig, err := release.SignReleaseJSON(tc.key, rj)
 			if err != nil {
@@ -115,7 +115,8 @@ func TestSelfUpdateReplacesARealBinary(t *testing.T) {
 			var out bytes.Buffer
 			code, err := runSelfUpdate(context.Background(), &out, selfUpdateOptions{
 				base: "v1.0.25.3", build: "5", commit: fmt.Sprintf("%040x", 5), source: gh,
-				keys: []sign.PublicKey{tc.key.Public()}, exe: exe, home: t.TempDir()})
+				keys: []sign.PublicKey{tc.key.Public()}, exe: exe, home: t.TempDir(),
+				platform: "linux-amd64", variant: release.VariantPlain}) // the name release.json allows; the bytes are this host's build
 			if err != nil || code != 0 {
 				t.Fatalf("self-update: %d %v\n%s", code, err, out.String())
 			}

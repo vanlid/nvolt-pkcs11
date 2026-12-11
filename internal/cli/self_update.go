@@ -33,6 +33,7 @@ type selfUpdateOptions struct {
 	keys                []sign.PublicKey // trusted signing keys (nil = the family's compiled-in ones)
 	exe                 string           // the binary to replace ("" = the running one)
 	home                string           // the pqvolt home ("" = vault.GetHomePaths)
+	platform, variant   string           // the binary to pull ("" = this binary's; tests)
 }
 
 var (
@@ -65,8 +66,11 @@ signing machine, not on GitHub. The public keys are compiled into pqvolt
 (pqvolt-dev trusts only the dev key that signs the dev builds). self-update
 verifies the signature before it reads release.json, then that release.json
 is for that release, then the downloaded binary's sha256, and replaces the
-binary in place. A missing or bad signature stops the update: nothing older
-is tried. It only runs when you run it: there is no background check.
+binary in place. Releases are read newest first: a bad signature on the
+newest release stops the update (nothing older is tried); an older release
+with a bad signature, below one that verified, is only listed as skipped. A
+release without release.json yet (not signed yet) is skipped. It only runs
+when you run it: there is no background check.
 
 --check prints what would be pulled and exits 0 when up to date, 10 when an
 update is available, 1 on an error. It downloads only release.json and
@@ -189,8 +193,14 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 		Current:  cur,
 		Family:   fam,
 		Setting:  setting,
-		Platform: selfupdate.Platform(),
-		Variant:  selfupdate.BuildVariant(),
+		Platform: o.platform,
+		Variant:  o.variant,
+	}
+	if u.Platform == "" {
+		u.Platform = selfupdate.Platform()
+	}
+	if u.Variant == "" {
+		u.Variant = selfupdate.BuildVariant()
 	}
 	ch := release.Effective(fam, setting)
 	fmt.Fprintf(out, "This pqvolt: %s, %s family, channel %s, %s %s build, %s\n",

@@ -58,10 +58,10 @@ func releaseServer(t *testing.T, rels ...testRelease) *selfupdate.GitHub {
 		sum := sha256.Sum256(bin)
 		ch, _, _ := release.ParseTag(r.tag)
 		rj := fmt.Sprintf(`{"schema": 2, "release": %q, "channel": %q, "base": %q, "build": %d, "commit": %q, "assets": [
-		  {"name": "pqvolt-test", "kind": "cli", "platform": %q, "variant": %q, "sha256": %q, "size": %d}]}`,
-			r.tag, ch, r.base, r.n, testCommit(r.n), selfupdate.Platform(), selfupdate.BuildVariant(), hex.EncodeToString(sum[:]), len(bin))
+		  {"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": %q, "size": %d}]}`,
+			r.tag, ch, r.base, r.n, testCommit(r.n), hex.EncodeToString(sum[:]), len(bin))
 		base := srv.URL + "/pqvolt/pqvolt/releases/download/" + r.tag + "/"
-		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/pqvolt-test"] = bin
+		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/pqvolt-linux-amd64"] = bin
 		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/release.json"] = []byte(rj)
 		k := suReleaseKey
 		if ch == release.Dev {
@@ -74,8 +74,8 @@ func releaseServer(t *testing.T, rels ...testRelease) *selfupdate.GitHub {
 		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/release.json.sig"] = sig
 		list = append(list, fmt.Sprintf(`{"tag_name": %q, "name": %q, "html_url": "https://github.com/pqvolt/pqvolt/releases/tag/%s",
 		  "assets": [{"name": "release.json", "browser_download_url": %q}, {"name": "release.json.sig", "browser_download_url": %q},
-		  {"name": "pqvolt-test", "browser_download_url": %q}]}`,
-			r.tag, r.tag, r.tag, base+"release.json", base+"release.json.sig", base+"pqvolt-test"))
+		  {"name": "pqvolt-linux-amd64", "browser_download_url": %q}]}`,
+			r.tag, r.tag, r.tag, base+"release.json", base+"release.json.sig", base+"pqvolt-linux-amd64"))
 	}
 	mux.HandleFunc("/repos/pqvolt/pqvolt/releases", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("[" + strings.Join(list, ",") + "]"))
@@ -116,7 +116,8 @@ func suOpts(t *testing.T, gh *selfupdate.GitHub, name string) selfUpdateOptions 
 		k = suDevKey
 	}
 	return selfUpdateOptions{base: "v1.0.25.1", build: "5", commit: testCommit(5), source: gh,
-		keys: []sign.PublicKey{k.Public()}, exe: fakeExe(t, name), home: t.TempDir()}
+		keys: []sign.PublicKey{k.Public()}, exe: fakeExe(t, name), home: t.TempDir(),
+		platform: "linux-amd64", variant: release.VariantPlain}
 }
 
 func TestSelfUpdateCheckAndChannelSetting(t *testing.T) {
@@ -129,7 +130,7 @@ func TestSelfUpdateCheckAndChannelSetting(t *testing.T) {
 		t.Fatalf("code %d, err %v; output:\n%s", code, err, out.String())
 	}
 	for _, want := range []string{"v1.0.25.1 (build 5, g0000000)", "release family, channel stable",
-		"Update available: v1.0.25.2 (build 10, g0000000), release v1.0.25.2-p11", "pqvolt-test", "sha256"} {
+		"Update available: v1.0.25.2 (build 10, g0000000), release v1.0.25.2-p11", "pqvolt-linux-amd64", "sha256"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}

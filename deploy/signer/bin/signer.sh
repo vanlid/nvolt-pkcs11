@@ -282,7 +282,8 @@ apk_main() {
 # process that sees neither the GitHub token nor the ntfy secrets. Signing is
 # deterministic, so a pass rebuilds both files from the attested input and
 # uploads only when the published ones differ (an earlier pass that died
-# between uploads, or a replaced file, is repaired; a repair is alerted).
+# between uploads, or a replaced file, is repaired; a repair is alerted). The
+# signature is uploaded before release.json.
 release_json_main() {
   has "$UNSIGNED_JSON_ASSET" || { log "$tag: no $UNSIGNED_JSON_ASSET (released before release.json signing), nothing to sign"; return 0; }
   [ -f "$RELEASE_KEY" ] || {
@@ -346,9 +347,12 @@ release_json_main() {
     log "$tag: $JSON_ASSET is signed and current ($jsha)"
     return 0
   fi
-  gh release upload "$tag" "$w/rjout/$JSON_ASSET" -R "$REPO" --clobber
+  # The signature first: clients use a release only once release.json is
+  # there, so a release is never seen with release.json but without its
+  # signature (M3 of the rc1 review).
   gh release upload "$tag" "$w/rjout/$JSON_SIG_ASSET" -R "$REPO" --clobber
-  log "$tag: uploaded $JSON_ASSET ($jsha) and $JSON_SIG_ASSET${signed_apk:+ (lists $SIGNED_ASSET)}"
+  gh release upload "$tag" "$w/rjout/$JSON_ASSET" -R "$REPO" --clobber
+  log "$tag: uploaded $JSON_SIG_ASSET and $JSON_ASSET ($jsha)${signed_apk:+ (lists $SIGNED_ASSET)}"
   if [ -n "$had" ]; then
     alert "$tag" "pqvolt signer: $tag release.json replaced" "a published $JSON_ASSET or $JSON_SIG_ASSET differed from what the signer signs and was replaced ($jsha); check the release"
   else
