@@ -100,7 +100,9 @@ curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 ```
 
 The script picks the release asset for your OS and architecture, checks it against the release's `SHA256SUMS`,
-installs it as `pqvolt` in `/usr/local/bin` and adds `nvolt` as an alias (a symlink; a copy on Windows). It prints
+installs it as `pqvolt` in `/usr/local/bin` and adds `nvolt` as an alias (a symlink; a copy on Windows). On macOS it also
+installs `pqvolt-se`, the Secure Enclave helper, next to `pqvolt` (checked against the same `SHA256SUMS`; releases before
+1.0.25.3-rc1 have none, and the installer says so). It prints
 the version of the binary it just installed, and warns when another `pqvolt` comes first in your `PATH`. Release assets
 carry GitHub build attestations; see [Verifying a release](SECURITY.md#verifying-a-release).
 
@@ -149,9 +151,19 @@ verified, is only listed as skipped. See [Verifying a release](SECURITY.md#verif
 
 It downloads the build of the same platform and variant as the running binary (`pqvolt-<os>-<arch>`, `-no-pkcs11-static`
 or `-tpm-static`) and replaces the binary in place (a symlink such as the `nvolt` alias is followed; on Windows the
-running `pqvolt.exe` is renamed to `pqvolt.exe.old`, removed by the next update, and the `nvolt.exe` copy next to it is
-not updated). The macOS Secure Enclave helper `pqvolt-se` is built from source and not touched. It runs only when you run
-it: no automatic or background checks. The install directory must be writable: for `/usr/local/bin` run
+running `pqvolt.exe` is renamed to `pqvolt.exe.old`, removed by the next update). It also replaces what the release
+installed next to it, and nothing else:
+
+- macOS: `pqvolt-se` (the Secure Enclave helper), when it is there as a file: the release's `pqvolt-se-darwin-<arch>`,
+  checked against the same signed `release.json` (sha256 and size). A `pqvolt-se` that is a symlink (your own build) is
+  left alone, with a note.
+- Windows: `nvolt.exe` (or `pqvolt.exe`, when you run `nvolt.exe self-update`), but only when it is a byte-for-byte copy
+  of the binary being replaced, as `install.sh` makes it; another `nvolt.exe` (an older binary, say) is left alone, with a
+  note.
+- The `nvolt` alias on Linux and macOS is a symlink: nothing to do.
+
+Every file is downloaded and verified before any is replaced, and they are replaced together: if one fails, the ones
+already replaced are put back. It runs only when you run it: no automatic or background checks. The install directory must be writable: for `/usr/local/bin` run
 `sudo pqvolt self-update`. Releases before 1.0.25.3 have no `release.json` and are skipped (listed in the output);
 install those with `install.sh`.
 
@@ -165,6 +177,7 @@ Download from the [Releases](https://github.com/pqvolt/pqvolt/releases) page if 
 | `pqvolt-linux-<arch>-no-pkcs11-static` | software keys only, fully static pure-Go binary (Alpine/scratch/musl containers). No PKCS#11. |
 | `pqvolt-linux-<arch>-tpm-static` | fully static, with wolfPKCS11 linked in (built-in TPM module). |
 | `wolfpkcs11-tpm-linux-<arch>.so`, `wolfpkcs11-tpm-windows-<arch>.dll` | the TPM module as a separate file (the default binary already embeds it). |
+| `pqvolt-se-darwin-<arch>` | the macOS Secure Enclave helper (`machine init --secure-enclave`); install it as `pqvolt-se` next to `pqvolt` (`install.sh` does). Ad-hoc signed, no Apple developer signature: install it with `install.sh` or `curl`, since a browser download is quarantined and macOS then refuses to run it. |
 | `pqvolt-android.apk`, `pqvolt-ios.ipa` | the [mobile apps](#mobile-apps) (the APK is signed after the release is published; until then only `pqvolt-android-unsigned.apk` is there). |
 | `release.json`, `SHA256SUMS`, `install.sh` | what [`self-update`](#updating) reads (version, channel, sha256 of every file), the checksums, the installer |
 
@@ -192,7 +205,8 @@ make install-embedded
 # Fully static, TPM-only binary (Linux/musl; needs prebuilt static archives, see build/pkcs11/README.md):
 make build-tpm
 
-# macOS Secure Enclave helper (needed for machine init --secure-enclave), placed next to pqvolt:
+# macOS Secure Enclave helper (needed for machine init --secure-enclave; install.sh installs the released one),
+# placed next to pqvolt:
 make pqvolt-se
 ```
 
@@ -510,7 +524,8 @@ pqvolt machine init --privkey key.pem                  # an existing RSA PEM key
 pqvolt machine init --pkcs11                           # the key already on a token (RSA or EC P-256/P-384)
 ```
 
-The Secure Enclave variant needs the `pqvolt-se` helper next to `pqvolt` (`make pqvolt-se`) and an unlocked login keychain;
+The Secure Enclave variant needs the `pqvolt-se` helper next to `pqvolt` (`install.sh` installs it on macOS; from source:
+`make pqvolt-se`) and an unlocked login keychain;
 it creates a hybrid machine in one go. An existing identity is never replaced. Add the machine to a vault afterwards with
 `pqvolt init` / `pqvolt join` and ask a machine with access to grant it.
 

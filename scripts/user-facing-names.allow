@@ -120,7 +120,11 @@ internal/keyprovider/seal_fido2_ctap.go :: MakeCredential\(rpID, "nvolt" :: KEEP
 internal/testhome/testhome.go :: nvolt-testhome-guard- :: KEEP: test temp directory prefix, not user-facing
 internal/cli/self_update.go :: \(and the nvolt alias\) :: install.sh's nvolt alias follows releases like pqvolt
 internal/selfupdate/decide.go :: NameAlias   = "nvolt" :: the alias install name self-update recognises
-README.md :: `nvolt.exe` copy :: KEEP: the Windows alias file next to pqvolt.exe that self-update also refreshes
+README.md :: `nvolt\.exe( self-update)?` :: KEEP: file name of the Windows alias copy next to pqvolt.exe, which self-update also replaces (U16)
+SECURITY.md :: `nvolt\.exe` copy :: KEEP: file name of the Windows alias copy self-update also replaces (U16)
+docs/docs.html :: <code>nvolt\.exe</code> :: KEEP: file name of the Windows alias copy self-update also replaces (U16)
+internal/cli/self_update.go :: nvolt\.exe :: KEEP: file name of the Windows alias copy self-update also replaces (U16)
+internal/cli/self_update.go :: The nvolt alias on Linux and macOS :: KEEP: names the alias symlink install.sh makes (U16)
 SECURITY.md :: `pqvolt` and `nvolt` never do :: KEEP: names the alias install name that never trusts the dev key
 install.sh :: no nvolt alias :: KEEP: says that the dev install has no nvolt alias
 pkg/core/release/manifest.go :: nvolt-windows :: KEEP: asset name of the alias binary in release.json
