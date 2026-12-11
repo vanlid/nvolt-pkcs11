@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# pqvolt-signer: signs attested release APKs (pull model; see ../README.md).
+# pqvolt-signer: signs attested release APKs and each release's release.json
+# (pull model; see ../README.md).
 #
 #   signer.sh [--listen] the service: a full check at start, on every ntfy
 #                        trigger (coalesced: at most one per $TRIGGER_MIN_GAP s)
@@ -141,7 +142,46 @@ release_main() {
   # rc releases are GitHub prereleases (v1.0.25.2-rc1) and are signed too.
   if [ "$(jq -r '.prerelease' <<<"$rel")" = true ]; then prerelease=" (prerelease)"; fi
   has() { jq -e --arg n "$1" 'any(.assets[]; .name == $n)' <<<"$rel" >/dev/null; }
-  has "$UNSIGNED_ASSET" || { log "$tag: no $UNSIGNED_ASSET, skipped"; return 0; }
+
+  # 1. the APK (when the release has one), 2. release.json (when release.yml
+  # published release-unsigned.json): it lists the signed APK, so it is made
+  # after step 1.
+  signed_apk=""
+  if has "$UNSIGNED_ASSET"; then
+    apk_main
+  else
+    log "$tag: no $UNSIGNED_ASSET, no APK to sign"
+  fi
+  release_json_main
+}
+
+# verify_attested <file> <sha256>: built by $SIGNER_WORKFLOW of $REPO from
+# refs/tags/$tag on a GitHub-hosted runner (gh, then gh's JSON again). Never
+# sign when this fails.
+verify_attested() {
+  local f=$1 fsha=$2 name; name=$(basename "$1")
+  if ! gh attestation verify "$f" --repo "$REPO" \
+       --signer-workflow "$REPO/$SIGNER_WORKFLOW" --source-ref "refs/tags/$tag" \
+       --deny-self-hosted-runners --format json >"$w/att.json" 2>"$w/att.err"; then
+    sed 's/^/  gh: /' "$w/att.err"
+    refuse "attestation verification failed for $name ($fsha): $(tr '\n' ' ' <"$w/att.err" | cut -c1-300)"
+  fi
+  # Defense in depth on gh's JSON (fails closed if the format ever changes).
+  if ! jq -e --arg ref "refs/tags/$tag" --arg repo "https://github.com/$REPO" \
+        --arg wf "https://github.com/$REPO/$SIGNER_WORKFLOW@refs/tags/$tag" --arg sha "$fsha" '
+        length > 0 and all(.[]; .verificationResult as $v | $v.signature.certificate as $c |
+          $c.sourceRepositoryRef == $ref and $c.sourceRepositoryURI == $repo and
+          $c.buildSignerURI == $wf and $c.runnerEnvironment == "github-hosted" and
+          any($v.statement.subject[]; .digest.sha256 == $sha))' "$w/att.json" >/dev/null; then
+    refuse "attestation for $name ($fsha) does not name $REPO/$SIGNER_WORKFLOW@refs/tags/$tag on a GitHub-hosted runner"
+  fi
+}
+
+# ---------------------------------------------------------------- the APK
+# apk_main: verify the tag's unsigned APK, sign it (or accept the one signed
+# earlier), keep SHA256SUMS right. Sets signed_apk to the signed file.
+apk_main() {
+  local got
 
   # SHA256SUMS of the release (may be absent; then one is created).
   mkdir -p "$w/sums" "$w/new" "$w/in"
@@ -167,21 +207,7 @@ release_main() {
 
   # Provenance: built by $SIGNER_WORKFLOW of $REPO from refs/tags/$tag on a
   # GitHub-hosted runner. Never sign when this fails.
-  if ! gh attestation verify "$apk" --repo "$REPO" \
-       --signer-workflow "$REPO/$SIGNER_WORKFLOW" --source-ref "refs/tags/$tag" \
-       --deny-self-hosted-runners --format json >"$w/att.json" 2>"$w/att.err"; then
-    sed 's/^/  gh: /' "$w/att.err"
-    refuse "attestation verification failed for $UNSIGNED_ASSET ($usha): $(tr '\n' ' ' <"$w/att.err" | cut -c1-300)"
-  fi
-  # Defense in depth on gh's JSON (fails closed if the format ever changes).
-  if ! jq -e --arg ref "refs/tags/$tag" --arg repo "https://github.com/$REPO" \
-        --arg wf "https://github.com/$REPO/$SIGNER_WORKFLOW@refs/tags/$tag" --arg sha "$usha" '
-        length > 0 and all(.[]; .verificationResult as $v | $v.signature.certificate as $c |
-          $c.sourceRepositoryRef == $ref and $c.sourceRepositoryURI == $repo and
-          $c.buildSignerURI == $wf and $c.runnerEnvironment == "github-hosted" and
-          any($v.statement.subject[]; .digest.sha256 == $sha))' "$w/att.json" >/dev/null; then
-    refuse "attestation for $UNSIGNED_ASSET ($usha) does not name $REPO/$SIGNER_WORKFLOW@refs/tags/$tag on a GitHub-hosted runner"
-  fi
+  verify_attested "$apk" "$usha"
   local listed; listed=$(sums_line_for "$UNSIGNED_ASSET")
   if [ -n "$listed" ] && [ "$listed" != "$usha" ]; then
     refuse "$UNSIGNED_ASSET ($usha) does not match the release's $SUMS_ASSET ($listed)"
@@ -204,6 +230,7 @@ release_main() {
       *)      refuse "$SUMS_ASSET on $tag lists a different sha256 for $SIGNED_ASSET than the uploaded file ($sha)" ;;
     esac
     mark_done
+    signed_apk="$w/in/$SIGNED_ASSET"
     return 0
   fi
 
@@ -223,8 +250,72 @@ release_main() {
   log "$tag: uploaded $SIGNED_ASSET ($sha)"
   update_sums
   mark_done
-  log "$tag: done"
+  signed_apk="$w/new/$SIGNED_ASSET"
+  log "$tag: APK done"
   ntfy "pqvolt $tag signed" default white_check_mark,android "pqvolt $tag$prerelease signed: $SIGNED_ASSET sha256 $sha"
+}
+
+# ---------------------------------------------------------------- release.json
+# release_json_main: user ruling 3 (2026-12-11), "use our own hybrid
+# signature". release.yml publishes a tag's release.json as
+# $UNSIGNED_JSON_ASSET (attested by the tag run). Here it is verified like the
+# APK (attestation for refs/tags/$tag, the release named $tag), the signed
+# APK of step 1 is added (name, sha256, size), and the result is published as
+# $JSON_ASSET with $JSON_SIG_ASSET, signed with the release key
+# ($RELEASE_KEY, in the data volume; `pqvolt release-key sign`, which signs
+# only a valid release.json). The key is used by a process that sees neither
+# the GitHub token nor the ntfy secrets. Signing is deterministic, so a pass
+# rebuilds both files from the attested input and uploads only when the
+# published ones differ (an earlier pass that died between uploads, or a
+# replaced file, is repaired; a repair is alerted).
+release_json_main() {
+  has "$UNSIGNED_JSON_ASSET" || { log "$tag: no $UNSIGNED_JSON_ASSET (released before release.json signing), nothing to sign"; return 0; }
+  [ -f "$RELEASE_KEY" ] || {
+    alert "$tag" "pqvolt signer error ($tag)" "release key $RELEASE_KEY is missing; $JSON_ASSET not signed (see README, release key)"
+    exit 4
+  }
+  mkdir -p "$w/rj" "$w/rjout" "$w/pub"
+  gh release download "$tag" -R "$REPO" -p "$UNSIGNED_JSON_ASSET" -D "$w/rj"
+  local u="$w/rj/$UNSIGNED_JSON_ASSET" ush rel_in
+  [ -s "$u" ] || refuse "downloaded $UNSIGNED_JSON_ASSET is empty"
+  ush=$(sha256 "$u")
+  verify_attested "$u" "$ush"
+  rel_in=$(jq -r '.release // ""' "$u" 2>/dev/null) || refuse "$UNSIGNED_JSON_ASSET is not JSON"
+  [ "$rel_in" = "$tag" ] || refuse "$UNSIGNED_JSON_ASSET is for release '$rel_in', not $tag"
+  if jq -e --arg n "$SIGNED_ASSET" 'any(.assets[]; .name == $n)' "$u" >/dev/null; then
+    refuse "$UNSIGNED_JSON_ASSET already lists $SIGNED_ASSET"
+  fi
+  local add=()
+  if [ -n "$signed_apk" ]; then add=(--add "$signed_apk"); fi
+  env -u GH_TOKEN -u GITHUB_TOKEN -u NTFY_TOPIC -u PQVOLT_SIGNER_TOPIC -u NTFY_AUTH \
+    pqvolt release-key sign --key "$RELEASE_KEY" --from "$u" ${add[@]+"${add[@]}"} "$w/rjout/$JSON_ASSET" >/dev/null ||
+    refuse "pqvolt release-key sign refused $UNSIGNED_JSON_ASSET"
+  pqvolt release-key verify --key "$RELEASE_KEY" "$w/rjout/$JSON_ASSET" >/dev/null ||
+    refuse "the new $JSON_ASSET.sig does not verify"
+  local jsha; jsha=$(sha256 "$w/rjout/$JSON_ASSET")
+
+  # Up to date already?
+  local had="" same=1 f
+  for f in "$JSON_ASSET" "$JSON_SIG_ASSET"; do
+    if has "$f"; then
+      gh release download "$tag" -R "$REPO" -p "$f" -D "$w/pub"
+      cmp -s "$w/pub/$f" "$w/rjout/$f" || { same=""; had=1; }
+    else
+      same=""
+    fi
+  done
+  if [ -n "$same" ]; then
+    log "$tag: $JSON_ASSET is signed and current ($jsha)"
+    return 0
+  fi
+  gh release upload "$tag" "$w/rjout/$JSON_ASSET" -R "$REPO" --clobber
+  gh release upload "$tag" "$w/rjout/$JSON_SIG_ASSET" -R "$REPO" --clobber
+  log "$tag: uploaded $JSON_ASSET ($jsha) and $JSON_SIG_ASSET${signed_apk:+ (lists $SIGNED_ASSET)}"
+  if [ -n "$had" ]; then
+    alert "$tag" "pqvolt signer: $tag release.json replaced" "a published $JSON_ASSET or $JSON_SIG_ASSET differed from what the signer signs and was replaced ($jsha); check the release"
+  else
+    ntfy "pqvolt $tag release.json signed" default white_check_mark "pqvolt $tag$prerelease: $JSON_ASSET sha256 $jsha signed with the release key"
+  fi
 }
 
 # mark_done: the done marker holds the signed APK's sha256 ($sha), which
@@ -273,21 +364,32 @@ pass_main() {
     return 1
   fi
   mkdir -p "$STATE_DIR/done"
-  local list tag unsigned signed rc n=0 errors=0
+  local list tag unsigned signed ujson jsig work rc n=0 errors=0
   if ! list=$(gh api --paginate "repos/$REPO/releases?per_page=100" | jq -rs \
-       --arg u "$UNSIGNED_ASSET" --arg s "$SIGNED_ASSET" '
+       --arg u "$UNSIGNED_ASSET" --arg s "$SIGNED_ASSET" --arg uj "$UNSIGNED_JSON_ASSET" --arg js "$JSON_SIG_ASSET" '
        add // [] | .[] | select(.draft | not) | select(.tag_name | startswith("v")) |
-       [.tag_name, (any(.assets[]; .name == $u)), (any(.assets[]; .name == $s))] | @tsv'); then
+       [.tag_name, (any(.assets[]; .name == $u)), (any(.assets[]; .name == $s)),
+        (any(.assets[]; .name == $uj)), (any(.assets[]; .name == $js))] | @tsv'); then
     alert "list" "pqvolt signer error" "listing releases of $REPO failed, see container logs"
     return 1
   fi
-  while IFS=$'\t' read -r tag unsigned signed; do
-    [ -n "$tag" ] && [ "$unsigned" = true ] || continue
-    if [ "$signed" = true ] && [ -e "$STATE_DIR/done/$tag" ]; then
-      check_done "$tag" && continue
-      log "$tag: $SUMS_ASSET no longer lists the signed sha256 recorded when it was done; checking it again"
-      rm -f "$STATE_DIR/done/$tag"
+  while IFS=$'\t' read -r tag unsigned signed ujson jsig; do
+    [ -n "$tag" ] || continue
+    work=""
+    if [ "$unsigned" = true ]; then
+      if [ "$signed" = true ] && [ -e "$STATE_DIR/done/$tag" ]; then
+        if ! check_done "$tag"; then
+          log "$tag: $SUMS_ASSET no longer lists the signed sha256 recorded when it was done; checking it again"
+          rm -f "$STATE_DIR/done/$tag"
+          work=1
+        fi
+      else
+        work=1
+      fi
     fi
+    # release.json not signed yet.
+    if [ "$ujson" = true ] && [ "$jsig" != true ]; then work=1; fi
+    [ -n "$work" ] || continue
     n=$((n + 1))
     rc=0
     "$SELF" --release "$tag" || rc=$?

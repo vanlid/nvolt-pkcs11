@@ -68,7 +68,9 @@ reset() {
   : >"$MOCK_NTFY_DIR/connects.log"; : >"$MOCK_CURL_ARGV"; : >"$T/listen.log"
   sed -e 's|^REPO=.*|REPO=test-org/test-repo|' \
       -e "s|^EXPECTED_CERT=.*|EXPECTED_CERT=$TEST_CERT|" \
-      -e 's|^NTFY_SERVER=.*|NTFY_SERVER=https://ntfy.test|' /etc/signer/signer.conf >"$SIGNER_CONF"
+      -e 's|^NTFY_SERVER=.*|NTFY_SERVER=https://ntfy.test|' \
+      -e "s|^RELEASE_KEY=.*|RELEASE_KEY=$T/release-key/release.key|" /etc/signer/signer.conf >"$SIGNER_CONF"
+  RKEY=$T/release-key/release.key
   printf 'GH_TOKEN=%s\nNTFY_TOPIC=%s\nPQVOLT_SIGNER_TOPIC=%s\n' "$TOKEN" "$TOPIC" "$TRIGGER" >"$MOCK_VAULT/pqvolt-signer.env"
   printf 'ANDROID_KEYSTORE_B64=%s\nANDROID_KEYSTORE_PASSWORD=testpass\n' "$(base64 -w0 "$KS")" \
     >"$MOCK_VAULT/nvolt-android-signing.env"
@@ -169,6 +171,78 @@ run_once || bad "signer exited non-zero"
 run_once || bad "re-check exited non-zero"
 check "empty marker: re-checked without uploads" test "$(uploads)" = "$u"
 check "empty marker: now holds the sha256" test "$(cat "$STATE_DIR/done/v1.0.42")" = "$(sha256sum "$(assets v1.0.42)/$SIGNED" | cut -d' ' -f1)"
+
+echo "3d. release.json: rebuilt with the signed APK, signed with the release key"
+# mk_json <tag> <base>: release.yml's release-unsigned.json for the release's
+# current assets (SHA256SUMS order, sizes).
+mk_json() {
+  local a; a=$(assets "$1")
+  {
+    printf '{"schema": 2, "release": "%s", "channel": "%s", "base": "%s", "build": 77, "commit": "%s", "assets": [' \
+      "$1" "$(case $1 in *-rc*) echo rc ;; *) echo stable ;; esac)" "$2" 5b1e9b1c0ffee0000000000000000000000000aa
+    local first=1 sum name
+    while read -r sum name; do
+      [ -n "$first" ] || printf ','
+      first=""
+      printf '{"name": "%s", "kind": "file", "sha256": "%s", "size": %s}' "$name" "$sum" "$(wc -c <"$a/$name")"
+    done < <(LC_ALL=C sort -k2 "$a/SHA256SUMS")
+    printf ']}\n'
+  } >"$a/release-unsigned.json"
+}
+reset; mkdir -p "$(dirname "$RKEY")"
+pqvolt release-key generate --out "$RKEY" >"$T/keygen.log"
+KEYSEED=$(sed -n 2p "$RKEY")
+mk_release v1.0.25.2-rc2 true; mk_json v1.0.25.2-rc2 1.0.25.2
+run_once || bad "signer exited non-zero"
+a=$(assets v1.0.25.2-rc2)
+check "release.json and release.json.sig uploaded" test -s "$a/release.json" -a -s "$a/release.json.sig"
+check "release.json.sig verifies with the release key" pqvolt release-key verify --key "$RKEY" "$a/release.json"
+sha=$(sha256sum "$a/$SIGNED" | cut -d' ' -f1)
+check "release.json lists the signed APK (sha256, size)" jq -e --arg s "$sha" --argjson z "$(wc -c <"$a/$SIGNED")" \
+  'any(.assets[]; .name == "pqvolt-android.apk" and .sha256 == $s and .size == $z and .kind == "app" and .variant == "signed")' "$a/release.json"
+check "release.json keeps release-unsigned.json's assets" test "$(jq '.assets | length' "$a/release.json")" = 3
+check "release-unsigned.json attested for the tag" grep -q -- "attestation verify .*release-unsigned.json .*--source-ref refs/tags/v1.0.25.2-rc2" "$MOCK_GH_DIR/calls.log"
+check "SHA256SUMS does not list release.json*" bash -c '! grep -q "release.json" "$0"' "$a/SHA256SUMS"
+check "ntfy 'release.json signed'" grep -q "pqvolt v1.0.25.2-rc2 release.json signed" "$MOCK_CURL_LOG"
+check "the release key never in logs" bash -c '! grep -qF "$0" "$1" "$2"' "$KEYSEED" "$T/out.log" "$MOCK_CURL_LOG"
+u=$(uploads)
+run_once || bad "second run exited non-zero"
+check "signed release: second run uploads nothing" test "$(uploads)" = "$u"
+# A lost signature (pass died between uploads): the same bytes again, no alert.
+rm "$a/release.json.sig"; cp "$a/release.json" "$T/rj.before"
+run_once || bad "repair run exited non-zero"
+check "lost signature re-made" pqvolt release-key verify --key "$RKEY" "$a/release.json"
+check "release.json unchanged (deterministic)" cmp -s "$a/release.json" "$T/rj.before"
+check "no 'replaced' alert for a missing file" test "$(ntfy_count 'release.json replaced')" = 0
+# A replaced release.json (signature kept) is caught once the release is opened again.
+rm "$a/release.json.sig"; printf '{"evil":1}\n' >"$a/release.json"
+run_once || true
+check "replaced release.json restored" cmp -s "$a/release.json" "$T/rj.before"
+check "replacement alerted" test "$(ntfy_count 'release.json replaced')" = 1
+
+echo "3e. release.json without an APK; refusals"
+reset; mkdir -p "$(dirname "$RKEY")"; pqvolt release-key generate --out "$RKEY" >/dev/null
+# no_apk <tag>: a release without the APK (best-effort build failed)
+no_apk() { rm "$(assets "$1")/$UNSIGNED"; (cd "$(assets "$1")" && sha256sum pqvolt-linux-amd64 >SHA256SUMS); }
+mk_release v1.0.43; no_apk v1.0.43
+mk_json v1.0.43 1.0.43
+run_once || bad "signer exited non-zero"
+a=$(assets v1.0.43)
+check "no APK: release.json signed as release.yml made it" bash -c 'pqvolt release-key verify --key "$0" "$1/release.json" >/dev/null && test "$(jq -c .assets "$1/release.json")" = "$(jq -c .assets "$1/release-unsigned.json")"' "$RKEY" "$a"
+reset; mkdir -p "$(dirname "$RKEY")"; pqvolt release-key generate --out "$RKEY" >/dev/null
+mk_release v1.0.44; no_apk v1.0.44; mk_json v1.0.44 1.0.44
+echo fail >"$MOCK_GH_DIR/attest.mode"
+run_once || true
+check "unattested release-unsigned.json: refused, nothing signed" bash -c 'test ! -e "$0/release.json" && grep -q "REFUSED v1.0.44" "$1"' "$(assets v1.0.44)" "$MOCK_CURL_LOG"
+reset; mkdir -p "$(dirname "$RKEY")"; pqvolt release-key generate --out "$RKEY" >/dev/null
+mk_release v1.0.45; no_apk v1.0.45; mk_json v1.0.45 1.0.45
+sed -i 's/"release": "v1.0.45"/"release": "v1.0.46"/' "$(assets v1.0.45)/release-unsigned.json"
+run_once || true
+check "release-unsigned.json of another release: refused" bash -c 'test ! -e "$0/release.json" && grep -q "REFUSED v1.0.45" "$1"' "$(assets v1.0.45)" "$MOCK_CURL_LOG"
+reset   # no key generated
+mk_release v1.0.47; no_apk v1.0.47; mk_json v1.0.47 1.0.47
+run_once || true
+check "missing release key: error alert, nothing signed" bash -c 'test ! -e "$0/release.json" && grep -q "release key .* is missing" "$1"' "$(assets v1.0.47)" "$MOCK_CURL_LOG"
 
 echo "4. attestation verification failure"
 reset; mk_release v1.0.26; echo fail >"$MOCK_GH_DIR/attest.mode"

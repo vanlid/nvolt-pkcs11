@@ -95,7 +95,7 @@ Upstream nvolt continues at [iluxav/nvolt](https://github.com/iluxav/nvolt/relea
 ### Install script
 
 ```bash
-# macOS and Linux (also Git Bash on Windows): latest stable (-p11) release
+# macOS and Linux (also Git Bash on Windows): latest stable release
 curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 ```
 
@@ -104,7 +104,8 @@ installs it as `pqvolt` in `/usr/local/bin` and adds `nvolt` as an alias (a syml
 the version of the binary it just installed, and warns when another `pqvolt` comes first in your `PATH`. Release assets
 carry GitHub build attestations; see [Verifying a release](SECURITY.md#verifying-a-release).
 
-- `PQVOLT_TAG=dev` installs the rolling dev build, `PQVOLT_TAG=<tag>` a specific release (e.g. a release candidate).
+- `PQVOLT_TAG=dev` installs the rolling dev build **as `pqvolt-dev`** (no `nvolt` alias), next to a release install;
+  `PQVOLT_TAG=<tag>` installs a specific release (e.g. a release candidate) as `pqvolt`.
 - `PQVOLT_INSTALL_DIR=<dir>` installs somewhere else.
 - `NVOLT_TAG` / `NVOLT_INSTALL_DIR` are accepted too; `PQVOLT_*` wins.
 
@@ -118,36 +119,40 @@ curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | P
 ### Updating
 
 ```bash
-pqvolt self-update --check   # what would be pulled; exit 0 = up to date, 10 = update available, 1 = error
-pqvolt self-update           # pull it and replace this binary
-pqvolt self-update --channel rc   # a stable binary: include release candidates
+pqvolt self-update --check        # what would be pulled; exit 0 = up to date, 10 = update available, 1 = error
+pqvolt self-update                # pull it and replace this binary
+pqvolt self-update --channel rc   # follow release candidates from now on (saved for this machine)
+pqvolt-dev self-update            # a dev install follows the dev builds
 ```
 
-`self-update` reads the GitHub releases of `pqvolt/pqvolt` (public API, no login) and each release's `release.json`, which
-lists the release's version and channel and every file with its sha256. It downloads the build of the same platform and
-variant as the running binary (`pqvolt-<os>-<arch>`, `-no-pkcs11-static` or `-tpm-static`), checks the sha256 against
-`release.json` and replaces the binary in place (a symlink such as the `nvolt` alias is followed; on Windows the running
-`pqvolt.exe` is renamed to `pqvolt.exe.old`, removed by the next update, and the alias copy next to it is not
-updated). It runs only when you run it: no automatic or background checks.
+Every build is made once, on the `develop` branch; release candidates and stable releases publish the same bytes. So a
+binary knows its **build**, not a channel: `pqvolt --version` prints `v1.0.25.3 (build 1234, gabc1234)`. What it
+follows comes from outside the binary:
 
-Channels, the same for the CLI and the apps:
-
-| This binary | Follows | Gets |
+| Installed as | Channel setting | Gets |
 |---|---|---|
-| stable (`-p11`) | `stable` (default) | newer stable releases |
-| stable | `--channel rc` | newer release candidates and stable releases |
-| release candidate (`-rc<N>`) | `rc` (default) | newer release candidates, or the matching (or a newer) stable |
-| release candidate | `--channel stable` | stable releases only (the matching stable once it is out) |
-| dev (`-dev.<n>.g<sha>`) | `dev` | newer dev builds only |
+| `pqvolt` (and the `nvolt` alias) | `stable` (default) | newer stable releases |
+| `pqvolt` | `rc` (`--channel rc`) | newer release candidates and stable releases |
+| `pqvolt-dev` (`PQVOLT_TAG=dev` with `install.sh`) | none (`--channel` is refused) | newer dev builds |
 
-Never across families (stable/rc vs dev), never a downgrade. Releases before 1.0.25.3 have no `release.json`
-and are skipped (listed in the output); install those with `install.sh`. A binary built from source (version `dev`) is
-not updated. The install directory must be writable: for `/usr/local/bin` run `sudo pqvolt self-update`.
+The channel setting is saved per machine (`self-update.json` in the pqvolt home, `~/.nvolt`). `self-update` only moves
+to a strictly higher build: never a downgrade, never across families, and an rc promoted to stable is the same build
+(up to date). A binary under another name, or built from source (version `dev`), is not updated.
 
-What it checks: the sha256 from `release.json`, fetched over HTTPS from `github.com`; `release.json` itself carries a
-GitHub build attestation. `self-update` does **not** yet verify attestations itself (no Sigstore verifier in the binary);
-to check the provenance of the new binary, run `gh attestation verify "$(command -v pqvolt)" --repo pqvolt/pqvolt` after
-updating (see [Verifying a release](SECURITY.md#verifying-a-release)).
+What it checks: each release's `release.json` (the build, and every file with its sha256 and size) must carry
+`release.json.sig`, a hybrid signature (Ed25519 + ML-DSA-65, both must verify) by **pqvolt's release key**, which lives
+on the maintainer's signing machine, not on GitHub; `pqvolt-dev` trusts only the separate dev key that signs dev builds.
+The public keys are compiled into the binary. The signature is checked before `release.json` is read; then that it
+belongs to that release, then the downloaded binary's size and sha256. A missing or bad signature stops the update
+(nothing older is tried). See [Verifying a release](SECURITY.md#verifying-a-release).
+
+It downloads the build of the same platform and variant as the running binary (`pqvolt-<os>-<arch>`, `-no-pkcs11-static`
+or `-tpm-static`) and replaces the binary in place (a symlink such as the `nvolt` alias is followed; on Windows the
+running `pqvolt.exe` is renamed to `pqvolt.exe.old`, removed by the next update, and the `nvolt.exe` copy next to it is
+not updated). The macOS Secure Enclave helper `pqvolt-se` is built from source and not touched. It runs only when you run
+it: no automatic or background checks. The install directory must be writable: for `/usr/local/bin` run
+`sudo pqvolt self-update`. Releases before 1.0.25.3 have no `release.json` and are skipped (listed in the output);
+install those with `install.sh`.
 
 ### Release assets
 

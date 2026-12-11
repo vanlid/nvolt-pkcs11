@@ -141,7 +141,7 @@ func TestInstallShReplacesOldNvoltBinaryWithAlias(t *testing.T) {
 }
 
 func TestInstallShWindowsCopiesNvoltExe(t *testing.T) {
-	dir, logPath, out, err := runInstallSh(t, "MINGW64_NT-10.0", "x86_64", "pqvolt-windows-amd64.exe", "PQVOLT_TAG=dev", "NVOLT_TAG=v0-ignored")
+	dir, logPath, out, err := runInstallSh(t, "MINGW64_NT-10.0", "x86_64", "pqvolt-windows-amd64.exe", "PQVOLT_TAG=v1.0.25.3-rc1", "NVOLT_TAG=dev")
 	if err != nil {
 		t.Fatalf("install.sh: %v\n%s", err, out)
 	}
@@ -157,8 +157,30 @@ func TestInstallShWindowsCopiesNvoltExe(t *testing.T) {
 		t.Error("nvolt.exe differs from pqvolt.exe")
 	}
 	log, _ := os.ReadFile(logPath)
-	if !strings.Contains(string(log), "/releases/download/dev/pqvolt-windows-amd64.exe\n") {
-		t.Errorf("downloaded %q, want the dev tag (PQVOLT_TAG wins over NVOLT_TAG)", log)
+	if !strings.Contains(string(log), "/releases/download/v1.0.25.3-rc1/pqvolt-windows-amd64.exe\n") {
+		t.Errorf("downloaded %q, want the rc tag (PQVOLT_TAG wins over NVOLT_TAG)", log)
+	}
+}
+
+// The dev build is installed as pqvolt-dev (its self-update follows dev),
+// without the nvolt alias, and never over a release install.
+func TestInstallShDevInstallsPqvoltDev(t *testing.T) {
+	for _, tc := range []struct{ uname, arch, asset, exe string }{
+		{"Linux", "x86_64", "pqvolt-linux-amd64", ""},
+		{"MINGW64_NT-10.0", "x86_64", "pqvolt-windows-amd64.exe", ".exe"},
+	} {
+		dir, _, out, err := runInstallSh(t, tc.uname, tc.arch, tc.asset, "PQVOLT_TAG=dev")
+		if err != nil {
+			t.Fatalf("install.sh: %v\n%s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "pqvolt-dev"+tc.exe)); err != nil {
+			t.Fatalf("pqvolt-dev%s not installed: %v\n%s", tc.exe, err, out)
+		}
+		for _, n := range []string{"pqvolt" + tc.exe, "nvolt" + tc.exe} {
+			if _, err := os.Lstat(filepath.Join(dir, n)); err == nil {
+				t.Errorf("dev install created %s", n)
+			}
+		}
 	}
 }
 
