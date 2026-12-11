@@ -416,8 +416,7 @@ final class AppModel {
         }
         let text = error.localizedDescription
         if VaultErrorText.isHostToken(text) {
-            return UIMessage(text: text + "\n\nCheck this host's token: remove it in Settings, then add the repo again to enter a new one.",
-                             kind: .token)
+            return UIMessage(text: text, kind: .token)
         }
         if VaultErrorText.isToken(text) {
             return UIMessage(text: text + "\n\nCheck the GitHub token in Settings (fine-grained, contents: read/write on this repo).",
@@ -619,7 +618,18 @@ final class AppModel {
             try self.client.setHostToken(host: t.host, username: t.username, token: t.token)
             try self.hostTokenStore.save(t)
             self.hostTokens = try self.hostTokenStore.all().map { HostTokenEntry(host: $0.host, username: $0.username) }
-            let id = try await self.client.addRepo(info.url)
+            let id: String
+            do {
+                id = try await self.client.addRepo(info.url)
+            } catch {
+                // The add failed: the token typed for it is not kept (nothing stored before this add is touched).
+                try? self.hostTokenStore.delete(host: info.host)
+                try? self.client.setHostToken(host: info.host, username: "", token: "")
+                self.hostTokens.removeAll { $0.host == info.host }
+                let m = Self.classify(error, repo: nil)
+                self.message = UIMessage(text: m.text + "\n\nThe token for \(info.host) was not kept.", kind: m.kind)
+                return
+            }
             self.repos = try await self.client.listRepos()
             self.message = UIMessage(text: "Added \(id) and saved the token for \(info.host)", kind: .info)
             try await self.askTrustIfSigned(id)

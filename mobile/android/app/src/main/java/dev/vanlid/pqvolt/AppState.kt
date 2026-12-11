@@ -568,7 +568,20 @@ class AppState(
                 hostTokens.save(t)
             }
             loadHosts()
-            val id = withContext(io) { c.addRepo(info.url) }
+            val id = try {
+                withContext(io) { c.addRepo(info.url) }
+            } catch (e: Exception) {
+                if (e is kotlin.coroutines.cancellation.CancellationException) throw e
+                // The add failed: the token typed for it is not kept (nothing stored before this add is touched).
+                withContext(io) {
+                    hostTokens.delete(info.host)
+                    c.setHostToken(info.host, "", "")
+                }
+                loadHosts()
+                val m = classify(e, null, machineId ?: "<machine-id>")
+                message = m.copy(text = m.text + "\n\nThe token for ${info.host} was not kept.")
+                return@launchOp
+            }
             message = UiMessage("Added $id; token for ${info.host} saved", UiMessage.Kind.INFO)
             loadRepos()
             askTrustIfSigned(id)
@@ -1548,8 +1561,6 @@ class AppState(
             return when {
                 text.contains("biometric:") ->
                     UiMessage("Fingerprint: " + text.substringAfter("biometric:").trim() + ". Nothing was unlocked.", UiMessage.Kind.BIOMETRIC)
-                // A failed add keeps the host token it saved: say how to replace it (as iOS).
-                VaultClient.isHostToken(text) -> UiMessage("$text\n\n${VaultClient.HOST_TOKEN_HINT}", UiMessage.Kind.ERROR, repoId)
                 // Review 25.4: a link in the clone or a changed layout of a pinned vault.
                 VaultClient.isRepoBroken(text) -> UiMessage("$text\n\n${VaultClient.REPO_BROKEN_HINT}", UiMessage.Kind.ERROR, repoId)
                 // Signed vaults, before the conflict check: never Discard local changes.

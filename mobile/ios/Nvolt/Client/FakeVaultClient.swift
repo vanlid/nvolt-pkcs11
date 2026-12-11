@@ -178,8 +178,16 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         }
     }
 
+    /// AddRepo fails with this Go error text (after the call is made).
+    var addRepoError: String? {
+        get { mu.withLock { addRepoErr } }
+        set { mu.withLock { addRepoErr = newValue } }
+    }
+    private var addRepoErr: String?
+
     func addRepo(_ url: String, vaultID: String?) async throws -> String {
         try await locked {
+            if let e = addRepoErr { throw VaultError(e) }
             let parts = url.split(separator: "/").suffix(2).map(String.init)
             guard parts.count == 2, url.hasPrefix("https://") else { throw VaultError("not a GitHub repo URL: \(url)") }
             let id = parts.joined(separator: "_")

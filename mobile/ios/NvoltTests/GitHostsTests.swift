@@ -131,18 +131,41 @@ final class GitHostsTests: XCTestCase {
         XCTAssertEqual(m.message?.text, "Token for gitlab.com removed")
     }
 
-    func testHostTokenErrorsPointAtTheHostToken() {
+    func testHostTokenErrorsAreNotGitHubTokenErrors() {
         let host = AppModel.classify(VaultError("clone https://gitlab.com/a/b: token for gitlab.com missing or invalid: authentication required"), repo: nil)
         XCTAssertEqual(host.kind, .token)
-        XCTAssertTrue(host.text.contains("this host's token"))
         XCTAssertFalse(host.text.contains("GitHub token in Settings"))
+        XCTAssertFalse(host.text.contains("remove it in Settings"))
         // GitLab answers 404 to a token that cannot see a private repo
         let notFound = AppModel.classify(VaultError("clone https://gitlab.com/a/b: repository not found or the token for gitlab.com cannot see it: repository not found"), repo: nil)
         XCTAssertEqual(notFound.kind, .token)
-        XCTAssertTrue(notFound.text.contains("this host's token"))
         XCTAssertFalse(notFound.text.contains("GitHub token in Settings"))
         let gh = AppModel.classify(VaultError("fetch: GitHub token missing or invalid: authentication required"), repo: nil)
         XCTAssertTrue(gh.text.contains("Check the GitHub token in Settings"))
+    }
+
+    func testFailedAddDropsTheNewHostTokenAndSaysSo() async throws {
+        let m = try makeModel()
+        fake.addRepoError = "clone https://gitlab.com/acme/vault: token for gitlab.com missing or invalid: authentication required"
+        await m.addRepo("https://gitlab.com/acme/vault")
+        await m.saveHostTokenAndAdd(username: "", token: "glpat-WRONG")
+        XCTAssertTrue(try hostStore.all().isEmpty)
+        XCTAssertTrue(m.hostTokens.isEmpty)
+        XCTAssertEqual(fake.hostTokenCalls.last, "gitlab.com||")
+        let text = m.message?.text ?? ""
+        XCTAssertTrue(text.hasSuffix("The token for gitlab.com was not kept."), text)
+        XCTAssertFalse(text.contains("glpat-WRONG"))
+        XCTAssertFalse(text.contains("remove it in Settings"))
+        XCTAssertTrue(added(m).isEmpty)
+    }
+
+    func testFailedAddKeepsATokenThatExistedBeforeTheAdd() async throws {
+        let m = try makeModel(hosts: [HostToken(host: "gitlab.com", username: "oauth2", token: "glpat-OLD")])
+        fake.addRepoError = "clone https://gitlab.com/acme/vault: token for gitlab.com missing or invalid: authentication required"
+        await m.addRepo("https://gitlab.com/acme/vault")
+        XCTAssertEqual(try hostStore.all().map(\.token), ["glpat-OLD"])
+        XCTAssertEqual(m.hostTokens.map(\.host), ["gitlab.com"])
+        XCTAssertFalse(m.message?.text.contains("was not kept") ?? true)
     }
 
     func testHostTokenDescriptionHidesToken() {
