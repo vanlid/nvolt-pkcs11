@@ -17,7 +17,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
-// Signed vaults (release 1.0.25.4) in the apps' Go core: the same S2 rules
+// Signed vaults (release 1.0.25.3) in the apps' Go core: the same S2 rules
 // as the CLI (pkg/core/vaultops.Signed), with this device's trust store in
 // the app data directory (<dataDir>/trust/<trust.FileName(location)>). The
 // vault ID is pinned only from the QR link (AddRepoWithVault, checked

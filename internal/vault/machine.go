@@ -204,7 +204,7 @@ func AddMachineToVault(paths *Paths, machineInfo *types.MachineInfo) error {
 	}
 	// The core writes machines/<id>.json and, for a P-256 or pq machine, the
 	// fail-closed hybrid marker first. An unsigned vault never carries the
-	// signing block (release 1.0.25.4) that machine-info.json may hold.
+	// signing block (release 1.0.25.3) that machine-info.json may hold.
 	return coreVault(paths).AddMachine(PublicMachineInfo(machineInfo))
 }
 
@@ -229,7 +229,7 @@ func PublicMachineInfo(machineInfo *types.MachineInfo) *types.MachineInfo {
 }
 
 // PublishMachineSigned writes this machine's self-signed machine file into a
-// signed vault (release 1.0.25.4): mi as AddMachineToVault would publish it
+// signed vault (release 1.0.25.3): mi as AddMachineToVault would publish it
 // (no key_source.path / fido2_pin) plus its signing block, keeping fields of
 // an existing file that this binary does not know (as PublishMachinePQ
 // does), then signed by the machine's signing key (members.SignMachineFile)

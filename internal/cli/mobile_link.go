@@ -36,7 +36,7 @@ var mobileLinkCmd = &cobra.Command{
 
 Only https://github.com repositories are accepted.
 
-A signed vault's ID goes into the link as &vault=<ID> (release 1.0.25.4):
+A signed vault's ID goes into the link as &vault=<ID> (release 1.0.25.3):
 the app pins it from the QR code instead of trusting the repo. Default: the
 ID this machine pinned for that repo's org vault (~/.nvolt/orgs), if any;
 --vault-id sets it (it must match a pinned one). Without it the app shows

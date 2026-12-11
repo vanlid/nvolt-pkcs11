@@ -3,7 +3,7 @@
 // hybrid signature is valid only if BOTH halves verify.
 //
 // Pure Go, no I/O. The derivations, labels and encodings are frozen at the
-// 1.0.25.4 release and pinned by the TEST-ONLY vectors in
+// 1.0.25.3 release and pinned by the TEST-ONLY vectors in
 // testdata/vectors/signed.
 package sign
 

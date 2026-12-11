@@ -29,7 +29,7 @@ func newOptFix(t *testing.T, layout string, projects, envs []string) *optFix {
 	f := &optFix{keys: map[string][]byte{}, layout: layout}
 	f.a = signedMachine(t, "mach-a", "p256")
 	f.b = signedMachine(t, "mach-b", "rsa")
-	f.b.m.Signing = nil // B has not run 1.0.25.4 yet
+	f.b.m.Signing = nil // B has not run 1.0.25.3 yet
 	var root string
 	for i, p := range projects {
 		var v Vault
@@ -204,7 +204,7 @@ func TestOptInPendingMemberCannotSign(t *testing.T) {
 func TestOptInPendingThenVouched(t *testing.T) {
 	f, id := optedIn(t)
 	v := f.projects[0]
-	// B runs 1.0.25.4: makes its signing key and self-signs its machine file.
+	// B runs 1.0.25.3: makes its signing key and self-signs its machine file.
 	f.b.newSigning(t)
 	os.WriteFile(filepath.Join(v.MachinesDir, f.b.m.ID+".json"), f.b.machineFile(t, id), 0o644)
 	s := f.open(t, id, v)

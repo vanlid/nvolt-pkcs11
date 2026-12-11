@@ -1,5 +1,5 @@
 // Package trust is a machine's local memory of a signed vault (release
-// 1.0.25.4): the pinned vault ID, the keys accepted for every machine ID, the
+// 1.0.25.3): the pinned vault ID, the keys accepted for every machine ID, the
 // removals seen and every environment's key chain. It is never stored in the
 // repo; the caller passes the file path (CLI: ~/.nvolt/trust/, apps: their
 // data directory). Pure Go.

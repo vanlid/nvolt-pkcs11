@@ -20,7 +20,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
-// Signed vaults (release 1.0.25.4) in the CLI. Every command decides with
+// Signed vaults (release 1.0.25.3) in the CLI. Every command decides with
 // openSigned whether the vault is signed: unsigned vaults keep their code
 // paths untouched (after the downgrade check), signed vaults go through
 // vaultops.Signed with this machine's trust store

@@ -302,7 +302,7 @@ type Changes struct {
 	// Pending records removals that still need a rotation (see
 	// RotationPending).
 	Pending []PendingRemoval
-	// Writes are signed-vault files (release 1.0.25.4) from vaultops.Signed.
+	// Writes are signed-vault files (release 1.0.25.3) from vaultops.Signed.
 	// Markers among them are written first of all; the others after the
 	// rotations' secrets and wraps, before deletions; removals with the
 	// other deletions. Restored on failure like every other file.

@@ -36,13 +36,13 @@ has no pq key: run 'pqvolt machine upgrade' on it first (or remove its access).
 The policy is stored in policy.json next to machines/ (org vault: repo root;
 project vault: .nvolt/) and is committed and pushed in org vaults.
 
---signed switches an existing vault to signed changes (release 1.0.25.4,
+--signed switches an existing vault to signed changes (release 1.0.25.3,
 one way): a new vault ID and genesis list every current machine (this one
 as a member, the others as pending members until a member vouches for them
 with 'pqvolt machine vouch'), and every file is re-signed by this machine.
 Every machine needs a pq key, and this machine needs access to every
 environment (of every project in an org vault), or nothing is changed.
-Afterwards pqvolt before 1.0.25.4 and upstream nvolt can no longer write to
+Afterwards pqvolt before 1.0.25.3 and upstream nvolt can no longer write to
 the vault; the other machines show the vault ID and the member list on
 their next command and ask once. A signed vault keeps min_scheme hybrid.
 

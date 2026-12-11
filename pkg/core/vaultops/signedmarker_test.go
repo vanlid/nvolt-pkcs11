@@ -85,7 +85,7 @@ func TestUnsignedVaultFilesUnchanged(t *testing.T) {
 			t.Fatalf("%s: wrap with key_id", rel)
 		}
 	}
-	// The v2 wrap has exactly the fields it had before 1.0.25.4.
+	// The v2 wrap has exactly the fields it had before 1.0.25.3.
 	w := readJSONMap(t, wrapPath(v, "prod", "a"))
 	var keys []string
 	for k := range w {

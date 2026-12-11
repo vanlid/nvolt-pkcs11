@@ -14,7 +14,7 @@
 //	                        pulled it: that clone's first Sync refuses
 //	                        ("history rewritten"), the S0 Review rewrite UI tests
 //	<out>/appdata-rewrite/  a pkg/mobile data directory with rewrite.git added
-//	<out>/owner/signed.git  bare repo: a SIGNED org vault (1.0.25.4) created by
+//	<out>/owner/signed.git  bare repo: a SIGNED org vault (1.0.25.3) created by
 //	                        "laptop" (genesis, member with a signing key wrapped
 //	                        to its software keys), demo/default with one secret
 //	                        and a second machine "joiner" that joined but is
@@ -403,7 +403,7 @@ func seedVault(dir string, m *types.MachineInfo, value string) error {
 }
 
 // seedSignedVault writes a signed org vault (project "demo") into dir, as
-// `pqvolt init` does on a 1.0.25.4 laptop: m (a copy) gets a signing key
+// `pqvolt init` does on a 1.0.25.3 laptop: m (a copy) gets a signing key
 // wrapped to its own classical and ML-KEM keys, the genesis makes it the
 // first member, then env "default" gets a key (m's wrap) and
 // secretKey=value, all signed. It returns the vault ID.

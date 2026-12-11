@@ -23,7 +23,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
-// Signed variants of the 25.3 app operations (release 1.0.25.4, S5): new
+// Signed variants of the 25.3 app operations (release 1.0.25.3, S5): new
 // environment, rotate, remove machine, .env import / export. The exported
 // methods in manage.go and dotenv.go keep their gomobile signatures and call
 // these for signed vaults; unsigned vaults never reach this file. They use

@@ -7,7 +7,7 @@
 // through pkg/mobile.BuildLink), the apps parse it with Parse (through
 // pkg/mobile.ParseLink), so building and parsing are identical everywhere.
 //
-// The vault parameter (release 1.0.25.4) carries a signed vault's ID
+// The vault parameter (release 1.0.25.3) carries a signed vault's ID
 // (sign.VaultID, checked with sign.CheckVaultID), which the app pins from the
 // QR code, never from the repo. App builds before 1.0.25.3 refuse a link
 // with it (unknown parameter: fail closed); 1.0.25.3 builds parse it (it was

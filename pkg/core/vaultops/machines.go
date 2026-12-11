@@ -103,7 +103,7 @@ func EnsureMarker(machinesDir string) error {
 }
 
 // EnsureSignedMarker writes both fail-closed markers into machinesDir if
-// absent: the hybrid marker first, then the signed marker (release 1.0.25.4).
+// absent: the hybrid marker first, then the signed marker (release 1.0.25.3).
 func EnsureSignedMarker(machinesDir string) error {
 	if err := EnsureMarker(machinesDir); err != nil {
 		return err

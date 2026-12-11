@@ -607,7 +607,7 @@ func newMachineJSON(m *types.MachineInfo, signed bool) machineJSON {
 // old one yet. Any other existing machine with that ID is an error, so a
 // device never silently gets a second identity.
 //
-// Signed vault (release 1.0.25.4): the vault ID must be pinned first
+// Signed vault (release 1.0.25.3): the vault ID must be pinned first
 // (AddRepoWithVault or TrustVault; else "signed vault: confirm the vault ID
 // first" before anything is created), and the machine file is self-signed
 // with a fresh signing key (see joinSigned). The return value is unchanged.

@@ -205,7 +205,7 @@ pqvolt run npm start               # run a command with the secrets in its envir
 git add .nvolt && git commit -m "secrets" && git push
 ```
 
-New vaults are [signed](#signed-vaults) (release 1.0.25.4): `init` prints the vault ID, and a machine without an
+New vaults are [signed](#signed-vaults) (release 1.0.25.3): `init` prints the vault ID, and a machine without an
 ML-KEM key gets one first. `pqvolt init --unsigned` creates an unsigned, upstream-compatible vault instead.
 
 In local mode you commit and push `.nvolt/` yourself. The vault files are in `.nvolt/.nvolt/` (`machines/`,
@@ -286,7 +286,7 @@ The key type never forces ML-KEM; the vault policy decides (`pqvolt vault policy
 
 ### Signed vaults
 
-Release 1.0.25.4. In an unsigned vault anyone with git write access (a leaked token) can forge an environment or swap a
+Release 1.0.25.3. In an unsigned vault anyone with git write access (a leaked token) can forge an environment or swap a
 machine's public key and receive the next wrap. In a signed vault a machine uses a file only if it is signed by a machine
 that may write it, so such edits are refused.
 
@@ -327,7 +327,7 @@ that may write it, so such edits are refused.
   is a first contact again.
 - **Compatibility.** Unsigned vaults (`init --unsigned`, existing vaults that never switch, upstream vaults) are not
   changed. A signed vault carries a second marker, `machines/!requires-pqvolt-signed.json`, and version-3 wraps and
-  secrets: upstream nvolt and pqvolt before 1.0.25.4 cannot write to it (they stop with an error). The apps' shared Go
+  secrets: upstream nvolt and pqvolt before 1.0.25.3 cannot write to it (they stop with an error). The apps' shared Go
   core follows the same rules: it pins the vault ID from the QR code of `pqvolt mobile link` (or after showing it and the
   member list), opens the phone's signing key in the same unlock as the master key (no extra Face ID or fingerprint
   prompt), never vouches unless asked, and confirms a switch made elsewhere (the apps cannot switch a vault themselves);
@@ -580,7 +580,7 @@ The apps show the same QR code for a GitHub repo they already have (repo screen 
 another phone or tablet can add the repo by scanning it, without a computer. The link format is
 `nvolt://add?repo=<repo>[&vault=<id>][&token=<token>]`; `vault` is the vault ID of a signed vault: the app that scans
 it checks that the repo is that vault and trusts it without asking (an app shows its own repo's QR with the vault ID
-only once it trusts it). Apps before 1.0.25.4 ignore it.
+only once it trusts it). Apps before 1.0.25.3 ignore it.
 
 `pqvolt machine show --qr` prints this machine's **machine QR**: `nvolt://machine?id=<machine-id>&fp=<machine code>`
 (`&vault=<id>` reserved like above). It holds no key and nothing secret; git stays the way machines reach the vault
@@ -719,7 +719,7 @@ Face ID/Touch ID unlocks it.
   Check lists the key names it adds and replaces, Import writes them (Push publishes). Copy as .env asks first, then
   puts every value on the clipboard as `pqvolt pull -w` writes it (cleared after 60 s; never shown on screen). No share
   sheet.
-- [Signed vaults](#signed-vaults) (1.0.25.4): the repo screen shows "Signed vault <short ID>" (tap: the vault ID and
+- [Signed vaults](#signed-vaults) (1.0.25.3): the repo screen shows "Signed vault <short ID>" (tap: the vault ID and
   members) or "Unsigned vault". Scanning a QR code with the vault ID adds and trusts the vault ("Signed vault <ID>
   added."); added by URL (or by a QR code without it), or switched to signed on a computer, the app shows the vault ID
   (the 20-character short form large, the full ID small) and the members with their signing keys, to compare with

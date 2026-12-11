@@ -7,7 +7,7 @@
 // and a GitHub fine-grained token (other git hosts: SetHostToken). Unwrapped
 // master keys (and, in signed vaults, the device's signing keys opened by the
 // same Unlock) live only in the Client's memory and are wiped by Lock. Signed
-// vaults (release 1.0.25.4): see signed.go.
+// vaults (release 1.0.25.3): see signed.go.
 package mobile
 
 import (

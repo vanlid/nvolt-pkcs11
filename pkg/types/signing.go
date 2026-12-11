@@ -28,7 +28,7 @@ type WrappedSigningSeed struct {
 }
 
 // SigningInfo is the "signing" block of a machine file in a signed vault
-// (release 1.0.25.4): the machine's signing public keys, their fingerprint
+// (release 1.0.25.3): the machine's signing public keys, their fingerprint
 // and the self-wrapped signing seed. Unsigned vaults never carry it.
 type SigningInfo struct {
 	V           int                 `json:"v"`

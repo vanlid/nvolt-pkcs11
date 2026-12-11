@@ -249,7 +249,7 @@ func sameAsCommit(dir, p string, c *object.Commit) (bool, error) {
 const (
 	areaSecrets     = "secrets"
 	areaWrappedKeys = "wrapped_keys"
-	// signed vaults (release 1.0.25.4): per-environment key info and
+	// signed vaults (release 1.0.25.3): per-environment key info and
 	// rotation-pending files, <project>/keyinfo/<env>.json and
 	// <project>/rotation-pending/<env>.json
 	areaKeyInfo = "keyinfo"

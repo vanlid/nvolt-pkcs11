@@ -17,7 +17,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 )
 
-// Signed-vault variants of the exported operations (release 1.0.25.4). The
+// Signed-vault variants of the exported operations (release 1.0.25.3). The
 // exported methods keep their gomobile signatures and call these for signed
 // vaults; unsigned vaults never reach this file.
 

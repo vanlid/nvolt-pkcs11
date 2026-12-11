@@ -34,7 +34,7 @@ signed vouch record makes it a member that can sign changes.
 
 Use it for pending machines after an opt-in ('pqvolt vault policy --signed'
 lists every existing machine as pending until a member vouches for it, after
-that machine ran pqvolt 1.0.25.4 once), and for a machine that should sign
+that machine ran pqvolt 1.0.25.3 once), and for a machine that should sign
 without being granted an environment yet. A first 'pqvolt machine grant'
 vouches too.
 

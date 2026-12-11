@@ -7,7 +7,7 @@
 // through pkg/mobile, so every platform checks the same bytes.
 //
 // TEST ONLY: every private key, seed and master key in the vectors is public.
-// The formats they pin are frozen at the 1.0.25.4 release.
+// The formats they pin are frozen at the 1.0.25.3 release.
 package sigvectors
 
 import (

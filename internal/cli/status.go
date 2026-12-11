@@ -461,7 +461,7 @@ func (pw projectWraps) cell(env, machineID string) string {
 	return "-"
 }
 
-// Signed vaults (release 1.0.25.4): their wraps are version 3, shown as
+// Signed vaults (release 1.0.25.3): their wraps are version 3, shown as
 // "v3" (signatures are checked by pull and vault verify, not here).
 const (
 	wrapSchemeSigned = "signed-v3"

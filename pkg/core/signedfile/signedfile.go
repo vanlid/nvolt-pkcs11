@@ -8,7 +8,7 @@
 // its signature members. Each role has its own JSON member, so one file can
 // carry several signatures (a member's and the environment key's).
 //
-// Pure Go, no I/O. The message format is frozen at the 1.0.25.4 release and
+// Pure Go, no I/O. The message format is frozen at the 1.0.25.3 release and
 // pinned by the TEST-ONLY vectors in testdata/vectors/signed.
 package signedfile
 

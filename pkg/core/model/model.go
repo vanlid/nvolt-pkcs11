@@ -103,7 +103,7 @@ func ParseWrapped(data []byte) (v1 *types.WrappedKey, v2 *WrappedKeyV2, err erro
 		}
 		return nil, &w, nil
 	case 3:
-		// Signed-vault wraps (release 1.0.25.4) are opened only through
+		// Signed-vault wraps (release 1.0.25.3) are opened only through
 		// vaultops.Signed, which verifies their signatures first.
 		return nil, nil, errors.New("wrapped key version 3 is a signed-vault wrap: open it through the signed vault")
 	default:
@@ -206,12 +206,12 @@ func IsMarker(filename string) bool {
 }
 
 // SignedMarkerFileName is the second fail-closed marker, written into
-// machines/ of a signed vault (release 1.0.25.4) next to the hybrid marker.
+// machines/ of a signed vault (release 1.0.25.3) next to the hybrid marker.
 // It sorts after the hybrid marker ('n' < 'p') and before every machine ID.
 const SignedMarkerFileName = "!requires-pqvolt-signed.json"
 
 // SignedMarkerMessage is the human-readable part of the signed marker.
-const SignedMarkerMessage = "This vault uses signed changes. Upgrade to pqvolt 1.0.25.4 or later (github.com/pqvolt/pqvolt) to write to it."
+const SignedMarkerMessage = "This vault uses signed changes. Upgrade to pqvolt 1.0.25.3 or later (github.com/pqvolt/pqvolt) to write to it."
 
 const (
 	signedMarkerStem    = "!requires-pqvolt-signed"
@@ -238,7 +238,7 @@ func IsAnyMarker(filename string) bool { return IsMarker(filename) || IsSignedMa
 const PolicyFileName = "policy.json"
 
 // Policy is the vault policy. MinScheme is "v1" (default) or "hybrid".
-// Signed is true in signed vaults (release 1.0.25.4; one way, never false
+// Signed is true in signed vaults (release 1.0.25.3; one way, never false
 // once set); unsigned policies marshal as before.
 type Policy struct {
 	MinScheme string `json:"min_scheme"`

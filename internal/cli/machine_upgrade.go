@@ -357,7 +357,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 }
 
 // runMachineUpgradeOpts is `machine upgrade`; homeOnly also accepts a
-// machine that is in no vault yet (signed init/join, release 1.0.25.4): the
+// machine that is in no vault yet (signed init/join, release 1.0.25.3): the
 // key is then sealed and recorded in machine-info.json only.
 func runMachineUpgradeOpts(sealerFlag string, force, homeOnly bool) error {
 	initialized, err := vault.IsMachineInitialized()
@@ -736,7 +736,7 @@ func runMachineUpgradeOpts(sealerFlag string, force, homeOnly bool) error {
 		}
 	}
 
-	// Signed vaults (release 1.0.25.4): the signing key stays; its seed is
+	// Signed vaults (release 1.0.25.3): the signing key stays; its seed is
 	// wrapped again to the new keys (members.RewrapSigningSeed), opened
 	// with the key it was wrapped for. A lost seed (--force) cannot be
 	// recovered: signed vaults keep the machine file and say how to

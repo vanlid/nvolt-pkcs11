@@ -95,7 +95,7 @@ func SuggestMachineName(machineIDsJSON, deviceName string) string {
 // unknown or repeated parameters, bad token charset) is an error; errors
 // never contain the token.
 //
-// A reserved "vault" parameter (the signed-vault ID of 1.0.25.4) is accepted
+// A reserved "vault" parameter (the signed-vault ID of 1.0.25.3) is accepted
 // and returned as "vault" when present; the apps do not act on it yet.
 func ParseLink(uri string) (string, error) {
 	l, err := link.Parse(uri)

@@ -19,7 +19,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
-// Signed-vault errors (release 1.0.25.4). Every refusal text starts with
+// Signed-vault errors (release 1.0.25.3). Every refusal text starts with
 // "signed vault: " so the apps can classify it; all but ErrVaultIDMismatch,
 // ErrDowngrade and ErrNotPinned also match ErrUnverified.
 var (

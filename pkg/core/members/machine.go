@@ -1,4 +1,4 @@
-// Package members holds the signed-vault (release 1.0.25.4) membership model:
+// Package members holds the signed-vault (release 1.0.25.3) membership model:
 // the machine file's signing block and self-signature, the membership
 // records in members/ (genesis, vouch, removal, re-admission) and the
 // deterministic membership resolution every client runs. Pure Go; the only

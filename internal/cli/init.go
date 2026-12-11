@@ -44,7 +44,7 @@ This command will:
 	},
 }
 
-// initOpts are init/join's signed-vault options (release 1.0.25.4).
+// initOpts are init/join's signed-vault options (release 1.0.25.3).
 type initOpts struct {
 	unsigned bool   // --unsigned: create an unsigned, upstream-compatible vault
 	vaultID  string // --vault-id: the signed vault ID a script expects
@@ -338,7 +338,7 @@ func initLocalModeFor(pending *pendingMachine, opts initOpts) (err error) {
 	settled = true
 
 	if !opts.unsigned {
-		// Signed by default (release 1.0.25.4); --unsigned keeps the
+		// Signed by default (release 1.0.25.3); --unsigned keeps the
 		// upstream-compatible format below.
 		mi, err := signingIdentity(machineInfo)
 		if err != nil {
@@ -428,7 +428,7 @@ func initGlobalMode(repoSpec string, pending *pendingMachine, opts initOpts) (er
 		ui.Success("Repository already cloned")
 		ui.Substep(ui.Gray(repoPath))
 
-		// Signed vaults (release 1.0.25.4): a new vault is signed unless
+		// Signed vaults (release 1.0.25.3): a new vault is signed unless
 		// --unsigned; an existing signed vault is joined after its vault ID
 		// is confirmed.
 		if handled, serr := globalSigned(repoPath, opts, pending, &settled, &signedPath); handled || serr != nil {

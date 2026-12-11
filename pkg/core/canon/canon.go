@@ -6,7 +6,7 @@
 // and exactly one top-level value. Anything ambiguous is rejected, never
 // normalized, so a signer and a verifier can never disagree on the bytes.
 //
-// Pure Go, no I/O. The encoding is frozen at the 1.0.25.4 release and pinned
+// Pure Go, no I/O. The encoding is frozen at the 1.0.25.3 release and pinned
 // by the TEST-ONLY vectors in testdata/vectors/signed (canon.json).
 package canon
 

@@ -6,7 +6,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
-// Signed vaults (release 1.0.25.4) split the project's keyinfo.json and
+// Signed vaults (release 1.0.25.3) split the project's keyinfo.json and
 // .rotation-pending.json into one file per environment, so a member with
 // access to one environment can sign its own changes and parallel branches
 // merge: <project>/keyinfo/<env>.json and <project>/rotation-pending/<env>.json.

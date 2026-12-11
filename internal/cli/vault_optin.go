@@ -107,7 +107,7 @@ func runVaultOptIn(vaultPath string, yes bool) (err error) {
 		return fmt.Errorf("the opting-in machine has no access to: %s", strings.Join(missing, ", "))
 	}
 
-	fmt.Println("This switches the vault to signed changes. It cannot be undone. Every machine needs pqvolt 1.0.25.4 or later; older pqvolt and upstream nvolt can no longer write to it.")
+	fmt.Println("This switches the vault to signed changes. It cannot be undone. Every machine needs pqvolt 1.0.25.3 or later; older pqvolt and upstream nvolt can no longer write to it.")
 	fmt.Println("Machines:")
 	for _, m := range ms {
 		if m.ID == self {
@@ -209,7 +209,7 @@ func runVaultOptIn(vaultPath string, yes bool) (err error) {
 		sc.close()
 	}
 	ui.Success("%s", fmt.Sprintf("Vault switched to signed changes. Vault ID: %s (%s)", sign.ShortVaultID(id), id))
-	ui.Info("Other machines will show this vault ID and the member list on their next command and ask once. Vouch for pending machines with 'pqvolt machine vouch <id>' after they ran pqvolt 1.0.25.4.")
+	ui.Info("Other machines will show this vault ID and the member list on their next command and ask once. Vouch for pending machines with 'pqvolt machine vouch <id>' after they ran pqvolt 1.0.25.3.")
 	return nil
 }
 

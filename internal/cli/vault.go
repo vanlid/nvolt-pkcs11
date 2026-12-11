@@ -75,7 +75,7 @@ func runVaultShow() error {
 	// Show vault location
 	ui.PrintKeyValue("Vault Location", ui.Gray(vaultPath))
 
-	// Signed vault (release 1.0.25.4): its ID and every machine's status.
+	// Signed vault (release 1.0.25.3): its ID and every machine's status.
 	sc, err := openSigned(vaultPath, "")
 	if err != nil {
 		return err
@@ -202,7 +202,7 @@ func runVaultVerify(fix, yes bool) error {
 		return err
 	}
 
-	// Signed vault (release 1.0.25.4): every signature; --fix repairs
+	// Signed vault (release 1.0.25.3): every signature; --fix repairs
 	// stale-key secrets from git history.
 	if fix && vault.IsGlobalMode(vaultPath) {
 		ui.Step("Pulling latest changes from repository")

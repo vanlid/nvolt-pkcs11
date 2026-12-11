@@ -269,7 +269,7 @@ func GrantMachineAccess(paths *Paths, environment, machineID string, masterKey [
 }
 
 // errSignedGrant: the unsigned wrap helpers never write into a signed vault
-// (release 1.0.25.4): their wraps and secrets would be unsigned.
+// (release 1.0.25.3): their wraps and secrets would be unsigned.
 var errSignedGrant = errors.New("signed vault: use the signed grant path")
 
 func refuseSigned(paths *Paths) error {
