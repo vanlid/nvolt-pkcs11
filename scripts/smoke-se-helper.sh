@@ -67,7 +67,7 @@ se create --out "$work/blob"
 if [ "$rc" = 0 ]; then
 	grep -Eq '^\{"public_key_der_b64":"[A-Za-z0-9+/\\=]+"\}$' "$work/out" || fail "create printed no public key"
 	[ -s "$work/blob" ] || fail "create wrote no blob"
-	mode=$(stat -f %Lp "$work/blob" 2>/dev/null || stat -c %a "$work/blob" 2>/dev/null)
+	mode=$(stat -c %a "$work/blob" 2>/dev/null || stat -f %Lp "$work/blob" 2>/dev/null)
 	[ "$mode" = 600 ] || fail "blob mode is $mode, not 600"
 	rm -f "$work/blob"
 	echo "SMOKE-LOAD: secure-enclave"
