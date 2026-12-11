@@ -498,7 +498,7 @@ func TestForgejoAddCreatePushSync(t *testing.T) {
 // --- gitlab.com ----------------------------------------------------------------
 
 // The same flow against the real gitlab.com with the test account's user name
-// and password in the token field (no wrong-password refusal: it would count toward gitlab.com's login limits). Skips
+// and token in the token field (no wrong-password refusal: it would count toward gitlab.com's login limits). Skips
 // (never fails) without the secrets.
 func TestGitLabAddCreatePushSync(t *testing.T) {
 	user := os.Getenv("PQVOLT_GITLAB_TEST_USER")
@@ -529,7 +529,31 @@ func TestGitLabAddCreatePushSync(t *testing.T) {
 	hc := hostCase{url: info.URL, host: info.Host, user: user, token: pass, project: project, machineID: project,
 		secrets: secrets, limit: 2 * time.Minute}
 
+	// A refused or expired token must say so (the test token expires 2027-12-11), not fail confusingly.
+	gitlabTokenCheck(t, info.URL, user, pass)
+
 	// No wrong-password refusal here: a failed login per run counts toward gitlab.com's
 	// failed-login limits (Forgejo covers the refusals).
 	hostFlow(t, hc)
+}
+
+// gitlabTokenCheck asks gitlab.com's smart-HTTP endpoint once with the test credentials and fails
+// with a clear message when the token is refused or expired. The token is never printed.
+func gitlabTokenCheck(t *testing.T, repoURL, user, token string) {
+	t.Helper()
+	req, err := http.NewRequest("GET", strings.TrimSuffix(repoURL, "/")+"/info/refs?service=git-receive-pack", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth(user, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Skipf("gitlab.com not reachable (%s): check skipped", redact(err.Error(), []string{token}))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		t.Fatalf("GitLab test token refused or expired (it expires 2027-12-11): renew GITLAB_TEST_PASSWORD (HTTP %d)", resp.StatusCode)
+	}
 }

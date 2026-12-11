@@ -785,8 +785,8 @@ jobs:
 
   # rc1 "real gitlab.com check in CI": the same pkg/mobile flow
   # (TestGitLabAddCreatePushSync) against gitlab.com with the test account's
-  # user name and password in the token field (repo secrets GITLAB_TEST_USER,
-  # GITLAB_TEST_PASSWORD, GITLAB_TEST_REPO), plus a wrong-password refusal.
+  # user name and a personal access token (write_repository, expires 2027-12-11) in the token field (repo secrets GITLAB_TEST_USER,
+  # GITLAB_TEST_PASSWORD, GITLAB_TEST_REPO).
   # Without the secrets (fork PRs, or before they are set) it ends green with
   # a notice. Each run uses its own project and machine (ci-<run id>-<attempt>)
   # in the shared repo and removes them again; parallel runs retry a push the
