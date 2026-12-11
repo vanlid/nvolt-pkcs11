@@ -3,7 +3,6 @@ package git
 import (
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -14,7 +13,7 @@ var ErrHistoryRewritten = errors.New("history rewritten")
 const seenRefPrefix = "refs/pqvolt/remote-seen/"
 
 func gitOut(repoPath string, args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", repoPath}, args...)...).CombinedOutput()
+	out, err := gitCmd(append([]string{"-C", repoPath}, args...)...).CombinedOutput()
 	s := strings.TrimSpace(string(out))
 	if err != nil {
 		return s, fmt.Errorf("git %s failed: %w\nOutput: %s", strings.Join(args, " "), err, s)
@@ -33,7 +32,7 @@ func seenBranch(repoPath string) (branch, ref string, err error) {
 
 // readRef returns the hash a ref points to, "" when it does not exist.
 func readRef(repoPath, ref string) string {
-	out, err := exec.Command("git", "-C", repoPath, "rev-parse", "-q", "--verify", ref+"^{commit}").Output()
+	out, err := gitCmd("-C", repoPath, "rev-parse", "-q", "--verify", ref+"^{commit}").Output()
 	if err != nil {
 		return ""
 	}
@@ -78,7 +77,7 @@ func markAndFetch(repoPath string) (branch, upstream, mark, head string, err err
 }
 
 func isAncestor(repoPath, a, b string) bool {
-	return exec.Command("git", "-C", repoPath, "merge-base", "--is-ancestor", a, b).Run() == nil
+	return gitCmd("-C", repoPath, "merge-base", "--is-ancestor", a, b).Run() == nil
 }
 
 // FetchChecked fetches and requires the new remote head to be the mark (the
@@ -131,7 +130,7 @@ func RewriteStatus(repoPath string) (RewriteInfo, error) {
 		}
 	}
 	files := map[string]bool{}
-	st, err := exec.Command("git", "-C", repoPath, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").Output()
+	st, err := gitCmd("-C", repoPath, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").Output()
 	if err != nil {
 		return info, fmt.Errorf("git status failed: %w", err)
 	}

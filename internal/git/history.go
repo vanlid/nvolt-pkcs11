@@ -12,7 +12,7 @@ import (
 // directory that is not in a git repository, gives "" and no error (signed
 // vaults then fall back to the vault's path as its location).
 func RemoteURL(repoPath string) (string, error) {
-	out, err := exec.Command("git", "-C", repoPath, "remote", "get-url", "origin").CombinedOutput()
+	out, err := gitCmd("-C", repoPath, "remote", "get-url", "origin").CombinedOutput()
 	s := strings.TrimSpace(string(out))
 	if err != nil {
 		low := strings.ToLower(s)
@@ -46,7 +46,7 @@ func FileRevisions(repoPath, relPath string) ([]string, error) {
 // ShowFile returns relPath's content at revision rev (`git show
 // <rev>:<relPath>`, relPath "/"-separated from the repository root).
 func ShowFile(repoPath, rev, relPath string) ([]byte, error) {
-	cmd := exec.Command("git", "-C", repoPath, "show", rev+":"+filepath.ToSlash(relPath))
+	cmd := gitCmd("-C", repoPath, "show", rev+":"+filepath.ToSlash(relPath))
 	out, err := cmd.Output()
 	if err != nil {
 		msg := ""
@@ -61,7 +61,7 @@ func ShowFile(repoPath, rev, relPath string) ([]byte, error) {
 // TopLevel returns the root of the git work tree that contains dir ("" and
 // no error when dir is not in a git repository).
 func TopLevel(dir string) (string, error) {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").CombinedOutput()
+	out, err := gitCmd("-C", dir, "rev-parse", "--show-toplevel").CombinedOutput()
 	s := strings.TrimSpace(string(out))
 	if err != nil {
 		if strings.Contains(strings.ToLower(s), "not a git repository") {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -22,7 +21,7 @@ import (
 // 5). core.safecrlf only acts when a conversion happens, so with autocrlf
 // off it needs no setting.
 func Clone(repoURL, targetPath string) error {
-	cmd := exec.Command("git", "clone", "-c", "core.autocrlf=false", repoURL, targetPath)
+	cmd := gitCmd("clone", "-c", "core.autocrlf=false", repoURL, targetPath)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git clone failed: %w\nOutput: %s", err, string(output))
@@ -37,7 +36,7 @@ func Pull(repoPath string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("git", "-C", repoPath, "rebase", "-q", head)
+	cmd := gitCmd("-C", repoPath, "rebase", "-q", head)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git pull failed: %w\nOutput: %s", err, string(output))
@@ -51,7 +50,7 @@ func Pull(repoPath string) error {
 // Add stages files for commit in the specified directory
 func Add(repoPath string, paths ...string) error {
 	args := append([]string{"-C", repoPath, "add"}, paths...)
-	cmd := exec.Command("git", args...)
+	cmd := gitCmd(args...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git add failed: %w\nOutput: %s", err, string(output))
@@ -61,7 +60,7 @@ func Add(repoPath string, paths ...string) error {
 
 // Commit creates a commit in the specified directory
 func Commit(repoPath, message string) error {
-	cmd := exec.Command("git", "-C", repoPath, "commit", "-m", message)
+	cmd := gitCmd("-C", repoPath, "commit", "-m", message)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		// Check if there's nothing to commit
@@ -75,7 +74,7 @@ func Commit(repoPath, message string) error {
 
 // Push pushes commits to remote in the specified directory
 func Push(repoPath string) error {
-	cmd := exec.Command("git", "-C", repoPath, "push")
+	cmd := gitCmd("-C", repoPath, "push")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git push failed: %w\nOutput: %s", err, string(output))
@@ -85,7 +84,7 @@ func Push(repoPath string) error {
 
 // Status returns the git status in the specified directory
 func Status(repoPath string) (string, error) {
-	cmd := exec.Command("git", "-C", repoPath, "status", "--porcelain")
+	cmd := gitCmd("-C", repoPath, "status", "--porcelain")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git status failed: %w\nOutput: %s", err, string(output))
@@ -95,13 +94,13 @@ func Status(repoPath string) (string, error) {
 
 // IsGitAvailable checks if git is available in PATH
 func IsGitAvailable() bool {
-	cmd := exec.Command("git", "--version")
+	cmd := gitCmd("--version")
 	return cmd.Run() == nil
 }
 
 // IsGitRepo checks if a directory is a git repository
 func IsGitRepo(path string) bool {
-	cmd := exec.Command("git", "-C", path, "rev-parse", "--git-dir")
+	cmd := gitCmd("-C", path, "rev-parse", "--git-dir")
 	return cmd.Run() == nil
 }
 
@@ -170,7 +169,7 @@ func HasUncommittedChanges(repoPath string) (bool, error) {
 
 // HasConflicts checks if there are merge conflicts
 func HasConflicts(repoPath string) (bool, error) {
-	cmd := exec.Command("git", "-C", repoPath, "diff", "--name-only", "--diff-filter=U")
+	cmd := gitCmd("-C", repoPath, "diff", "--name-only", "--diff-filter=U")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return false, fmt.Errorf("failed to check for conflicts: %w", err)
@@ -180,7 +179,7 @@ func HasConflicts(repoPath string) (bool, error) {
 
 // GetCurrentBranch returns the current branch name
 func GetCurrentBranch(repoPath string) (string, error) {
-	cmd := exec.Command("git", "-C", repoPath, "rev-parse", "--abbrev-ref", "HEAD")
+	cmd := gitCmd("-C", repoPath, "rev-parse", "--abbrev-ref", "HEAD")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("failed to get current branch: %w", err)
@@ -245,10 +244,10 @@ func SafePull(repoPath string) error {
 // afterwards; false (nothing touched) when there is any real change, a
 // staged change or an untracked file.
 func healStatOnlyChanges(repoPath string) (bool, error) {
-	if err := exec.Command("git", "-C", repoPath, "diff", "--quiet").Run(); err != nil {
+	if err := gitCmd("-C", repoPath, "diff", "--quiet").Run(); err != nil {
 		return false, nil // real unstaged change (exit 1) or error
 	}
-	if err := exec.Command("git", "-C", repoPath, "diff", "--cached", "--quiet").Run(); err != nil {
+	if err := gitCmd("-C", repoPath, "diff", "--cached", "--quiet").Run(); err != nil {
 		return false, nil
 	}
 	untracked, err := untrackedFiles(repoPath)
@@ -258,7 +257,7 @@ func healStatOnlyChanges(repoPath string) (bool, error) {
 	if len(untracked) > 0 {
 		return false, nil
 	}
-	cmd := exec.Command("git", "-C", repoPath, "checkout", "--", ".")
+	cmd := gitCmd("-C", repoPath, "checkout", "--", ".")
 	if o, err := cmd.CombinedOutput(); err != nil {
 		return false, fmt.Errorf("git checkout failed: %w\nOutput: %s", err, string(o))
 	}
@@ -272,7 +271,7 @@ func isClean(repoPath string) (bool, error) {
 
 // HasRemoteBranches checks if the repository has any remote branches
 func HasRemoteBranches(repoPath string) (bool, error) {
-	cmd := exec.Command("git", "-C", repoPath, "ls-remote", "--heads", "origin")
+	cmd := gitCmd("-C", repoPath, "ls-remote", "--heads", "origin")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return false, fmt.Errorf("failed to check remote branches: %w", err)
@@ -399,7 +398,7 @@ func pullAndPush(repoPath string, attempt int, verify func() error) (output stri
 	if hasRemote {
 		if err := Pull(repoPath); err != nil {
 			if c, _ := rebaseInProgress(repoPath); c {
-				_ = exec.Command("git", "-C", repoPath, "rebase", "--abort").Run()
+				_ = gitCmd("-C", repoPath, "rebase", "--abort").Run()
 				return "", fmt.Errorf("failed to pull before push: %w: %v", ErrRebaseConflict, err)
 			}
 			return "", fmt.Errorf("failed to pull before push: %w", err)
@@ -418,7 +417,7 @@ func pullAndPush(repoPath string, attempt int, verify func() error) (output stri
 		// For empty repos (no remote branches), use --set-upstream on first push
 		args = append(args, "--set-upstream", "origin", "HEAD")
 	}
-	out, err := exec.Command("git", args...).CombinedOutput()
+	out, err := gitCmd(args...).CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("failed to push: git push failed: %w\nOutput: %s", err, string(out))
 	}
@@ -433,7 +432,7 @@ func pullAndPush(repoPath string, attempt int, verify func() error) (output stri
 // rebaseInProgress reports whether a rebase stopped (e.g. on a conflict).
 func rebaseInProgress(repoPath string) (bool, error) {
 	for _, d := range []string{"rebase-merge", "rebase-apply"} {
-		out, err := exec.Command("git", "-C", repoPath, "rev-parse", "--git-path", d).Output()
+		out, err := gitCmd("-C", repoPath, "rev-parse", "--git-path", d).Output()
 		if err != nil {
 			return false, err
 		}
@@ -456,7 +455,7 @@ func HasUnpushedCommits(repoPath string) (bool, error) {
 	if _, err := HeadCommit(repoPath); err != nil {
 		return false, nil
 	}
-	out, err := exec.Command("git", "-C", repoPath, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").CombinedOutput()
+	out, err := gitCmd("-C", repoPath, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").CombinedOutput()
 	if err != nil {
 		return false, fmt.Errorf("git rev-list failed: %w\nOutput: %s", err, string(out))
 	}
@@ -479,7 +478,7 @@ func GetFileHistory(repoPath, filePath string) (FileHistory, error) {
 
 	// Get last commit info for this file
 	// Format: "2025-11-08 14:23:45|John Doe"
-	cmd := exec.Command("git", "-C", repoPath, "log", "-1", "--format=%ai|%an", "--", filePath)
+	cmd := gitCmd("-C", repoPath, "log", "-1", "--format=%ai|%an", "--", filePath)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		// File probably not committed yet
@@ -520,7 +519,7 @@ func GetFileHistory(repoPath, filePath string) (FileHistory, error) {
 
 // HeadCommit returns the commit id HEAD points to.
 func HeadCommit(repoPath string) (string, error) {
-	cmd := exec.Command("git", "-C", repoPath, "rev-parse", "HEAD")
+	cmd := gitCmd("-C", repoPath, "rev-parse", "HEAD")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD failed: %w\nOutput: %s", err, string(output))
@@ -531,8 +530,8 @@ func HeadCommit(repoPath string) (string, error) {
 // ResetHard aborts a rebase left over by a failed pull (if any) and resets
 // the work tree and current branch to rev. Untracked files are left alone.
 func ResetHard(repoPath, rev string) error {
-	_ = exec.Command("git", "-C", repoPath, "rebase", "--abort").Run() // no rebase in progress is fine
-	cmd := exec.Command("git", "-C", repoPath, "reset", "--hard", rev)
+	_ = gitCmd("-C", repoPath, "rebase", "--abort").Run() // no rebase in progress is fine
+	cmd := gitCmd("-C", repoPath, "reset", "--hard", rev)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git reset --hard failed: %w\nOutput: %s", err, string(output))
@@ -603,14 +602,14 @@ func IsTracked(repoPath, path string) bool {
 		}
 		path = rel
 	}
-	cmd := exec.Command("git", "-C", repoPath, "ls-files", "--error-unmatch", "--", filepath.ToSlash(path))
+	cmd := gitCmd("-C", repoPath, "ls-files", "--error-unmatch", "--", filepath.ToSlash(path))
 	return cmd.Run() == nil
 }
 
 // untrackedFiles lists untracked, non-ignored files, repo-relative with
 // forward slashes.
 func untrackedFiles(repoPath string) ([]string, error) {
-	cmd := exec.Command("git", "-C", repoPath, "ls-files", "--others", "--exclude-standard", "-z")
+	cmd := gitCmd("-C", repoPath, "ls-files", "--others", "--exclude-standard", "-z")
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files --others failed: %w", err)
