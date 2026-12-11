@@ -209,8 +209,7 @@ struct MachinesView: View {
         .sheet(isPresented: Binding(get: { model.removalPlan != nil }, set: { if !$0 { model.cancelRemoveMachine() } })) {
             if let plan = model.removalPlan {
                 RemoveMachineSheet(plan: plan, rotate: $rotate) {
-                    let r = rotate && plan.canRotate
-                    Task { await model.confirmRemoveMachine(repo, rotate: r) }
+                    Task { await model.confirmRemoveMachine(repo, rotate: rotate) }
                 }
             }
         }
@@ -218,8 +217,8 @@ struct MachinesView: View {
 }
 
 /// Confirms Remove machine: what it touches, a "Rotate the keys
-/// (recommended)" switch (on by default, off and explained when this device
-/// cannot rotate one of them), and what each choice does.
+/// (recommended)" switch (on by default), and what each choice does. A
+/// machine in an environment this device cannot open is refused outright (Q15).
 private struct RemoveMachineSheet: View {
     @Environment(\.dismiss) private var dismiss
     let plan: RemovalPlan
@@ -246,17 +245,11 @@ private struct RemoveMachineSheet: View {
                 } else {
                     Section {
                         if !plan.envs.isEmpty {
-                            Toggle("Rotate the keys (recommended)", isOn: Binding(get: { rotate && plan.canRotate },
-                                                                                   set: { rotate = $0 }))
-                                .disabled(!plan.canRotate)
+                            Toggle("Rotate the keys (recommended)", isOn: $rotate)
                                 .accessibilityIdentifier("removeRotateToggle")
-                            if !plan.canRotate {
-                                Text(plan.rotateReason).font(.caption).foregroundStyle(.orange)
-                                    .accessibilityIdentifier("removeRotateReason")
-                            }
                         }
-                        Text(RemoveText.confirmation(plan: plan, rotate: rotate && plan.canRotate))
-                            .foregroundStyle(rotate && plan.canRotate || plan.envs.isEmpty ? Color.primary : Color.red)
+                        Text(RemoveText.confirmation(plan: plan, rotate: rotate))
+                            .foregroundStyle(rotate || plan.envs.isEmpty ? Color.primary : Color.red)
                             .accessibilityIdentifier("removeExplanation")
                     }
                 }

@@ -253,18 +253,22 @@ class GapsFlowsTest {
         assertTrue(h.client.calls.none { it.startsWith("removeMachine:") })
     }
 
+    /** Q15 (full access required): no access to one of the machine's environments: refused, with or without rotation. */
     @Test
-    fun removeWhenThisPhoneCannotRotateKeepsTheSwitchOff() {
+    fun removeWithoutAccessToEveryEnvIsRefused() {
         val h = joined()
+        val reason = "this device has no access to web/lx, so it cannot remove this machine: " +
+            "remove it from a device or computer with access to every environment it is in"
         h.client.removalPlan = """{"machine_id":"laptop","hostname":"mac","envs":[{"project":"web","env":"lx","label":"web/lx",""" +
-            """"last_holder":false,"can_rotate":false}],"can_remove":true,"reason":"","can_rotate":false,""" +
-            """"rotate_reason":"this device has no access to web/lx, so it cannot rotate the key there","managed":true}"""
+            """"last_holder":false,"can_rotate":false}],"can_remove":false,"reason":"$reason","can_rotate":false,""" +
+            """"rotate_reason":"","managed":true}"""
         openMachines(h)
         click("Remove laptop")
-        rule.onNodeWithText("Rotate the keys (recommended)").assertIsOff()
-        seen("cannot rotate the key there", substring = true)
-        click("Remove")
-        assertTrue("removeMachine:laptop:rotate=false:self=$MACHINE" in h.client.calls)
+        seen(reason)
+        absent("Rotate the keys (recommended)")
+        absent("Remove")
+        click("Close")
+        assertTrue(h.client.calls.none { it.startsWith("removeMachine:") })
     }
 
     @Test
