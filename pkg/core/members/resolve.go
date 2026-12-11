@@ -142,20 +142,21 @@ func VaultIDMismatch(pinned, found string) error {
 //  1. Exactly one genesis.json whose root_sig verifies under
 //     sign.VaultID(root); that ID must equal pinned unless pinned is "".
 //  2. Invalid records go to Ignored and never fail the vault.
-//  3. Records are taken in record-hash order, repeatedly until nothing
-//     changes: a record is accepted when one of its signatures is by a key
-//     that may sign it in the current state (a member, or a removed key
-//     whose removal keeps this record) and verifies. Vouches install keys
-//     (not for a machine with an outstanding removal), removals remove
-//     the matching key, a readmit referencing an accepted removal of the
-//     same machine ID clears it and installs its key.
-//  4. Accepted records whose signer no longer qualifies in the final state
-//     are dropped and the resolution restarts without them.
-//  5. Remembered removals count as accepted removals.
-//  6. Two current keys for one machine ID: the ID is unknown (fail closed).
-//  7. A removal signed by a removed machine counts only if kept by that
-//     machine's removal (or if it removes the signer itself): of two
-//     members removing each other, the lower record hash wins.
+//  3. Removals are decided first (removals.go): a removal counts unless a
+//     removal that does not depend on its target defeats it; a removed key
+//     never creates valid membership again (review 25.4 A1), and two
+//     members removing each other both count (A5).
+//  4. Then vouches and readmits are taken in record-hash order, repeatedly
+//     until nothing changes: a record is accepted when one of its
+//     signatures is by a key that may sign it in the current state (a
+//     member, or a removed key whose removal keeps this record) and
+//     verifies. Vouches install keys (not for a machine with an outstanding
+//     removal), a readmit referencing a counting removal of the same machine
+//     ID clears it and installs its key.
+//  5. Accepted vouches and readmits whose signer no longer qualifies in the
+//     final state are dropped and the resolution restarts without them.
+//  6. Remembered removals count as accepted removals.
+//  7. Two current keys for one machine ID: the ID is unknown (fail closed).
 func ResolveFiles(files map[string][]byte, pinned string, remembered map[string]RememberedRemoval) (*State, error) {
 	gdata, ok := files[GenesisFile]
 	if !ok {
@@ -222,15 +223,57 @@ func ResolveFiles(files map[string][]byte, pinned string, remembered map[string]
 	})
 
 	r := &resolver{g: g, vaultID: vaultID, remembered: remembered, verified: map[verifyKey]error{}}
+	counting, why := r.removals(recs)
+	st, isAccepted := r.fixpoint(recs, counting)
+	// Final state: report everything not used.
+	for _, rc := range recs {
+		if why, bad := st.recIgnored[rc]; bad {
+			ignored = append(ignored, Problem{rc.path, why})
+			continue
+		}
+		if isAccepted[rc] {
+			st.Accepted[rc.path] = rc.hash
+			continue
+		}
+		reason := why[rc]
+		if reason == "" {
+			_, reason = r.validSigner(st, rc)
+		}
+		if reason == "" && rc.typ == TypeReadmit {
+			reason = "readmit references unknown removal " + H12(rc.rec.(*Readmit).Removal)
+		}
+		ignored = append(ignored, Problem{rc.path, reason})
+	}
+	ids := make([]string, 0, len(st.ids))
+	for id := range st.ids {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if st.ids[id].conflict {
+			ignored = append(ignored, Problem{"", "two signing keys vouched for machine " + id})
+		}
+	}
+	sort.SliceStable(ignored, func(i, j int) bool { return ignored[i].Path < ignored[j].Path })
+	st.Ignored = ignored
+	return st, nil
+}
+
+// fixpoint resolves the vouches and readmits (rules 3 and 4) with a fixed set
+// of counting removals.
+func (r *resolver) fixpoint(recs []*record, removals []*record) (*State, map[*record]bool) {
 	excluded := map[*record]bool{}
 	for {
-		var accepted []*record
+		accepted := append([]*record(nil), removals...)
 		isAccepted := map[*record]bool{}
+		for _, rc := range removals {
+			isAccepted[rc] = true
+		}
 		st := r.compute(accepted)
 		for changed := true; changed; {
 			changed = false
 			for _, rc := range recs {
-				if isAccepted[rc] || excluded[rc] {
+				if rc.typ == TypeRemoval || isAccepted[rc] || excluded[rc] {
 					continue
 				}
 				if _, why := r.validSigner(st, rc); why != "" {
@@ -247,43 +290,17 @@ func ResolveFiles(files map[string][]byte, pinned string, remembered map[string]
 		}
 		dropped := false
 		for _, rc := range accepted {
+			if rc.typ == TypeRemoval {
+				continue
+			}
 			if _, why := r.validSigner(st, rc); why != "" {
 				excluded[rc] = true
 				dropped = true
 			}
 		}
-		if dropped {
-			continue
+		if !dropped {
+			return st, isAccepted
 		}
-		// Final state: report everything not used.
-		for _, rc := range recs {
-			if why, bad := st.recIgnored[rc]; bad {
-				ignored = append(ignored, Problem{rc.path, why})
-				continue
-			}
-			if isAccepted[rc] {
-				st.Accepted[rc.path] = rc.hash
-				continue
-			}
-			_, why := r.validSigner(st, rc)
-			if why == "" && rc.typ == TypeReadmit {
-				why = "readmit references unknown removal " + H12(rc.rec.(*Readmit).Removal)
-			}
-			ignored = append(ignored, Problem{rc.path, why})
-		}
-		ids := make([]string, 0, len(st.ids))
-		for id := range st.ids {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			if st.ids[id].conflict {
-				ignored = append(ignored, Problem{"", "two signing keys vouched for machine " + id})
-			}
-		}
-		sort.SliceStable(ignored, func(i, j int) bool { return ignored[i].Path < ignored[j].Path })
-		st.Ignored = ignored
-		return st, nil
 	}
 }
 
@@ -344,22 +361,7 @@ func (r *resolver) validSigner(st *State, rc *record) (string, string) {
 		if err == nil {
 			return s.Signer, ""
 		}
-		// Rule 7: a removal signed by the machine it removes (resigning).
-		if rc.typ == TypeRemoval && s.Signer == rc.member.MachineID {
-			for _, c := range st.keysOf(s.Signer) {
-				if c.m.Signing == nil || !c.m.SameKey(rc.member) {
-					continue
-				}
-				if p, perr := PublicFrom(*c.m.Signing); perr == nil && r.verify(rc, s, p) == nil {
-					return s.Signer, ""
-				}
-			}
-		}
-		why := reasonOf(rc.path, err)
-		if rc.typ == TypeRemoval && st.StatusOf(s.Signer) == StatusRemoved && strings.Contains(why, "was removed") {
-			why = "removal by removed machine " + s.Signer + " ignored"
-		}
-		reasons = append(reasons, why)
+		reasons = append(reasons, reasonOf(rc.path, err))
 	}
 	if len(reasons) == 0 {
 		return "", "not signed"

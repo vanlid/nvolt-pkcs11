@@ -303,33 +303,19 @@ func TestResolveTwoKeysForOneID(t *testing.T) {
 	}
 }
 
+// Review 25.4 A5: two members removing each other both count (the lower
+// record hash no longer wins: a remover could grind it). See
+// TestResolveMutualRemovalBothCount for the remembered cases.
 func TestResolveMutualRemovalDeterministic(t *testing.T) {
 	a, b := newMachine(t, "a", "p256"), newMachine(t, "b", "p256")
 	f := newResFix(t, a, b)
-	r1 := f.add(&Removal{Member: b.member()}, a)
-	r2 := f.add(&Removal{Member: a.member()}, b)
-	var results []string
+	f.add(&Removal{Member: b.member()}, a)
+	f.add(&Removal{Member: a.member()}, b)
 	for i := 0; i < 5; i++ {
 		st := f.resolve()
-		sa, sb := st.StatusOf(a.m.ID), st.StatusOf(b.m.ID)
-		if (sa == StatusRemoved) == (sb == StatusRemoved) {
-			t.Fatalf("exactly one must be removed: a=%s b=%s", sa, sb)
-		}
-		results = append(results, string(sa)+string(sb))
-		loser := b
-		if f.hash(r2) < f.hash(r1) {
-			loser = a
-		}
-		if st.StatusOf(loser.m.ID) != StatusRemoved {
-			t.Fatal("lower record hash must win")
-		}
-		if !hasIgnored(st, "removal by removed machine "+loser.m.ID+" ignored") {
+		wantStatus(t, st, map[*testMachine]Status{a: StatusRemoved, b: StatusRemoved})
+		if len(st.Ignored) != 0 {
 			t.Fatalf("%v", st.Ignored)
-		}
-	}
-	for _, r := range results[1:] {
-		if r != results[0] {
-			t.Fatal("not deterministic")
 		}
 	}
 }
