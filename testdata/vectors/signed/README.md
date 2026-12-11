@@ -4,8 +4,8 @@ Every seed, private key and master key in these files is published. Never use
 them, or anything derived from them, to protect real data.
 
 Cross-platform contract for the signed-vault primitives and file formats of release
-1.0.25.4 (spec `docs/superpowers/specs/2026-12-08-signed-vault-design.md`, plans S1 and S2). The
-formats below are frozen at the 25.4 release. Produced by
+1.0.25.3 (spec `docs/superpowers/specs/2026-12-08-signed-vault-design.md`, plans S1 and S2). The
+formats below are frozen at the 25.3 release. Produced by
 `go run ./internal/tools/gensigvectors` and committed; the generator writes
 missing files only (`-force` replaces them, which invalidates every
 implementation that pinned them). All kinds are deterministic except the two

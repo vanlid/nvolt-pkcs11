@@ -35,7 +35,7 @@ classical-only vectors (item 20F: `scheme` `classical-v1`, no ML-KEM part; the
 vector has no `pq` object). `pkg/mobile` `RunVectors` returns `ok 13` on the full directory. Re-running the
 generator keeps existing files and only writes missing ones.
 
-Signed-vault vectors (release 1.0.25.4, schema `pqvolt-signed-vector/1`: hybrid
+Signed-vault vectors (release 1.0.25.3, schema `pqvolt-signed-vector/1`: hybrid
 signatures, environment key, vault ID, canonical JSON, signed files, self-wrapped
 signing seeds) live in the subdirectory `signed/` with their own README. Nothing
 that globs `testdata/vectors/*.json` sees them, so the 13-file set above is unchanged.
