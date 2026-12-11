@@ -164,7 +164,7 @@ final class LifecycleTests: XCTestCase {
         let tokens = LockedTokenStore(token: "ghp_test", throwsWhenLocked: throwsWhenLocked)
         var clientTokens: [String] = []
         let fake = FakeVaultClient()
-        let model = AppModel(tokens: tokens, identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+        let model = AppModel(tokens: tokens, hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                              device: .current, biometry: AvailableBiometry()) { t in
             clientTokens.append(t)
             return fake
@@ -189,7 +189,7 @@ final class LifecycleTests: XCTestCase {
     /// No token stored at all: becoming active never makes a new client.
     func testActiveWithoutStoredTokenKeepsClient() {
         var made = 0
-        let model = AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore([:]),
+        let model = AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore([:]),
                              device: .current, biometry: AvailableBiometry()) { _ in
             made += 1
             return FakeVaultClient()

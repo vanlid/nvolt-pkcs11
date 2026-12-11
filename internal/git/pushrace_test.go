@@ -34,7 +34,7 @@ func newRaceFixture(t *testing.T, autocrlfA bool) raceFixture {
 		t.Skip("git not available")
 	}
 	cfg := filepath.Join(t.TempDir(), "gitconfig")
-	write(t, cfg, "[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n")
+	write(t, cfg, "[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n\tautoDetach = false\n[receive]\n\tautogc = false\n")
 	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	pushBackoffSaved := pushBackoff

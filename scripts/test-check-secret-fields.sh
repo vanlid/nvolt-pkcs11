@@ -52,7 +52,7 @@ expect_fail "plain value field" 'secret field "Value" must be a SecretTextField'
 
 # 4. a new, unlisted Android field
 fresh
-edit "$kt/ui/ReposScreen.kt" 'label = { Text("GitHub repo URL") }' 'label = { Text("Passphrase") }'
+edit "$kt/ui/ReposScreen.kt" 'label = { Text("Repo URL") }' 'label = { Text("Passphrase") }'
 expect_fail "unlisted android field" '"Passphrase" is not on the NOT-secret list'
 
 # 5. MainActivity drops the autofill exclusion

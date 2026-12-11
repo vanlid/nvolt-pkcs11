@@ -105,7 +105,8 @@ func TestSwtpmCLILegacyHybridMigration(t *testing.T) {
 	enroll := []string{"--pkcs11", "--pkcs11-module", "embedded", "--pkcs11-uri", uri, "--pkcs11-pin-mode", "env"}
 	run(binRC1, homeA, vault1, "", nil, "pkcs11", "generate", "--pkcs11-module", "embedded", "--token", "wolfPKCS11",
 		"--label", "nvolt-lhm", "--id", "63", "--bits", "2048", "--pkcs11-pin-mode", "env")
-	run(binRC1, homeA, vault1, "", nil, append([]string{"init"}, enroll...)...)
+	// rc1-era vaults are unsigned (binRC1 is today's code with the rc1 module).
+	run(binRC1, homeA, vault1, "", nil, append([]string{"init", "--unsigned"}, enroll...)...)
 	run(binRC1, homeA, vault1, "", nil, "push", "-k", "MIG_A=one")
 	run(binRC1, homeA, vault1, "", nil, "machine", "upgrade", "--sealer", "tpm")
 	run(binRC1, homeA, vault1, "", nil, "push", "-k", "MIG_B=two")
