@@ -268,3 +268,51 @@ func TestOptInPlantedSigningBlockStaysPending(t *testing.T) {
 		t.Fatal("planted key signed")
 	}
 }
+
+// Q5 (user ruling 2026-12-11): a pending member keeps the environments it had
+// at the switch, but gets no new one until it is vouched; Grant vouches it
+// first, which needs its confirmed machine code.
+func TestPendingGetsNoNewEnvUntilVouched(t *testing.T) {
+	f, id := optedIn(t)
+	v := f.projects[0]
+	f.b.newSigning(t)
+	os.WriteFile(filepath.Join(v.MachinesDir, f.b.m.ID+".json"), f.b.machineFile(t, id), 0o644)
+	mk2 := masterKey(t)
+	if _, err := f.open(t, id, v).CreateEnv("staging", mk2, f.a.signer(), []string{f.b.m.ID}); err == nil || !strings.Contains(err.Error(), "pending") {
+		t.Fatalf("CreateEnv for a pending member: got %v", err)
+	}
+	ws, err := f.open(t, id, v).CreateEnv("staging", mk2, f.a.signer(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range ws {
+		apply(t, w)
+	}
+	if _, _, err := f.open(t, id, v).Grant("staging", f.b.m.ID, mk2, f.a.signer()); !errors.Is(err, ErrApproval) {
+		t.Fatalf("Grant without the code: got %v", err)
+	}
+	ws, vouched, err := f.open(t, id, v).Grant("staging", f.b.m.ID, mk2, f.a.signer(), approvedCode(t, f.b.m))
+	if err != nil || !vouched {
+		t.Fatalf("Grant with the code: vouched %v err %v", vouched, err)
+	}
+	for _, w := range ws {
+		apply(t, w)
+	}
+	s := f.open(t, id, v)
+	if s.State.StatusOf(f.b.m.ID) != members.StatusMember {
+		t.Fatal("not a member after the vouching grant")
+	}
+	if _, err := os.Stat(filepath.Join(v.WrappedKeysDir, "staging", f.b.m.ID+".json")); err != nil {
+		t.Fatal("no wrap after the vouching grant")
+	}
+}
+
+// The environments a pending member already holds stay as they are: a grant
+// there is a no-op, no vouch needed.
+func TestPendingKeepsItsEnvironments(t *testing.T) {
+	f, id := optedIn(t)
+	ws, vouched, err := f.open(t, id, f.projects[0]).Grant("prod", f.b.m.ID, f.keys["prod"], f.a.signer())
+	if err != nil || vouched || len(ws) != 0 {
+		t.Fatalf("ws %d vouched %v err %v", len(ws), vouched, err)
+	}
+}

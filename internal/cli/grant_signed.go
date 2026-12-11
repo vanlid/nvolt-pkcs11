@@ -445,7 +445,9 @@ func syncSigned(sc *signedCtx, rotate bool, env string, autoGrant bool, project 
 		if vault.FileExists(paths.GetWrappedKeyPath(env, id)) || id == self {
 			continue
 		}
-		if m.Problem != "" || (m.Status != members.StatusMember && m.Status != members.StatusPending) {
+		// Pending machines get a new environment only with their vouch (Q5):
+		// listed below for `machine grant`, like non-members.
+		if m.Problem != "" || m.Status != members.StatusMember {
 			notMembers = append(notMembers, id)
 			continue
 		}

@@ -277,9 +277,27 @@ func (s *Signed) Grant(env, machineID string, mk []byte, by Signer, approved ...
 	}
 	var m *types.MachineInfo
 	switch s.State.StatusOf(machineID) {
-	case members.StatusMember, members.StatusPending:
+	case members.StatusMember:
 		if m, err = s.CheckTarget(machineID); err != nil {
 			return nil, false, err
+		}
+	case members.StatusPending:
+		if m, err = s.CheckTarget(machineID); err != nil {
+			return nil, false, err
+		}
+		// Q5: a pending member keeps the environments it holds; any other
+		// environment is granted only together with its vouch (needs the
+		// confirmed machine code).
+		held, err := s.holdsWrap(env, machineID, es)
+		if err != nil {
+			return nil, false, err
+		}
+		if !held {
+			w, vm, err := s.vouchFor(machineID, by, firstOf(approved))
+			if err != nil {
+				return nil, false, err
+			}
+			writes, vouched, m = append(writes, w), true, vm
 		}
 	case members.StatusRemoved:
 		return nil, false, s.removedMachineErr(machineID)
@@ -418,6 +436,13 @@ func (s *Signed) CreateEnv(env string, mk []byte, by Signer, machines []string) 
 	if exists(s.keyInfoPath(env)) || s.Trust.KnowsEnv(label) {
 		return nil, envRecreatedErr(label)
 	}
+	// Q5 (user ruling 2026-12-11): a new environment is for members only; a
+	// pending member gets it through a grant, which vouches it first.
+	for _, id := range machines {
+		if s.State.StatusOf(id) == members.StatusPending {
+			return nil, pendingNewEnvErr(id)
+		}
+	}
 	targets, err := s.checkTargets(append(append([]string{}, machines...), by.MachineID))
 	if err != nil {
 		return nil, err
@@ -441,6 +466,25 @@ func (s *Signed) CreateEnv(env string, mk []byte, by Signer, machines []string) 
 		out = append(out, SignedWrite{Path: s.wrapPath(env, m.ID), Data: data})
 	}
 	return out, nil
+}
+
+func pendingNewEnvErr(id string) error {
+	return fmt.Errorf("signed vault: machine %s is pending: it gets new environments only after a member vouches for it (pqvolt machine grant %s, comparing its machine code)", id, id)
+}
+
+// holdsWrap reports whether machineID has a verified wrap in env (any key of
+// the environment's history counts: rotations re-wrap for it).
+func (s *Signed) holdsWrap(env, machineID string, es *EnvState) (bool, error) {
+	holders, _, err := s.signedHolders(env, es)
+	if err != nil {
+		return false, err
+	}
+	for _, h := range holders {
+		if h == machineID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func firstOf(ss []string) string {
