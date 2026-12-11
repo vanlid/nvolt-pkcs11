@@ -198,7 +198,7 @@ class AppState(
             throw e
         } catch (e: Exception) {
             // e.g. the token key was reset: run without a token, ask for it again.
-            message = UiMessage("The stored GitHub token could not be read: set it again in Settings", UiMessage.Kind.ERROR)
+            message = UiMessage(TOKEN_UNREADABLE, UiMessage.Kind.ERROR)
             null
         }
         hasToken = !token.isNullOrEmpty()
@@ -599,6 +599,36 @@ class AppState(
         }
     }
 
+    /**
+     * Activity started (foreground again). The token is read once in [start]; if that
+     * read failed (e.g. a StrongBox error) the app would run without a token until it
+     * is killed. Read it again and recreate the client if it is there now. Same as
+     * iOS `AppModel.reloadTokenIfMissing`.
+     */
+    fun onStart() {
+        val old = client ?: return // start() still running, or it failed
+        if (hasToken) return
+        scope.launch {
+            val token = try {
+                withContext(io) { tokens.load() }
+            } catch (e: Exception) {
+                return@launch // still not readable: try again next time
+            }
+            if (token.isNullOrEmpty()) return@launch
+            val fresh = try {
+                withContext(io) { clientFactory(token) }
+            } catch (e: Exception) {
+                return@launch
+            }
+            unlocked = emptySet()
+            dropSecrets()
+            client = fresh
+            withContext(io) { old.lock() }
+            hasToken = true
+            if (message?.text == TOKEN_UNREADABLE) message = null
+        }
+    }
+
     /** Activity stopped (background, screen off): zero master keys, drop shown values. */
     fun onStop() {
         dropSecrets()
@@ -655,6 +685,8 @@ class AppState(
     companion object {
         /** [unpushedCount] after a local edit: some change waits for Push, how many is unknown. */
         const val UNPUSHED_UNKNOWN = -1
+
+        const val TOKEN_UNREADABLE = "The stored GitHub token could not be read: set it again in Settings"
 
         /** Maps a Go/Kotlin error to what the UI shows. Messages never carry secret values. */
         fun classify(e: Throwable, repoId: String?, machineId: String): UiMessage {

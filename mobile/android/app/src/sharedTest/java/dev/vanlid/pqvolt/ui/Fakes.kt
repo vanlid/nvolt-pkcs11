@@ -153,7 +153,12 @@ class MemBlobStore(var failSave: Boolean = false) : BlobStore {
 }
 
 class MemTokenStore(var token: String? = "github_pat_x") : TokenStore {
-    override fun load() = token
+    /** Reading fails (e.g. a StrongBox error at start-up) while true. */
+    var failLoad = false
+    override fun load(): String? {
+        if (failLoad) throw java.security.KeyStoreException("StrongBox busy")
+        return token
+    }
     override fun save(token: String) { this.token = token }
     override fun clear() { token = null }
 }

@@ -145,4 +145,76 @@ final class LifecycleTests: XCTestCase {
             XCTAssertFalse(model.isUnlocked(envA), "\(phase)")
         }
     }
+
+    // MARK: - Token read at launch while the device is locked
+
+    /// iOS may launch (prewarm) the app before the device is unlocked: the
+    /// Keychain token (`WhenUnlocked`) can't be read then. Coming to the
+    /// foreground reads it again and gives the client the token.
+    /// Locked reads either fail (errSecInteractionNotAllowed: "could not be
+    /// read" banner) or look like no token at all (not found, no banner);
+    /// both recover.
+    func testActiveReloadsTokenUnreadableAtLaunch() {
+        for throwsWhenLocked in [true, false] {
+            checkReload(throwsWhenLocked: throwsWhenLocked)
+        }
+    }
+
+    private func checkReload(throwsWhenLocked: Bool) {
+        let tokens = LockedTokenStore(token: "ghp_test", throwsWhenLocked: throwsWhenLocked)
+        var clientTokens: [String] = []
+        let fake = FakeVaultClient()
+        let model = AppModel(tokens: tokens, identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+                             device: .current, biometry: AvailableBiometry()) { t in
+            clientTokens.append(t)
+            return fake
+        }
+        XCTAssertFalse(model.hasToken)
+        XCTAssertEqual(model.message?.kind, throwsWhenLocked ? .token : nil)
+
+        model.scenePhaseChanged(.active) // still locked: nothing changes
+        XCTAssertFalse(model.hasToken)
+        XCTAssertEqual(clientTokens, [""])
+
+        tokens.locked = false
+        model.scenePhaseChanged(.active)
+        XCTAssertTrue(model.hasToken)
+        XCTAssertEqual(clientTokens, ["", "ghp_test"])
+        XCTAssertNil(model.message, "the stale 'could not be read' banner goes")
+
+        model.scenePhaseChanged(.active) // token in place: no new client
+        XCTAssertEqual(clientTokens, ["", "ghp_test"])
+    }
+
+    /// No token stored at all: becoming active never makes a new client.
+    func testActiveWithoutStoredTokenKeepsClient() {
+        var made = 0
+        let model = AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore([:]),
+                             device: .current, biometry: AvailableBiometry()) { _ in
+            made += 1
+            return FakeVaultClient()
+        }
+        model.scenePhaseChanged(.active)
+        XCTAssertFalse(model.hasToken)
+        XCTAssertEqual(made, 1)
+    }
+}
+
+/// A Keychain whose `WhenUnlocked` items can't be read until `locked` is false.
+private final class LockedTokenStore: TokenStore, @unchecked Sendable {
+    // @unchecked Sendable: only used on the main actor in these tests.
+    var locked = true
+    private let token: String
+    private let throwsWhenLocked: Bool
+    init(token: String, throwsWhenLocked: Bool) {
+        self.token = token
+        self.throwsWhenLocked = throwsWhenLocked
+    }
+    func load() throws -> String? {
+        guard locked else { return token }
+        if throwsWhenLocked { throw VaultError(HWError.message(errSecInteractionNotAllowed)) }
+        return nil
+    }
+    func save(_ token: String) throws {}
+    func clear() throws {}
 }

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.vanlid.pqvolt.UiMessage
 import dev.vanlid.pqvolt.hw.HardwareUnavailable
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -931,5 +932,37 @@ class FlowsTest {
         rule.waitForIdle()
         headerSync().assertIsEnabled()
         headerPush().assertIsEnabled()
+    }
+
+    // --- token read again when the app comes back (same as iOS reloadTokenIfMissing) ---
+
+    @Test
+    fun tokenUnreadableAtStartIsReadAgainOnStart() {
+        val tokens = MemTokenStore().apply { failLoad = true }
+        val h = Harness(tokens = tokens)
+        assertEquals(false, h.state.hasToken)
+        assertEquals(UiMessage.Kind.ERROR, h.state.message?.kind)
+        assertEquals(listOf(""), h.tokensSeen)
+
+        h.state.onStart() // still unreadable: nothing changes
+        assertEquals(false, h.state.hasToken)
+        assertEquals(listOf(""), h.tokensSeen)
+
+        tokens.failLoad = false
+        h.state.onStart()
+        assertTrue(h.state.hasToken)
+        assertEquals(listOf("", "github_pat_x"), h.tokensSeen)
+        assertNull(h.state.message) // the stale "could not be read" banner goes
+
+        h.state.onStart() // token in place: no new client
+        assertEquals(listOf("", "github_pat_x"), h.tokensSeen)
+    }
+
+    @Test
+    fun noStoredTokenKeepsClientOnStart() {
+        val h = Harness(tokens = MemTokenStore(token = null))
+        h.state.onStart()
+        assertEquals(false, h.state.hasToken)
+        assertEquals(listOf(""), h.tokensSeen)
     }
 }

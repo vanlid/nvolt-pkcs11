@@ -32,6 +32,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         app.host = WeakReference(this)
+        app.state.onStart()
     }
 
     /** A copied secret whose 60 s ran out in the background is checked (and cleared if still ours) now. */
