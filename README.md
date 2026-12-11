@@ -702,7 +702,10 @@ Face ID/Touch ID unlocks it.
   shows the host and asks once for a token for that host (user name optional; defaults: GitLab, Gitea and others
   `oauth2`, Bitbucket `x-token-auth`). Each token is stored on the phone for its host only and sent only to that host
   over https (never to GitHub, never through a redirect to another host). Settings lists the hosts and removes a token.
-  QR codes stay GitHub-only.
+  QR codes stay GitHub-only. The repo needs at least one commit (create it with a README); a repo without any commit is
+  refused. Tested: GitHub on devices; Gitea/Forgejo/Codeberg in CI against a Forgejo server (`scripts/forgejo-test.sh`);
+  gitlab.com has a CI check of its own that runs once its test account is set up; Bitbucket is expected to work but is
+  not tested yet.
 - Join, then have a machine with access grant the phone (`pqvolt machine grant <phone-id> -e <env>`, which asks
   whether the phone shows the printed machine code: repo screen > This phone's code / This iPhone's code; one
   fingerprint or Face ID to read the phone's keys).

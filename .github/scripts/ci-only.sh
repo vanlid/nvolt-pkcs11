@@ -9,7 +9,7 @@
 # On any event except workflow_dispatch, or with ONLY empty/all, the result is
 # the light/heavy behaviour: checks, go-test (both variants), build-tags,
 # tpm-swtpm, tpm2-pkcs11 = go; test-native, windows-tpm-probe = go && heavy;
-# android, ios = mobile; android-emulator, ios-ui = mobile && heavy.
+# android, ios, forgejo, gitlab = mobile; android-emulator, ios-ui = mobile && heavy.
 #
 # Groups of ONLY (an unknown name fails the gate; ONLY is only ever read from the
 # environment, never interpolated into a script):
@@ -30,9 +30,11 @@
 #   android-emulator     android-emulator
 #   ios                  ios
 #   ios-ui               ios-ui
+#   forgejo              forgejo (pkg/mobile against a Forgejo container)
+#   gitlab               gitlab (pkg/mobile against gitlab.com; skips without secrets)
 #   go                   fast (checks unit softhsm), build-tags, native, swtpm,
 #                        tpm2, tpm-probe
-#   mobile               android, android-emulator, ios, ios-ui
+#   mobile               android, android-emulator, ios, ios-ui, forgejo, gitlab
 #
 # PC runner (vanlid/github-runners pc/): with repo variable PC_RUNNER=on, the
 # PC's dispatcher alive (PC_RUNNER_SEEN, epoch seconds it refreshes every 5
@@ -51,7 +53,7 @@
 # Output mac_runner (ios, ios-ui); native_os uses it too.
 set -u
 
-known=" all fast checks unit softhsm build-tags native native-windows native-macos native-linux-arm swtpm tpm2 tpm-probe android android-emulator ios ios-ui go mobile "
+known=" all fast checks unit softhsm build-tags native native-windows native-macos native-linux-arm swtpm tpm2 tpm-probe android android-emulator ios ios-ui forgejo gitlab go mobile "
 
 sel=" "
 mode=default
@@ -65,7 +67,7 @@ if [ "${EVENT:-}" = workflow_dispatch ]; then
 	IFS=$oldifs
 	for g in "$@"; do
 		case "$g" in
-		*[!a-z0-9-]* | '') echo "::error::ci.yml input only: invalid group name (allowed: all fast checks unit softhsm build-tags native native-windows native-macos native-linux-arm swtpm tpm2 tpm-probe android android-emulator ios ios-ui go mobile)" >&2; exit 1 ;;
+		*[!a-z0-9-]* | '') echo "::error::ci.yml input only: invalid group name (allowed: all fast checks unit softhsm build-tags native native-windows native-macos native-linux-arm swtpm tpm2 tpm-probe android android-emulator ios ios-ui forgejo gitlab go mobile)" >&2; exit 1 ;;
 		esac
 		case "$known" in
 		*" $g "*) sel="$sel$g " ;;
@@ -83,7 +85,7 @@ if [ "$mode" = default ]; then
 	checks=$go unit=$go softhsm=$go build_tags=$go swtpm=$go tpm2=$go
 	[ "$go" = true ] && [ "$heavy" = true ] && native=true || native=false
 	probe=$native
-	android=$mobile ios=$mobile
+	android=$mobile ios=$mobile forgejo=$mobile gitlab=$mobile
 	[ "$mobile" = true ] && [ "$heavy" = true ] && emu=true || emu=false
 	ios_ui=$emu
 	nwin=$native nmac=$native narm=$native
@@ -106,6 +108,8 @@ else
 	ios=$(b has ios); [ "$fam_mob" = true ] && ios=true
 	emu=$(b has android-emulator); [ "$fam_mob" = true ] && emu=true
 	ios_ui=$(b has ios-ui); [ "$fam_mob" = true ] && ios_ui=true
+	forgejo=$(b has forgejo); [ "$fam_mob" = true ] && forgejo=true
+	gitlab=$(b has gitlab); [ "$fam_mob" = true ] && gitlab=true
 	swtpm_runners='["ubuntu-latest","ubuntu-24.04-arm"]'
 fi
 
@@ -149,7 +153,7 @@ probe_os=$(join "$win" windows-11-arm)
 for kv in run_checks=$checks run_unit=$unit run_softhsm=$softhsm run_build_tags=$build_tags run_native=$native run_swtpm=$swtpm \
 	run_tpm2=$tpm2 run_probe=$probe run_android=$android run_ios=$ios run_emulator=$emu \
 	run_ios_ui=$ios_ui "test_variants=$test_variants" "native_os=$native_os" "probe_os=$probe_os" "swtpm_runners=$swtpm_runners" "linux_runner=$lin" \
-	"mac_runner=$mac"; do
+	"mac_runner=$mac" run_forgejo=$forgejo run_gitlab=$gitlab; do
 	echo "$kv"
 	if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$kv" >>"$GITHUB_OUTPUT"; fi
 done

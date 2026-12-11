@@ -130,6 +130,26 @@ checkonly softhsm "$D ONLY=softhsm" 'run_checks=false run_unit=false run_softhsm
 checkonly unit-softhsm "$D ONLY=unit,softhsm" 'run_checks=false run_unit=true run_softhsm=true run_build_tags=false'
 checkonly unit-softhsm-variants "$D ONLY=unit,softhsm" 'test_variants=["software","pkcs11"] native_os'
 checkonly mobile-variants "$D ONLY=mobile" 'test_variants=["software"]'
+# forgejo (pkg/mobile against a Forgejo container): with the mobile jobs, its own group, in the mobile family.
+checkonly forgejo-pr-mobile "EVENT=pull_request GO=false MOBILE=true HEAVY=false" "run_forgejo=true"
+checkonly forgejo-pr-go-only "EVENT=pull_request GO=true MOBILE=false HEAVY=true" "run_forgejo=false"
+checkonly forgejo-dispatch-all "$D" "run_forgejo=true"
+checkonly forgejo-only "$D ONLY=forgejo" "$NOGO run_android=false run_ios=false run_emulator=false run_ios_ui=false test_variants=[\"software\"]"
+checkonly forgejo-only-runs "$D ONLY=forgejo" "run_forgejo=true"
+checkonly forgejo-mobile "$D ONLY=mobile" "run_forgejo=true"
+checkonly forgejo-not-go "$D ONLY=go" "run_forgejo=false"
+checkonly forgejo-not-android "$D ONLY=android" "run_forgejo=false"
+# gitlab (pkg/mobile against gitlab.com): same gating as forgejo, its own group.
+checkonly gitlab-pr-mobile "EVENT=pull_request GO=false MOBILE=true HEAVY=false" "run_forgejo=true run_gitlab=true"
+checkonly gitlab-pr-go-only "EVENT=pull_request GO=true MOBILE=false HEAVY=true" "run_forgejo=false run_gitlab=false"
+checkonly gitlab-push-docs "EVENT=push GO=false MOBILE=false HEAVY=false" "run_gitlab=false"
+checkonly gitlab-tag "EVENT=push GO=true MOBILE=true HEAVY=true" "run_gitlab=true"
+checkonly gitlab-dispatch-all "$D" "run_forgejo=true run_gitlab=true"
+checkonly gitlab-only "$D ONLY=gitlab" "$NOGO run_android=false run_ios=false run_emulator=false run_ios_ui=false"
+checkonly gitlab-only-runs "$D ONLY=gitlab" "run_forgejo=false run_gitlab=true"
+checkonly forgejo-only-not-gitlab "$D ONLY=forgejo" "run_forgejo=true run_gitlab=false"
+checkonly gitlab-mobile "$D ONLY=mobile" "run_forgejo=true run_gitlab=true"
+checkonly gitlab-not-go "$D ONLY=go" "run_gitlab=false"
 # PC runner labels (vanlid/github-runners pc/): NOW fixed, PC_RUNNER_SEEN relative to it.
 P="EVENT=pull_request GO=true MOBILE=true HEAVY=true NOW=1000000 REPO=pqvolt/pqvolt"
 PCON="PC_RUNNER=on PC_RUNNER_SEEN=999700 PC_RUNNER_OS=linux,windows"
