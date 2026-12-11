@@ -14,7 +14,11 @@
 #   - each file: `gh attestation verify` against $ATTEST_REPO's
 #     .github/workflows/release.yml on refs/heads/develop at COMMIT, on a
 #     GitHub-hosted runner, and the file's own sha256 must be a subject of
-#     the verified attestation.
+#     the verified attestation; then the same exact-match check on gh's JSON
+#     as the signer (L2 of the rc1 review: gh's --signer-workflow is a regex
+#     prefix): every attestation names refs/heads/develop, this repo,
+#     exactly .github/workflows/release.yml@refs/heads/develop, COMMIT and a
+#     GitHub-hosted runner.
 #
 # Env: ATTEST_REPO (owner/name), GH_TOKEN (actions: read). Needs gh and jq.
 # Exit 0 ok, 1 refused/error, 2 usage. Bash 3.2 compatible.
@@ -74,6 +78,13 @@ for d in "$tmp/dl"/*; do
   fi
   jq -e --arg s "$sum" '[.[].verificationResult.statement.subject[]? | select(.digest.sha256 == $s)] | length > 0' \
     "$tmp/v.json" >/dev/null || die "$name: sha256 $sum is not the subject of its attestation"
+  jq -e --arg ref refs/heads/develop --arg repo "https://github.com/$repo" \
+    --arg wf "https://github.com/$repo/.github/workflows/release.yml@refs/heads/develop" --arg commit "$commit" '
+    length > 0 and all(.[]; .verificationResult.signature.certificate as $c |
+      $c.sourceRepositoryRef == $ref and $c.sourceRepositoryURI == $repo and
+      $c.buildSignerURI == $wf and $c.sourceRepositoryDigest == $commit and
+      $c.runnerEnvironment == "github-hosted")' "$tmp/v.json" >/dev/null ||
+    die "$name: its attestation does not name exactly $repo/.github/workflows/release.yml@refs/heads/develop at $commit on a GitHub-hosted runner"
   mkdir -p "$dir/$name"
   cp "$d/$name" "$dir/$name/$name"
   echo "ok: $name sha256 $sum (develop run $run, attested)"

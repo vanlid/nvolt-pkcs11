@@ -38,7 +38,12 @@ attestation)
   case " ${FAKE_UNATTESTED:-} " in *" $(basename "$f") "*) echo "no attestation" >&2; exit 1 ;; esac
   [ "$digest" = "$FAKE_ATTESTED_COMMIT" ] && [ "$ref" = refs/heads/develop ] || { echo "wrong source" >&2; exit 1; }
   s=$(sha "$f"); [ "${FAKE_WRONG_SUBJECT:-}" = "$(basename "$f")" ] && s=0000
-  printf '[{"verificationResult":{"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]\n' "$(basename "$f")" "$s" ;;
+  # The certificate as gh prints it; FAKE_CERT_* bend one field (gh itself
+  # passed: its --signer-workflow is only a regex prefix).
+  printf '[{"verificationResult":{"signature":{"certificate":{"sourceRepositoryRef":"%s","sourceRepositoryURI":"%s","buildSignerURI":"%s","sourceRepositoryDigest":"%s","runnerEnvironment":"%s"}},"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]\n' \
+    "${FAKE_CERT_REF:-$ref}" "${FAKE_CERT_REPO:-https://github.com/pqvolt/pqvolt}" \
+    "${FAKE_CERT_WF:-https://github.com/pqvolt/pqvolt/.github/workflows/release.yml@refs/heads/develop}" \
+    "${FAKE_CERT_DIGEST:-$digest}" "${FAKE_CERT_RUNNER:-github-hosted}" "$(basename "$f")" "$s" ;;
 *) exit 9 ;;
 esac
 G
@@ -74,6 +79,13 @@ run_case "run of another workflow is refused" 1 FAKE_PATH=.github/workflows/ci.y
 run_case "attestation for another commit is refused" 1 FAKE_ATTESTED_COMMIT=0123456789012345678901234567890123456789
 run_case "an unattested file is refused" 1 FAKE_UNATTESTED=pqvolt-windows-arm64.exe
 run_case "a sha256 that is not the subject is refused" 1 FAKE_WRONG_SUBJECT=pqvolt-linux-amd64
+# L2 (rc1 review): the exact-match check on gh's JSON.
+run_case "another workflow file (release.yml2.yml) is refused" 1 FAKE_CERT_WF=https://github.com/pqvolt/pqvolt/.github/workflows/release.yml2.yml@refs/heads/develop
+run_case "a workflow of another ref in the JSON is refused" 1 FAKE_CERT_WF=https://github.com/pqvolt/pqvolt/.github/workflows/release.yml@refs/heads/main
+run_case "another source ref in the JSON is refused" 1 FAKE_CERT_REF=refs/heads/main
+run_case "another repo in the JSON is refused" 1 FAKE_CERT_REPO=https://github.com/evil/pqvolt
+run_case "another commit in the JSON is refused" 1 FAKE_CERT_DIGEST=0123456789012345678901234567890123456789
+run_case "a self-hosted runner in the JSON is refused" 1 FAKE_CERT_RUNNER=self-hosted
 arts "$tmp/arts2" pqvolt-linux-amd64 pqvolt-android-unsigned.apk
 run_case "an app file in a develop run is refused" 1 FAKE_ARTS="$tmp/arts2"
 arts "$tmp/arts3"
