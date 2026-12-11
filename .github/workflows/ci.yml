@@ -236,7 +236,7 @@ jobs:
 
       # Fixture tests of the workflow helper scripts (rc2 item 25 F: eol-watch's
       # only ran inside its weekly workflow; no network needed).
-      - name: Workflow script tests (eol-watch, wolf-vulns, wolf-bump-pr, release-files, release-json, signed-apk, retry)
+      - name: Workflow script tests (eol-watch, wolf-vulns, wolf-bump-pr, wolf-pins, clone-pinned, release-files, release-json, signed-apk, retry)
         run: |
           .github/scripts/test-eol-watch.sh
           .github/scripts/test-release-files.sh
@@ -246,7 +246,9 @@ jobs:
           .github/scripts/test-refuse-run-binaries.sh
           .github/scripts/test-rerun-not-acquired.sh
           .github/scripts/test-wolf-bump-pr.sh
+          .github/scripts/test-wolf-pins.sh
           build/pkcs11/test-wolf-vulns.sh
+          build/pkcs11/test-clone-pinned.sh
 
       # User-facing text says pqvolt (rc2 item 28 E): fixture test of the
       # check, then the check itself on this tree. Fails only on nvolt

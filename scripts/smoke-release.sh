@@ -20,10 +20,13 @@
 #   pqvolt-<target>-tpm-static       if built; module load auto; round trip
 #   wolfpkcs11-tpm-<target>[-debug].{so,dll}
 #                                    if built; loaded by pqvolt-<target>
+#   pqvolt-se-<target>               darwin, if built (check-release-assets.sh
+#                                    requires it); scripts/smoke-se-helper.sh
 # Also writes OUTDIR/summary.md (a table for the job summary). Exit 0 when
 # every artifact found passed, 1 otherwise (or when the primary binary is
 # missing), 2 on usage errors.
-# SMOKE_ARTIFACT overrides the per-artifact script (fixture tests).
+# SMOKE_ARTIFACT and SMOKE_SE_HELPER override the per-artifact scripts
+# (fixture tests).
 set -uo pipefail
 
 if [ "$#" -ne 4 ] || [ -z "$1" ] || [ -z "$2" ] || [ -z "$3" ] || [ -z "$4" ]; then
@@ -33,6 +36,7 @@ fi
 dir=$1 target=$2 version=$3 out=$4
 here=$(cd "$(dirname "$0")" && pwd)
 smoke=${SMOKE_ARTIFACT:-$here/smoke-artifact.sh}
+smoke_se=${SMOKE_SE_HELPER:-$here/smoke-se-helper.sh}
 [ -d "$dir" ] || { echo "smoke-release: $dir is not a directory" >&2; exit 2; }
 case "$target" in
 linux-amd64 | linux-arm64) exe='' modext=so primary_load=embedded ;;
@@ -82,13 +86,13 @@ status=0
 rows=()
 
 # smoke NAME FILE ARGS...: run the smoke test of FILE (published as NAME)
-# and write its record.
+# and write its record. SMOKE_SCRIPT (default $smoke) is the test to run.
 smoke() {
-	local name=$1 file=$2 log result load tpm
+	local name=$1 file=$2 log result load tpm script=${SMOKE_SCRIPT:-$smoke}
 	shift 2
 	log="$out/$name.log"
 	echo "::group::smoke $name"
-	if "$smoke" "$@" >"$log" 2>&1; then result=pass; else result=fail; status=1; fi
+	if "$script" "$@" >"$log" 2>&1; then result=pass; else result=fail; status=1; fi
 	cat "$log"
 	echo "::endgroup::"
 	load=$(sed -n 's/^SMOKE-LOAD: //p' "$log" | tr -d '\r' | head -1)
@@ -129,6 +133,19 @@ for variant in no-pkcs11-static tpm-static; do
 	case "$variant" in no-pkcs11-static) l=stub ;; tpm-static) l=auto ;; esac
 	smoke "$name" "$f" --version "$version" --load "$l" "$f"
 done
+
+# macOS Secure Enclave helper (U16): run on its own, no pqvolt needed.
+case "$target" in
+darwin-*)
+	name=pqvolt-se-$target
+	if find_one "$name"; then
+		f=$found
+		[ -z "$f" ] || SMOKE_SCRIPT=$smoke_se smoke "$name" "$f" "$f"
+	else
+		status=1
+	fi
+	;;
+esac
 
 if [ -n "$modext" ]; then
 	for name in "wolfpkcs11-tpm-$target.$modext" "wolfpkcs11-tpm-$target-debug.$modext"; do

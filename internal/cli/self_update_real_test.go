@@ -27,6 +27,8 @@ import (
 // from a local fake release server (httptest; release.json signed with a
 // TEST key), while the old binary is still running. The new file must run
 // and print the new version; the running old process must finish normally.
+// On macOS (with swiftc) a real pqvolt-se next to it is replaced too (U16)
+// and runs afterwards.
 // Never touches a real install or ~/.nvolt (own home, temp dirs).
 func TestSelfUpdateReplacesARealBinary(t *testing.T) {
 	if os.Getenv("PQVOLT_TEST_REAL_SWAP") == "" {
@@ -55,6 +57,24 @@ func TestSelfUpdateReplacesARealBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The release's platform name: linux-amd64 (any host; the name release.json
+	// allows, the bytes are this host's build), or this Mac's with its helper.
+	platform, cliName := "linux-amd64", "pqvolt-linux-amd64"
+	var helperBytes []byte
+	if runtime.GOOS == "darwin" {
+		if _, err := exec.LookPath("swiftc"); err == nil {
+			platform = "darwin-" + runtime.GOARCH
+			cliName = "pqvolt-" + platform
+			hb := filepath.Join(bins, "pqvolt-se")
+			cmd := exec.Command("swiftc", "-swift-version", "6", "-O", "-o", hb, filepath.Join(root, "tools", "pqvolt-se", "main.swift"))
+			if b, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("swiftc: %v\n%s", err, b)
+			}
+			if helperBytes, err = os.ReadFile(hb); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 
 	for _, tc := range []struct {
 		name, tag string
@@ -65,17 +85,26 @@ func TestSelfUpdateReplacesARealBinary(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ch, _, _ := release.ParseTag(tc.tag)
-			sum := sha256.Sum256(newBytes)
+
 			b, _ := release.ParseBuild("1.0.25.3", "6", fmt.Sprintf("%040x", 6))
-			m := &release.Manifest{Release: tc.tag, Channel: ch, Build: b, Assets: []release.Asset{{
-				Name: "pqvolt-linux-amd64", Kind: release.KindCLI, Platform: "linux-amd64",
-				Variant: release.VariantPlain, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(newBytes))}}}
+			m := &release.Manifest{Release: tc.tag, Channel: ch, Build: b}
+			files := map[string][]byte{cliName: newBytes}
+			if helperBytes != nil {
+				files["pqvolt-se-"+platform] = helperBytes
+			}
+			for n, body := range files {
+				s := sha256.Sum256(body)
+				if err := m.AddAsset(n, hex.EncodeToString(s[:]), int64(len(body))); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			rj := m.Marshal()
 			sig, err := release.SignReleaseJSON(tc.key, rj)
 			if err != nil {
 				t.Fatal(err)
 			}
-			files := map[string][]byte{"release.json": rj, "release.json.sig": sig, m.Assets[0].Name: newBytes}
+			files["release.json"], files["release.json.sig"] = rj, sig
 			mux := http.NewServeMux()
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
@@ -103,6 +132,12 @@ func TestSelfUpdateReplacesARealBinary(t *testing.T) {
 			if err := os.WriteFile(exe, old, 0o755); err != nil {
 				t.Fatal(err)
 			}
+			se := filepath.Join(dir, "pqvolt-se")
+			if helperBytes != nil {
+				if err := os.WriteFile(se, []byte("#!/bin/sh\necho old helper\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
 			// The old binary is running (blocked reading stdin) during the swap.
 			running := exec.Command(exe, "release-key", "verify", "--family", "dev", "/dev/stdin")
 			stdin, _ := running.StdinPipe()
@@ -116,7 +151,7 @@ func TestSelfUpdateReplacesARealBinary(t *testing.T) {
 			code, err := runSelfUpdate(context.Background(), &out, selfUpdateOptions{
 				base: "v1.0.25.3", build: "5", commit: fmt.Sprintf("%040x", 5), source: gh,
 				keys: []sign.PublicKey{tc.key.Public()}, exe: exe, home: t.TempDir(),
-				platform: "linux-amd64", variant: release.VariantPlain}) // the name release.json allows; the bytes are this host's build
+				platform: platform, variant: release.VariantPlain})
 			if err != nil || code != 0 {
 				t.Fatalf("self-update: %d %v\n%s", code, err, out.String())
 			}
@@ -136,8 +171,19 @@ func TestSelfUpdateReplacesARealBinary(t *testing.T) {
 			if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o755 {
 				t.Fatalf("mode %v", fi.Mode())
 			}
+			want := 1
+			if helperBytes != nil {
+				want = 2
+				v, err := exec.Command(se, "version").CombinedOutput()
+				if err != nil || strings.TrimSpace(string(v)) != `{"version":"1"}` {
+					t.Fatalf("new pqvolt-se version: %q %v", v, err)
+				}
+				if !strings.Contains(out.String(), "Also updated "+se) {
+					t.Fatalf("output:\n%s", out.String())
+				}
+			}
 			ents, _ := os.ReadDir(dir)
-			if len(ents) != 1 {
+			if len(ents) != want {
 				t.Fatalf("leftovers in %s: %v", dir, ents)
 			}
 			t.Logf("%s replaced: %s", exe, strings.TrimSpace(string(v)))

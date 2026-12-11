@@ -104,7 +104,8 @@ func (f *fakeSource) addRelease(r rel) {
 		f.files[url] = body
 		rl.Assets = append(rl.Assets, ReleaseAsset{Name: name, URL: url, Size: int64(len(body))})
 		sum := sha256.Sum256(body)
-		assets = append(assets, release.Asset{Name: name, Kind: release.KindCLI, Platform: linuxBins[name][0], Variant: linuxBins[name][1], SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))})
+		kind, platform, variant := release.ClassifyAsset(name)
+		assets = append(assets, release.Asset{Name: name, Kind: kind, Platform: platform, Variant: variant, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))})
 	}
 	if !r.noJSON {
 		sort.Slice(assets, func(i, j int) bool { return assets[i].Name < assets[j].Name })
@@ -129,11 +130,6 @@ func (f *fakeSource) addRelease(r rel) {
 		}
 	}
 	f.releases = append(f.releases, rl)
-}
-
-var linuxBins = map[string][2]string{
-	"pqvolt-linux-amd64":            {"linux-amd64", release.VariantPlain},
-	"pqvolt-linux-amd64-tpm-static": {"linux-amd64", release.VariantTPMStatic},
 }
 
 // bins: the build's binaries; the same build (n) gives the same bytes in
@@ -411,7 +407,7 @@ func oldExe(t *testing.T, mode os.FileMode) (string, string) {
 func TestApplyReplacesTheBinary(t *testing.T) {
 	src, p := applyPlan(t)
 	dir, exe := oldExe(t, 0o755)
-	if err := Apply(context.Background(), src, p, exe); err != nil {
+	if _, err := Apply(context.Background(), src, p, exe); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(exe)
@@ -431,7 +427,7 @@ func TestApplyRefusesABadDigest(t *testing.T) {
 	// The download is not what release.json says (tampered or swapped asset).
 	src.files[p.AssetURL] = bytes.Repeat([]byte("e"), int(p.Asset.Size))
 	dir, exe := oldExe(t, 0o755)
-	err := Apply(context.Background(), src, p, exe)
+	_, err := Apply(context.Background(), src, p, exe)
 	if err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Fatalf("err = %v", err)
 	}
@@ -448,7 +444,7 @@ func TestApplyRefusesAnotherSize(t *testing.T) {
 		src, p := applyPlan(t)
 		src.files[p.AssetURL] = []byte(body)
 		dir, exe := oldExe(t, 0o755)
-		if err := Apply(context.Background(), src, p, exe); err == nil {
+		if _, err := Apply(context.Background(), src, p, exe); err == nil {
 			t.Fatalf("%q installed", body)
 		}
 		got, _ := os.ReadFile(exe)
@@ -469,7 +465,7 @@ func TestApplyRefusesAnUnwritableDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	err := Apply(context.Background(), src, p, exe)
+	_, err := Apply(context.Background(), src, p, exe)
 	if !errors.Is(err, ErrNotWritable) || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("err = %v, want ErrNotWritable naming %s", err, dir)
 	}
@@ -481,7 +477,7 @@ func TestApplyRefusesAnUnwritableDir(t *testing.T) {
 }
 
 func TestApplyWithoutPlan(t *testing.T) {
-	if err := Apply(context.Background(), &fakeSource{}, &Plan{}, filepath.Join(t.TempDir(), "pqvolt")); err == nil {
+	if _, err := Apply(context.Background(), &fakeSource{}, &Plan{}, filepath.Join(t.TempDir(), "pqvolt")); err == nil {
 		t.Fatal("Apply without an update did not fail")
 	}
 }
@@ -494,14 +490,14 @@ func TestApplyKeepsPermissionsAndNeedsTheOldBinary(t *testing.T) {
 	}
 	src, p := applyPlan(t)
 	dir, exe := oldExe(t, 0o700)
-	if err := Apply(context.Background(), src, p, exe); err != nil {
+	if _, err := Apply(context.Background(), src, p, exe); err != nil {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Stat(exe); fi.Mode().Perm() != 0o700 {
 		t.Fatalf("mode = %v, want 0700", fi.Mode())
 	}
 	missing := filepath.Join(dir, "gone")
-	if err := Apply(context.Background(), src, p, missing); err == nil {
+	if _, err := Apply(context.Background(), src, p, missing); err == nil {
 		t.Fatal("Apply created a binary that did not exist")
 	}
 	if _, err := os.Stat(missing); err == nil {

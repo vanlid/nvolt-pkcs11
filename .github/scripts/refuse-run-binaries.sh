@@ -7,8 +7,8 @@
 # exact name. A CLI binary or module that any job of THIS run uploaded (a
 # compromised dependency in the app build, say) must never be published, so
 # its mere presence fails the job: exit 1 when run RUN_ID has an artifact
-# named like a CLI binary (pqvolt-<os>-..., nvolt-<os>-...) or a module
-# (wolfpkcs11-...).
+# named like a CLI binary (pqvolt-<os>-..., nvolt-<os>-...), the Secure
+# Enclave helper (pqvolt-se-...) or a module (wolfpkcs11-...).
 #
 # Env: ATTEST_REPO (owner/name), GH_TOKEN (actions: read). Needs gh.
 # Exit 0 ok, 1 refused/error, 2 usage. Bash 3.2 compatible.
@@ -29,7 +29,7 @@ names=$(gh api --paginate "repos/$repo/actions/runs/$run/artifacts?per_page=100"
 bad=""
 while IFS= read -r n; do
   [ -n "$n" ] || continue
-  if [[ $n =~ ^(pqvolt|nvolt)-(linux|darwin|windows)- ]] || [[ $n =~ ^wolfpkcs11- ]]; then
+  if [[ $n =~ ^(pqvolt|nvolt)-(linux|darwin|windows)- ]] || [[ $n =~ ^pqvolt-se- ]] || [[ $n =~ ^wolfpkcs11- ]]; then
     bad="$bad $n"
   fi
 done <<EON

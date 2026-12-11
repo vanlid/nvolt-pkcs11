@@ -169,25 +169,10 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
 
-          {
-            echo "# Pinned upstream versions for the wolfSSL / wolfTPM / wolfPKCS11 build"
-            echo "# (bump deliberately; these are the tested set)."
-            echo "#"
-            echo "# Sourced by build/pkcs11/build-module.sh. Kept as a standalone file so a"
-            echo "# version bump is a one-line change here instead of an edit to the script,"
-            echo "# and so .github/workflows/track-releases.yml can detect + PR bumps"
-            echo "# automatically."
-            printf 'WOLFSSL_TAG=%s\n' "$new_wolfssl"
-            printf 'WOLFTPM_TAG=%s\n' "$new_wolftpm"
-            printf 'WOLFPKCS11_TAG=%s\n' "$new_wolfpkcs11"
-            echo ""
-            echo "# FORK_BUILD (N) is the fork's build number on the CURRENT upstream base,"
-            echo "# used by the release version scheme v<upstream X.Y.Z>.<N>-<channel> (see"
-            echo "# .github/workflows/release.yml). Bump it for each release-worthy fork change"
-            echo "# (the wolf-track job bumps it automatically when it bumps a wolf pin above);"
-            echo "# reset to 1 when rebasing onto a new upstream X.Y.Z."
-            printf 'FORK_BUILD=%s\n' "$new_fork_build"
-          } > build/pkcs11/versions.env
+          # Tag AND commit together (M2 of the rc1 review): wolf-pins.sh
+          # resolves each new tag's commit with git ls-remote, keeps the
+          # commit of an unchanged tag, and advances FORK_BUILD.
+          .github/scripts/wolf-pins.sh build/pkcs11/versions.env "$new_wolfssl" "$new_wolftpm" "$new_wolfpkcs11"
 
           git add build/pkcs11/versions.env
           git commit \
@@ -229,9 +214,14 @@ jobs:
             echo
             echo "| Component | Old pin | New pin |"
             echo "|---|---|---|"
-            echo "| wolfSSL | \`$WOLFSSL_TAG\` | \`$new_wolfssl\` |"
-            echo "| wolfTPM | \`$WOLFTPM_TAG\` | \`$new_wolftpm\` |"
-            echo "| wolfPKCS11 | \`$WOLFPKCS11_TAG\` | \`$new_wolfpkcs11\` |"
+            c_ssl=$(sed -n 's/^WOLFSSL_COMMIT=//p' build/pkcs11/versions.env)
+            c_tpm=$(sed -n 's/^WOLFTPM_COMMIT=//p' build/pkcs11/versions.env)
+            c_p11=$(sed -n 's/^WOLFPKCS11_COMMIT=//p' build/pkcs11/versions.env)
+            echo "| wolfSSL | \`$WOLFSSL_TAG\` | \`$new_wolfssl\` (\`$c_ssl\`) |"
+            echo "| wolfTPM | \`$WOLFTPM_TAG\` | \`$new_wolftpm\` (\`$c_tpm\`) |"
+            echo "| wolfPKCS11 | \`$WOLFPKCS11_TAG\` | \`$new_wolfpkcs11\` (\`$c_p11\`) |"
+            echo
+            echo "New pins are tag + commit (resolved with \`git ls-remote\` when this PR was made; \`build/pkcs11/build-module.sh\` refuses a clone at any other commit). Compare the commits with the upstream release pages before merging."
             echo
             echo "Verify \`build/pkcs11/build-module.sh\` still builds against the new tags before merging — the release matrix (\`release.yml\`) will rebuild and publish \`pqvolt-*\` (pkcs11), \`pqvolt-*-no-pkcs11-static\` and \`pqvolt-*-tpm-static\` once this lands on \`$BASE_BRANCH\` (dev build) and in a release tag."
             if [[ -s "$vulns_file" ]]; then

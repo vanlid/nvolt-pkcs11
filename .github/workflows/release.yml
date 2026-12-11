@@ -51,7 +51,12 @@ env:
   # llvm-mingw release used to cross-build the windows-arm64 embedded PKCS#11
   # module (clang-based mingw toolchain; ships its own aarch64-w64-mingw32-gcc
   # wrapper). Bump deliberately — this is the least-tested cross target.
+  # Pinned by sha256 too (M3 of the rc1 review): the asset
+  # llvm-mingw-<version>-ucrt-ubuntu-22.04-x86_64.tar.xz must have this digest
+  # (GitHub's asset digest, checked against a download 2026-12-11). A bump
+  # changes both lines.
   LLVM_MINGW_VERSION: "20260616"
+  LLVM_MINGW_SHA256: "534b92e067b22a6b4441f48ae9240a3341b17825d04d577eab0cf85c44b4deda"
 
 jobs:
   # Compute the build identity ONCE. Outputs:
@@ -309,8 +314,10 @@ jobs:
         run: |
           set -euo pipefail
           asset="llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64.tar.xz"
-          curl -fsSL -o /tmp/llvm-mingw.tar.xz \
+          curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/llvm-mingw.tar.xz \
             "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/${asset}"
+          # Fail closed: nothing is unpacked unless the download is the pinned file.
+          echo "${LLVM_MINGW_SHA256}  /tmp/llvm-mingw.tar.xz" | sha256sum -c -
           sudo tar -xJf /tmp/llvm-mingw.tar.xz -C /opt
           echo "/opt/llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64/bin" >> "$GITHUB_PATH"
 
@@ -463,6 +470,66 @@ jobs:
           retention-days: 1
 
   # ---------------------------------------------------------------------
+  # U16 (rc1): the macOS Secure Enclave helper pqvolt-se (tools/pqvolt-se,
+  # Swift + CryptoKit), shipped as pqvolt-se-darwin-{arm64,amd64}. install.sh
+  # puts it next to pqvolt on macOS and self-update replaces it there. Built
+  # once on develop like the CLI (a tag promotes these bytes) on a
+  # GitHub-HOSTED macOS runner, never vanlid-mac (the attestation and the
+  # signer's H1 check require github-hosted). Both arches are built here with
+  # swiftc -target (the x86_64 one runs on Intel Macs with a T2 chip).
+  # Signature: an ad-hoc one (no Apple account, no entitlement). Verified on
+  # a real Mac (2026-12-11): SecureEnclave.P256 keys kept as a blob file need
+  # no keychain access group, so no paid signature or entitlement; the
+  # login-keychain item is written by pqvolt through /usr/bin/security, not
+  # by the helper. Apple silicon runs only signed code; the linker's ad-hoc
+  # signature is replaced by one with the identifier pqvolt-se (deterministic).
+  # Attested by the attest job with the CLI binaries.
+  # ---------------------------------------------------------------------
+  se-helper:
+    name: Build pqvolt-se-darwin-${{ matrix.arch }}
+    needs: version
+    if: needs.version.outputs.promote != 'true'
+    # The hosted Intel image (as the darwin-amd64 smoke): the hosted arm64
+    # pool was not picked up twice for the 25.2 final; swiftc cross-builds
+    # arm64 here just as well.
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: arm64-apple-macos12
+          - arch: amd64
+            target: x86_64-apple-macos12
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Build + ad-hoc sign
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          swiftc --version
+          out="pqvolt-se-darwin-$ARCH"
+          swiftc -swift-version 6 -O -target "$TARGET" -o "$out" tools/pqvolt-se/main.swift
+          codesign --force -s - -i pqvolt-se "$out"
+          codesign -dv "$out"
+          lipo -archs "$out"
+          [ "$(lipo -archs "$out")" = "$( [ "$ARCH" = amd64 ] && echo x86_64 || echo arm64)" ]
+          shasum -a 256 "$out"
+          echo "OUT=$out" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.OUT }}
+          path: ${{ env.OUT }}
+          retention-days: ${{ github.ref == 'refs/heads/develop' && 90 || 1 }}
+
+  # ---------------------------------------------------------------------
   # rc2 item 27 B: every CLI artifact runs on its native runner before it can
   # be published. scripts/smoke-release.sh downloads nothing itself: this
   # job downloads the target's artifacts (pqvolt-<target>*, wolfpkcs11-tpm-
@@ -485,7 +552,7 @@ jobs:
   # build string), so every published runnable has a record of this run.
   smoke:
     name: Smoke ${{ matrix.target }}
-    needs: [version, build]
+    needs: [version, build, se-helper]
     if: ${{ always() && needs.version.result == 'success' }}
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 30
@@ -520,6 +587,15 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: pqvolt-${{ matrix.target }}*
+          path: ./binaries
+          run-id: ${{ needs.version.outputs.source_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download this target's Secure Enclave helper
+        if: ${{ startsWith(matrix.target, 'darwin-') }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: pqvolt-se-${{ matrix.target }}
           path: ./binaries
           run-id: ${{ needs.version.outputs.source_run || github.run_id }}
           github-token: ${{ github.token }}
@@ -719,7 +795,7 @@ jobs:
   #     --source-ref refs/tags/<tag>
   attest:
     name: Attest build provenance
-    needs: [version, build, android-release, ios-release]
+    needs: [version, build, se-helper, android-release, ios-release]
     # Attest whatever built (github-release is best-effort too).
     if: ${{ always() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
@@ -814,7 +890,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          cli=(binaries/pqvolt-linux-*/pqvolt-linux-* binaries/pqvolt-darwin-*/pqvolt-darwin-* binaries/pqvolt-windows-*/pqvolt-windows-*.exe)
+          cli=(binaries/pqvolt-linux-*/pqvolt-linux-* binaries/pqvolt-darwin-*/pqvolt-darwin-* binaries/pqvolt-windows-*/pqvolt-windows-*.exe binaries/pqvolt-se-darwin-*/pqvolt-se-darwin-*)
           # Literal paths survive nullglob even when missing (it drops only patterns), so test each one:
           # develop pushes build no apps.
           apps=()
@@ -830,7 +906,7 @@ jobs:
             echo "tpm=${#tpm[@]}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Attest CLI binaries
+      - name: Attest CLI binaries (and the Secure Enclave helpers)
         if: steps.subjects.outputs.cli != '0'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -838,6 +914,7 @@ jobs:
             binaries/pqvolt-linux-*/pqvolt-linux-*
             binaries/pqvolt-darwin-*/pqvolt-darwin-*
             binaries/pqvolt-windows-*/pqvolt-windows-*.exe
+            binaries/pqvolt-se-darwin-*/pqvolt-se-darwin-*
 
       - name: Attest app files
         if: steps.subjects.outputs.apps != '0'
@@ -949,7 +1026,7 @@ jobs:
     # into SHA256SUMS like every other asset; the signer later appends the
     # signed pqvolt-android.apk to SHA256SUMS). attest: assets go public only
     # after their attestations exist.
-    needs: [version, build, android-release, ios-release, attest, smoke]
+    needs: [version, build, se-helper, android-release, ios-release, attest, smoke]
     # Runs for every channel — dev, rc, and stable -p11 — as long as the
     # version job succeeded (`always()`, so one flaky secondary variant does not
     # skip the job). FAIL CLOSED (rc2 item 25 A): the "Require ..." steps below

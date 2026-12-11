@@ -8,7 +8,8 @@
 # when anything is off.
 #
 #   - the run must be release.yml, on develop, at COMMIT, and successful;
-#   - only CLI binaries (pqvolt-<os>-<arch>[-variant][.exe]) and TPM modules
+#   - only CLI binaries (pqvolt-<os>-<arch>[-variant][.exe]), the macOS
+#     Secure Enclave helpers (pqvolt-se-darwin-<arch>) and TPM modules
 #     (wolfpkcs11-tpm-<os>-<arch>.<so|dll>) are taken; the dev-only -debug
 #     modules are dropped; anything else in the run is refused;
 #   - each file: `gh attestation verify` against $ATTEST_REPO's
@@ -62,6 +63,7 @@ for d in "$tmp/dl"/*; do
     wolfpkcs11-tpm-*-debug.*) continue ;; # dev release only
   esac
   if [[ ! $name =~ ^pqvolt-(linux|darwin|windows)-(amd64|arm64)(-no-pkcs11-static|-tpm-static)?(\.exe)?$ ]] &&
+    [[ ! $name =~ ^pqvolt-se-darwin-(amd64|arm64)$ ]] &&
     [[ ! $name =~ ^wolfpkcs11-tpm-(linux|windows)-(amd64|arm64)\.(so|dll)$ ]]; then
     die "run $run has an artifact $name that a release does not promote"
   fi

@@ -12,6 +12,8 @@
 #       pqvolt-{linux,windows,darwin}-{amd64,arm64}  (windows: .exe)
 #   - the 4 standalone wolfPKCS11 TPM modules (one per TPM target):
 #       wolfpkcs11-tpm-linux-{amd64,arm64}.so, wolfpkcs11-tpm-windows-{amd64,arm64}.dll
+#   - the 2 macOS Secure Enclave helpers pqvolt-se-darwin-{amd64,arm64}
+#     (install.sh and self-update put them next to pqvolt on macOS)
 # Required on the dev release only (VERSION = dev, the same test the build
 # job uses to build them; a tag drops them when it promotes the develop build):
 #   - the 4 debug modules wolfpkcs11-tpm-<target>-debug.{so,dll}
@@ -40,6 +42,8 @@ required=(
   pqvolt-windows-arm64.exe
   pqvolt-darwin-amd64
   pqvolt-darwin-arm64
+  pqvolt-se-darwin-amd64
+  pqvolt-se-darwin-arm64
   wolfpkcs11-tpm-linux-amd64.so
   wolfpkcs11-tpm-linux-arm64.so
   wolfpkcs11-tpm-windows-amd64.dll

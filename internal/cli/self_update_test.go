@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -316,5 +317,64 @@ func TestSelfUpdateRootChannelNote(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s root=%v: note shown %v, want %v:\n%s", tc.name, tc.root, got, tc.want, out.String())
 		}
+	}
+}
+
+// U16: on macOS self-update also replaces pqvolt-se next to pqvolt (the
+// release's helper, verified the same way) and says so. Runs on a Mac only
+// (Apply follows the running OS); internal/selfupdate tests every OS's rules.
+func TestSelfUpdateMacAlsoUpdatesSEHelper(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS rule")
+	}
+	bin, helper := []byte("binary build 10"), []byte("helper build 10")
+	sb, sh := sha256.Sum256(bin), sha256.Sum256(helper)
+	rj := []byte(fmt.Sprintf(`{"schema": 2, "release": "v1.0.25.2-p11", "channel": "stable", "base": "1.0.25.2", "build": 10, "commit": %q, "assets": [
+	  {"name": "pqvolt-darwin-arm64", "kind": "cli", "platform": "darwin-arm64", "variant": "plain", "sha256": %q, "size": %d},
+	  {"name": "pqvolt-se-darwin-arm64", "kind": "helper", "platform": "darwin-arm64", "variant": "se", "sha256": %q, "size": %d}]}`,
+		testCommit(10), hex.EncodeToString(sb[:]), len(bin), hex.EncodeToString(sh[:]), len(helper)))
+	sig, err := release.SignReleaseJSON(suReleaseKey, rj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	dl := srv.URL + "/pqvolt/pqvolt/releases/download/v1.0.25.2-p11/"
+	files := map[string][]byte{"release.json": rj, "release.json.sig": sig, "pqvolt-darwin-arm64": bin, "pqvolt-se-darwin-arm64": helper}
+	var assets []string
+	for n := range files {
+		assets = append(assets, fmt.Sprintf(`{"name": %q, "browser_download_url": %q}`, n, dl+n))
+	}
+	mux.HandleFunc("/repos/pqvolt/pqvolt/releases", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `[{"tag_name": "v1.0.25.2-p11", "name": "v1.0.25.2-p11", "assets": [%s]}]`, strings.Join(assets, ","))
+	})
+	mux.HandleFunc("/pqvolt/pqvolt/releases/download/v1.0.25.2-p11/", func(w http.ResponseWriter, r *http.Request) {
+		b, ok := files[filepath.Base(r.URL.Path)]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(b)
+	})
+	gh := &selfupdate.GitHub{API: srv.URL, Repo: "pqvolt/pqvolt", Client: srv.Client(), DownloadPrefix: srv.URL + "/pqvolt/pqvolt/releases/download/"}
+	o := suOpts(t, gh, "pqvolt")
+	o.platform = "darwin-arm64"
+	se := filepath.Join(filepath.Dir(o.exe), "pqvolt-se")
+	if err := os.WriteFile(se, []byte("old helper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code, err := runSelfUpdate(context.Background(), &out, o); err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, out.String())
+	}
+	if b, _ := os.ReadFile(se); string(b) != "helper build 10" {
+		t.Fatalf("pqvolt-se = %q", b)
+	}
+	if b, _ := os.ReadFile(o.exe); string(b) != "binary build 10" {
+		t.Fatalf("pqvolt = %q", b)
+	}
+	if !strings.Contains(out.String(), "Also updated "+se) {
+		t.Errorf("output:\n%s", out.String())
 	}
 }

@@ -32,6 +32,9 @@ esac`
 
 // runInstallSh runs install.sh against fake uname/curl: curl serves files
 // from a fake release dir (asset + SHA256SUMS) and logs the URLs it fetched.
+// Test-only env entries (not passed on): PATH_PREFIX=<dir>, EXTRA_ASSET=<name>
+// (one more release file, listed in SHA256SUMS), EXTRA_BADSUM=<name> (one
+// more release file whose SHA256SUMS line is wrong).
 func runInstallSh(t *testing.T, unameS, unameM, asset string, env ...string) (installDir, curlLog, out string, err error) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -54,6 +57,21 @@ func runInstallSh(t *testing.T, unameS, unameM, asset string, env ...string) (in
 	// A same-prefix asset in SHA256SUMS must not confuse the checksum step.
 	other := []byte("other")
 	sums := fmt.Sprintf("%x  %s\n%x  %s-tpm-static\n", sha256.Sum256(payload), asset, sha256.Sum256(other), asset)
+	for _, e := range env {
+		k, name, _ := strings.Cut(e, "=")
+		if k != "EXTRA_ASSET" && k != "EXTRA_BADSUM" {
+			continue
+		}
+		body := []byte("#!/bin/sh\necho fake-" + name + "\n")
+		if err := os.WriteFile(filepath.Join(rel, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(body)
+		if k == "EXTRA_BADSUM" {
+			sum = sha256.Sum256(other)
+		}
+		sums += fmt.Sprintf("%x  %s\n", sum, name)
+	}
 	if err := os.WriteFile(filepath.Join(rel, "SHA256SUMS"), []byte(sums), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +102,9 @@ exit 22
 	for _, e := range env {
 		if p, ok := strings.CutPrefix(e, "PATH_PREFIX="); ok {
 			path = p + string(os.PathListSeparator) + path
+			continue
+		}
+		if strings.HasPrefix(e, "EXTRA_ASSET=") || strings.HasPrefix(e, "EXTRA_BADSUM=") {
 			continue
 		}
 		rest = append(rest, e)
@@ -287,5 +308,64 @@ func TestInstallShInstallDirOnPath(t *testing.T) {
 	}
 	if !strings.Contains(out, "Version: fake-pqvolt") || !strings.Contains(out, "Get started by running") || strings.Contains(out, "WARN") {
 		t.Errorf("unexpected output for an install dir on PATH:\n%s", out)
+	}
+}
+
+// U16: on macOS the Secure Enclave helper pqvolt-se-darwin-<arch> is
+// installed as pqvolt-se next to pqvolt (checksum-verified, fail closed); a
+// release without it installs pqvolt only, with a note; Linux never fetches it.
+func TestInstallShMacInstallsSEHelper(t *testing.T) {
+	dir, logPath, out, err := runInstallSh(t, "Darwin", "arm64", "pqvolt-darwin-arm64", "EXTRA_ASSET=pqvolt-se-darwin-arm64")
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "pqvolt-se"))
+	if err != nil || !strings.Contains(string(b), "fake-pqvolt-se-darwin-arm64") {
+		t.Fatalf("pqvolt-se not installed from pqvolt-se-darwin-arm64: %v\n%s", err, out)
+	}
+	if st, _ := os.Stat(filepath.Join(dir, "pqvolt-se")); st.Mode().Perm() != 0o755 {
+		t.Errorf("pqvolt-se mode = %v", st.Mode())
+	}
+	log, _ := os.ReadFile(logPath)
+	if strings.Count(string(log), "/SHA256SUMS\n") != 1 {
+		t.Errorf("SHA256SUMS fetched %d times, want once:\n%s", strings.Count(string(log), "/SHA256SUMS\n"), log)
+	}
+
+	// Older release: no helper asset.
+	dir, _, out, err = runInstallSh(t, "Darwin", "x86_64", "pqvolt-darwin-amd64")
+	if err != nil {
+		t.Fatalf("install.sh without a helper asset: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pqvolt")); err != nil {
+		t.Fatalf("pqvolt not installed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "pqvolt-se")); err == nil {
+		t.Error("pqvolt-se installed although the release has none")
+	}
+	if !strings.Contains(out, "pqvolt-se-darwin-amd64 not found in this release") {
+		t.Errorf("no note about the missing helper:\n%s", out)
+	}
+
+	// Linux: never asked for.
+	_, logPath, out, err = runInstallSh(t, "Linux", "x86_64", "pqvolt-linux-amd64", "EXTRA_ASSET=pqvolt-se-darwin-amd64")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if log, _ := os.ReadFile(logPath); strings.Contains(string(log), "pqvolt-se") {
+		t.Errorf("Linux install fetched the helper:\n%s", log)
+	}
+}
+
+// A helper whose checksum does not match stops the install before anything
+// is installed (pqvolt included).
+func TestInstallShMacRefusesABadSEHelper(t *testing.T) {
+	dir, _, out, err := runInstallSh(t, "Darwin", "arm64", "pqvolt-darwin-arm64", "EXTRA_BADSUM=pqvolt-se-darwin-arm64")
+	if err == nil || !strings.Contains(out, "Checksum verification failed") {
+		t.Fatalf("bad helper checksum accepted: %v\n%s", err, out)
+	}
+	for _, n := range []string{"pqvolt", "pqvolt-se", "nvolt"} {
+		if _, err := os.Lstat(filepath.Join(dir, n)); err == nil {
+			t.Errorf("%s installed although the helper failed its checksum", n)
+		}
 	}
 }

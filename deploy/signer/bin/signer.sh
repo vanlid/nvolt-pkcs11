@@ -271,7 +271,7 @@ apk_main() {
 #   - that commit is on develop (GitHub's compare: develop...commit is
 #     "behind" or "identical"); a commit only on another branch, dist
 #     included, has no develop build and is refused;
-#   - every cli, cli-alias and module asset it lists is downloaded from the
+#   - every cli, cli-alias, helper and module asset it lists is downloaded from the
 #     release, has the listed sha256 and size, and is attested by
 #     $SIGNER_WORKFLOW at refs/heads/develop at that commit (the develop
 #     build), checked like the tag's files.
@@ -321,7 +321,7 @@ release_json_main() {
     verify_attested "$f" "$lsha" refs/heads/develop "$commit"
     rm -f "$f"
     nb=$((nb + 1))
-  done < <(jq -r '.assets[] | select(.kind == "cli" or .kind == "cli-alias" or .kind == "module") | [.name, .sha256, (.size | tostring)] | @tsv' "$u")
+  done < <(jq -r '.assets[] | select(.kind == "cli" or .kind == "cli-alias" or .kind == "helper" or .kind == "module") | [.name, .sha256, (.size | tostring)] | @tsv' "$u")
   [ "$nb" -gt 0 ] || refuse "$UNSIGNED_JSON_ASSET lists no CLI binary or module"
   log "$tag: $nb binaries/modules are the develop build of $commit (attested)"
   local add=()

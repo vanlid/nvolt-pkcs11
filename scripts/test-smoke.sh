@@ -140,6 +140,55 @@ SMOKE_ARTIFACT="$tmp/stub-smoke.sh" expect 1 "release: duplicate primary" "$sr" 
 expect 2 "release: usage (unknown target)" "$sr" "$tmp/rel1" plan9-amd64 "$V" "$tmp/out6"
 expect 2 "release: usage (missing args)" "$sr" "$tmp/rel1" linux-amd64
 
+# darwin: the Secure Enclave helper pqvolt-se-<target> gets its own record (U16).
+mkrel "$tmp/rel7" pqvolt-darwin-arm64 pqvolt-se-darwin-arm64 pqvolt-se-darwin-amd64
+SMOKE_ARTIFACT="$tmp/stub-smoke.sh" SMOKE_SE_HELPER="$tmp/stub-smoke.sh" expect 0 "release: darwin-arm64 pqvolt + pqvolt-se" "$sr" "$tmp/rel7" darwin-arm64 "$V" "$tmp/out7"
+if [ -f "$tmp/out7/pqvolt-se-darwin-arm64.smoke" ] && [ ! -e "$tmp/out7/pqvolt-se-darwin-amd64.smoke" ] &&
+	grep -qx 'load=stub-pqvolt-se-darwin-arm64' "$tmp/out7/pqvolt-se-darwin-arm64.smoke"; then
+	ok "release: helper record (this target only)"
+else ko "release: helper record"; fi
+printf bad >"$tmp/rel7/pqvolt-se-darwin-arm64/pqvolt-se-darwin-arm64"
+SMOKE_ARTIFACT="$tmp/stub-smoke.sh" SMOKE_SE_HELPER="$tmp/stub-smoke.sh" expect 1 "release: failing helper" "$sr" "$tmp/rel7" darwin-arm64 "$V" "$tmp/out8"
+
+# --- smoke-se-helper.sh on fake helpers ---------------------------------------------
+# Behaviour picked by the file name se-<mode>, written into the script (the
+# smoke test runs a copy named pqvolt-se).
+sse="$here/smoke-se-helper.sh"
+sefake() {
+	local f="$tmp/fakes/$1"
+	{
+		echo '#!/usr/bin/env bash'
+		echo "mode=${1#se-}"
+	} >"$f"
+	cat >>"$f" <<'EOF2'
+case "$1" in
+version) [ "$mode" = badversion ] && { echo '{"version":"2"}'; exit 0; }; echo '{"version":"1"}'; exit 0 ;;
+create)
+	case "$mode" in
+	enclave) printf 'blob' >"$3"; chmod 600 "$3"; echo '{"public_key_der_b64":"MFkw\/AB+="}'; exit 0 ;;
+	noenclave) echo '{"error":"Secure Enclave is not available on this Mac"}'; exit 1 ;;
+	other) echo '{"error":"create Secure Enclave key: boom"}'; exit 1 ;;
+	crash) kill -SEGV $$ ;;
+	hang) sleep 30 ;;
+	loose) printf 'blob' >"$3"; chmod 644 "$3"; echo '{"public_key_der_b64":"MFkw"}'; exit 0 ;;
+	esac ;;
+*) echo '{"error":"usage: pqvolt-se create"}'; exit 1 ;;
+esac
+EOF2
+	chmod +x "$f"
+	echo "$f"
+}
+expect 0 "se: Secure Enclave present" "$sse" "$(sefake se-enclave)"
+expect_out '^SMOKE-LOAD: secure-enclave$' "se: reports secure-enclave"
+expect 0 "se: no Secure Enclave (VM runner)" "$sse" "$(sefake se-noenclave)"
+expect_out '^SMOKE-LOAD: no-secure-enclave$' "se: reports no-secure-enclave"
+expect 1 "se: another create error fails" "$sse" "$(sefake se-other)"
+expect 1 "se: a crash fails" "$sse" "$(sefake se-crash)"
+expect 1 "se: a wrong version fails" "$sse" "$(sefake se-badversion)"
+expect 1 "se: a blob not 0600 fails" "$sse" "$(sefake se-loose)"
+SMOKE_TIMEOUT=1 expect 1 "se: a hang fails" "$sse" "$(sefake se-hang)"
+expect 2 "se: usage" "$sse"
+
 # --- check-smoke-results.sh (the gate) ----------------------------------------------
 cg="$here/check-smoke-results.sh"
 # rel1's linux-amd64 artifacts + rel2's windows-arm64 ones, smoke records for both.
@@ -154,6 +203,10 @@ mkrel "$tmp/pub" pqvolt-darwin-amd64
 expect 1 "gate: an asset without a smoke record" "$cg" "$tmp/pub" "$tmp/smk"
 expect_out '^NOT SMOKE-TESTED: pqvolt-darwin-amd64$' "gate: names the untested asset"
 rm -rf "$tmp/pub/pqvolt-darwin-amd64"
+mkrel "$tmp/pub" pqvolt-se-darwin-amd64
+expect 1 "gate: a Secure Enclave helper without a smoke record" "$cg" "$tmp/pub" "$tmp/smk"
+expect_out '^NOT SMOKE-TESTED: pqvolt-se-darwin-amd64$' "gate: names the untested helper"
+rm -rf "$tmp/pub/pqvolt-se-darwin-amd64"
 sed -i.bak 's/^result=pass/result=fail/' "$tmp/smk/smoke-windows-arm64/wolfpkcs11-tpm-windows-arm64.dll.smoke"
 expect 1 "gate: a failed smoke record" "$cg" "$tmp/pub" "$tmp/smk"
 expect_out '^SMOKE FAILED: wolfpkcs11-tpm-windows-arm64.dll' "gate: names the failed asset"
