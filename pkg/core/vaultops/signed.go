@@ -55,6 +55,30 @@ func IsSigned(v Vault) bool {
 		exists(filepath.Join(v.MachinesDir, model.SignedMarkerFileName))
 }
 
+// GenesisVaultID is the vault ID named by v's genesis record when it is
+// there and its root signature verifies; "" otherwise. It pins nothing: the
+// trust store uses it to move a pin made under an older location key
+// (trust.LoadMigrating).
+func GenesisVaultID(v Vault) string {
+	data, err := os.ReadFile(filepath.Join(v.machinesParent(), members.Dir, members.GenesisFile))
+	if err != nil {
+		return ""
+	}
+	rec, err := members.ParseRecord(members.GenesisFile, data)
+	if err != nil {
+		return ""
+	}
+	pub, err := members.PublicFrom(rec.(*members.Genesis).Root)
+	if err != nil {
+		return ""
+	}
+	id := sign.VaultID(pub)
+	if _, err := signedfile.Verify(data, signedfile.RoleRoot, id, members.GenesisPath, pub); err != nil {
+		return ""
+	}
+	return id
+}
+
 // Signed is a signed vault opened for one project (org vault) or the project
 // vault: the vault paths, the content root (filepath.Dir(MachinesDir)), the
 // vault ID, this machine's trust store and the resolved membership. Every

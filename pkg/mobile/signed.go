@@ -131,7 +131,15 @@ func (c *Client) loadTrust(r *repoEntry) (*trust.Store, string, error) {
 	}
 	loc := c.trustLocation(r)
 	tp := c.trustPath(loc)
-	tr, err := trust.Load(tp)
+	// a pin under an older spelling of this location moves here (review
+	// 25.4 A6: GitHub owner/repo case); see trust.LoadMigrating
+	dir := c.repoDir(r.ID)
+	sub, root := "", dir
+	if recordedKind(r, dir) == kindProject {
+		sub, root = vault.NvoltDir, projectRoot(dir)
+	}
+	id := vaultops.GenesisVaultID(vaultops.Vault{MachinesDir: filepath.Join(root, vault.MachinesDir)})
+	tr, err := trust.LoadMigrating(tp, loc, trust.LegacyLocationKeys(r.URL, sub, dir), c.trustPath, id)
 	if err != nil {
 		return nil, "", err
 	}

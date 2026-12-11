@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 )
 
@@ -84,4 +85,28 @@ func TestClientsShareDataDirLock(t *testing.T) {
 		}(c)
 	}
 	wg.Wait()
+}
+
+// Review 25.4 A6: a pin made under the old spelling of a GitHub remote
+// (owner/repo case kept) moves to the normalised location.
+func TestTrustPinMovesFromLegacyLocation(t *testing.T) {
+	e := setupSignedOrg(t)
+	r, err := e.phone.findRepo(e.phID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := e.phone.trustPath(e.phone.trustLocation(r))
+	legacy := trust.LegacyLocationKeys(r.URL, "", e.phone.repoDir(r.ID))
+	if len(legacy) == 0 {
+		t.Fatal("no legacy location")
+	}
+	if err := os.Rename(cur, e.phone.trustPath(legacy[len(legacy)-1])); err != nil {
+		t.Fatal(err)
+	}
+	if !getVaultStatus(t, e.phone, e.phID).Pinned {
+		t.Fatal("pin not found under the legacy location")
+	}
+	if _, err := os.Stat(cur); err != nil {
+		t.Fatal("pin not moved")
+	}
 }

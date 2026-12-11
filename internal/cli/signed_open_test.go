@@ -175,7 +175,8 @@ func TestVaultLocationForms(t *testing.T) {
 	gitRun(t, proj, "init", "-q")
 	gitRun(t, proj, "remote", "add", "origin", "git@github.com:Acme/App.git")
 	loc, err = vaultLocation(filepath.Join(proj, ".nvolt"))
-	if err != nil || loc != "remote:github.com/Acme/App#.nvolt" {
+	// review 25.4 A6: GitHub owner/repo are lowercased (was "Acme/App")
+	if err != nil || loc != "remote:github.com/acme/app#.nvolt" {
 		t.Fatalf("project with origin: %q, %v", loc, err)
 	}
 	// no remote

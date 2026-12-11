@@ -127,32 +127,57 @@ func absClean(p string) string {
 // vaultLocation names a vault's location for its trust store
 // (trust.LocationKey): an org vault by the remote URL of its clone; a
 // project vault by the project repo's origin URL plus "#.nvolt" (read-only
-// `git remote get-url origin`), or its absolute .nvolt path without a
-// remote.
+// `git remote get-url origin`), "#<dir>/.nvolt" for a project vault in a
+// subdirectory of its repository (review 25.4 B-M3: one store per project
+// vault, not per repository), or its absolute .nvolt path without a remote.
 func vaultLocation(vaultPath string) (string, error) {
+	loc, _, err := vaultLocations(vaultPath)
+	return loc, err
+}
+
+// vaultLocations is vaultLocation plus the locations an earlier pqvolt may
+// have pinned the same vault under (trust.LegacyLocationKeys).
+func vaultLocations(vaultPath string) (string, []string, error) {
 	if vault.IsGlobalMode(vaultPath) {
 		repo := absClean(vault.GetRepoPathFromVault(vaultPath))
 		url, err := git.RemoteURL(repo)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		return trust.LocationKey(url, "", repo), nil
+		return trust.LocationKey(url, "", repo), trust.LegacyLocationKeys(url, "", repo), nil
 	}
 	dir := absClean(vaultPath)
-	url := ""
+	url, sub := "", vault.NvoltDir
 	if git.IsGitAvailable() {
 		u, err := git.RemoteURL(filepath.Dir(dir))
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		url = u
+		if url != "" {
+			top, err := git.TopLevel(filepath.Dir(dir))
+			if err != nil {
+				return "", nil, err
+			}
+			if top != "" {
+				if rel, err := filepath.Rel(absClean(top), filepath.Dir(dir)); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+					sub = filepath.ToSlash(rel) + "/" + vault.NvoltDir
+				}
+			}
+		}
 	}
-	return trust.LocationKey(url, vault.NvoltDir, dir), nil
+	return trust.LocationKey(url, sub, dir), trust.LegacyLocationKeys(url, sub, dir), nil
 }
 
-// loadTrust loads this machine's trust store for vaultPath (empty when none).
+// loadTrust loads this machine's trust store for vaultPath (empty when
+// none). A pin made under an older location key of the same vault (another
+// spelling of the remote, the path before a remote was added, the shared
+// per-repository key of a project vault in a subdirectory) is moved to the
+// current key when it names the vault's genesis, and returned unchanged
+// when the vault shows no genesis, so the downgrade check refuses
+// (trust.LoadMigrating, review 25.4 A6/B-M3/B-M4).
 func loadTrust(vaultPath string) (*trust.Store, string, error) {
-	loc, err := vaultLocation(vaultPath)
+	loc, legacy, err := vaultLocations(vaultPath)
 	if err != nil {
 		return nil, "", err
 	}
@@ -160,7 +185,12 @@ func loadTrust(vaultPath string) (*trust.Store, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	tr, err := trust.Load(tp)
+	pathOf := func(l string) string {
+		p, _ := vault.TrustPath(l)
+		return p
+	}
+	id := vaultops.GenesisVaultID(coreVaultFor(vaultPath, signedProject(vaultPath, "")))
+	tr, err := trust.LoadMigrating(tp, loc, legacy, pathOf, id)
 	if err != nil {
 		return nil, "", err
 	}

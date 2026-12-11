@@ -64,11 +64,80 @@ func (s *Store) init() {
 }
 
 // LocationKey names a vault's location: "remote:<host>/<path>" from the git
-// remote URL (lowercase host; scheme, user, ".git" and trailing "/"
-// dropped, so https://, ssh://git@ and git@host: forms are equal), plus
-// "#<sub>" for a project vault (sub ".nvolt"); "path:<absPath>" (plus
-// "#<sub>") when there is no remote.
+// remote URL (lowercase host; scheme, user, ".git", trailing "/" and the
+// scheme's default port dropped, so https://, ssh://git@ and git@host: /
+// host: forms are equal; on github.com the owner and repo are lowercased,
+// as GitHub treats them case-insensitively), plus "#<sub>" for a project
+// vault (sub ".nvolt", or "<dir>/.nvolt" for a project vault below the
+// repository root); "path:<absPath>" (plus "#<sub>") when there is no
+// remote. Review 25.4 A6/B-M4: before, case, port and the user-less scp
+// form gave other keys (LegacyLocationKeys).
 func LocationKey(remoteURL, sub, absPath string) string {
+	suffix := ""
+	if sub != "" {
+		suffix = "#" + sub
+	}
+	u := strings.TrimSpace(remoteURL)
+	if u == "" {
+		return "path:" + absPath + suffix
+	}
+	scheme := ""
+	if i := strings.Index(u, "://"); i >= 0 {
+		scheme = strings.ToLower(u[:i])
+		u = u[i+3:]
+		if j := strings.IndexByte(u, '/'); j >= 0 {
+			if at := strings.LastIndexByte(u[:j], '@'); at >= 0 {
+				u = u[at+1:]
+			}
+		}
+	} else if scpLike(u) {
+		// scp-like: [user@]host:owner/repo
+		if at := strings.IndexByte(u, '@'); at >= 0 && at < strings.IndexByte(u, ':') {
+			u = u[at+1:]
+		}
+		u = strings.Replace(u, ":", "/", 1)
+		scheme = "ssh"
+	}
+	for strings.HasSuffix(u, "/") {
+		u = strings.TrimSuffix(u, "/")
+	}
+	u = strings.TrimSuffix(u, ".git")
+	host, rest, _ := strings.Cut(u, "/")
+	host = strings.ToLower(host)
+	if h, port, ok := strings.Cut(host, ":"); ok && port == defaultPorts[scheme] {
+		host = h
+	}
+	if host == "github.com" {
+		rest = strings.ToLower(rest)
+	}
+	return "remote:" + host + "/" + rest + suffix
+}
+
+var defaultPorts = map[string]string{"ssh": "22", "https": "443", "http": "80", "git": "9418"}
+
+// scpLike: "[user@]host:path" (no scheme): a ':' before the first '/', and
+// a host part that is not a Windows drive letter.
+func scpLike(u string) bool {
+	c := strings.IndexByte(u, ':')
+	if c <= 0 {
+		return false
+	}
+	if s := strings.IndexByte(u, '/'); s >= 0 && s < c {
+		return false
+	}
+	if strings.ContainsRune(u, '\\') {
+		return false
+	}
+	host := u[:c]
+	if at := strings.IndexByte(host, '@'); at >= 0 {
+		return true
+	}
+	return len(host) > 1
+}
+
+// legacyLocationKey is LocationKey before review 25.4: only the host was
+// lowercased, ports and the user-less scp form were kept.
+func legacyLocationKey(remoteURL, sub, absPath string) string {
 	suffix := ""
 	if sub != "" {
 		suffix = "#" + sub
@@ -85,7 +154,6 @@ func LocationKey(remoteURL, sub, absPath string) string {
 			}
 		}
 	} else if at := strings.IndexByte(u, '@'); at >= 0 && strings.Contains(u[at:], ":") {
-		// scp-like: user@host:owner/repo
 		u = u[at+1:]
 		u = strings.Replace(u, ":", "/", 1)
 	}
@@ -95,6 +163,86 @@ func LocationKey(remoteURL, sub, absPath string) string {
 	u = strings.TrimSuffix(u, ".git")
 	host, rest, _ := strings.Cut(u, "/")
 	return "remote:" + strings.ToLower(host) + "/" + rest + suffix
+}
+
+// LegacyLocationKeys lists the keys an earlier pqvolt may have pinned the
+// same vault under, other than LocationKey(remoteURL, sub, absPath): the
+// pre-25.4-review spelling of the remote (with sub ".nvolt" for every
+// project vault: one store per repository), and, when there is a remote,
+// the "path:" key of a vault pinned before the remote was added.
+func LegacyLocationKeys(remoteURL, sub, absPath string) []string {
+	cur := LocationKey(remoteURL, sub, absPath)
+	var out []string
+	add := func(k string) {
+		if k == cur {
+			return
+		}
+		for _, o := range out {
+			if o == k {
+				return
+			}
+		}
+		out = append(out, k)
+	}
+	if strings.TrimSpace(remoteURL) == "" {
+		return nil
+	}
+	legacySub := sub
+	if sub != "" {
+		legacySub = ".nvolt"
+	}
+	add(legacyLocationKey(remoteURL, legacySub, absPath))
+	add("path:" + absPath + suffixOf(legacySub))
+	return out
+}
+
+func suffixOf(sub string) string {
+	if sub == "" {
+		return ""
+	}
+	return "#" + sub
+}
+
+// LoadMigrating loads the store at p (location loc). When p does not exist,
+// it looks at the legacy locations (pathOf gives their files): a legacy
+// store pinned to vaultID (the vault ID of the genesis on disk) is moved to
+// p (saved there, the legacy file removed) so a pin never silently stops
+// applying; when the vault on disk has no genesis (vaultID ""), a pinned
+// legacy store is returned unchanged, so the caller's downgrade check
+// refuses an unsigned-looking vault there. Legacy stores of other vaults are
+// left alone.
+func LoadMigrating(p, loc string, legacy []string, pathOf func(string) string, vaultID string) (*Store, error) {
+	if _, err := os.Stat(p); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return Load(p)
+	}
+	for _, l := range legacy {
+		lp := pathOf(l)
+		if _, err := os.Stat(lp); err != nil {
+			continue
+		}
+		ls, err := Load(lp)
+		if err != nil {
+			return nil, err
+		}
+		if ls.Pinned() == "" {
+			continue
+		}
+		if vaultID == "" {
+			return ls, nil
+		}
+		if ls.Pinned() != vaultID {
+			continue
+		}
+		ls.Location = loc
+		if err := ls.Save(p); err != nil {
+			return nil, err
+		}
+		if err := os.Remove(lp); err != nil {
+			return nil, err
+		}
+		return ls, nil
+	}
+	return Load(p)
 }
 
 // FileName is the trust file name of a location: the first 32 hex digits of

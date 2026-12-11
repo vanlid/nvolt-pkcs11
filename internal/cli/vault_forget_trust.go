@@ -75,6 +75,21 @@ func runVaultForgetTrust(yes bool) error {
 	if err := os.Remove(tp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// a pin still under an older location key of this vault (not moved
+	// because the vault shows no genesis) goes too
+	if _, legacy, err := vaultLocations(vaultPath); err == nil {
+		for _, l := range legacy {
+			lp, err := vault.TrustPath(l)
+			if err != nil {
+				continue
+			}
+			if ls, err := trust.Load(lp); err == nil && ls.Pinned() == tr.Pinned() {
+				if err := os.Remove(lp); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+		}
+	}
 	ui.Success("Forgotten. The next command shows the vault ID and asks before trusting it.")
 	return nil
 }
