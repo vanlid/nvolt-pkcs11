@@ -24,6 +24,17 @@ signed `pqvolt-android.apk`. For each one it:
 5. sends an ntfy push for each signing ("pqvolt vX signed" + sha256), each
    refusal and each error.
 
+The signed APK is then attested by GitHub, not by this service (25.3): the
+`attest-signed-apk` job of `release.yml` (GitHub-hosted, no key) waits for
+`pqvolt-android.apk` and its `SHA256SUMS` line, repeats checks 2-4 above
+(attestation of the unsigned APK, same entries, the certificate) with copies of
+this service's functions (`.github/scripts/signed-apk.sh`; its test fails when
+they drift), checks that `SHA256SUMS` differs from the attested one only in the
+signed APK's line, and attests `pqvolt-android.apk` and the final `SHA256SUMS`.
+Nothing about the signer changes: it still trusts only the unsigned APK's
+attestation, and it never sees that job. Keep `EXPECTED_CERT` (signer.conf) and
+the job's `EXPECTED_CERT` equal; the test checks it.
+
 The service writes its log to stdout (`docker compose logs`). It is idempotent:
 a signed release is skipped, and a pass that fails halfway is completed on the
 next check. A release that already has a signed APK (an earlier pass, or signed

@@ -220,14 +220,23 @@ main() {
     verify_checksum "$ASSET"
     install_binary "${TMP_DIR}/${ASSET}" "$OS"
 
-    # Verify installation
-    if command -v pqvolt > /dev/null 2>&1; then
-        info "pqvolt installed successfully (nvolt works too)!"
-        info "Version: $(pqvolt --version 2>&1 || echo 'unknown')"
+    # Verify installation. The version comes from the binary just installed,
+    # not from the first pqvolt on PATH (that can be an older install).
+    local installed="${INSTALL_DIR}/${BINARY_NAME}"
+    if [ "$OS" = "windows" ]; then
+        installed="${installed}.exe"
+    fi
+    info "pqvolt installed successfully (nvolt works too)!"
+    info "Version: $("$installed" --version 2>&1 || echo 'unknown')"
+    local on_path
+    on_path=$(command -v "$BINARY_NAME" 2> /dev/null || true)
+    if [ -z "$on_path" ]; then
+        warn "pqvolt installed but not found in PATH. You may need to add ${INSTALL_DIR} to your PATH"
+    elif [ "$(cd "$(dirname "$on_path")" && pwd -P)" != "$(cd "$INSTALL_DIR" && pwd -P)" ]; then
+        warn "Another pqvolt comes first in PATH: ${on_path}. Run ${installed}, or put ${INSTALL_DIR} before it in PATH"
+    else
         info ""
         info "Get started by running: pqvolt --help"
-    else
-        warn "pqvolt installed but not found in PATH. You may need to add ${INSTALL_DIR} to your PATH"
     fi
 }
 

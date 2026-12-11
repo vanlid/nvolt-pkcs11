@@ -78,13 +78,23 @@ if [ -n "$w" ]; then printf 404; exit 0; fi
 exit 22
 `, fakeCurlArgs, curlLog, rel))
 
+	// PATH_PREFIX=<dir> (test-only, not passed on) puts <dir> first in PATH.
+	path := bin + string(os.PathListSeparator) + "/usr/bin:/bin:/usr/sbin:/sbin"
+	var rest []string
+	for _, e := range env {
+		if p, ok := strings.CutPrefix(e, "PATH_PREFIX="); ok {
+			path = p + string(os.PathListSeparator) + path
+			continue
+		}
+		rest = append(rest, e)
+	}
 	cmd := exec.Command("sh", filepath.Join(repoRoot(t), "install.sh"))
 	cmd.Dir = root // never the source tree
 	cmd.Env = append([]string{
-		"PATH=" + bin + string(os.PathListSeparator) + "/usr/bin:/bin:/usr/sbin:/sbin",
+		"PATH=" + path,
 		"HOME=" + root,
 		"PQVOLT_INSTALL_DIR=" + installDir,
-	}, env...)
+	}, rest...)
 	b, err := cmd.CombinedOutput()
 	return installDir, curlLog, string(b), err
 }
@@ -219,5 +229,41 @@ func TestInstallShFallsBackToNvoltAsset(t *testing.T) {
 	want := "/releases/download/v1.0.24-p11/pqvolt-linux-amd64\n" + "https://github.com/pqvolt/pqvolt/releases/download/v1.0.24-p11/nvolt-linux-amd64\n"
 	if !strings.Contains(string(log), want) {
 		t.Errorf("download order %q, want pqvolt then nvolt", log)
+	}
+}
+
+// The closing "Version:" line must come from the binary just installed, not
+// from an older pqvolt that comes first in PATH (found with 1.0.25.2: it
+// printed the old rc2 version). The installer also warns about the older one.
+func TestInstallShVersionFromInstalledBinary(t *testing.T) {
+	old := t.TempDir()
+	if err := os.WriteFile(filepath.Join(old, "pqvolt"), []byte("#!/bin/sh\necho old-pqvolt\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, out, err := runInstallSh(t, "Linux", "x86_64", "pqvolt-linux-amd64", "PATH_PREFIX="+old)
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Version: fake-pqvolt") || strings.Contains(out, "Version: old-pqvolt") {
+		t.Errorf("version line not from the installed binary:\n%s", out)
+	}
+	if !strings.Contains(out, "Another pqvolt comes first in PATH: "+filepath.Join(old, "pqvolt")) {
+		t.Errorf("no warning about the older pqvolt first in PATH:\n%s", out)
+	}
+}
+
+// Installed into a dir that is on PATH: no warning, the usual hint.
+func TestInstallShInstallDirOnPath(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, out, err := runInstallSh(t, "Linux", "x86_64", "pqvolt-linux-amd64", "PQVOLT_INSTALL_DIR="+dir, "PATH_PREFIX="+dir)
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Version: fake-pqvolt") || !strings.Contains(out, "Get started by running") || strings.Contains(out, "WARN") {
+		t.Errorf("unexpected output for an install dir on PATH:\n%s", out)
 	}
 }

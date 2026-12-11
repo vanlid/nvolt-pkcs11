@@ -163,13 +163,19 @@ pipelines run the script per platform/arch before building with the tag.
 - `.github/workflows/govulncheck.yml` scans the Go code (default tags, `-tags pkcs11`,
   `./pkg/mobile/...`) on push/PR and weekly. Weekly findings open or update one
   `security` issue; a clean weekly run closes it.
-- `.github/workflows/track-releases.yml` opens a PR when a wolf pin is behind. When the
-  new wolfSSL/wolfTPM/wolfPKCS11 release notes have a "Vulnerabilities" section with CVE
-  ids, the PR body starts with `Security-relevant: yes (CVEs listed below)` and copies the
-  section (`.github/scripts/wolf-vulns.sh`; test: `build/pkcs11/test-wolf-vulns.sh`,
-  fixtures in `build/pkcs11/testdata/`).
-- Dependabot only raises security-fix PRs (enabled in the repo settings, no
-  `dependabot.yml`, so no version-bump noise). It does not cover the wolf C libraries.
+- `.github/workflows/track-releases.yml` opens a PR into `develop` when a wolf pin on
+  `develop` is behind. When the new wolfSSL/wolfTPM/wolfPKCS11 release notes have a
+  "Vulnerabilities" section with CVE ids, the PR is titled `SECURITY: ...` and labelled
+  `security`, its body starts with `Security-relevant: yes (CVEs listed below)` and copies
+  the section, and an issue (label `security`) links the PR so it notifies
+  (`.github/scripts/wolf-vulns.sh`, test `build/pkcs11/test-wolf-vulns.sh`, fixtures in
+  `build/pkcs11/testdata/`; push + PR: `.github/scripts/wolf-bump-pr.sh`, test
+  `.github/scripts/test-wolf-bump-pr.sh`). A leftover `ci-bump-wolf-pins-*` branch without
+  a PR is force-updated and reused; a closed PR is respected (no new PR, a notice).
+- Dependabot (`.github/dependabot.yml`, 25.3): weekly grouped version-update PRs into
+  `develop` for GitHub Actions and the Android Gradle build. Security-fix PRs stay enabled in
+  the repo settings (those target the default branch). It does not cover Go modules
+  (govulncheck + eol-watch) or the wolf C libraries (track-releases).
 
 **GitHub disables scheduled workflows after 60 days without repository activity on the
 default branch** (this is how `track-releases` got disabled). That applies to all cron
