@@ -738,12 +738,36 @@ jobs:
 
       # The same downloads as github-release: exactly the files it publishes
       # (no smoke records), so release-files.sh gives the same SHA256SUMS.
-      # This run: dev = CLI binaries, tag = the app files only.
-      - name: Download the CLI binaries and app files
+      # This run: dev = CLI binaries (develop builds no apps). Tags = the app
+      # files only, each by its exact name (M1 of the rc1 review): a CLI
+      # binary or module that a job of a tag run uploaded is never picked up,
+      # and its mere presence fails the job.
+      - name: Download the CLI binaries (dev)
+        if: needs.version.outputs.promote != 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: pqvolt-*
           path: ./binaries
+
+      - name: Refuse CLI binaries and modules built by this tag run
+        if: needs.version.outputs.promote == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/refuse-run-binaries.sh "$GITHUB_RUN_ID"
+
+      - name: Download pqvolt-android-unsigned.apk (tags)
+        if: needs.version.outputs.promote == 'true' && needs.android-release.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pqvolt-android-unsigned.apk
+          path: ./binaries/pqvolt-android-unsigned.apk
+
+      - name: Download pqvolt-ios.ipa (tags)
+        if: needs.version.outputs.promote == 'true' && needs.ios-release.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pqvolt-ios.ipa
+          path: ./binaries/pqvolt-ios.ipa
 
       - name: Download the TPM modules
         if: needs.version.outputs.promote != 'true'
@@ -954,14 +978,39 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Assets by name pattern (CLI binaries + app files, TPM modules), so the
-      # smoke-<target> records never land in ./binaries (and never in the
-      # release). The same downloads as the attest job.
-      - name: Download the CLI binaries and app files
+      # Assets by name pattern or exact name, so the smoke-<target> records
+      # never land in ./binaries (and never in the release). The same
+      # downloads as the attest job.
+      # This run: dev = CLI binaries (develop builds no apps). Tags = the app
+      # files only, each by its exact name (M1 of the rc1 review): a CLI
+      # binary or module that a job of a tag run uploaded is never picked up,
+      # and its mere presence fails the job.
+      - name: Download the CLI binaries (dev)
+        if: needs.version.outputs.promote != 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: pqvolt-*
           path: ./binaries
+
+      - name: Refuse CLI binaries and modules built by this tag run
+        if: needs.version.outputs.promote == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/refuse-run-binaries.sh "$GITHUB_RUN_ID"
+
+      - name: Download pqvolt-android-unsigned.apk (tags)
+        if: needs.version.outputs.promote == 'true' && needs.android-release.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pqvolt-android-unsigned.apk
+          path: ./binaries/pqvolt-android-unsigned.apk
+
+      - name: Download pqvolt-ios.ipa (tags)
+        if: needs.version.outputs.promote == 'true' && needs.ios-release.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pqvolt-ios.ipa
+          path: ./binaries/pqvolt-ios.ipa
 
       - name: Download the TPM modules
         if: needs.version.outputs.promote != 'true'

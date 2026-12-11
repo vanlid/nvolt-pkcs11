@@ -73,7 +73,9 @@ check "usage error exits 2" test "$rc" -eq 2
 patterns_of() { # JOB WORKFLOW
   awk -v job="$1" '
     /^  [A-Za-z0-9_-]+:$/ { injob = ($1 == job ":") }
-    injob && $1 == "pattern:" && $2 !~ /^smoke-/ { print $2 }' "$2" | LC_ALL=C sort
+    injob && $1 == "pattern:" && $2 !~ /^smoke-/ { print $2 }
+    injob && $1 == "name:" && $2 ~ /^pqvolt-/ { print "name " $2 }
+    injob && /refuse-run-binaries\.sh/ { print "refuse-run-binaries" }' "$2" | LC_ALL=C sort
 }
 same_patterns() { # WORKFLOW
   local pa pg
@@ -87,6 +89,21 @@ if grep -q 'pattern: wolfpkcs11-tpm-\*$' "$tmp/drift.yml" && ! same_patterns "$t
   ok "a pattern drift is detected"
 else
   bad "a pattern drift is not detected"
+fi
+
+# M1 (rc1 review): on tags both jobs take the app files by exact name and
+# refuse a run that built CLI binaries or modules.
+tagdl() { patterns_of "$1" .github/workflows/release.yml | tr '\n' ' '; }
+for job in attest github-release; do
+  check "$job: tag run takes the apps by exact name and refuses run binaries" \
+    test "$(tagdl "$job")" = "name pqvolt-android-unsigned.apk name pqvolt-ios.ipa pqvolt-* refuse-run-binaries wolfpkcs11-* "
+done
+sed '/^  github-release:$/,/^  signer-trigger:$/ s/name: pqvolt-ios.ipa$/name: pqvolt-ios-x.ipa/' \
+  .github/workflows/release.yml >"$tmp/drift2.yml"
+if grep -q 'name: pqvolt-ios-x.ipa$' "$tmp/drift2.yml" && ! same_patterns "$tmp/drift2.yml"; then
+  ok "an app name drift is detected"
+else
+  bad "an app name drift is not detected"
 fi
 
 echo "release-files tests: $pass passed, $fail failed"
