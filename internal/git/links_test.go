@@ -93,3 +93,18 @@ func revParse(t *testing.T, dir, rev string) string {
 	}
 	return s
 }
+
+// Review rc1 L18: a repo URL or path starting with "-" is never an option.
+func TestCloneURLNeverAnOption(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses touch")
+	}
+	marker := filepath.Join(t.TempDir(), "pwned")
+	err := Clone("--upload-pack=touch "+marker, filepath.Join(t.TempDir(), "c"))
+	if err == nil {
+		t.Fatal("clone of an option-like URL succeeded")
+	}
+	if _, serr := os.Stat(marker); serr == nil {
+		t.Fatal("the URL ran as --upload-pack")
+	}
+}

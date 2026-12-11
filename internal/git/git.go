@@ -21,7 +21,7 @@ import (
 // 5). core.safecrlf only acts when a conversion happens, so with autocrlf
 // off it needs no setting.
 func Clone(repoURL, targetPath string) error {
-	cmd := gitCmd("clone", "-c", "core.autocrlf=false", repoURL, targetPath)
+	cmd := gitCmd("clone", "-c", "core.autocrlf=false", "--", repoURL, targetPath) // "--": never an option (review rc1 L18)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git clone failed: %w\nOutput: %s", err, string(output))
@@ -53,7 +53,7 @@ func Pull(repoPath string) error {
 
 // Add stages files for commit in the specified directory
 func Add(repoPath string, paths ...string) error {
-	args := append([]string{"-C", repoPath, "add"}, paths...)
+	args := append([]string{"-C", repoPath, "add", "--"}, paths...) // "--": paths are never options (review rc1 L18)
 	cmd := gitCmd(args...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
