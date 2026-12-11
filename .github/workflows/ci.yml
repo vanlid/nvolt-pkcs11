@@ -279,15 +279,15 @@ jobs:
       - name: Build (CGO_ENABLED=0)
         run: CGO_ENABLED=0 go build ./...
 
-      # Keep the nvolt_dev-tagged maintenance subcommands (`pkcs11 delete`/
-      # `relabel`, dev-channel binaries only) compiling. They ship in dev builds,
-      # so a break must fail CI here rather than surface only at release time.
-      # The pkcs11 loader is purego (cgo-free), so the windows cross-target
-      # compiles without a C toolchain.
-      - name: Build nvolt_dev pkcs11 code (linux + windows cross)
+      # The pkcs11 code, including the maintenance subcommands (`pkcs11
+      # delete`/`relabel`: compiled into every pkcs11 build, registered only
+      # under the dev install name pqvolt-dev; build once, promote replaced
+      # the nvolt_dev tag). The pkcs11 loader is purego (cgo-free), so the
+      # windows cross-target compiles without a C toolchain.
+      - name: Build pkcs11 code (linux + windows cross)
         run: |
-          CGO_ENABLED=0 go build -tags "pkcs11 nvolt_dev" ./...
-          GOOS=windows CGO_ENABLED=0 go build -tags "pkcs11 nvolt_dev" ./...
+          CGO_ENABLED=0 go build -tags pkcs11 ./...
+          GOOS=windows CGO_ENABLED=0 go build -tags pkcs11 ./...
 
       # Strictly vet the new/feature packages added for PKCS#11/YubiKey
       # support. These are vet-clean, so this must pass with zero findings.
@@ -380,7 +380,7 @@ jobs:
         uses: ./.github/actions/go-cache-save
 
   # gofmt + go vet for every tag set the releases build (none, pkcs11,
-  # pkcs11 tpm_embed, nvolt_dev combos; linux/darwin/windows, cgo-free). Light:
+  # pkcs11 tpm_embed; linux/darwin/windows, cgo-free). Light:
   # no wolf build, so the tpm_static sets are skipped here (they compile in the
   # tpm-swtpm job). Same script as the pre-commit hook (.githooks/pre-commit).
   # go vet caches its result per package in GOCACHE (go-setup), so only

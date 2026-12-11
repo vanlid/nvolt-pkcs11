@@ -32,9 +32,9 @@ git add notes.txt
 out=$("$script" --staged) || fail "--staged without Go files must exit 0"
 [ -z "$out" ] || fail "--staged without Go files must be silent, got: $out"
 
-# 3. unused import under nvolt_dev: fails naming that tag set, other sets pass
+# 3. unused import under pkcs11 tpm_embed: fails naming that tag set, other sets pass
 cat >dev.go <<'M'
-//go:build nvolt_dev && pkcs11
+//go:build pkcs11 && tpm_embed
 
 package main
 
@@ -42,7 +42,7 @@ import "strings"
 M
 git add dev.go
 if "$script" --staged >out.txt 2>&1; then cat out.txt; fail "unused import must fail"; fi
-grep -q 'FAIL go vet linux tags=\[nvolt_dev pkcs11\]' out.txt || { cat out.txt; fail "failure must name the tag set"; }
+grep -q 'FAIL go vet linux tags=\[pkcs11 tpm_embed\]' out.txt || { cat out.txt; fail "failure must name the tag set"; }
 grep -q 'ok   go vet linux tags=\[none\]' out.txt || fail "untagged set should still pass"
 grep -q 'ok   go vet linux tags=\[pkcs11\]' out.txt || fail "pkcs11 set should still pass"
 grep -q 'imported and not used' out.txt || fail "compiler message missing"

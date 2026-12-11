@@ -119,3 +119,5 @@ deploy/signer/versions.env :: nvolt-linux-amd64-no-pkcs11-static :: KEEP: the pi
 internal/keyprovider/seal_fido2_ctap.go :: nvolt/fido2/user\| :: KEEP: crypto label, byte-compatible with the Windows path (pinned)
 internal/keyprovider/seal_fido2_ctap.go :: MakeCredential\(rpID, "nvolt" :: KEEP: FIDO2 credential user name, stored with existing credentials (ruling 28)
 internal/testhome/testhome.go :: nvolt-testhome-guard- :: KEEP: test temp directory prefix, not user-facing
+internal/cli/self_update.go :: \(and the nvolt alias\) :: install.sh's nvolt alias follows releases like pqvolt
+internal/selfupdate/decide.go :: NameAlias   = "nvolt" :: the alias install name self-update recognises
