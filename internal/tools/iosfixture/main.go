@@ -17,6 +17,10 @@
 //	<out>/owner/signed.git  bare repo: a SIGNED org vault (1.0.25.4) created by
 //	                        "laptop" (genesis, member with a signing key wrapped
 //	                        to its software keys), demo/default with one secret
+//	                        and a second machine "joiner" that joined but is
+//	                        not a member yet (its signed machine file only):
+//	                        granting it vouches, with its machine code
+//	                        (review 25.4: v2, covering its signing key)
 //	<out>/appdata-signed/   a pkg/mobile data directory with signed.git added
 //	                        but its vault ID NOT pinned: the app shows the
 //	                        trust sheet first (S5 real-core UI tests)
@@ -105,10 +109,16 @@ type Fixture struct {
 	SignedAppData string `json:"signed_app_data"`
 	SignedVaultID string `json:"signed_vault_id"`
 	SignedShort   string `json:"signed_short"`
+	// A machine of the signed vault that joined but is not a member yet
+	// (review 25.4): the first grant vouches for it and needs this code,
+	// its v2 machine code, which the apps' vouch dialog shows.
+	SignedJoinerID   string `json:"signed_joiner_id"`
+	SignedJoinerCode string `json:"signed_joiner_code"`
 }
 
 const (
 	laptopID    = "laptop"
+	joinerID    = "joiner"
 	project     = "demo"
 	environment = "default"
 	secretKey   = "API_KEY"
@@ -302,10 +312,13 @@ func runFor(out string, forSimulator bool) error {
 	}
 	signedBare := filepath.Join(out, "owner", "signed.git")
 	signedURL := "file://" + signedBare
-	var vaultID string
+	var vaultID, joinerCode string
 	if err := makeRepo(signedBare, filepath.Join(out, ".seed-signed"), signedURL, func(dir string) error {
 		var err error
-		vaultID, err = seedSignedVault(dir, m, expected)
+		if vaultID, err = seedSignedVault(dir, m, expected); err != nil {
+			return err
+		}
+		joinerCode, err = addJoiner(dir, vaultID)
 		return err
 	}); err != nil {
 		return fmt.Errorf("signed vault: %w", err)
@@ -343,6 +356,8 @@ func runFor(out string, forSimulator bool) error {
 		SignedAppData:    signedAppDataDir,
 		SignedVaultID:    vaultID,
 		SignedShort:      sign.ShortVaultID(vaultID),
+		SignedJoinerID:   joinerID,
+		SignedJoinerCode: joinerCode,
 	}
 	b, err := json.MarshalIndent(&fx, "", "  ")
 	if err != nil {
@@ -453,6 +468,55 @@ func seedSignedVault(dir string, laptop *types.MachineInfo, value string) (strin
 		return "", err
 	}
 	return id, nil
+}
+
+// addJoiner writes the signed machine file of joinerID into the signed vault
+// at dir, as Join does on a new device (software P-256 + ML-KEM keys, a new
+// signing key; not a member: nobody vouched yet). It returns the machine's
+// v2 code (review 25.4), the code its device would show.
+func addJoiner(dir, vaultID string) (string, error) {
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	der, err := x509.MarshalPKIXPublicKey(priv.PublicKey())
+	if err != nil {
+		return "", err
+	}
+	kseed, err := hybrid.GenerateMLKEMSeed()
+	if err != nil {
+		return "", err
+	}
+	defer clear(kseed)
+	_, ek, err := hybrid.NewMLKEMKeyFromSeed(kseed)
+	if err != nil {
+		return "", err
+	}
+	m := &types.MachineInfo{
+		ID: joinerID, Hostname: "joiner", Description: "Machine: joiner", KeyType: "p256",
+		CreatedAt:   time.Now().UTC(),
+		PublicKey:   string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+		Fingerprint: hybrid.Fingerprint(der),
+		PQ: &types.PQInfo{Alg: model.AlgMLKEM, PublicKey: base64.StdEncoding.EncodeToString(ek),
+			Fingerprint: hybrid.Fingerprint(ek), Sealer: fakeSealer{}.Name()},
+	}
+	seed, err := sign.GenerateSeed()
+	if err != nil {
+		return "", err
+	}
+	defer clear(seed)
+	if m.Signing, err = members.NewSigningInfo(m, seed); err != nil {
+		return "", err
+	}
+	key, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		return "", err
+	}
+	defer key.Wipe()
+	if err := vault.PublishMachineSigned(&vault.Paths{Machines: filepath.Join(dir, "machines")}, m, key, vaultID); err != nil {
+		return "", err
+	}
+	return vaultops.ApprovalCode(m, true)
 }
 
 type rewrittenRepo struct{ repoID, branch, dropped string }

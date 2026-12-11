@@ -14,6 +14,9 @@ private struct Fixture: Decodable {
     let signed_repo_id: String
     let signed_short: String
     let signed_vault_id: String
+    // A joined machine that is not a member yet, and its v2 machine code (review 25.4).
+    let signed_joiner_id: String
+    let signed_joiner_code: String
 }
 
 /// The screens on the REAL Go core (gomobile NvoltCore), not the fake
@@ -256,6 +259,43 @@ final class RealCoreUITests: XCTestCase {
         tap(app.buttons["pushNowButton"])
         waitLabel(message, "Pushed")
         XCTAssertTrue(app.buttons["key-S5_NEW"].waitForExistence(timeout: timeout))
+    }
+
+    /// Review 25.4 on the real Go core: granting the fixture's joiner (not a
+    /// member yet) vouches for it; the dialog shows Go's v2 machine code
+    /// (the one its device would show, from the fixture) and "Vouch and
+    /// grant" passes it to GrantSigned, which checks it against the machine
+    /// file; then Push.
+    func testSignedVouchAndGrantWithTheCodeOnRealCore() {
+        launch(signed: true)
+        tap(app.buttons["repo-\(fixture.signed_repo_id)"])
+        tap(app.buttons["reviewVaultIDButton"])
+        XCTAssertTrue(app.staticTexts["vaultShortID"].waitForExistence(timeout: timeout))
+        let trust = app.buttons["trustVaultButton"]
+        for _ in 0..<4 where !(trust.exists && trust.isHittable) { app.swipeUp() }
+        trust.tap()
+        let message = app.staticTexts["messageText"]
+        waitLabel(message, "Trusted signed vault \(fixture.signed_short).")
+        tap(app.buttons["project-\(fixture.project)"])
+        tap(app.buttons["env-\(fixture.environment)"])
+        let grant = app.buttons["grantLink"]
+        for _ in 0..<3 where !(grant.exists && grant.isHittable) { app.swipeUp() }
+        tap(grant)
+        let row = app.buttons["machine-\(fixture.signed_joiner_id)"]
+        for _ in 0..<3 where !(row.exists && row.isHittable) { app.swipeUp() }
+        tap(row)
+        XCTAssertEqual(app.staticTexts["approveCode"].label, fixture.signed_joiner_code, "ListAccess: the v2 code")
+        tap(app.buttons["approveByEyeButton"])
+        XCTAssertTrue(app.navigationBars["Vouch for \(fixture.signed_joiner_id)?"].waitForExistence(timeout: timeout),
+                      message.exists ? message.label : "no dialog")
+        XCTAssertEqual(app.staticTexts["vouchCode"].label, fixture.signed_joiner_code, "GrantInfo: the v2 code")
+        let vouch = app.buttons["vouchGrantButton"]
+        for _ in 0..<3 where !(vouch.exists && vouch.isHittable) { app.swipeUp() }
+        vouch.tap()
+        waitLabel(message, "Granted \(fixture.signed_joiner_id) on \(fixture.project)/\(fixture.environment) locally. "
+            + "Push to publish it.")
+        tap(app.buttons["pushNowButton"])
+        waitLabel(message, "Pushed")
     }
 
     /// S5 follow-up on the real Go core: New environment, Import .env, Copy

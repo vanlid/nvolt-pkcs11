@@ -1,9 +1,12 @@
 package dev.vanlid.pqvolt.ui
 
 import android.util.Base64
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -254,6 +257,38 @@ class RealCoreTest {
         rule.onNode(hasSetTextAction() and hasText("Value")).performTextInput("signed-from-the-app")
         rule.clickText("Save")
         rule.waitText("Saved S5_NEW locally, not pushed yet")
+        rule.clickText("Push now")
+        rule.waitText("Pushed")
+    }
+
+    /**
+     * Review 25.4 on the REAL Go core: granting the fixture's joiner (not a member yet) vouches for it; the dialog
+     * shows Go's v2 machine code (the one its device would show, from the fixture) and "Vouch and grant" passes it to
+     * GrantSigned, which checks it against the machine file; then Push.
+     */
+    @Test
+    fun signedVouchAndGrantWithTheCodeOnRealCore() {
+        launchApp(
+            fx.getString("signed_app_data"), fx.getString("signed_repo_id"),
+            fx.getString("signed_repo_url"), "owner/signed.git",
+        )
+        val short = fx.getString("signed_short")
+        val joiner = fx.getString("signed_joiner_id")
+        val code = fx.getString("signed_joiner_code")
+        rule.clickText(repoId)
+        rule.clickText("Review vault ID")
+        rule.clickText("Trust this vault")
+        rule.waitText("Trusted signed vault $short.")
+        rule.clickText(fx.getString("project"))
+        rule.clickText(fx.getString("environment"))
+        rule.clickText("Grant access")
+        rule.clickText(joiner)
+        rule.waitText(code) // ListAccess: the v2 code
+        rule.clickText("Codes match, grant")
+        rule.waitText("Vouch for $joiner?")
+        rule.onNodeWithTag(VOUCH_CODE_TAG).assertTextEquals(code) // GrantInfo: the v2 code
+        rule.onNodeWithTag(VOUCH_GRANT_TAG).performClick()
+        rule.waitText("Granted $joiner on ${fx.getString("environment")} locally, not pushed yet")
         rule.clickText("Push now")
         rule.waitText("Pushed")
     }

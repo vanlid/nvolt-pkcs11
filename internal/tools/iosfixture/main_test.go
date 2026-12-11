@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -320,6 +321,33 @@ func TestSignedFixtureTrustUnlockPutVerify(t *testing.T) {
 	}
 	if got, err := c.Reveal(id, fx.Project, fx.Environment, fx.Key); err != nil || got != fx.Expected {
 		t.Fatalf("reveal = %q, %v", got, err)
+	}
+	// Review 25.4: the joiner is not a member; granting it vouches and needs
+	// its v2 code (the one GrantInfo / ListAccess show), nothing else.
+	if fx.SignedJoinerID != joinerID || fx.SignedJoinerCode == "" {
+		t.Fatalf("joiner fields: %+v", fx)
+	}
+	gi, err := c.GrantInfo(id, fx.SignedJoinerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info struct {
+		NeedsVouch bool   `json:"needs_vouch"`
+		Code       string `json:"code"`
+	}
+	if err := json.Unmarshal([]byte(gi), &info); err != nil {
+		t.Fatal(err)
+	}
+	if !info.NeedsVouch || info.Code != fx.SignedJoinerCode {
+		t.Fatalf("grant info %s, fixture code %s", gi, fx.SignedJoinerCode)
+	}
+	for _, wrong := range []string{"", fx.LaptopMachineID} {
+		if err := c.GrantSigned(id, fx.Project, fx.Environment, fx.SignedJoinerID, true, wrong); !errors.Is(err, vaultops.ErrApproval) {
+			t.Fatalf("grant with code %q = %v, want ErrApproval", wrong, err)
+		}
+	}
+	if err := c.GrantSigned(id, fx.Project, fx.Environment, fx.SignedJoinerID, true, fx.SignedJoinerCode); err != nil {
+		t.Fatal(err)
 	}
 	if err := c.Put(id, fx.Project, fx.Environment, "S5_NEW", "from the app"); err != nil {
 		t.Fatal(err)
