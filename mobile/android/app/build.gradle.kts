@@ -41,8 +41,8 @@ android {
         applicationId = "dev.vanlid.pqvolt"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1002503
-        versionName = "1.0.25.2"
+        versionCode = 1002504
+        versionName = "1.0.25.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
