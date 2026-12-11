@@ -1,7 +1,7 @@
 Module: OpenSC (YubiKey, smart cards)
   Path:  /opt/homebrew/lib/opensc-pkcs11.so
   Token: PIV_II
-    Protection: PIN in hardware
+    Protection: [hw] PIN in hardware
     no key pqvolt can use yet (PIV slot 9d holds another key or certificate)
     PIV slots seen in use: 9d (a key without a certificate is not shown here).
     A key in a retired slot (82-95) is only listed when the card has a PIV Key History object;

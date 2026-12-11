@@ -3,6 +3,7 @@ package dev.vanlid.pqvolt
 import android.app.Application
 import androidx.annotation.VisibleForTesting
 import androidx.fragment.app.FragmentActivity
+import dev.vanlid.pqvolt.hw.StrongBoxHostTokenStore
 import dev.vanlid.pqvolt.hw.StrongBoxTokenStore
 import dev.vanlid.pqvolt.vault.FileBlobStore
 import dev.vanlid.pqvolt.vault.FileMachineIdStore
@@ -35,6 +36,7 @@ class NvoltApplication : Application() {
             blobs = FileBlobStore(File(filesDir, "sealed")),
             tokens = StrongBoxTokenStore(File(filesDir, "github-token.enc")),
             ids = FileMachineIdStore(File(filesDir, "machine-ids")),
+            hostTokens = StrongBoxHostTokenStore(File(filesDir, "host-tokens")),
         ).also { it.start() }
     }
 }

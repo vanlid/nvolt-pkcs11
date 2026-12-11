@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,8 +18,11 @@ import (
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
+	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 	"github.com/spf13/cobra"
 )
@@ -254,6 +258,7 @@ type rewrapJob struct {
 	env       string
 	masterKey []byte
 	grantedBy string
+	project   string // signed vaults: the job's project ("" for a project vault)
 }
 
 // candidateVaults lists the project vault in the cwd (if any) and every org
@@ -348,6 +353,13 @@ func readSealedState(sealers *upgradeSealers, p string) (*sealedState, error) {
 }
 
 func runMachineUpgrade(sealerFlag string, force bool) error {
+	return runMachineUpgradeOpts(sealerFlag, force, false)
+}
+
+// runMachineUpgradeOpts is `machine upgrade`; homeOnly also accepts a
+// machine that is in no vault yet (signed init/join, release 1.0.25.4): the
+// key is then sealed and recorded in machine-info.json only.
+func runMachineUpgradeOpts(sealerFlag string, force, homeOnly bool) error {
 	initialized, err := vault.IsMachineInitialized()
 	if err != nil {
 		return err
@@ -490,7 +502,7 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 			vaults = append(vaults, v)
 		}
 	}
-	if len(vaults) == 0 {
+	if len(vaults) == 0 && !homeOnly {
 		return fmt.Errorf("machine %s is not in any vault (looked in ./.nvolt and %s)", mi.ID, hp.Orgs)
 	}
 
@@ -632,7 +644,20 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	}()
 	var skipped []string
 	pending := 0
+	signedCtxs := map[string]*signedCtx{} // signed vaults by name
+	defer func() {
+		for _, sc := range signedCtxs {
+			sc.close()
+		}
+	}()
 	for _, v := range vaults {
+		sc, err := openSigned(v.vaultPath, "")
+		if err != nil {
+			return fmt.Errorf("%s: %w", v.name(), err)
+		}
+		if sc != nil {
+			signedCtxs[v.name()] = sc
+		}
 		for _, project := range v.projects {
 			paths := vault.GetVaultPaths(v.vaultPath, project)
 			envDirs, _ := vault.ListDirs(paths.WrappedKeys)
@@ -646,6 +671,33 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 				}
 				if err != nil {
 					return fmt.Errorf("read %s: %w", wp, err)
+				}
+				if sc != nil {
+					// Signed vault: a verified version-3 wrap, opened
+					// through the signed vault with the key it names.
+					fp := wrapPQFingerprint(data)
+					if fp == pqInfo.Fingerprint {
+						continue
+					}
+					k, err := classical()
+					if err != nil {
+						return err
+					}
+					psc, err := sc.forProject(project)
+					if err != nil {
+						return err
+					}
+					mk, err := psc.sv.Unwrap(env, mi.ID, k, pqByFP[fp])
+					if err != nil {
+						if force || republish {
+							skipped = append(skipped, wp)
+							continue
+						}
+						return fmt.Errorf("cannot open own wrap %s: %w", wp, err)
+					}
+					jobs[v.name()] = append(jobs[v.name()], rewrapJob{paths: paths, env: env, masterKey: mk, grantedBy: mi.ID, project: project})
+					pending++
+					continue
 				}
 				w1, w2, err := model.ParseWrapped(data)
 				if err != nil {
@@ -680,6 +732,19 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 				pending++
 			}
 		}
+	}
+
+	// Signed vaults (release 1.0.25.4): the signing key stays; its seed is
+	// wrapped again to the new keys (members.RewrapSigningSeed), opened
+	// with the key it was wrapped for. A lost seed (--force) cannot be
+	// recovered: signed vaults keep the machine file and say how to
+	// re-admit the machine.
+	newSigning, signKey, signingLost, err := upgradeSigning(mi, pqInfo, pqByFP, classical)
+	if err != nil {
+		return err
+	}
+	if signKey != nil {
+		defer signKey.Wipe()
 	}
 
 	// The local blob must be a bound (NVPQ2) blob when publishing: an
@@ -761,14 +826,41 @@ func runMachineUpgrade(sealerFlag string, force bool) error {
 	saveHome := func() error {
 		mi.PQ = pqInfo
 		mi.KeySource = &newSrc
-		return vault.SaveMachineInfo(hp.MachineInfo, mi)
+		if mi.Signing != nil || newSigning != nil {
+			mi.Signing = newSigning
+			if signingLost {
+				if p, err := keyprovider.SigningPath(mi.ID); err == nil {
+					_ = os.Remove(p)
+				}
+			}
+		}
+		if err := vault.SaveMachineInfo(hp.MachineInfo, mi); err != nil {
+			return err
+		}
+		if mi.Signing != nil {
+			_, err := keyprovider.EnsureSigningInfo(mi)
+			return err
+		}
+		return nil
+	}
+
+	if len(vaults) == 0 { // homeOnly: no vault lists this machine yet
+		if err := saveHome(); err != nil {
+			return fmt.Errorf("pq key sealed but machine-info.json not updated: %w", err)
+		}
+		ui.Success("%s", fmt.Sprintf("Machine %s has a post-quantum key: pq %s (sealer %s)", mi.ID, pqInfo.Fingerprint, sealerName))
+		return nil
 	}
 
 	// --- publish per vault ---
 	var failures []string
 	done := 0
 	for _, v := range vaults {
-		if err := upgradeOneVault(v, mi.ID, pqInfo, jobs[v.name()], pqSame(publishedPQ[v.name()], pqInfo)); err != nil {
+		var su *signedUpgrade
+		if sc := signedCtxs[v.name()]; sc != nil {
+			su = &signedUpgrade{sc: sc, home: mi, signing: newSigning, key: signKey}
+		}
+		if err := upgradeOneVault(v, mi.ID, pqInfo, jobs[v.name()], pqSame(publishedPQ[v.name()], pqInfo), su); err != nil {
 			ui.Error("%s", fmt.Sprintf("%s: %v", v.name(), err))
 			failures = append(failures, fmt.Sprintf("%s: %v", v.name(), err))
 			continue
@@ -863,7 +955,7 @@ func (b fileBackup) restoreIn(repoPath string) {
 // upgradeOneVault publishes pq and rewrites jobs as v2 in one vault, then
 // commits and pushes an org vault. On any error the vault is put back as it
 // was (files restored; an org vault's branch reset to its previous commit).
-func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, jobs []rewrapJob, pqPublished bool) (err error) {
+func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, jobs []rewrapJob, pqPublished bool, su *signedUpgrade) (err error) {
 	mp := v.machinesPaths()
 	backup := fileBackup{}
 	backup.add(mp.GetMachineInfoPath(machineID))
@@ -895,6 +987,29 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 	if err := injectedUpgradeFailure(); err != nil {
 		return err
 	}
+	if su != nil {
+		skip, err := su.upgrade(v, pqInfo, jobs, pqPublished)
+		if err != nil || skip {
+			return err
+		}
+	} else if err := upgradeUnsignedVault(mp, machineID, pqInfo, jobs, pqPublished); err != nil {
+		return err
+	}
+
+	if v.global {
+		pathsToAdd := []string{vault.MachinesDir}
+		pathsToAdd = append(pathsToAdd, v.projects...)
+		msg := fmt.Sprintf("Upgrade machine %s to hybrid (ML-KEM-768)", machineID)
+		if err := git.CommitAndPush(v.repoPath, msg, pathsToAdd...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// upgradeUnsignedVault publishes pq and rewrites jobs as v2 in an unsigned
+// vault (the 1.0.25.3 path).
+func upgradeUnsignedVault(mp *vault.Paths, machineID string, pqInfo *types.PQInfo, jobs []rewrapJob, pqPublished bool) error {
 	if !pqPublished {
 		if err := vault.PublishMachinePQ(mp, machineID, pqInfo); err != nil {
 			return err
@@ -921,16 +1036,127 @@ func upgradeOneVault(v upgradeVault, machineID string, pqInfo *types.PQInfo, job
 			return err
 		}
 	}
+	return nil
+}
 
-	if v.global {
-		pathsToAdd := []string{vault.MachinesDir}
-		pathsToAdd = append(pathsToAdd, v.projects...)
-		msg := fmt.Sprintf("Upgrade machine %s to hybrid (ML-KEM-768)", machineID)
-		if err := git.CommitAndPush(v.repoPath, msg, pathsToAdd...); err != nil {
-			return err
+// signedUpgrade is machine upgrade's state for one signed vault: the vault,
+// this machine's home record, its signing block for the new keys (nil when
+// the signing seed was lost) and its signing key.
+type signedUpgrade struct {
+	sc      *signedCtx
+	home    *types.MachineInfo
+	signing *types.SigningInfo
+	key     *sign.PrivateKey
+}
+
+// upgrade publishes the machine file with the new pq key and the re-wrapped
+// signing seed, self-signed by the unchanged signing key (spec 4: the
+// change is signed by the previous key), then wraps every environment key
+// in jobs again for the new keys (Signed.Grant: verified, version 3). With
+// the signing seed lost, the vault is left unchanged (skip) and the way out
+// is printed.
+func (su *signedUpgrade) upgrade(v upgradeVault, pqInfo *types.PQInfo, jobs []rewrapJob, pqPublished bool) (skip bool, err error) {
+	id := su.home.ID
+	if su.signing == nil || su.key == nil {
+		ui.Warning("%s", fmt.Sprintf("%s: this machine's signing key cannot be recovered: ask a member to remove and re-admit %s (pqvolt machine rm %s, then pqvolt machine grant %s --readmit)", v.name(), id, id, id))
+		return true, nil
+	}
+	if !pqPublished || !machineFileCurrent(su.sc, su.home.ID, pqInfo, su.signing) {
+		m := *su.home
+		m.PQ = pqInfo
+		m.Signing = su.signing
+		if err := vault.PublishMachineSigned(v.machinesPaths(), &m, su.key, su.sc.sv.VaultID); err != nil {
+			return false, err
 		}
 	}
-	return nil
+	if err := su.sc.reopen(); err != nil {
+		return false, err
+	}
+	by := vaultops.Signer{MachineID: id, Key: su.key}
+	var ws []vaultops.SignedWrite
+	for _, j := range jobs {
+		psc, err := su.sc.forProject(j.project)
+		if err != nil {
+			return false, err
+		}
+		w, _, err := psc.sv.Grant(j.env, id, j.masterKey, by)
+		if err != nil {
+			return false, err
+		}
+		ws = append(ws, w...)
+	}
+	if err := vaultops.Apply(vaultops.Changes{Writes: ws}); err != nil {
+		return false, err
+	}
+	if err := su.sc.reopen(); err != nil {
+		return false, err
+	}
+	return false, su.sc.sv.Commit(su.sc.trustPath)
+}
+
+// machineFileCurrent reports whether the vault's machine file of id already
+// carries pq and signing (verified, self-signed).
+func machineFileCurrent(sc *signedCtx, id string, pq *types.PQInfo, si *types.SigningInfo) bool {
+	m, err := verifiedMachineFile(sc, id)
+	return err == nil && m.PQ != nil && m.PQ.PublicKey == pq.PublicKey && m.Signing != nil &&
+		m.Signing.WrappedSeed != nil && si.WrappedSeed != nil &&
+		m.Signing.WrappedSeed.PQ.PublicKeyFingerprint == si.WrappedSeed.PQ.PublicKeyFingerprint
+}
+
+// upgradeSigning re-wraps this machine's signing seed for the new pq key
+// (signing key unchanged): opened with the pq key it was wrapped for. No
+// signing block: nothing to do. lost: that pq key is gone (--force after a
+// lost seed); the block is dropped (a later join makes a new one).
+func upgradeSigning(mi *types.MachineInfo, pqInfo *types.PQInfo, pqByFP map[string]hybrid.PQKey, classical func() (hybrid.ClassicalKey, error)) (si *types.SigningInfo, key *sign.PrivateKey, lost bool, err error) {
+	if mi.Signing == nil || mi.Signing.WrappedSeed == nil {
+		return nil, nil, false, nil
+	}
+	w := mi.Signing.WrappedSeed
+	old := pqByFP[w.PQ.PublicKeyFingerprint]
+	if old == nil {
+		return nil, nil, true, nil
+	}
+	ck, err := classical()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	seed, err := members.UnwrapSeed(mi, ck, old)
+	if err != nil {
+		// Only a seed these keys provably cannot open is lost (review 25.4
+		// B-M6); a token that is busy, a PIN or touch that timed out, or
+		// any other failure aborts the upgrade with nothing changed.
+		if errors.Is(err, hybrid.ErrAuthFailed) || errors.Is(err, members.ErrSeedMismatch) {
+			return nil, nil, true, nil
+		}
+		return nil, nil, false, fmt.Errorf("cannot open this machine's signing seed (nothing was changed; run the upgrade again): %w", err)
+	}
+	defer clear(seed)
+	key, err = sign.NewKeyFromSeed(seed)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if w.PQ.PublicKeyFingerprint == pqInfo.Fingerprint {
+		return mi.Signing, key, false, nil
+	}
+	m := *mi
+	m.PQ = pqInfo
+	si, err = members.RewrapSigningSeed(&m, key, seed)
+	if err != nil {
+		key.Wipe()
+		return nil, nil, false, err
+	}
+	return si, key, false, nil
+}
+
+// wrapPQFingerprint is a wrap file's pq.public_key_fingerprint ("" if none).
+func wrapPQFingerprint(data []byte) string {
+	var w struct {
+		PQ struct {
+			FP string `json:"public_key_fingerprint"`
+		} `json:"pq"`
+	}
+	_ = json.Unmarshal(data, &w)
+	return w.PQ.FP
 }
 
 func init() {

@@ -123,7 +123,7 @@ func commitSubject(msg string) string {
 		switch {
 		case r == '\t':
 			b.WriteRune(' ')
-		case unicode.IsControl(r):
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r): // also bidi/zero-width (review 25.4 C-N5)
 		default:
 			b.WriteRune(r)
 		}

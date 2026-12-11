@@ -26,12 +26,17 @@ import kotlinx.coroutines.delay
 /** A revealed value is hidden again after this long. */
 const val REVEAL_MILLIS = 30_000L
 
-/** One secret: reveal (fingerprint), copy, edit, delete; or add a new one when key is null. */
+/**
+ * One secret: reveal (fingerprint), copy, edit, delete; or add a new one when key is null.
+ * Edit (shown only while the value is revealed) copies it into "New value"; that draft
+ * is dropped together with the value (Hide, 30 s, Lock, stop, leaving, Save).
+ */
 @Composable
 fun SecretScreen(state: AppState, s: Screen.Secret) {
-    // Drafts are dropped on every stop together with the revealed value.
+    // Drafts are dropped on every stop together with the revealed value; a
+    // draft filled by Edit also whenever that value goes (editDrops).
     var name by remember(s, state.stops) { mutableStateOf("") }
-    var value by remember(s, state.stops) { mutableStateOf("") }
+    var value by remember(s, state.stops, state.editDrops) { mutableStateOf("") }
     var confirmDelete by remember(s) { mutableStateOf(false) }
     val revealed = state.revealed
     val context = LocalContext.current
@@ -61,7 +66,11 @@ fun SecretScreen(state: AppState, s: Screen.Secret) {
             Text("Hidden again in 30 s. Copied values leave the clipboard after 60 s.", style = MaterialTheme.typography.bodySmall)
             ActionRow {
                 OutlinedButton(onClick = { SecretClipboard.copy(context, revealed) }) { Text("Copy") }
+                OutlinedButton(onClick = { state.edit()?.let { value = it } }) { Text("Edit") }
                 OutlinedButton(onClick = { state.hide() }) { Text("Hide") }
+            }
+            if (state.editFilled) {
+                Text("The edited value in New value is cleared when the value hides.", style = MaterialTheme.typography.bodySmall)
             }
         }
 

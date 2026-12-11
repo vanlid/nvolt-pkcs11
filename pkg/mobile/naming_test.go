@@ -7,7 +7,24 @@ import (
 
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/link"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 )
+
+// testVaultID is a valid signed vault ID (sign.VaultID of a fresh key).
+func testVaultID(t *testing.T) string {
+	t.Helper()
+	seed, err := sign.GenerateSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Wipe()
+	return sign.VaultID(k.Public())
+}
 
 func TestMachineIDMatchesCLI(t *testing.T) {
 	der, _ := newP256(t).PublicDER()
@@ -77,11 +94,11 @@ func TestParseLink(t *testing.T) {
 	if err := json.Unmarshal([]byte(s), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["repo"] != "https://github.com/org/repo" || got["token"] != "ghp_abc" || len(got) != 2 {
+	if got["repo"] != "https://github.com/org/repo" || got["token"] != "ghp_abc" || got["vault_id"] != "" || len(got) != 3 {
 		t.Fatalf("ParseLink = %s", s)
 	}
 	s, err = ParseLink("nvolt://add?repo=https://github.com/org/repo")
-	if err != nil || s != `{"repo":"https://github.com/org/repo","token":""}` {
+	if err != nil || s != `{"repo":"https://github.com/org/repo","token":"","vault_id":""}` {
 		t.Fatalf("ParseLink without token = %s, %v", s, err)
 	}
 	for _, bad := range []string{"", "http://github.com/org/repo", "javascript:alert(1)",
@@ -117,5 +134,51 @@ func TestJoinValidatesMachineName(t *testing.T) {
 	ms, err := c.ListMachines(id)
 	if err != nil || !strings.Contains(ms, `"id":"`+mid+`"`) {
 		t.Fatalf("machine %s not listed: %s, %v", mid, ms, err)
+	}
+}
+
+func TestBuildLink(t *testing.T) {
+	const tok = "github_pat_11ABCDEFG0123456789_abcdefXYZ"
+	for _, repo := range []string{"https://github.com/org/repo", "https://github.com/org/repo.git", " org/repo "} {
+		// Repo only by default: no token parameter.
+		uri, err := BuildLink(repo, "")
+		if err != nil || uri != "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo" {
+			t.Fatalf("BuildLink(%q) = %q, %v", repo, uri, err)
+		}
+		if s, err := ParseLink(uri); err != nil || s != `{"repo":"https://github.com/org/repo","token":"","vault_id":""}` {
+			t.Fatalf("round trip = %s, %v", s, err)
+		}
+		// The token only when asked, and the same bytes as the CLI's builder.
+		uri, err = BuildLink(repo, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cli, _ := link.Build(repo, tok)
+		if uri != cli {
+			t.Fatalf("BuildLink = %q, CLI link.Build = %q", uri, cli)
+		}
+		s, err := ParseLink(uri)
+		if err != nil || s != `{"repo":"https://github.com/org/repo","token":"`+tok+`","vault_id":""}` {
+			t.Fatalf("round trip with token = %s, %v", s, err)
+		}
+	}
+	// A link carrying a signed vault's ID parses (vault_id).
+	vid := testVaultID(t)
+	if s, err := ParseLink("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&vault=" + vid); err != nil ||
+		s != `{"repo":"https://github.com/org/repo","token":"","vault_id":"`+vid+`"}` {
+		t.Fatalf("ParseLink with vault = %s, %v", s, err)
+	}
+	// Never a QR for another git host (no host tokens in a QR), never a bad
+	// token, and the error never echoes the token.
+	for _, repo := range []string{"https://gitlab.com/org/repo", "https://git.example.com/a/b", "http://github.com/org/repo", ""} {
+		if uri, err := BuildLink(repo, ""); err == nil {
+			t.Errorf("BuildLink(%q) = %q, want an error", repo, uri)
+		}
+		if _, err := BuildLink(repo, tok); err == nil || strings.Contains(err.Error(), tok) {
+			t.Errorf("BuildLink(%q, token): %v", repo, err)
+		}
+	}
+	if _, err := BuildLink("org/repo", "glpat-secret value"); err == nil || strings.Contains(err.Error(), "glpat") {
+		t.Errorf("bad token: %v", err)
 	}
 }

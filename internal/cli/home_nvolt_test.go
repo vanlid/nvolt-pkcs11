@@ -100,7 +100,7 @@ func TestHomeConfigDirIsNotLocalVault(t *testing.T) {
 		homeOrgVault(t)
 		hp, _ := vault.GetHomePaths()
 		before := vaultFiles(t, hp.Root)
-		out, err := captureStdout(func() error { return runInit("", nil) })
+		out, err := captureStdout(func() error { return runInit("", nil, initOpts{}) })
 		if err == nil || !strings.Contains(err.Error(), "configuration directory") {
 			t.Fatalf("want a refusal: %v\n%s", err, out)
 		}

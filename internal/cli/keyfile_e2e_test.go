@@ -104,7 +104,7 @@ func keyFileE2E(t *testing.T, bin, kind, pass, wantAlg string) {
 
 	// B: plain RSA machine, creates the vault.
 	run(homeB, "", "machine", "init", "--name", "bee")
-	run(homeB, "", "init")
+	run(homeB, "", "init", "--unsigned")
 	run(homeB, "", "push", "-k", "FOO=bar")
 
 	// A: the SSH key is the identity.

@@ -3,6 +3,8 @@ package link
 import (
 	"strings"
 	"testing"
+
+	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
 const tok = "github_pat_11ABCDEFG0123456789_abcdefXYZ"
@@ -150,5 +152,120 @@ func TestBuildRoundTrip(t *testing.T) {
 	}
 	if _, err := Build("https://github.com/org/repo", "bad token"); err == nil {
 		t.Error("Build must refuse a bad token")
+	}
+}
+
+// vault (a signed vault ID): parsed and returned, strict, at most once, in
+// any parameter order.
+func TestParseVaultParam(t *testing.T) {
+	id := testVaultID(t)
+	for _, uri := range []string{
+		"nvolt://add?repo=https://github.com/org/repo&vault=" + id,
+		"nvolt://add?vault=" + id + "&repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&token=ghp_abc",
+	} {
+		l, err := Parse(uri)
+		if err != nil || l.Repo != "https://github.com/org/repo" || l.VaultID != id {
+			t.Errorf("Parse(%q) = %+v, %v", uri, l, err)
+		}
+	}
+	if l, err := Parse("nvolt://add?repo=https://github.com/org/repo"); err != nil || l.VaultID != "" {
+		t.Errorf("no vault: %+v, %v", l, err)
+	}
+	for _, uri := range []string{
+		"nvolt://add?repo=https://github.com/org/repo&vault=",
+		"nvolt://add?repo=https://github.com/org/repo&vault=a&vault=b",
+		"nvolt://add?repo=https://github.com/org/repo&vault=a%2Fb",
+		"nvolt://add?repo=https://github.com/org/repo&vault=a%20b",
+		"nvolt://add?repo=https://github.com/org/repo&vault=-abc",
+		"nvolt://add?repo=https://github.com/org/repo&vault=" + strings.Repeat("a", 129),
+		"nvolt://add?repo=https://github.com/org/repo&vault=sha256:AbC-12_x.y", // the 25.3 placeholder form
+		"nvolt://add?vault=" + id,
+	} {
+		if l, err := Parse(uri); err == nil {
+			t.Errorf("Parse(%q) = %+v, want an error", uri, l)
+		}
+	}
+}
+
+func TestEncodeVaultRoundTrip(t *testing.T) {
+	in := Link{Repo: "org/repo", Token: tok, VaultID: testVaultID(t)}
+	uri, err := Encode(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&vault=" + in.VaultID + "&token=" + tok
+	if uri != want {
+		t.Fatalf("Encode = %q, want %q", uri, want)
+	}
+	l, err := Parse(uri)
+	if err != nil || l != (Link{Repo: "https://github.com/org/repo", Token: tok, VaultID: in.VaultID}) {
+		t.Fatalf("round trip: %+v, %v", l, err)
+	}
+	if _, err := Encode(Link{Repo: "org/repo", VaultID: "bad vault"}); err == nil {
+		t.Fatal("Encode must refuse a bad vault ID")
+	}
+	// Build is Encode without a vault: no vault parameter appears.
+	b, err := Build("org/repo", "")
+	if err != nil || strings.Contains(b, "vault") {
+		t.Fatalf("Build = %q, %v", b, err)
+	}
+}
+
+func testVaultID(t *testing.T) string {
+	t.Helper()
+	seed, _ := sign.GenerateSeed()
+	k, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Wipe()
+	return sign.VaultID(k.Public())
+}
+
+func TestBuildWithVaultID(t *testing.T) {
+	id := testVaultID(t)
+	s, err := BuildWith("org/repo", id, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Prefix + "repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&vault=" + id + "&token=" + tok
+	if s != want {
+		t.Fatalf("BuildWith = %s\nwant %s", s, want)
+	}
+	l, err := Parse(s)
+	if err != nil || l.VaultID != id || l.Token != tok || l.Repo != "https://github.com/org/repo" {
+		t.Fatalf("round trip: %+v, %v", l, err)
+	}
+	if _, err := BuildWith("org/repo", "pqv1-short", ""); err == nil {
+		t.Fatal("invalid vault ID accepted")
+	}
+	if b, _ := Build("org/repo", ""); b != Prefix+"repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo" {
+		t.Fatalf("Build changed: %s", b)
+	}
+}
+
+func TestParseVaultID(t *testing.T) {
+	id := testVaultID(t)
+	base := "nvolt://add?repo=https://github.com/org/repo"
+	if l, err := Parse(base + "&vault=" + id); err != nil || l.VaultID != id {
+		t.Fatalf("valid: %+v, %v", l, err)
+	}
+	for _, bad := range []string{
+		base + "&vault=" + strings.ToUpper(id),                    // charset
+		base + "&vault=" + id[:len(id)-1],                         // length
+		base + "&vault=" + id + "&vault=" + id,                    // repeated
+		base + "&vault=",                                          // empty
+		base + "&vault=" + strings.Replace(id, "pqv1", "pqv2", 1), // prefix
+	} {
+		if _, err := Parse(bad); err == nil {
+			t.Errorf("Parse(%q) accepted", bad)
+		}
+	}
+}
+
+func TestParseWithoutVaultUnchanged(t *testing.T) {
+	l, err := Parse("nvolt://add?repo=https://github.com/org/repo&token=" + tok)
+	if err != nil || l.VaultID != "" || l.Token != tok {
+		t.Fatalf("%+v, %v", l, err)
 	}
 }

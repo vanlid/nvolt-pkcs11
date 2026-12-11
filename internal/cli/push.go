@@ -85,6 +85,12 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 	// Get vault paths with unified logic (projectName is ignored in local mode)
 	paths := vault.GetVaultPaths(vaultPath, project)
 
+	sc, err := openSigned(vaultPath, project)
+	if err != nil {
+		return err
+	}
+	defer sc.close()
+
 	// Never write (or commit) next to the staged files of an interrupted
 	// `pqvolt rotate`: recovery needs them and they must not be pushed.
 	if err := vault.CoreVault(paths).CheckNoRotationLeftovers(); err != nil {
@@ -126,6 +132,10 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 
 	if len(secrets) == 0 {
 		return fmt.Errorf("no secrets to push. Use -f to specify a file or -k to add key=value pairs")
+	}
+
+	if sc != nil {
+		return pushSigned(sc, project, environment, secrets, dryRun)
 	}
 
 	// Check if master key exists or generate new one
@@ -301,7 +311,10 @@ var loadClassicalKey = keyprovider.LoadClassicalKey
 // never upgraded) for vault.UnwrapMasterKey. It is lazy: the sealed seed is
 // only unsealed when a v2 wrap is opened, so v1-only work never touches the
 // sealer (e.g. a locked login keychain over ssh).
-func loadPQKey() (hybrid.PQKey, error) {
+//
+// A variable so tests can count how many keys a command loads (each one
+// unseals at most once).
+var loadPQKey = func() (hybrid.PQKey, error) {
 	id, err := vault.GetCurrentMachineID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get current machine ID: %w", err)

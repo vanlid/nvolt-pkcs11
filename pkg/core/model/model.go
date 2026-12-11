@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/iluxav/nvolt/pkg/core/atomicfile"
@@ -53,6 +54,27 @@ type WrappedKeyV2 struct {
 	WrappedKey string    `json:"wrapped_key"`
 	GrantedBy  string    `json:"granted_by"`
 	GrantedAt  time.Time `json:"granted_at"`
+	// KeyID is the master-key ID (sign.MasterKeyID) of a signed-vault wrap
+	// (version 3); empty, and absent from the JSON, in version-2 files.
+	KeyID string `json:"key_id,omitempty"`
+}
+
+// ValidateSigned checks a signed-vault wrap (version 3): scheme hybrid-v1
+// with known algorithms and a 32-hex-digit key_id.
+func (w *WrappedKeyV2) ValidateSigned() error {
+	if w.Version != 3 {
+		return fmt.Errorf("wrapped key: version %d is not a signed-vault wrap", w.Version)
+	}
+	if w.Scheme != SchemeV2 {
+		return fmt.Errorf("wrapped key v3: scheme must be %q", SchemeV2)
+	}
+	if err := w.validate(); err != nil {
+		return err
+	}
+	if len(w.KeyID) != 32 || strings.Trim(w.KeyID, "0123456789abcdef") != "" {
+		return errors.New("wrapped key v3: invalid key_id")
+	}
+	return nil
 }
 
 // ParseWrapped decodes a wrap file. Exactly one of v1/v2 is non-nil on success.
@@ -80,6 +102,10 @@ func ParseWrapped(data []byte) (v1 *types.WrappedKey, v2 *WrappedKeyV2, err erro
 			return nil, nil, err
 		}
 		return nil, &w, nil
+	case 3:
+		// Signed-vault wraps (release 1.0.25.4) are opened only through
+		// vaultops.Signed, which verifies their signatures first.
+		return nil, nil, errors.New("wrapped key version 3 is a signed-vault wrap: open it through the signed vault")
 	default:
 		return nil, nil, fmt.Errorf("unsupported wrapped key version %d (upgrade pqvolt)", head.Version)
 	}
@@ -141,13 +167,19 @@ const markerPEMType = "NVOLT HYBRID KEYS REQUIRED - UPGRADE NVOLT"
 // on the marker (the first machine in directory order) before writing a wrap.
 //
 // Layouts: org vault = <root>/machines + <root>/<project>/wrapped_keys;
-// project vault = .nvolt/machines + .nvolt/wrapped_keys.
+// project vault = .nvolt/.nvolt/machines + .nvolt/.nvolt/wrapped_keys (as the
+// CLI writes it; the apps also read .nvolt/machines + .nvolt/wrapped_keys).
 func MarkerContent(projectVault bool) []byte {
-	id := "../../../machines/" + markerStem
+	return markerContent(markerStem, "UPGRADE-NVOLT-hybrid-keys-required", markerPEMType, MarkerMessage, projectVault)
+}
+
+// markerContent builds a machine-shaped marker (see MarkerContent).
+func markerContent(stem, hostname, pemType, message string, projectVault bool) []byte {
+	id := "../../../machines/" + stem
 	if projectVault {
-		id = "../../machines/" + markerStem
+		id = "../../machines/" + stem
 	}
-	pemKey := "-----BEGIN " + markerPEMType + "-----\n-----END " + markerPEMType + "-----\n"
+	pemKey := "-----BEGIN " + pemType + "-----\n-----END " + pemType + "-----\n"
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -159,7 +191,7 @@ func MarkerContent(projectVault bool) []byte {
 		Description string `json:"description"`
 		Fingerprint string `json:"fingerprint"`
 		PublicKey   string `json:"public_key"`
-	}{MarkerMessage, id, "UPGRADE-NVOLT-hybrid-keys-required", MarkerMessage, "none", pemKey})
+	}{message, id, hostname, message, "none", pemKey})
 	if err != nil { // cannot happen for plain strings
 		panic(err)
 	}
@@ -173,12 +205,44 @@ func IsMarker(filename string) bool {
 	return filename != "" && filepath.Base(filename) == MarkerFileName
 }
 
+// SignedMarkerFileName is the second fail-closed marker, written into
+// machines/ of a signed vault (release 1.0.25.4) next to the hybrid marker.
+// It sorts after the hybrid marker ('n' < 'p') and before every machine ID.
+const SignedMarkerFileName = "!requires-pqvolt-signed.json"
+
+// SignedMarkerMessage is the human-readable part of the signed marker.
+const SignedMarkerMessage = "This vault uses signed changes. Upgrade to pqvolt 1.0.25.4 or later (github.com/pqvolt/pqvolt) to write to it."
+
+const (
+	signedMarkerStem    = "!requires-pqvolt-signed"
+	signedMarkerPEMType = "PQVOLT SIGNED VAULT - UPGRADE PQVOLT"
+)
+
+// SignedMarkerContent is the signed marker's content, built like
+// MarkerContent: pqvolt rc2-1.0.25.3 refuse its id (path separators) in
+// ListMachines, older builds and upstream fail on its non-PEM public key.
+func SignedMarkerContent(projectVault bool) []byte {
+	return markerContent(signedMarkerStem, "UPGRADE-PQVOLT-signed-vault", signedMarkerPEMType, SignedMarkerMessage, projectVault)
+}
+
+// IsSignedMarker reports whether a file name (or path) is the signed marker.
+func IsSignedMarker(filename string) bool {
+	return filename != "" && filepath.Base(filename) == SignedMarkerFileName
+}
+
+// IsAnyMarker reports whether a file name (or path) is the hybrid or the
+// signed marker.
+func IsAnyMarker(filename string) bool { return IsMarker(filename) || IsSignedMarker(filename) }
+
 // PolicyFileName lives next to the machines/ directory.
 const PolicyFileName = "policy.json"
 
 // Policy is the vault policy. MinScheme is "v1" (default) or "hybrid".
+// Signed is true in signed vaults (release 1.0.25.4; one way, never false
+// once set); unsigned policies marshal as before.
 type Policy struct {
 	MinScheme string `json:"min_scheme"`
+	Signed    bool   `json:"signed,omitempty"`
 }
 
 func checkScheme(s string) error {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
@@ -44,10 +45,19 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
                     scanner({ state.onScanned(it) }, { state.cancelScan() })
                     return@Column
                 }
+                if (state.machineScanning) {
+                    BackHandler { state.cancelMachineScan() }
+                    CompositionLocalProvider(LocalScanPurpose provides ScanPurpose.MACHINE) {
+                        scanner({ state.onMachineScanned(it) }, { state.cancelMachineScan() })
+                    }
+                    return@Column
+                }
                 state.pendingLink?.let { LinkConfirmDialog(it, state) }
                 BackHandler(enabled = state.stack.size > 1) { state.back() }
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 state.message?.let { MessageBanner(it, state) }
+                RewriteDialog(state)
+                VaultTrustDialog(state)
                 when (val s = state.screen) {
                     Screen.Repos -> ReposScreen(state)
                     Screen.Settings -> SettingsScreen(state)
@@ -57,6 +67,10 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
                     is Screen.Secret -> SecretScreen(state, s)
                     is Screen.Join -> JoinScreen(state, s)
                     is Screen.Grant -> GrantScreen(state, s)
+                    is Screen.RepoQr -> RepoQrScreen(state, s)
+                    is Screen.MachineQr -> MachineQrScreen(state, s)
+                    is Screen.Machines -> MachinesScreen(state, s)
+                    is Screen.ImportDotEnv -> ImportDotEnvScreen(state, s)
                     Screen.License -> LicenseScreen(state)
                 }
             }
@@ -87,6 +101,13 @@ private fun LinkConfirmDialog(link: OnboardingLink, state: AppState) {
         text = {
             Column {
                 Text(link.repo)
+                link.vaultId?.let {
+                    Text("Signed vault: $it", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Adding checks that the repository is this vault and trusts it from then on.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 if (link.hasToken) {
                     Text(
                         "A GitHub token (hidden) will be stored on this phone, encrypted with a StrongBox key, " +

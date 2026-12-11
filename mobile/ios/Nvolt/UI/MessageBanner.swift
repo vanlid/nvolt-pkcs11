@@ -16,6 +16,14 @@ struct MessageBanner: View {
                 card(m)
             }
         }
+        .sheet(isPresented: Binding(get: { model.pendingRewrite != nil },
+                                    set: { if !$0 { model.cancelRewrite() } })) {
+            if let p = model.pendingRewrite {
+                RewriteSheet(repo: p.repo, info: p.info,
+                             onAccept: { Task { await model.acceptRewrite() } },
+                             onCancel: { model.cancelRewrite() })
+            }
+        }
     }
 
     private func card(_ m: UIMessage) -> some View {
@@ -68,6 +76,10 @@ struct MessageBanner: View {
                         .accessibilityIdentifier("retryButton")
                 }
             }
+        case .rewritten(let repo):
+            Button("Review rewrite") { Task { await model.reviewRewrite(repo) } }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("reviewRewriteButton")
         case .keyGone(let repo, _):
             Button("Re-join this \(model.device.noun)") { Task { await model.rejoin(repo) } }
                 .buttonStyle(.borderedProminent)
@@ -76,7 +88,11 @@ struct MessageBanner: View {
             Button("Push now") { Task { await model.push(repo) } }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("pushNowButton")
-        case .info, .error:
+        case .notTrusted(let repo):
+            Button("Review vault ID") { Task { await model.reviewVaultID(repo) } }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("reviewVaultIDButton")
+        case .info, .error, .unverified:
             EmptyView()
         }
     }
@@ -86,7 +102,10 @@ struct MessageBanner: View {
         case .info, .pushHint: "info.circle"
         case .token: "key.slash"
         case .conflict: "arrow.triangle.branch"
+        case .rewritten: "clock.arrow.circlepath"
         case .keyGone: "exclamationmark.lock"
+        case .notTrusted: "checkmark.shield"
+        case .unverified: "exclamationmark.shield"
         case .error: "exclamationmark.triangle"
         }
     }
@@ -96,5 +115,59 @@ struct MessageBanner: View {
         case .info, .pushHint: .accentColor
         default: .orange
         }
+    }
+}
+
+/// Reviews a rewritten remote history: the branch, the commits that
+/// disappeared and what accepting discards. Accept / Cancel are full-width, stacked.
+private struct RewriteSheet: View {
+    /// Review 25.4 D-N2: accepting discards local changes of this repo: name it.
+    let repo: String
+    let info: RewriteInfo
+    let onAccept: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Repo") {
+                    Text(repo).font(.body.monospaced()).accessibilityIdentifier("rewriteRepo")
+                }
+                Section("Branch") {
+                    Text(info.branch).font(.body.monospaced())
+                }
+                Section("Commits no longer on the remote") {
+                    if info.dropped.isEmpty {
+                        Text("None").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(info.dropped, id: \.self) { Text($0).font(.callout.monospaced()) }
+                    }
+                }
+                if let discard = info.discardText {
+                    Section {
+                        Text(discard).foregroundStyle(.red).accessibilityIdentifier("rewriteDiscardText")
+                    }
+                }
+                Section {
+                    VStack(spacing: 12) {
+                        Button(role: .destructive, action: onAccept) {
+                            Text("Accept rewritten history").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .accessibilityIdentifier("acceptRewriteButton")
+                        Button(action: onCancel) {
+                            Text("Cancel").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("cancelRewriteButton")
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .navigationTitle("Review rewrite")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
     }
 }

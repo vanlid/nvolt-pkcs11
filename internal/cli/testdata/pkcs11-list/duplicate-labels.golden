@@ -1,13 +1,13 @@
 Module: OpenSC (YubiKey, smart cards)
   Path:  /opt/homebrew/lib/opensc-pkcs11.so
   Token: PIV_II
-    Protection: PIN in hardware
+    Protection: [hw] PIN in hardware
     RSA-2048  id 03 (PIV slot 9d)
       usable by pqvolt: yes (rsa-oaep-sha256)
     warning: 2 connected tokens are labelled "PIV_II"; pqvolt names a token by its label and refuses to guess:
       connect only the one you mean, or give one of them another label with its own tool
   Token: PIV_II
-    Protection: PIN in hardware
+    Protection: [hw] PIN in hardware
     RSA-2048  id 03 (PIV slot 9d)
       usable by pqvolt: yes (rsa-oaep-sha256)
     warning: 2 connected tokens are labelled "PIV_II"; pqvolt names a token by its label and refuses to guess:

@@ -33,6 +33,7 @@ type accessRow struct {
 	CanGrant     bool   `json:"can_grant"`
 	CanRewrap    bool   `json:"can_rewrap"`
 	Reason       string `json:"reason"`
+	Code         string `json:"code"`
 }
 
 func listAccess(t *testing.T, c *Client, id string) []accessRow {
@@ -160,12 +161,17 @@ func TestListAccess(t *testing.T) {
 			WrapScheme: "v2", Reason: "has access"},
 	}
 	for id, w := range want {
+		// code: the record's machine code (TestListMachinesCodes checks the values)
+		if len(byID[id].Code) != hybrid.MachineCodeLen {
+			t.Errorf("%s: code %q", id, byID[id].Code)
+		}
+		w.Code = byID[id].Code
 		if byID[id] != w {
 			t.Errorf("%s:\n got %+v\nwant %+v", id, byID[id], w)
 		}
 	}
 	old := byID["p256old"]
-	if old.HasAccess || old.CanGrant || old.CanRewrap || old.WrapScheme != "" || old.Reason == "" || old.KeyType != "p256" {
+	if old.HasAccess || old.CanGrant || old.CanRewrap || old.WrapScheme != "" || old.Reason == "" || old.KeyType != "p256" || old.Code != "" {
 		t.Errorf("p256old %+v", old)
 	}
 

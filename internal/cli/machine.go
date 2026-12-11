@@ -13,6 +13,7 @@ import (
 	"github.com/iluxav/nvolt/internal/config"
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/git"
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
@@ -159,16 +160,30 @@ var machineGrantCmd = &cobra.Command{
 	Short: "Grant a machine access to an environment",
 	Long: `Grant a specific machine access to decrypt secrets in an environment.
 
+grant prints the machine's code (the combined fingerprint of its classical
+and post-quantum public keys in the vault) and asks "Does the device show
+this code? [y/N]". Compare it with ` + "`pqvolt machine show`" + ` (or the app's own
+machine QR) on that device: anyone with push access can write a machine
+record, the code is what ties it to the device. Only "y" or "yes" grants; no
+answer (also a stdin that is not a terminal and has nothing to read) refuses.
+
+--fingerprint <code> is for scripts: the code is compared instead of asked
+(case, spaces and dashes do not matter); a mismatch refuses and grants
+nothing.
+
 Examples:
   pqvolt machine grant ci-server
   pqvolt machine grant ci-server -e production
-  pqvolt machine grant alice-laptop -p myproject -e staging`,
+  pqvolt machine grant alice-laptop -p myproject -e staging
+  pqvolt machine grant ci-server --fingerprint RVYK-WSBT-DU02-5QDS-7K3M`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		machineID := args[0]
 		environment, _ := cmd.Flags().GetString("env")
 		project, _ := cmd.Flags().GetString("project")
-		return runMachineGrant(machineID, environment, project)
+		yes, _ := cmd.Flags().GetBool("yes")
+		readmit, _ := cmd.Flags().GetBool("readmit")
+		return runMachineGrantWith(machineID, environment, project, yes, readmit)
 	},
 }
 
@@ -192,6 +207,15 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 			return fmt.Errorf("failed to pull latest changes: %w", err)
 		}
 		ui.Success("Repository up to date")
+	}
+
+	// Signed vaults: machines registered by someone else have no pq or
+	// signing key, so they could never be members.
+	if sc, err := openSigned(vaultPath, ""); err != nil {
+		return err
+	} else if sc != nil {
+		sc.close()
+		return errMachineAddSigned
 	}
 
 	// Resolve the machine's public key: from --pubkey/--pkcs11 if given,
@@ -292,6 +316,9 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 	return nil
 }
 
+// errMachineAddSigned: `machine add` in a signed vault.
+var errMachineAddSigned = errors.New("machine add cannot register machines in a signed vault (they have no post-quantum or signing key): run 'pqvolt join' on that machine instead")
+
 // ErrAborted is returned when the user declines a confirmation prompt (or
 // stdin gives no answer), so a script sees a failure instead of exit 0 for an
 // action that did not happen (rc2 item 25 F).
@@ -337,6 +364,12 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 		}
 		ui.Success("Repository up to date")
 	}
+
+	sc, err := openSigned(vaultPath, "")
+	if err != nil {
+		return err
+	}
+	defer sc.close()
 
 	rootPaths := vault.GetVaultPaths(vaultPath, "")
 	machines, err := vault.ListMachines(rootPaths)
@@ -392,7 +425,12 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 	var orphaned, cannot []string
 	isOrphaned := map[string]bool{}
 	for _, e := range affected {
-		holders, err := e.cv.HoldersAfter(e.env, ids)
+		var holders []string
+		if sc != nil {
+			holders, err = signedHoldersAfter(e.paths, e.env, ids, sc)
+		} else {
+			holders, err = e.cv.HoldersAfter(e.env, ids)
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", e.label(), err)
 		}
@@ -446,6 +484,20 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 	if response != "yes" {
 		ui.Warning("Aborted")
 		return errAborted("nothing removed")
+	}
+
+	if sc != nil {
+		if err := rmSigned(sc, ids, affected, isOrphaned, noRotate); err != nil {
+			return err
+		}
+		pinMode := ""
+		if cur, err := vault.LoadMachineInfo(); err == nil && cur.KeySource != nil {
+			pinMode = cur.KeySource.PinMode
+		}
+		for _, id := range ids {
+			offerForget(id, false, pinMode)
+		}
+		return nil
 	}
 
 	var ch vaultops.Changes
@@ -636,6 +688,23 @@ func runMachineList() error {
 		return fmt.Errorf("failed to list machines: %w", err)
 	}
 
+	// Signed vaults: each machine's membership status.
+	status := map[string]string{}
+	sc, err := openSigned(vaultPath, "")
+	if err != nil {
+		return err
+	}
+	if sc != nil {
+		defer sc.close()
+		ms, err := sc.sv.Machines()
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			status[m.Info.ID] = machineStatusLabel(m)
+		}
+	}
+
 	if len(machines) == 0 {
 		ui.Warning("No machines found in vault")
 		return nil
@@ -645,7 +714,12 @@ func runMachineList() error {
 	for _, m := range machines {
 		ui.PrintKeyValue("  ID", ui.Cyan(m.ID))
 		ui.PrintKeyValue("  Hostname", m.Hostname)
+		ui.PrintKeyValue("  Protection", keyprovider.FormatTags(keyprovider.MachineTags(m, "")))
 		ui.PrintKeyValue("  Fingerprint", ui.Gray(m.Fingerprint))
+		ui.PrintKeyValue("  Machine code", machineCodeLabelFor(m, sc != nil))
+		if st, ok := status[m.ID]; ok {
+			ui.PrintKeyValue("  Status", st)
+		}
 		ui.PrintKeyValue("  Created", ui.Gray(m.CreatedAt.Format(time.RFC3339)))
 		if m.Description != "" {
 			ui.PrintKeyValue("  Description", m.Description)
@@ -657,6 +731,12 @@ func runMachineList() error {
 }
 
 func runMachineGrant(machineID, environment, project string) error {
+	return runMachineGrantWith(machineID, environment, project, false, false)
+}
+
+// runMachineGrantWith is `machine grant`; yes and readmit (signed vaults)
+// answer the vouch / re-admission confirmations.
+func runMachineGrantWith(machineID, environment, project string, yes, readmit bool) error {
 	ui.Step("%s", fmt.Sprintf("Granting access to machine: %s", ui.Cyan(machineID)))
 
 	// Ensure machine is initialized
@@ -696,6 +776,16 @@ func runMachineGrant(machineID, environment, project string) error {
 	// Get vault paths
 	paths := vault.GetVaultPaths(vaultPath, project)
 
+	if sc, err := openSigned(vaultPath, project); err != nil {
+		return err
+	} else if sc != nil {
+		defer sc.close()
+		// --fingerprint binds a signed grant to the device too (the v2
+		// code covers the signing key): a mismatch grants and vouches
+		// nothing.
+		return grantSigned(sc, machineID, environment, project, yes, readmit, machineGrantFingerprint)
+	}
+
 	// Get current machine info for grantedBy
 	currentMachine, err := vault.LoadMachineInfo()
 	if err != nil {
@@ -713,6 +803,14 @@ func runMachineGrant(machineID, environment, project string) error {
 		return fmt.Errorf("cannot grant access: %w", err)
 	}
 
+	// The machine code (combined fingerprint of the record's classical and
+	// pq keys) binds the grant to the device in front of the user: anyone
+	// with push access could have written machines/<id>.json.
+	code, err := grantMachineCode(paths, machineID)
+	if err != nil {
+		return err
+	}
+
 	// Display grant details
 	fmt.Println()
 	if project != "" {
@@ -720,16 +818,12 @@ func runMachineGrant(machineID, environment, project string) error {
 	}
 	ui.PrintKeyValue("  Environment", ui.Cyan(environment))
 	ui.PrintKeyValue("  Machine", ui.Cyan(machineID))
+	ui.PrintKeyValue("  Machine code", ui.Cyan(code))
 
-	// Confirm with user
-	fmt.Printf("\n%s ", ui.Yellow("Are you sure you want to grant access?"))
-	fmt.Print("(y/n): ")
-	var response string
-	fmt.Scanln(&response)
-
-	if response != "y" && response != "yes" {
-		ui.Warning("Aborted")
-		return errAborted("access not granted")
+	if machineGrantFingerprint != "" {
+		ui.Success("Machine code matches --fingerprint")
+	} else if err := confirmMachineCode(); err != nil {
+		return err
 	}
 
 	// Load master key for the environment
@@ -971,6 +1065,7 @@ func init() {
 	machineCmd.AddCommand(machineRmCmd)
 	machineCmd.AddCommand(machineListCmd)
 	machineCmd.AddCommand(machineGrantCmd)
+	machineCmd.AddCommand(machineVouchCmd)
 
 	machineRmCmd.Flags().BoolVar(&machineRmNoRotate, "no-rotate", false, "Remove without rotating the master keys (records a pending rotation)")
 	machineRmCmd.Flags().BoolVar(&machineRmForce, "force", false, "Also remove the last machines that can open an environment (its secrets become unreadable)")
@@ -986,6 +1081,10 @@ func init() {
 	// Add flags to grant command
 	machineGrantCmd.Flags().StringP("env", "e", "default", "Environment name")
 	machineGrantCmd.Flags().StringP("project", "p", "", "Project name (auto-detected if not specified)")
+	machineGrantCmd.Flags().StringVar(&machineGrantFingerprint, "fingerprint", "",
+		"The machine code the device shows (`pqvolt machine show`); compared instead of asked, a mismatch grants nothing")
+	machineGrantCmd.Flags().Bool("yes", false, "Signed vaults: vouch for a new machine (or re-admit with --readmit) without asking; vouching still needs --fingerprint or a terminal")
+	machineGrantCmd.Flags().Bool("readmit", false, "Signed vaults: re-admit a removed machine (writes a re-admission record) and grant it")
 
 	rootCmd.AddCommand(machineCmd)
 }

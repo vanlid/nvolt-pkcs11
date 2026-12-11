@@ -20,6 +20,7 @@ import (
 
 	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/link"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
@@ -54,6 +55,8 @@ func TestPinnedExportedConstants(t *testing.T) {
 		{"seal.Magic (NVPQ1 header)", seal.Magic, "NVPQ1"},
 		{"vaultops.PendingFileName", vaultops.PendingFileName, ".rotation-pending.json"},
 		{"link.Prefix (QR deep link the apps register)", link.Prefix, "nvolt://add?"},
+		{"link.MachinePrefix (machine QR the apps scan)", link.MachinePrefix, "nvolt://machine?"},
+		{"hybrid.MachineFingerprintLabel (machine code domain separator)", hybrid.MachineFingerprintLabel, "nvolt/machine-fingerprint/v1"},
 		{"seal.SealedPath", filepath.ToSlash(seal.SealedPath("/h", "m1")), "/h/.nvolt/pq/m1.sealed"},
 	} {
 		if c.got != c.want {

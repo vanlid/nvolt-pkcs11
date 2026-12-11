@@ -1,7 +1,6 @@
 // Package mobiletest lets host-side Go tests and fixture tools register local
 // file:// repos through pkg/mobile's Client.AddRepo, which otherwise accepts
-// only https://github.com/<owner>/<repo> (the apps' rc2 rule: the single
-// GitHub token cannot reach other hosts).
+// only https repo URLs (GitHub, or another git host with a strict host name).
 //
 // It is not a bypass the apps can reach: gomobile binds only the exported API
 // of pkg/mobile itself, never of the packages it imports, and this package is

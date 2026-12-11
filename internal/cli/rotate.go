@@ -88,6 +88,11 @@ func runRotate(project, env string, allEnvs bool) (err error) {
 	}
 	paths := vault.GetVaultPaths(vaultPath, project)
 	cv := vault.CoreVault(paths)
+	sc, err := openSigned(vaultPath, project)
+	if err != nil {
+		return err
+	}
+	defer sc.close()
 	if err := checkOwnPQPublished(paths); err != nil {
 		return err
 	}
@@ -120,6 +125,9 @@ func runRotate(project, env string, allEnvs bool) (err error) {
 	}
 	if len(noAccess) > 0 {
 		return fmt.Errorf("this machine (%s) has no access to environment(s) %s; nothing rotated", self, strings.Join(noAccess, ", "))
+	}
+	if sc != nil {
+		return rotateSigned(sc, project, envs)
 	}
 
 	ck, closeDec, err := loadClassicalKey()
@@ -200,6 +208,73 @@ func prepareRotation(paths *vault.Paths, cv vaultops.Vault, env string, ck hybri
 	}
 	defer crypto.ZeroBytes(newKey)
 	return cv.PrepareRotate(env, oldKey, newKey, self)
+}
+
+// rotateSigned rotates envs of a signed vault: every plan computed in memory
+// first (Signed.PrepareRotate: handover signed by the old environment key,
+// every holder checked with CheckTarget), applied together, committed once.
+func rotateSigned(sc *signedCtx, project string, envs []string) (err error) {
+	self := selfID()
+	signer, err := sc.keys.signer()
+	if err != nil {
+		return err
+	}
+	ck, pq, err := sc.keys.load()
+	if err != nil {
+		return err
+	}
+	var plans []*vaultops.RotatePlan
+	for _, e := range envs {
+		ui.Step("%s", fmt.Sprintf("Preparing new master key for environment '%s'", ui.Cyan(e)))
+		oldKey, err := sc.sv.Unwrap(e, self, ck, pq)
+		if err != nil {
+			return fmt.Errorf("environment %s: %w (nothing changed)", e, err)
+		}
+		newKey, err := crypto.GenerateAESKey()
+		if err != nil {
+			crypto.ZeroBytes(oldKey)
+			return fmt.Errorf("failed to generate new master key: %w", err)
+		}
+		p, err := sc.sv.PrepareRotate(e, oldKey, newKey, signer)
+		crypto.ZeroBytes(oldKey)
+		crypto.ZeroBytes(newKey)
+		if err != nil {
+			return fmt.Errorf("environment %s: %w (nothing changed)", e, err)
+		}
+		plans = append(plans, p)
+	}
+	tx, err := beginSigned(sc)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = tx.rollback(err)
+		}
+	}()
+	if err := tx.apply(vaultops.Changes{Rotations: plans}); err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("Rotate master key for project '%s' environment(s) %s", project, strings.Join(envs, ", "))
+	if err := tx.commitPush(msg, project, vault.MachinesDir); err != nil {
+		return fmt.Errorf("%w (nothing rotated)", err)
+	}
+	if err := sc.commit(envs...); err != nil {
+		return err
+	}
+	for _, p := range plans {
+		ui.Success("%s", fmt.Sprintf("%s: re-encrypted %d secret(s), new key wrapped for %d machine(s)",
+			ui.Cyan(p.Env()), p.Secrets(), len(p.Machines())))
+		for _, id := range p.Machines() {
+			ui.Substep(id)
+		}
+		for _, id := range p.Stale() {
+			ui.Warning("%s", fmt.Sprintf("%s: wrap file of %s left as is (not a member, older key or unverified)", p.Env(), id))
+		}
+	}
+	fmt.Println()
+	ui.Info(ui.Yellow("Note: ") + "Other machines must pull to use the new key.")
+	return nil
 }
 
 func init() {

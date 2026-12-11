@@ -13,7 +13,7 @@ import (
 func TestVaultVerifyOrgVault(t *testing.T) {
 	f, _ := newOrgUpgradeFixture(t)
 	chdirProject(t, "app")
-	out, err := captureStdout(runVaultVerify)
+	out, err := captureStdout(func() error { return runVaultVerify(false, false) })
 	if err != nil {
 		t.Fatalf("verify: %v\n%s", err, out)
 	}
@@ -27,7 +27,7 @@ func TestVaultVerifyOrgVault(t *testing.T) {
 	if err := os.WriteFile(stray, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err = captureStdout(runVaultVerify)
+	out, err = captureStdout(func() error { return runVaultVerify(false, false) })
 	if err != nil {
 		t.Fatalf("verify: %v\n%s", err, out)
 	}

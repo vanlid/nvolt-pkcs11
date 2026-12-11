@@ -87,15 +87,42 @@ func SuggestMachineName(machineIDsJSON, deviceName string) string {
 
 // ParseLink strictly parses an onboarding link scanned from a QR code
 // (`nvolt mobile link`): nvolt://add?repo=<https://github.com/owner/repo>
-// [&token=<token>]. It returns JSON {"repo":"https://github.com/owner/repo",
-// "token":""|"<token>"} (repo canonical, without ".git"). Anything else (other
+// [&vault=<vault ID>][&token=<token>]. It returns JSON
+// {"repo":"https://github.com/owner/repo", "token":""|"<token>",
+// "vault_id":""|"<pqv1-...>"} (repo canonical, without ".git"; vault_id is a
+// signed vault's ID: pass it to AddRepoWithVault, which pins it). Anything else (other
 // scheme or host, http, other git hosts, userinfo, port, path, fragment,
 // unknown or repeated parameters, bad token charset) is an error; errors
 // never contain the token.
+//
+// A reserved "vault" parameter (the signed-vault ID of 1.0.25.4) is accepted
+// and returned as "vault" when present; the apps do not act on it yet.
 func ParseLink(uri string) (string, error) {
 	l, err := link.Parse(uri)
 	if err != nil {
 		return "", err
 	}
 	return jsonString(l)
+}
+
+// BuildLink returns the onboarding link the apps' "Show QR" encodes, built
+// by the same function as `pqvolt mobile link` (link.Encode), so a QR from
+// the CLI and from an app never differ: nvolt://add?repo=<repo>[&token=<token>].
+// repoURL must be a GitHub repo (the link format is GitHub-only: an app never
+// puts another host's repo or token in a QR); githubToken is "" for a
+// repo-only link and otherwise the app's GitHub token, included only when
+// the user turned "Include this device's token" on. Errors never contain
+// the token.
+func BuildLink(repoURL, githubToken string) (string, error) {
+	return link.Encode(link.Link{Repo: repoURL, Token: githubToken})
+}
+
+// BuildLinkWithVault is BuildLink for a signed vault: the link also carries
+// the vault ID (nvolt://add?repo=<repo>&vault=<vault ID>[&token=<token>]),
+// so the device that scans it pins that ID (AddRepoWithVault) instead of
+// asking. The apps pass the ID this device pinned (VaultStatus "vault_id"
+// with "pinned"), never one read from repo content alone. vaultID "" is
+// BuildLink. The same builder as `pqvolt mobile link` (link.Encode).
+func BuildLinkWithVault(repoURL, vaultID, githubToken string) (string, error) {
+	return link.Encode(link.Link{Repo: repoURL, VaultID: vaultID, Token: githubToken})
 }

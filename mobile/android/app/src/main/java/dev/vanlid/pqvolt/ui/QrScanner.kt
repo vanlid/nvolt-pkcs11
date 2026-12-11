@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.vanlid.pqvolt.hw.QrDecoder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** What the camera is scanning for: a repo link (Add repo > Scan QR) or a machine QR (Approve by scan). */
+enum class ScanPurpose { REPO, MACHINE }
+
+val LocalScanPurpose = staticCompositionLocalOf { ScanPurpose.REPO }
 
 /**
  * Scan QR: CameraX preview + ZXing core decoding, all on the device. The
@@ -53,22 +59,24 @@ fun CameraQrScanner(onResult: (String) -> Unit, onCancel: () -> Unit) {
         granted = ok
         denied = !ok
     }
+    val machine = LocalScanPurpose.current == ScanPurpose.MACHINE
+    val source = if (machine) "the device's machine QR (its pqvolt app, or `pqvolt machine show --qr`)" else "`pqvolt mobile link`"
     Column {
-        Text("Scan QR", style = MaterialTheme.typography.titleLarge)
+        Text(if (machine) "Scan machine QR" else "Scan QR", style = MaterialTheme.typography.titleLarge)
         when {
             cameraError != null -> Text("The camera could not start: $cameraError", Modifier.padding(vertical = 8.dp))
             granted -> {
-                Text("Point the camera at the QR code from `pqvolt mobile link`.", Modifier.padding(vertical = 8.dp))
+                Text("Point the camera at the QR code from $source.", Modifier.padding(vertical = 8.dp))
                 CameraPreview(onResult) { cameraError = it }
             }
             denied -> Text(
                 "Camera access was denied, so pqvolt cannot scan. Allow it in Settings > Apps > pqvolt > Permissions, " +
-                    "or type the repo URL and the token instead.",
+                    if (machine) "or compare the machine code by eye instead." else "or type the repo URL and the token instead.",
                 Modifier.padding(vertical = 8.dp),
             )
             else -> {
                 Text(
-                    "pqvolt uses the camera only to read the QR code shown by `pqvolt mobile link`. " +
+                    "pqvolt uses the camera only to read the QR code shown by $source. " +
                         "Frames are decoded on the phone and never stored or sent anywhere.",
                     Modifier.padding(vertical = 8.dp),
                 )

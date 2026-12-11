@@ -137,7 +137,7 @@ func TestP256MachineCLIFlow(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 
-	if out, err := captureStdout(func() error { return runInit("", nil) }); err != nil {
+	if out, err := captureStdout(func() error { return runInit("", nil, initOpts{unsigned: true}) }); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
 	}
 	vaultPath := filepath.Join(dir, ".nvolt")

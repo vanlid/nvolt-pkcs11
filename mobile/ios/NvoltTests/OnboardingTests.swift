@@ -19,6 +19,7 @@ final class OnboardingTests: XCTestCase {
     private struct StubBiometry: BiometryCheck {
         let problem: String?
         func unavailableReason() -> String? { problem }
+        func confirm(reason: String) async throws {}
     }
 
     private func makeModel(token: String? = nil,
@@ -30,7 +31,7 @@ final class OnboardingTests: XCTestCase {
         clientTokens = []
         let fake = FakeVaultClient()
         self.fake = fake
-        return AppModel(tokens: tokens, identityStore: MemoryIdentityStore(identities),
+        return AppModel(tokens: tokens, hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(identities),
                         device: DeviceInfo(model: deviceModel),
                         biometry: StubBiometry(problem: biometryProblem)) { [weak self] t in
             self?.clientTokens.append(t)
@@ -224,6 +225,41 @@ final class OnboardingTests: XCTestCase {
         XCTAssertTrue(model.hasToken)
         XCTAssertTrue(model.repos.contains { $0.id == "vanlid_qr-vault" })
         XCTAssertFalse(model.message?.text.contains(Self.secret) ?? false)
+    }
+
+    /// Review 25.4 D-L2: the QR's token is stored only after the add
+    /// succeeded. A QR whose vault ID does not match the repo is not added,
+    /// and the stored token (and the client) stay as they were.
+    func testFailedAddKeepsTheStoredToken() async throws {
+        let model = try makeModel(token: "old_token")
+        let other = "pqv1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        model.scanned("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Fvanlid%2Fsigned-vault&vault=\(other)&token=\(Self.secret)")
+        XCTAssertEqual(model.pendingLink?.hasToken, true)
+        await model.confirmLink()
+        XCTAssertTrue(model.message?.text.contains("does not match") ?? false, model.message?.text ?? "")
+        XCTAssertFalse(model.repos.contains { $0.id == FakeVaultClient.signedRepoID }, "nothing added")
+        XCTAssertEqual(try tokens.load(), "old_token", "the stored token is unchanged")
+        XCTAssertEqual(clientTokens.last, "old_token", "the client runs with the stored token again")
+        XCTAssertFalse(model.message?.text.contains(Self.secret) ?? false)
+
+        // The same QR with the right vault ID: added, then the token is stored.
+        model.scanned("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Fvanlid%2Fsigned-vault"
+            + "&vault=\(FakeVaultClient.signedVaultID)&token=\(Self.secret)")
+        await model.confirmLink()
+        XCTAssertEqual(try tokens.load(), Self.secret)
+        XCTAssertEqual(clientTokens.last, Self.secret)
+    }
+
+    /// Review 25.4 D-N6: a scanned link (it may hold a token) does not wait
+    /// in the background; `.inactive` (Control Center, a prompt) keeps it.
+    func testScannedLinkDroppedInTheBackground() throws {
+        let model = try makeModel(token: "old_token")
+        model.scanned(Self.link(token: Self.secret))
+        model.scenePhaseChanged(.inactive)
+        XCTAssertNotNil(model.pendingLink)
+        model.scenePhaseChanged(.background)
+        XCTAssertNil(model.pendingLink)
+        XCTAssertEqual(try tokens.load(), "old_token")
     }
 
     func testScanWithoutTokenKeepsTheStoredToken() async throws {

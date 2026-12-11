@@ -33,6 +33,11 @@ docs/pkcs11-yubikey-runbook.md :: command name `nvolt` is an alias :: runbook na
 # --- Names on disk, on tokens, in key stores (pinned by internal/compat) ---------------
 pkg/core/hybrid/hybrid.go :: "nvolt/wrap/v2" :: HKDF info label (crypto domain separator)
 pkg/core/hybrid/classical.go :: "nvolt/wrap/classical-v1" :: HKDF info label (crypto domain separator)
+pkg/core/hybrid/machinefp.go :: "nvolt/machine-fingerprint/v1" :: machine code hash label (crypto domain separator; every machine code shown depends on it)
+README.md :: "nvolt/machine-fingerprint/v1" :: the README spells out the machine code definition (same label)
+pkg/core/hybrid/machinefp.go :: "nvolt/machine-fingerprint/v2" :: signed-vault machine code hash label (review 25.4; crypto domain separator, like v1)
+README.md :: `nvolt/machine-fingerprint/v2` :: the README spells out the v2 machine code label (same label)
+docs/docs.html :: <code>nvolt/machine-fingerprint/v2</code> :: docs name the v2 machine code label (same label)
 pkg/core/seal/software.go :: "nvolt/seal/software[-a-z]*" :: HKDF info labels of the software sealer
 pkg/core/seal/bound.go :: "nvolt/seal/bind/v1" :: seal binding label (crypto domain separator)
 internal/keyprovider/seal_pkcs11_seam.go :: "nvolt-pq-seal-" :: PKCS#11 sealing-key label on existing tokens

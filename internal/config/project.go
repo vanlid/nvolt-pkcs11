@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/iluxav/nvolt/pkg/core/projectname"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -179,31 +180,10 @@ func detectFromDirectoryName(basePath string) string {
 	return sanitizeProjectName(name)
 }
 
-// sanitizeProjectName cleans up a project name
+// sanitizeProjectName cleans up a project name (pkg/core/projectname, shared
+// with the apps' "New project").
 func sanitizeProjectName(name string) string {
-	// Remove common suffixes/prefixes
-	name = strings.TrimSpace(name)
-
-	// Replace spaces and special characters with hyphens
-	name = strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			return r
-		}
-		return '-'
-	}, name)
-
-	// Remove consecutive hyphens
-	for strings.Contains(name, "--") {
-		name = strings.ReplaceAll(name, "--", "-")
-	}
-
-	// Trim hyphens from start and end
-	name = strings.Trim(name, "-")
-
-	// Convert to lowercase
-	name = strings.ToLower(name)
-
-	return name
+	return projectname.Sanitize(name)
 }
 
 // GetProjectName gets the project name, using override if provided

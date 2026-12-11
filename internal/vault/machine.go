@@ -2,12 +2,15 @@ package vault
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/pkg/core/machineid"
+	"github.com/iluxav/nvolt/pkg/core/members"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -195,20 +198,101 @@ func AddMachineToVault(paths *Paths, machineInfo *types.MachineInfo) error {
 		return fmt.Errorf("failed to create machines directory: %w", err)
 	}
 
-	// key_source.path is a local file path (this machine's SSH key) and
-	// key_source.fido2_pin a local PIN-entry preference: they mean nothing
-	// elsewhere and stay out of the shared vault.
-	if machineInfo != nil && machineInfo.KeySource != nil && (machineInfo.KeySource.Path != "" || machineInfo.KeySource.FIDO2PIN != "") {
-		m := *machineInfo
-		src := *machineInfo.KeySource
+	// A signed vault's machine files are self-signed (PublishMachineSigned).
+	if vaultops.IsSigned(coreVault(paths)) {
+		return errors.New("add machine: signed vault: use PublishMachineSigned")
+	}
+	// The core writes machines/<id>.json and, for a P-256 or pq machine, the
+	// fail-closed hybrid marker first. An unsigned vault never carries the
+	// signing block (release 1.0.25.4) that machine-info.json may hold.
+	return coreVault(paths).AddMachine(PublicMachineInfo(machineInfo))
+}
+
+// PublicMachineInfo is machineInfo as it goes into a shared vault:
+// key_source.path is a local file path (this machine's SSH key) and
+// key_source.fido2_pin a local PIN-entry preference: they mean nothing
+// elsewhere and stay out of the shared vault. The signing block is dropped
+// too (PublishMachineSigned adds it back in signed vaults).
+func PublicMachineInfo(machineInfo *types.MachineInfo) *types.MachineInfo {
+	if machineInfo == nil {
+		return nil
+	}
+	m := *machineInfo
+	if m.KeySource != nil && (m.KeySource.Path != "" || m.KeySource.FIDO2PIN != "") {
+		src := *m.KeySource
 		src.Path = ""
 		src.FIDO2PIN = ""
 		m.KeySource = &src
-		machineInfo = &m
 	}
-	// The core writes machines/<id>.json and, for a P-256 or pq machine, the
-	// fail-closed hybrid marker first.
-	return coreVault(paths).AddMachine(machineInfo)
+	m.Signing = nil
+	return &m
+}
+
+// PublishMachineSigned writes this machine's self-signed machine file into a
+// signed vault (release 1.0.25.4): mi as AddMachineToVault would publish it
+// (no key_source.path / fido2_pin) plus its signing block, keeping fields of
+// an existing file that this binary does not know (as PublishMachinePQ
+// does), then signed by the machine's signing key (members.SignMachineFile)
+// for vaultID. The result is verified before it is written.
+func PublishMachineSigned(paths *Paths, mi *types.MachineInfo, signer *sign.PrivateKey, vaultID string) error {
+	if mi == nil || mi.Signing == nil {
+		return errors.New("publish machine: no signing block")
+	}
+	if signer == nil || members.PublicOf(signer.Public()) != mi.Signing.Public {
+		return errors.New("publish machine: the signing key is not the machine's signing key")
+	}
+	pub := PublicMachineInfo(mi)
+	pub.Signing = mi.Signing
+	b, err := json.Marshal(pub)
+	if err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return err
+	}
+	p := paths.GetMachineInfoPath(mi.ID)
+	if old, err := os.ReadFile(p); err == nil {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(old, &raw); err != nil {
+			return fmt.Errorf("failed to parse %s: %w", p, err)
+		}
+		var id string
+		if err := json.Unmarshal(raw["id"], &id); err != nil || id != mi.ID {
+			return fmt.Errorf("%s does not describe machine '%s'", p, mi.ID)
+		}
+		for k, v := range raw {
+			if _, known := fields[k]; known || k == "sig" || knownMachineField[k] {
+				continue
+			}
+			fields[k] = v
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	data, err := members.SignMachineFile(raw, mi.ID, signer, vaultID)
+	if err != nil {
+		return err
+	}
+	if _, _, err := members.VerifyMachineFile(data, mi.ID, vaultID); err != nil {
+		return fmt.Errorf("publish machine: refusing to write a machine file that does not verify: %w", err)
+	}
+	if err := ensureDir(paths.Machines, DirPerm); err != nil {
+		return fmt.Errorf("failed to create machines directory: %w", err)
+	}
+	return WriteFileAtomic(p, data, FilePerm)
+}
+
+// knownMachineField are the machine file members this binary writes; an
+// old file's value of one of them that the new content omits (an empty
+// optional field) must not come back.
+var knownMachineField = map[string]bool{
+	"id": true, "public_key": true, "fingerprint": true, "hostname": true, "description": true,
+	"created_at": true, "key_source": true, "key_type": true, "pq": true, "signing": true,
 }
 
 // RemoveMachineFromVault removes a machine from the vault
@@ -267,6 +351,9 @@ func GetCurrentMachineID() (string, error) {
 func PublishMachinePQ(paths *Paths, machineID string, pq *types.PQInfo) error {
 	if pq == nil {
 		return fmt.Errorf("publish pq: no pq block")
+	}
+	if vaultops.IsSigned(coreVault(paths)) {
+		return errors.New("publish pq: signed vault: use PublishMachineSigned")
 	}
 	p := paths.GetMachineInfoPath(machineID)
 	data, err := ReadFile(p)

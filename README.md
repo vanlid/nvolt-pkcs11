@@ -198,14 +198,19 @@ that only says "this pqvolt was not built with PKCS#11 support"; `init/join/mach
 ### A vault in your project (local mode)
 
 ```bash
-pqvolt init                        # creates this machine's key (if none) and ./.nvolt/
+pqvolt init                        # creates this machine's key (if none) and a signed vault in ./.nvolt/
 pqvolt push -f .env                # encrypt the .env file into the vault
 pqvolt pull                        # print the secrets as .env
 pqvolt run npm start               # run a command with the secrets in its environment
 git add .nvolt && git commit -m "secrets" && git push
 ```
 
-In local mode you commit and push `.nvolt/` yourself.
+New vaults are [signed](#signed-vaults) (release 1.0.25.4): `init` prints the vault ID, and a machine without an
+ML-KEM key gets one first. `pqvolt init --unsigned` creates an unsigned, upstream-compatible vault instead.
+
+In local mode you commit and push `.nvolt/` yourself. The vault files are in `.nvolt/.nvolt/` (`machines/`,
+`secrets/`, `wrapped_keys/`), the layout upstream nvolt uses; the apps read and write it as is. A project vault
+whose files sit directly in `.nvolt/` (an older layout the apps used) still works in the apps, in place.
 
 ### A dedicated vault repository (global mode)
 
@@ -221,10 +226,18 @@ Org vaults are committed and pushed by pqvolt.
 
 ```bash
 # on the new machine
-pqvolt join org/secrets-repo
+pqvolt join org/secrets-repo                  # signed vault: shows the vault ID and asks
 # on a machine that already has access
-pqvolt machine grant <new-machine-id> -e production
+pqvolt machine grant <new-machine-id> -e production   # signed vault: asks whether it shows the code, vouches for it
 ```
+
+`machine grant` prints the new machine's **machine code** (e.g. `RVYK-WSBT-DU02-5QDS-7K3M`) and asks
+"Does the device show this code? [y/N]". On the new machine, `pqvolt machine show` prints its own code (an app shows it
+under repo screen > This device's code). Only grant when the two are equal: anyone who can push to the vault repo can add
+a machine record, and the code is what ties the record to the device in front of you. The code is one fingerprint over
+both of the machine's public keys (classical and ML-KEM; classical only for a machine without ML-KEM). Scripts pass
+`--fingerprint <code>` instead of answering: a mismatch refuses and grants nothing. Without `--fingerprint` only an
+answer of `y`/`yes` grants; a stdin with nothing to read refuses (a piped `y` still works, with a note on stderr).
 
 ### Hybrid (post-quantum) wraps
 
@@ -270,6 +283,57 @@ The key type never forces ML-KEM; the vault policy decides (`pqvolt vault policy
 
 - **`v1`** (default): machines with an ML-KEM key get hybrid wraps, machines without one get `v1` (RSA) or `classical-v1` (EC/X25519) wraps.
 - **`hybrid`**: every wrap must be hybrid. Granting, pushing or syncing for a machine without an ML-KEM key is refused, and so is reading a `v1` or classical-only wrap. Setting it is refused while a machine with access has no ML-KEM key: run `pqvolt machine upgrade` on it first (or remove its access).
+
+### Signed vaults
+
+Release 1.0.25.4. In an unsigned vault anyone with git write access (a leaked token) can forge an environment or swap a
+machine's public key and receive the next wrap. In a signed vault a machine uses a file only if it is signed by a machine
+that may write it, so such edits are refused.
+
+- **What is signed.** Every machine file (by the machine itself), every membership record in `members/`, every wrap,
+  secret, `keyinfo/<env>.json` and `rotation-pending/<env>.json` (by a member **and** by the environment's own key,
+  derived from its master key, so only machines with access to that environment can change it), and `policy.json`. Each
+  signature is Ed25519 **and** ML-DSA-65; both must verify. A machine's signing key is a random seed wrapped to its own
+  classical and ML-KEM keys (the same hybrid wrap as a master key), opened in the same unlock as the wraps: one prompt per
+  command where the sealer asks for one. Secrets also bind project, environment, key name and master-key ID.
+- **Vault ID and first contact.** `init` makes a throwaway root key, signs the genesis record (the first member) with it
+  and deletes it; the vault ID is the root key's fingerprint (`pqv1-...`, shown shortened). Each machine pins the ID per
+  vault location in `~/.nvolt/trust/` the first time it sees the vault (`join`, a first clone, or after an opt-in) and
+  then refuses any other genesis there, and a location pinned as signed that shows no genesis (no silent downgrade). On
+  first contact pqvolt shows the vault ID and the member list and asks; compare the ID with `pqvolt vault show` on a
+  machine you trust. Scripts pass `--vault-id <id>` (`init`/`join`) or set `PQVOLT_VAULT_ID`; without a terminal and
+  without either, the command stops. The trust store also remembers every member's keys (a key change needs a change
+  signed by the previous key), the removals it saw and each environment's key chain (a rotation needs a handover signed
+  by the previous environment key; a fork is refused).
+- **Members.** The first grant to a machine that joined writes a vouch record once its machine code (which covers its
+  signing key) is confirmed on a terminal or given with `--fingerprint <code>` (`--yes` and a piped `y` never vouch);
+  `pqvolt machine vouch <id>` vouches without granting. `machine rm` writes a removal record that
+  keeps the removed machine's earlier signatures valid (listed by path and hash) and refuses anything it signs later;
+  re-admitting it needs `pqvolt machine grant <id> --readmit` (asks). `machine add` (registering someone else's public
+  key) is refused: that machine has no ML-KEM or signing key; run `pqvolt join` on it. `sync --auto-grant` grants
+  members and pending members only, never a machine that is not a member (that needs `machine grant`, which asks).
+- **Switching an existing vault.** `pqvolt vault policy --signed` (one way; asks, `--yes` for scripts) needs an ML-KEM
+  key on every machine and access to every environment on this one, else nothing changes. It creates the genesis with
+  this machine as member and every other machine as a pending member (it can read and receive wraps, and signs only
+  after a member vouches with `pqvolt machine vouch <id>`), and re-signs every file. The other machines show the new
+  vault ID and member list on their next command and ask once; a pending machine then publishes its signing key.
+- **Verify and repair.** `pqvolt vault verify` checks every signature and lists every file that does not verify (exit
+  status non-zero), pending members, and secrets encrypted with an older master key: a branch that added a secret
+  merged after another branch rotated. `pqvolt vault verify --fix` repairs those from this machine's own wrap history in
+  git (only versions whose signatures verify), and warns when the rotation followed a removal (the removed machine
+  could read that value). Only a machine that held the old key can repair; verify names the machines that did.
+- **A re-created vault.** A vault deliberately deleted and created again at the same remote has a new ID that pinned
+  machines refuse. `pqvolt vault forget-trust` shows the pinned and the current ID, asks, and forgets; the next command
+  is a first contact again.
+- **Compatibility.** Unsigned vaults (`init --unsigned`, existing vaults that never switch, upstream vaults) are not
+  changed. A signed vault carries a second marker, `machines/!requires-pqvolt-signed.json`, and version-3 wraps and
+  secrets: upstream nvolt and pqvolt before 1.0.25.4 cannot write to it (they stop with an error). The apps' shared Go
+  core follows the same rules: it pins the vault ID from the QR code of `pqvolt mobile link` (or after showing it and the
+  member list), opens the phone's signing key in the same unlock as the master key (no extra Face ID or fingerprint
+  prompt), never vouches unless asked, and confirms a switch made elsewhere (the apps cannot switch a vault themselves);
+  see [Mobile apps](#mobile-apps). Known limits: a
+  machine that never saw a removal record that was deleted before its first clone cannot know it; deleting a file is not
+  detected (git history keeps it).
 
 ### Sealers (where the ML-KEM secret lives)
 
@@ -322,6 +386,21 @@ X25519 on a TPM). EC keys need a module that offers ECDH.
 
 A file key (`~/.nvolt/private_key.pem`) is protected by file permissions and disk encryption only.
 
+**Protection tags.** `pqvolt status` (this machine and the Registered Machines table), `machine list`, `vault show` and
+`pkcs11 list` (per token) also show short tags, e.g. `[hw, pq:fido2]` for a YubiKey machine with a FIDO2-sealed ML-KEM key:
+
+| Tag | Meaning |
+|---|---|
+| `sw` | software key: a file key (`private_key.pem`, an SSH key file) or a software token (`software token`) |
+| `tpm` | TPM-bound key, PIN checked by the TPM (`TPM-bound, PIN checked by TPM`) |
+| `tpm, sw-pin` | TPM-bound key, PIN checked in software (`TPM-bound key, PIN in software`) |
+| `hw` | PIN in hardware: YubiKey/PIV, Secure Enclave, an HSM slot (`PIN in hardware`) |
+| `p11` | another machine's PKCS#11 token whose kind its vault record does not tell |
+| `pq:<sealer>` | hybrid machine (ML-KEM key), seed sealed by `sw`, `keychain`, `tpm` or `fido2`; no `pq` tag: classical only |
+
+This machine's tags in `status` come from its token. Other machines' tags come from their vault record (the module name),
+so there `tpm` only says "TPM-bound": where the PIN is checked shows on that machine's own `status`.
+
 **PIN modes** (`--pkcs11-pin-mode`): `prompt` (default, hidden input), `env` (`NVOLT_PKCS11_PIN`), `none`. With `none`, a
 TPM key is still bound to the machine, but anyone using the unlocked machine can use it; pqvolt prints one line saying so.
 
@@ -357,22 +436,28 @@ Every command accepts the global flags `-v/--verbose`, `--debug`, `-q/--quiet`, 
 
 | Command | What it does |
 |---|---|
-| `pqvolt init [--repo org/repo]` | create this machine's identity (if none) and a vault: `./.nvolt` or a cloned org repo in `~/.nvolt/orgs/` |
-| `pqvolt join [org/repo]` | register this machine in an existing vault; then someone with access runs `machine grant` |
-| `pqvolt push` | encrypt secrets into the vault: `-f .env`, `-k KEY=value` (repeatable), `-e`, `-p`, `--dry-run` |
-| `pqvolt pull` | decrypt and print as `.env`: `-e`, `-p` (repeatable, composes projects), `-w/--write` writes `.env` |
+| `pqvolt init [--repo org/repo]` | create this machine's identity (if none) and a vault: `./.nvolt` or a cloned org repo in `~/.nvolt/orgs/`; [signed](#signed-vaults) unless `--unsigned` |
+| `pqvolt join [org/repo]` | register this machine in an existing vault; then someone with access runs `machine grant`; a signed vault's ID is shown and confirmed (`--vault-id` for scripts) |
+| `pqvolt push` | encrypt secrets into the vault: `-f .env` (`#` comments, a leading `export `, quotes removed), `-k KEY=value` (repeatable), `-e`, `-p`, `--dry-run` |
+| `pqvolt pull` | decrypt and print as `.env` (sorted by key): `-e`, `-p` (repeatable, composes projects), `-w/--write` writes `.env` |
 | `pqvolt run [command]` | run a command with the secrets as environment variables: `-e`, `-p` (repeatable), `-c "cmd"` |
-| `pqvolt sync` | re-wrap keys for all machines in an environment: `-e`, `--rotate`, `--auto-grant` |
+| `pqvolt sync` | re-wrap keys for all machines in an environment: `-e`, `--rotate`, `--auto-grant` (signed vaults: members only) |
 | `pqvolt rotate` | new master key for an environment, re-encrypts its secrets, wraps for every machine with access: `-e`, `-p`, `--all-envs` |
-| `pqvolt status` | tree of vaults, projects, environments, machines; this machine's protection; pending rotations: `-p`, `-e` |
-| `pqvolt vault show` | machines, fingerprints, access, environments |
-| `pqvolt vault verify` | check encrypted files, wraps, machine fingerprints, `keyinfo.json` |
+| `pqvolt status` | tree of vaults, projects, environments, machines with [protection tags](#protection-levels); this machine's protection; pending rotations: `-p`, `-e` |
+| `pqvolt vault show` | signed or unsigned (with the vault ID), machines with their protection tags, machine codes and status, fingerprints, access, environments |
+| `pqvolt vault verify [--fix] [--yes]` | check encrypted files, wraps, machine fingerprints, `keyinfo.json`; signed vaults: every signature, `--fix` repairs secrets encrypted with an older key from git history |
+| `pqvolt vault accept-rewrite [--yes]` | accept a rewritten remote history of the shared vault repo after reviewing it (see below) |
 | `pqvolt vault policy [--min-scheme v1\|hybrid]` | show or set the [vault policy](#vault-policy) |
+| `pqvolt vault policy --signed [--yes]` | switch an existing vault to [signed changes](#signed-vaults) (one way) |
+| `pqvolt vault forget-trust [--yes]` | forget the vault ID this machine pinned for a vault that was deliberately re-created |
 | `pqvolt version` | print the version (also `pqvolt --version`) |
 | `pqvolt self-update` | update this binary from GitHub releases: `--check`, `--channel stable\|rc\|dev` (see [Updating](#updating)) |
 
+**Rewritten history.** pqvolt's own clones of the shared vault repo (the CLI in global mode, and the apps) remember the last remote commit they accepted. If the remote branch later no longer contains it (a force push, reset or rewind), `pqvolt sync`/`pull` and the apps refuse with `history rewritten` and pull nothing. If the rewrite was intended, `pqvolt vault accept-rewrite` checks every org vault under `~/.nvolt/orgs/`, shows for each rewritten one the commits that disappeared and the local unpushed changes that will be discarded, asks, and then follows the new history; the apps offer the same as **Review rewrite** on the error banner. Project vaults follow your own git and are not affected.
+
 `init`, `join` and `machine init` take `--pkcs11 [--pkcs11-module M] [--pkcs11-uri U] [--pkcs11-pin-mode prompt|env|none]`
-to use a key on a token. `init`/`join` take `--adopt-identity` to take over, without asking, the identity the local vault
+to use a key on a token. `init`/`join` take `--unsigned` (a new vault without signatures, upstream-compatible) and
+`--vault-id <id>` (the signed vault ID a script expects; refused for a new or unsigned vault). `init`/`join` take `--adopt-identity` to take over, without asking, the identity the local vault
 lists for this machine's key (the same hardware key on a new computer; only for a vault you trust).
 
 ```bash
@@ -389,9 +474,11 @@ pqvolt vault policy --min-scheme hybrid
 | Command | What it does |
 |---|---|
 | `pqvolt machine init` | create this machine's identity without touching a vault |
-| `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA) |
-| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p` |
-| `pqvolt machine list` | list machines with access |
+| `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA); refused in signed vaults (use `join` there) |
+| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p`; asks whether the device shows the printed machine code, `--fingerprint <code>` compares instead (scripts); signed vaults: the first grant vouches (the code, which covers the signing key, must be confirmed on a terminal or given with `--fingerprint`; `--yes` skips only the last question), `--readmit` re-admits a removed machine |
+| `pqvolt machine show` | this machine's ID and machine code; `--qr` also prints its machine QR for the apps' "Approve by scan" |
+| `pqvolt machine vouch <machine-id>` | signed vaults: vouch for a machine's signing key (pending machines after `vault policy --signed`) once its machine code is confirmed on a terminal or given with `--fingerprint <code>`; `--yes` skips only the last question |
+| `pqvolt machine list` | list machines with access, with their machine codes and [protection tags](#protection-levels) (signed vaults: also their status) |
 | `pqvolt machine rm <name>...` | remove machines and their wraps everywhere, then rotate each affected environment's master key: `--no-rotate`, `--force` |
 | `pqvolt machine upgrade` | give this machine an ML-KEM-768 key and rewrap its own wraps as hybrid: `--sealer`, `--publish-sealed`, `--rotate-pq`, `--republish-pq`, `--force` |
 | `pqvolt machine forget [<id>]` | delete what this computer holds of a machine identity's keys: `--retired`, `--force`, `--yes` |
@@ -475,7 +562,7 @@ pqvolt pkcs11 set-pin
 
 | Command | What it does |
 |---|---|
-| `pqvolt mobile link --repo <org/repo>` | print a QR code (and the link) for the apps' "Scan QR" button; `--with-token` also puts a GitHub token in it |
+| `pqvolt mobile link --repo <org/repo>` | print a QR code (and the link) for the apps' "Scan QR" button; `--with-token` also puts a GitHub token in it; a signed vault's pinned ID goes in as `&vault=` (`--vault-id` to set it) |
 
 ```bash
 pqvolt mobile link --repo myorg/vault
@@ -487,6 +574,32 @@ hidden prompt, never from the command line, and the QR code then contains a secr
 to the repo. Show it only to your own phone. The app keeps using the token for Sync and Push, so do not delete it on
 GitHub while the app needs it: use a token made for that phone (fine-grained, this repo only, Contents read/write), and
 revoke it and link again if someone else may have seen the code.
+
+The apps show the same QR code for a GitHub repo they already have (repo screen > Show QR), built by the same code, so
+another phone or tablet can add the repo by scanning it, without a computer. The link format is
+`nvolt://add?repo=<repo>[&vault=<id>][&token=<token>]`; `vault` is the vault ID of a signed vault: the app that scans
+it checks that the repo is that vault and trusts it without asking (an app shows its own repo's QR with the vault ID
+only once it trusts it). Apps before 1.0.25.4 ignore it.
+
+`pqvolt machine show --qr` prints this machine's **machine QR**: `nvolt://machine?id=<machine-id>&fp=<machine code>`
+(`&vault=<id>` reserved like above). It holds no key and nothing secret; git stays the way machines reach the vault
+(`join` writes `machines/<id>.json`, `grant` writes the wraps). An app scans it with "Approve by scan" on its Grant
+screen, looks the ID up in its pulled copy of the vault and offers Grant only when the record's code is the same. The
+apps show their own machine QR too (repo screen > This device's code), so a phone can approve a tablet without a
+computer: old device shows the repo QR, new device scans it and joins, new device shows its machine QR, old device scans
+it and grants.
+
+The machine code: `SHA-256("nvolt/machine-fingerprint/v1" || len || classical SPKI DER || len || "ml-kem-768" || len ||
+ML-KEM public key)` (16-bit big-endian lengths; empty pq parts for a classical-only machine), first 100 bits in Crockford
+base32 as five groups of four. Test vectors: `testdata/vectors/machine-code/`.
+
+In a **signed vault** the code also covers the machine's signing key, because a vouch pins that key: label
+`nvolt/machine-fingerprint/v2`, followed by the same three parts plus the Ed25519 and the ML-DSA-65 signing public keys
+(`machine-codes-v2.json`). `machine show`, `machine list`, `vault show`, the machine QR and the apps show this code in
+signed vaults; unsigned vaults keep the v1 code. A vouch or re-admission needs the code confirmed on a terminal or
+`--fingerprint <code>` (`--yes` and a piped `y` never vouch), and the code is compared again with the machine file at
+the moment the vouch is written. `machine show` warns when the vault's record carries a signing key that is not this
+machine's.
 
 ## Using a hardware key (PKCS#11)
 
@@ -569,9 +682,60 @@ hardware on Join (Android StrongBox P-256; iOS Secure Enclave P-256) and its ML-
 Face ID/Touch ID unlocks it.
 
 - Add a vault repo by URL or by scanning the QR code from `pqvolt mobile link`; a GitHub token gives the app access to the repo.
-- Join, then have a machine with access grant the phone (`pqvolt machine grant <phone-id> -e <env>`).
-- Reveal, copy (cleared from the clipboard after 60 s), add, edit and delete secrets; push and sync.
-- Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation).
+- Other git hosts (GitLab, Gitea/Forgejo/Codeberg, Bitbucket, self-hosted): add the repo by its `https://` URL. The app
+  shows the host and asks once for a token for that host (user name optional; defaults: GitLab, Gitea and others
+  `oauth2`, Bitbucket `x-token-auth`). Each token is stored on the phone for its host only and sent only to that host
+  over https (never to GitHub, never through a redirect to another host). Settings lists the hosts and removes a token.
+  QR codes stay GitHub-only.
+- Join, then have a machine with access grant the phone (`pqvolt machine grant <phone-id> -e <env>`, which asks
+  whether the phone shows the printed machine code: repo screen > This phone's code / This iPhone's code; one
+  fingerprint or Face ID to read the phone's keys).
+- Reveal, copy (cleared from the clipboard after 60 s), add, edit and delete secrets; push and sync. Edit (shown while a
+  value is revealed) copies it into "New value" to change it; that draft is cleared when the value hides (30 s, Hide,
+  Lock, leaving the app or the screen).
+- Show QR (repo screen, GitHub repos): the `pqvolt mobile link` QR code of the repo, for adding it on another device.
+  Repo only by default; "Include this phone's token" (off whenever the screen opens) asks for a fresh fingerprint or
+  Face ID first, then adds the app's GitHub token with the same warning as `--with-token`: the other device then uses the same token, and revoking it cuts off both. Tokens of
+  other git hosts never go into a QR. A code with the token is kept out of screenshots, screen recordings and the app
+  switcher (Android: the whole app is; iOS: best effort for screenshots).
+- Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation). Every machine on the
+  Grant screen shows its machine code; tapping one shows the code and offers "Scan device QR" (Grant only when the
+  scanned code matches the vault's record; a mismatch offers only Close) or "Codes match, grant" after comparing by eye
+  (no camera, or an SSH-only server: compare with `pqvolt machine show`). "Approve by scan" scans first and looks the
+  machine up.
+- New project (repo screen, org vaults) and New environment (environments screen): like the first `pqvolt push -p
+  <new> -e <new>`, a new key wrapped for this device only (one fingerprint or Face ID checks that the device's record
+  in the repo holds its own keys), named by the CLI's rules (the project name is shown as it will be saved); pushed at
+  once. Grant other machines afterwards.
+- Rotate key (key list; also "Rotate key now" on a "Rotation pending" banner): `pqvolt rotate -e` for that
+  environment, same machines, pushed at once.
+- Machines (repo screen): every machine of the repo; Remove is `pqvolt machine rm` for one machine (its record and its
+  access to every environment, listed in the confirmation). "Rotate the keys (recommended)" is on by default (one
+  fingerprint or Face ID for the environments not unlocked yet); off records "rotation pending" and, in an unsigned
+  vault, still asks for one fingerprint or Face ID (this device's keys, as for Revoke). Refused for this
+  device's own machine and for the last machine that can open an environment (no `--force` in the apps).
+- Import .env (key list): paste a `.env`, read exactly as `pqvolt push -f` reads it (`#` comments, `export `, quotes);
+  Check lists the key names it adds and replaces, Import writes them (Push publishes). Copy as .env asks first, then
+  puts every value on the clipboard as `pqvolt pull -w` writes it (cleared after 60 s; never shown on screen). No share
+  sheet.
+- [Signed vaults](#signed-vaults) (1.0.25.4): the repo screen shows "Signed vault <short ID>" (tap: the vault ID and
+  members) or "Unsigned vault". Scanning a QR code with the vault ID adds and trusts the vault ("Signed vault <ID>
+  added."); added by URL (or by a QR code without it), or switched to signed on a computer, the app shows the vault ID
+  (the 20-character short form large, the full ID small) and the members with their signing keys, to compare with
+  `pqvolt vault show` on a computer you trust, and asks once ("Trust this vault"). Until then the vault is not used
+  ("Review vault ID"). Files that do not verify are listed as "Unverified" with the reason and cannot be revealed,
+  copied or edited. Granting a machine that is not a member yet shows its machine code (it covers the signing key, so
+  a matching scan of the device's machine QR checks it too) and its signing, device and PQ key fingerprints, and asks
+  before it vouches ("Vouch and grant"); machines waiting after a switch get "Vouch" (compare the code). The core writes
+  the vouch only if the machine file still has the code the user confirmed. A removed machine is re-admitted from a
+  computer (`pqvolt machine grant <id> --readmit`). A device's code screen shows its own code and signing key, and a
+  red warning (nobody may vouch for it) when the vault's record carries another signing key, none, or one this device
+  does not hold. New environment, Rotate key, Remove machine and .env import/export sign their
+  changes like the CLI. "Forget trust for this vault" (behind a confirmation) is the app's `pqvolt vault forget-trust`
+  for a vault re-created at the same address. Unlock stays one fingerprint or Face ID (it also opens the signing key).
+  Show QR draws no code while the vault cannot be checked (e.g. a vault ID mismatch), and a scanned token is stored
+  only after its repo was added. A repo whose clone holds a symbolic link, or whose pinned vault changed its layout
+  (org / project) in git, is refused with the reason: remove it and add it again (the app has no per-repo Remove yet).
 
 Install: `pqvolt-android.apk` (needs a phone with StrongBox) and `pqvolt-ios.ipa` (sideload; needs Face ID or Touch ID)
 from the [Releases](https://github.com/pqvolt/pqvolt/releases) page.
@@ -614,6 +778,7 @@ occurs is a real TPM or token error.
 | `NVOLT_ROTATE_PQ=1` | rotate the ML-KEM key during the TPM migration without asking |
 | `NVOLT_SSH_KEY_PASSPHRASE` | SSH key passphrase, CI only (ignored on a terminal) |
 | `NVOLT_GITHUB_TOKEN` | GitHub token for `mobile link --with-token` |
+| `PQVOLT_VAULT_ID` | the signed vault ID a script expects on first contact (any command) |
 | `NVOLT_SE_HELPER` | path to the `pqvolt-se` helper |
 | `WOLFPKCS11_TOKEN_PATH` | built-in TPM module token store (default `<config>/pkcs11`) |
 

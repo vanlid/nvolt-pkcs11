@@ -116,7 +116,7 @@ func TestSwtpmCLILegacyHybridMigration(t *testing.T) {
 	}
 	run(binNew, homeB, vault1, "", nil, "join")
 	run(binRC1, homeA, vault1, "y\n", nil, "machine", "grant", miB.ID, "-e", "default")
-	run(binNew, homeB, vault2, "", nil, "init")
+	run(binNew, homeB, vault2, "", nil, "init", "--unsigned")
 	run(binNew, homeB, vault2, "", nil, "push", "-k", "MIG_A=v2")
 	run(binRC1, homeA, vault2, "", nil, "join")
 	run(binNew, homeB, vault2, "y\n", nil, "machine", "grant", miA.ID, "-e", "default")

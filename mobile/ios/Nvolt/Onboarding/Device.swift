@@ -32,6 +32,10 @@ protocol BiometryCheck: Sendable {
     /// nil when Face ID / Touch ID can be evaluated; else a short,
     /// non-sensitive reason.
     func unavailableReason() -> String?
+    /// A fresh Face ID / Touch ID confirmation (the unlock's own prompt,
+    /// `HWIdentity.authenticatedContext`); throws when cancelled or failed.
+    /// Gates what would read the stored token out of the app (Show QR).
+    func confirm(reason: String) async throws
 }
 
 enum BiometryRefusal {
@@ -46,6 +50,11 @@ enum BiometryRefusal {
 /// shows no prompt. The unlock needs biometrics (the SE key is
 /// `biometryCurrentSet`), so a device without them could join but never unlock.
 struct LiveBiometryCheck: BiometryCheck {
+    func confirm(reason: String) async throws {
+        let ctx = try await HWIdentity.authenticatedContext(reason: reason)
+        ctx.invalidate()
+    }
+
     func unavailableReason() -> String? {
         var err: NSError?
         if LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) { return nil }
@@ -69,7 +78,11 @@ struct LiveBiometryCheck: BiometryCheck {
 }
 
 /// UI tests on the simulator (no enrolled face): the fake client never
-/// touches hardware.
+/// touches hardware. `confirmError` makes `confirm` fail (cancel/failure).
 struct AvailableBiometry: BiometryCheck {
+    var confirmError: Error?
     func unavailableReason() -> String? { nil }
+    func confirm(reason: String) async throws {
+        if let confirmError { throw confirmError }
+    }
 }

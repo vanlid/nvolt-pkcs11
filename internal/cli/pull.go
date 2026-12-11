@@ -69,6 +69,12 @@ func runPull(environment string, projects []string, write bool) error {
 		ui.Success("Repository up to date")
 	}
 
+	// Signed vaults (and the downgrade check of unsigned ones) first.
+	signedCtxs, err := openSignedProjects(projectsToLoad)
+	if err != nil {
+		return err
+	}
+
 	// Load this machine's decrypter ONCE for the whole pull: for a PKCS#11
 	// machine this opens a single token session (one PIN entry) reused across
 	// every project's unwrap, rather than one session per project.
@@ -84,9 +90,28 @@ func runPull(environment string, projects []string, write bool) error {
 
 	// Load and merge secrets from all projects
 	allSecrets := make(map[string]string)
-	for _, projectInfo := range projectsToLoad {
+	for i, projectInfo := range projectsToLoad {
 		ui.Info(fmt.Sprintf("  Loading secrets from project: %s", ui.Cyan(projectInfo.DisplayName)))
 		paths := vault.GetVaultPaths(projectInfo.VaultPath, projectInfo.ProjectName)
+
+		if sc := signedCtxs[i]; sc != nil {
+			// Signed vault: every file used is verified (spec 6); a
+			// secret that does not verify fails the pull.
+			got, err := signedSecrets(sc, environment, ck, pq)
+			if err != nil {
+				if skipLocalLayer(projectInfo, projects, err) {
+					continue
+				}
+				return fmt.Errorf("project '%s': %w", projectInfo.DisplayName, err)
+			}
+			if len(got) == 0 {
+				ui.Warning("%s", fmt.Sprintf("No secrets found for project '%s' in environment '%s'", projectInfo.DisplayName, environment))
+			}
+			for k, v := range got {
+				allSecrets[k] = v
+			}
+			continue
+		}
 
 		// Unwrap master key for this project
 		masterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)
@@ -162,7 +187,7 @@ func runPull(environment string, projects []string, write bool) error {
 			envFile = fmt.Sprintf(".env.%s", environment)
 		}
 
-		err := os.WriteFile(envFile, []byte(output), 0644)
+		err := os.WriteFile(envFile, []byte(output), 0o600) // secrets: owner only (review 25.4 B-L4)
 		if err != nil {
 			return fmt.Errorf("failed to write .env file: %w", err)
 		}

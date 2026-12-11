@@ -1,7 +1,6 @@
 package vault
 
 import (
-	"bufio"
 	"bytes"
 	stdcrypto "crypto"
 	"crypto/rsa"
@@ -15,57 +14,22 @@ import (
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
+	"github.com/iluxav/nvolt/pkg/core/dotenv"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
-// ParseEnvFile parses a .env file into a map of key-value pairs
+// ParseEnvFile parses a .env file into a map of key-value pairs (the shared
+// parser, pkg/core/dotenv, also used by the apps' .env import).
 func ParseEnvFile(path string) (map[string]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file: %w", err)
 	}
 	defer file.Close()
-
-	envVars := make(map[string]string)
-	scanner := bufio.NewScanner(file)
-	lineNum := 0
-
-	for scanner.Scan() {
-		lineNum++
-		line := strings.TrimSpace(scanner.Text())
-
-		// Skip empty lines and comments
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		// Parse KEY=VALUE
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("invalid format at line %d: %s", lineNum, line)
-		}
-
-		key := strings.TrimSpace(parts[0])
-		value := strings.TrimSpace(parts[1])
-
-		// Remove quotes if present
-		value = strings.Trim(value, "\"'")
-
-		if key == "" {
-			return nil, fmt.Errorf("empty key at line %d", lineNum)
-		}
-
-		envVars[key] = value
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("error reading file: %w", err)
-	}
-
-	return envVars, nil
+	return dotenv.ParseMap(file)
 }
 
 // ParseKeyValuePairs parses command-line KEY=VALUE pairs
@@ -134,6 +98,9 @@ func DecryptSecret(masterKey []byte, encrypted *types.EncryptedSecret) (string, 
 
 // SaveEncryptedSecret saves an encrypted secret to a file
 func SaveEncryptedSecret(paths *Paths, environment, key string, encrypted *types.EncryptedSecret) error {
+	if vaultops.IsSigned(coreVault(paths)) {
+		return errors.New("signed vault: use the signed push path")
+	}
 	// Ensure secrets directory exists
 	if err := EnsureSecretsDir(paths, environment); err != nil {
 		return err
@@ -194,6 +161,9 @@ func coreVault(paths *Paths) vaultops.Vault {
 // refused abort the whole call; machines that would only be granted after a
 // prompt are skipped with a notice instead of being asked about.
 func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte, grantedBy string, autoGrant bool) error {
+	if err := refuseSigned(paths); err != nil {
+		return err
+	}
 	v := coreVault(paths)
 	machines, err := v.ListMachines()
 	if err != nil {
@@ -222,6 +192,9 @@ func WrapMasterKeyForMachines(paths *Paths, environment string, masterKey []byte
 			}
 			fmt.Printf("\nMachine '%s' (%s) does not have access to '%s' environment.\n",
 				machine.ID, machine.Hostname, environment)
+			if code, err := vaultops.MachineCode(machine); err == nil {
+				fmt.Printf("Machine code: %s (compare with `pqvolt machine show` on that device)\n", code)
+			}
 			fmt.Printf("Grant access? (y/n): ")
 
 			var response string
@@ -279,6 +252,9 @@ func checkMustWrap(v vaultops.Vault, machines []*types.MachineInfo, needsPrompt 
 // WrapMasterKeyForExistingMachines wraps the master key ONLY for machines that already have access
 // This is used during push to update existing keys without granting new access
 func WrapMasterKeyForExistingMachines(paths *Paths, environment string, masterKey []byte, grantedBy string) error {
+	if err := refuseSigned(paths); err != nil {
+		return err
+	}
 	return coreVault(paths).RewrapExisting(environment, masterKey, grantedBy)
 }
 
@@ -286,7 +262,21 @@ func WrapMasterKeyForExistingMachines(paths *Paths, environment string, masterKe
 // Returns (wasGranted, error) where wasGranted indicates if access was newly granted
 // Returns (false, nil) if machine already has access (not an error)
 func GrantMachineAccess(paths *Paths, environment, machineID string, masterKey []byte, grantedBy string) (bool, error) {
+	if err := refuseSigned(paths); err != nil {
+		return false, err
+	}
 	return coreVault(paths).Grant(environment, machineID, masterKey, grantedBy)
+}
+
+// errSignedGrant: the unsigned wrap helpers never write into a signed vault
+// (release 1.0.25.4): their wraps and secrets would be unsigned.
+var errSignedGrant = errors.New("signed vault: use the signed grant path")
+
+func refuseSigned(paths *Paths) error {
+	if vaultops.IsSigned(coreVault(paths)) {
+		return errSignedGrant
+	}
+	return nil
 }
 
 // CoreVault exposes the shared core's view of paths, for cli commands that
@@ -479,17 +469,8 @@ func spkiEqual(a, b string) bool {
 	return pa != nil && pb != nil && bytes.Equal(pa.Bytes, pb.Bytes)
 }
 
-// FormatEnvOutput formats secrets as .env format
+// FormatEnvOutput formats secrets as .env format, sorted by key (the shared
+// writer, pkg/core/dotenv, also used by the apps' .env export).
 func FormatEnvOutput(secrets map[string]string) string {
-	var builder strings.Builder
-
-	for key, value := range secrets {
-		// Quote values that contain spaces or special characters
-		if strings.ContainsAny(value, " \t\n\"'\\") {
-			value = fmt.Sprintf("\"%s\"", strings.ReplaceAll(value, "\"", "\\\""))
-		}
-		builder.WriteString(fmt.Sprintf("%s=%s\n", key, value))
-	}
-
-	return builder.String()
+	return dotenv.Format(secrets)
 }

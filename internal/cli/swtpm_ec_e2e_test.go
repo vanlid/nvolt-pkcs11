@@ -108,7 +108,7 @@ func swtpmECRound(t *testing.T, bin, mod, pin, keyType, wantDesc string) {
 
 	// B: software machine, v1 vault.
 	run(homeB, "", "machine", "init", "--name", "soft-b")
-	run(homeB, "", "init")
+	run(homeB, "", "init", "--unsigned")
 	run(homeB, "", "push", "-k", "EC_FOO=bar")
 
 	// A: TPM EC key on an empty token.

@@ -98,7 +98,7 @@ var orgRaceCmds = []struct {
 		gitRun(t, f.vaultPath, "commit", "-qm", "forget self")
 		gitRun(t, f.vaultPath, "push", "-q", "origin", "HEAD")
 	}, func(t *testing.T, f *upgradeFixture) (string, error) {
-		return captureStdout(func() error { return runInit("acme/vault", nil) })
+		return captureStdout(func() error { return runInit("acme/vault", nil, initOpts{}) })
 	}},
 }
 
@@ -180,7 +180,7 @@ func TestJoinPushesUnpushedRegistration(t *testing.T) {
 	}
 	gitRun(t, f.vaultPath, "add", "machines")
 	gitRun(t, f.vaultPath, "commit", "-qm", "Add machine (push failed)")
-	out, err := captureStdout(func() error { return runInit("acme/vault", nil) })
+	out, err := captureStdout(func() error { return runInit("acme/vault", nil, initOpts{}) })
 	if err != nil {
 		t.Fatalf("join: %v\n%s", err, out)
 	}

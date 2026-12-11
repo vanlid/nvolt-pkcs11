@@ -137,7 +137,12 @@ final class NvoltUITests: XCTestCase {
         XCTAssertFalse(app.buttons["machine-acme-mac-AbC12_x"].exists, "granted machines are not selectable")
         XCTAssertFalse(app.buttons["grantButton"].exists, "a tap on the machine grants it, no extra button")
 
+        // The machine code is on every row; a tap opens the approval, it does not grant yet.
+        XCTAssertEqual(app.staticTexts["machineCode-acme-laptop-Lp0p+x1"].label, "code PX2W-YMBW-CDFX-KMH8-YBF0")
         laptop.tap()
+        XCTAssertEqual(app.staticTexts["approveCode"].waitForExistence(timeout: timeout) ? app.staticTexts["approveCode"].label : "",
+                       "PX2W-YMBW-CDFX-KMH8-YBF0")
+        tap(app.buttons["approveByEyeButton"])
         let message = app.staticTexts["messageText"]
         XCTAssertTrue(message.waitForExistence(timeout: timeout))
         XCTAssertTrue(message.label.hasPrefix("Granted acme-laptop-Lp0p+x1"), "message was \(message.label)")
@@ -160,6 +165,7 @@ final class NvoltUITests: XCTestCase {
     func testRevokeWithRotation() {
         openKeys()
         tap(app.buttons["grantLink"])
+        scrollTo(app.buttons["revokeButton"]) // machine codes make the rows taller
         XCTAssertFalse(app.buttons["revokeButton"].isEnabled, "nothing selected yet")
         XCTAssertFalse(app.buttons["Revoke without rotating"].exists, "one button; the sheet's switch chooses")
         let select = app.buttons["select-acme-mac-AbC12_x"]
@@ -221,7 +227,10 @@ final class NvoltUITests: XCTestCase {
         XCTAssertEqual(made.label,
                        "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io.")
         XCTAssertTrue(app.buttons["aboutRepoLink"].exists || app.links["aboutRepoLink"].exists)
-        tap(app.buttons["licenseLink"])
+        // Settings grew an "Other git hosts" section (25.3): License can be below the fold.
+        let license = app.buttons["licenseLink"]
+        for _ in 0..<3 where !(license.exists && license.isHittable) { app.swipeUp() }
+        tap(license)
         let text = app.staticTexts["licenseText"]
         XCTAssertTrue(text.waitForExistence(timeout: timeout))
         XCTAssertTrue(text.label.contains("Portions Copyright (c) 2025-2026 vanlid"))
@@ -354,5 +363,348 @@ final class NvoltUITests: XCTestCase {
         XCTAssertTrue(message.label.contains("GitHub token"), "message was \(message.label)")
         tap(app.buttons["openSettingsButton"])
         XCTAssertTrue(app.secureTextFields["tokenField"].waitForExistence(timeout: timeout))
+    }
+
+    // MARK: - 25.3 Edit and Show QR
+
+    /// The "New value" text view (vertical-axis TextField).
+    private var valueField: XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "valueField").firstMatch
+    }
+
+    /// Waits until the New value draft no longer holds the secret.
+    private func waitDraftCleared(_ why: String, file: StaticString = #filePath, line: UInt = #line) {
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (self.valueField.value as? String) != "s3cret-value-123"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [cleared], timeout: timeout), .completed,
+                       "\(why): draft still \(String(describing: valueField.value))", file: file, line: line)
+    }
+
+    private func openSecretAndEdit() {
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["project-demo"])
+        tap(app.buttons["env-default"])
+        tap(app.buttons["key-API_KEY"])
+        XCTAssertTrue(app.buttons["revealButton"].waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["editButton"].exists, "Edit is shown only while the value is revealed")
+        tap(app.buttons["revealButton"])
+        tap(app.buttons["editButton"])
+        XCTAssertEqual(valueField.value as? String, "s3cret-value-123", "Edit fills New value")
+    }
+
+    /// Edit copies the revealed value into New value; Hide drops that draft
+    /// (and Edit is gone with the value), Lock drops it too.
+    func testEditFillsNewValueAndHideClearsIt() {
+        launch()
+        openSecretAndEdit()
+        tap(app.buttons["hideButton"])
+        waitDraftCleared("Hide")
+        XCTAssertFalse(app.buttons["editButton"].exists)
+
+        tap(app.buttons["revealButton"])
+        tap(app.buttons["editButton"])
+        XCTAssertEqual(valueField.value as? String, "s3cret-value-123")
+        tap(app.buttons["lockButton"])
+        waitDraftCleared("Lock")
+        XCTAssertFalse(app.staticTexts["secretValue"].exists)
+    }
+
+    /// The 30 s auto-hide (3 s here) drops the Edit draft; background does too.
+    func testEditDraftClearedOnAutoHideAndBackground() {
+        launch(extra: ["-uiTestRevealSeconds", "3"])
+        openSecretAndEdit()
+        waitDraftCleared("auto-hide")
+        XCTAssertFalse(app.staticTexts["secretValue"].exists)
+
+        tap(app.buttons["revealButton"])
+        tap(app.buttons["editButton"])
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        waitDraftCleared("background")
+    }
+
+    /// Show QR: repo only by default; the token toggle shows the warning and
+    /// is off again when the screen is opened again.
+    func testShowQRTokenToggleDefaultsOff() {
+        launch(extra: ["-uiTestGitHubToken", "github_pat_UITEST123"])
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["showQRButton"])
+        let code = app.descendants(matching: .any).matching(identifier: "repoQRCode").firstMatch
+        XCTAssertTrue(code.waitForExistence(timeout: timeout))
+        XCTAssertEqual(code.value as? String, "repo only")
+        let toggle = app.switches["includeTokenToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        XCTAssertEqual(toggle.value as? String, "0", "off when the screen opens")
+        XCTAssertFalse(app.staticTexts["tokenWarning"].exists)
+
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: toggle)
+        XCTAssertEqual(XCTWaiter().wait(for: [on], timeout: timeout), .completed)
+        XCTAssertTrue(app.staticTexts["tokenWarning"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts["tokenWarning"].label.contains("photographs"))
+        XCTAssertEqual(code.value as? String, "repo and token")
+        // The token is never on screen as text.
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "UITEST123")).firstMatch.exists)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tap(app.buttons["showQRButton"])
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        XCTAssertEqual(toggle.value as? String, "0", "off again when the screen opens again")
+        XCTAssertEqual(code.value as? String, "repo only")
+    }
+
+    /// Review 25.4 D-L6: where iOS gives no screenshot-hidden layer, the token
+    /// QR is not drawn and a visible warning says why; repo-only still draws.
+    func testShowQRTokenRefusedWithoutScreenshotHiding() {
+        launch(extra: ["-uiTestGitHubToken", "github_pat_UITEST123", "-uiTestNoScreenshotHiding", "YES"])
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["showQRButton"])
+        let code = app.descendants(matching: .any).matching(identifier: "repoQRCode").firstMatch
+        XCTAssertTrue(code.waitForExistence(timeout: timeout))
+        XCTAssertEqual(code.value as? String, "repo only")
+        let toggle = app.switches["includeTokenToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let refused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "not shown"), object: code)
+        XCTAssertEqual(XCTWaiter().wait(for: [refused], timeout: timeout), .completed, "value was \(String(describing: code.value))")
+        XCTAssertTrue(code.label.contains("does not let pqvolt keep the code out of screenshots"), code.label)
+    }
+
+    /// Review 25.4 D-L3: with a sheet open, leaving and coming back to the
+    /// app drops the cover window again: the sheet is usable.
+    func testSheetUsableAfterBackground() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["machinesButton"])
+        tap(app.buttons["remove-acme-mac-AbC12_x"])
+        XCTAssertTrue(app.navigationBars["Remove machine?"].waitForExistence(timeout: timeout))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: timeout))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: timeout))
+        XCTAssertFalse(app.otherElements["privacyCover"].waitForExistence(timeout: 2), "cover gone when active")
+        let toggle = app.switches["removeRotateToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        XCTAssertTrue(toggle.isHittable, "the sheet is not covered")
+    }
+
+    /// Cancelling the Face ID confirmation leaves the code repo-only.
+    func testShowQRTokenNeedsFaceID() {
+        launch(extra: ["-uiTestGitHubToken", "github_pat_UITEST123", "-uiTestConfirmCancels", "YES"])
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["showQRButton"])
+        let toggle = app.switches["includeTokenToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.contains("Face ID cancelled"), "message was \(message.label)")
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertFalse(app.staticTexts["tokenWarning"].exists)
+        let code = app.descendants(matching: .any).matching(identifier: "repoQRCode").firstMatch
+        XCTAssertEqual(code.value as? String, "repo only")
+    }
+
+    /// Without a stored GitHub token the toggle stays off and says why.
+    func testShowQRWithoutTokenStaysRepoOnly() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["showQRButton"])
+        let toggle = app.switches["includeTokenToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.contains("No GitHub token"), "message was \(message.label)")
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    // MARK: - 25.3 machine QR for approving
+
+    private static let laptopQR = "nvolt://machine?id=acme-laptop-Lp0p%2Bx1&fp=PX2W-YMBW-CDFX-KMH8-YBF0"
+
+    private func openGrant(scan: String) {
+        launch(scan: scan)
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["project-demo"])
+        tap(app.buttons["env-default"])
+        tap(app.buttons["grantLink"])
+    }
+
+    /// Approve by scan (the fake scanner delivers the laptop's machine QR):
+    /// the codes match, Grant is offered and grants.
+    func testApproveByScanMatchGrants() {
+        openGrant(scan: Self.laptopQR)
+        tap(app.buttons["approveByScanButton"])
+        tap(app.buttons["fakeMachineScanDeliver"])
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "approveMatch").firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["approveByEyeButton"].exists)
+        tap(app.buttons["approveGrantButton"])
+        let message = app.staticTexts["messageText"]
+        XCTAssertTrue(message.waitForExistence(timeout: timeout))
+        XCTAssertTrue(message.label.hasPrefix("Granted acme-laptop-Lp0p+x1"), "message was \(message.label)")
+    }
+
+    /// A QR with another code than the record: no Grant, only Close; nothing granted.
+    func testApproveByScanMismatchRefuses() {
+        openGrant(scan: "nvolt://machine?id=acme-laptop-Lp0p%2Bx1&fp=7151-T4PN-RHHE-HTWG-N2VY")
+        tap(app.buttons["machine-acme-laptop-Lp0p+x1"])
+        tap(app.buttons["approveScanButton"])
+        tap(app.buttons["fakeMachineScanDeliver"])
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "approveMismatch").firstMatch
+            .waitForExistence(timeout: timeout))
+        let why = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "The codes differ")).firstMatch
+        XCTAssertTrue(why.waitForExistence(timeout: timeout), "mismatch reason shown")
+        XCTAssertFalse(app.buttons["approveGrantButton"].exists)
+        XCTAssertFalse(app.buttons["approveByEyeButton"].exists)
+        tap(app.buttons["approveCloseButton"])
+        XCTAssertTrue(app.buttons["machine-acme-laptop-Lp0p+x1"].waitForExistence(timeout: timeout), "still not granted")
+    }
+
+    /// This device's code: QR and code from its own keys (fake: one "Face ID").
+    func testMachineQRShowsOwnCode() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["machineQRButton"])
+        let code = app.staticTexts["ownMachineCode"]
+        XCTAssertTrue(code.waitForExistence(timeout: timeout))
+        XCTAssertEqual(code.label, "S3TT-JA99-0ZVC-ZBZF-X15A")
+        XCTAssertTrue(app.descendants(matching: .any)["machineQRCode"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["ownMachineWarning"].exists)
+    }
+
+    // MARK: 25.3 app gaps (new project / environment, rotate, remove machine, .env)
+
+    private func waitForMessage(beginning prefix: String, file: StaticString = #filePath, line: UInt = #line) {
+        let message = app.staticTexts["messageText"]
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", prefix), object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: timeout), .completed,
+                       "message: \(message.exists ? message.label : "none")", file: file, line: line)
+    }
+
+    /// New environment: name checked live by Go's rule, created (one Face ID
+    /// in the app, none on the fake), pushed, and its key list opens unlocked.
+    func testNewEnvironmentCreatesAndOpensKeys() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["project-demo"])
+        tap(app.buttons["newEnvButton"])
+        let field = app.textFields["newEnvField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.typeText("a/b")
+        XCTAssertTrue(app.staticTexts["envError"].waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["createEnvButton"].isEnabled)
+        for _ in 0..<3 { field.typeText(XCUIKeyboardKey.delete.rawValue) }
+        field.typeText("staging")
+        tap(app.buttons["createEnvButton"])
+        waitForMessage(beginning: "Created demo/staging")
+        XCTAssertTrue(app.navigationBars["demo/staging"].waitForExistence(timeout: timeout))
+        XCTAssertEqual(app.staticTexts["lockState"].label, "Unlocked")
+    }
+
+    /// New project: the name is shown as Go will save it.
+    func testNewProjectShowsSavedName() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        tap(app.buttons["newProjectButton"])
+        let field = app.textFields["newProjectField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.typeText("My App")
+        let preview = app.staticTexts["projectPreview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: timeout))
+        XCTAssertEqual(preview.label, "Saved as my-app")
+        XCTAssertEqual(app.textFields["newEnvField"].value as? String, "default")
+        tap(app.buttons["createEnvButton"])
+        waitForMessage(beginning: "Created my-app/default")
+        XCTAssertTrue(app.navigationBars["my-app/default"].waitForExistence(timeout: timeout))
+    }
+
+    /// Revoke without rotation, then "Rotate key now" on the banner clears it.
+    func testRotateNowResolvesPending() {
+        openKeys()
+        tap(app.buttons["grantLink"])
+        tap(app.buttons["select-acme-mac-AbC12_x"])
+        scrollTo(app.buttons["revokeButton"])
+        tap(app.buttons["revokeButton"])
+        let toggle = app.switches["rotateToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: timeout))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        tap(app.buttons["revokeConfirmButton"])
+        waitForMessage(beginning: "Revoked acme-mac-AbC12_x")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["rotationPending"].waitForExistence(timeout: timeout))
+        tap(app.buttons["rotateNowButton"])
+        waitForMessage(beginning: "Rotated the key of demo/default")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: app.staticTexts["rotationPending"])
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed)
+    }
+
+    /// Rotate key from the key list asks first.
+    func testRotateKeyAsksFirst() {
+        openKeys()
+        let rotate = app.buttons["rotateKeyButton"]
+        scrollTo(rotate)
+        tap(rotate)
+        tap(app.buttons["rotateConfirmButton"].firstMatch)
+        waitForMessage(beginning: "Rotated the key of demo/default and pushed")
+    }
+
+    /// Machines > Remove: the sheet names what it touches, rotation on by
+    /// default; the machine is gone afterwards. This device has no Remove.
+    func testRemoveMachineEverywhere() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        let machines = app.buttons["machinesButton"]
+        XCTAssertTrue(machines.waitForExistence(timeout: timeout))
+        machines.tap()
+        XCTAssertTrue(app.buttons["remove-acme-mac-AbC12_x"].waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["remove-acme-iphone-0f1e2d3c"].exists, "no Remove for this device")
+        tap(app.buttons["remove-acme-mac-AbC12_x"])
+        XCTAssertTrue(app.navigationBars["Remove machine?"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts["removeEnv-demo/default"].exists)
+        XCTAssertEqual(app.switches["removeRotateToggle"].value as? String, "1", "rotation is the default")
+        XCTAssertTrue(app.staticTexts["removeExplanation"].label.contains("rotated once"))
+        scrollTo(app.buttons["removeConfirmButton"])
+        tap(app.buttons["removeConfirmButton"])
+        waitForMessage(beginning: "Removed acme-mac-AbC12_x and rotated the key of demo/default; pushed")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: app.buttons["remove-acme-mac-AbC12_x"])
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed)
+    }
+
+    /// Paste a .env, Check lists the names (new / replaced), Import writes them locally.
+    func testImportDotEnv() {
+        openKeys()
+        let link = app.buttons["importDotEnvLink"]
+        scrollTo(link)
+        tap(link)
+        let field = app.textFields["dotenvField"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.typeText("# pasted\nexport NEW_ONE=x\nAPI_KEY='y'")
+        tap(app.buttons["checkDotEnvButton"])
+        XCTAssertTrue(app.staticTexts["dotenvNew"].waitForExistence(timeout: timeout))
+        XCTAssertEqual(app.staticTexts["dotenvNew"].label, "New: NEW_ONE")
+        XCTAssertEqual(app.staticTexts["dotenvReplace"].label, "Replaces: API_KEY")
+        tap(app.buttons["importDotEnvButton"])
+        waitForMessage(beginning: "Imported 2 secret(s) into demo/default locally")
+        XCTAssertTrue(app.buttons["key-NEW_ONE"].waitForExistence(timeout: timeout))
+    }
+
+    /// Copy as .env warns first, then copies (expiring); the value is never on screen.
+    func testCopyDotEnv() {
+        UIPasteboard.general.items = []
+        openKeys()
+        let copy = app.buttons["copyDotEnvButton"]
+        scrollTo(copy)
+        tap(copy)
+        tap(app.buttons["copyDotEnvConfirmButton"].firstMatch) // the action sheet lists it twice on some devices
+        waitForMessage(beginning: "Copied 2 secret(s) of demo/default as .env")
+        XCTAssertTrue(UIPasteboard.general.hasStrings)
+        XCTAssertFalse(app.staticTexts["s3cret-value-123"].exists)
     }
 }

@@ -37,6 +37,15 @@ const (
 	ProtectionSoftware    ProtectionLevel = "software token"
 )
 
+// AllProtectionLevels lists every ProtectionLevel (each needs a short tag in
+// protectionTags, tags.go; TestAllProtectionLevelsComplete checks the list).
+var AllProtectionLevels = []ProtectionLevel{
+	ProtectionHardwarePIN,
+	ProtectionTPMPIN,
+	ProtectionTPMSoftPIN,
+	ProtectionSoftware,
+}
+
 // ModuleProtection is what a module can do for the PIN.
 type ModuleProtection struct {
 	// TPMChecksPIN: the TPM enforces the PIN (authValue, dictionary-attack
