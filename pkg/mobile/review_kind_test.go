@@ -1,0 +1,87 @@
+package mobile
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
+)
+
+// Review 25.4 C-H2: a pinned signed org vault whose remote adds a root
+// .nvolt/ (or a signed project vault whose .nvolt/ is replaced by an org
+// layout) must not read as a different, unsigned vault.
+func TestKindFlipOfPinnedVaultRefused(t *testing.T) {
+	e := setupSignedOrg(t)
+	if !getVaultStatus(t, e.phone, e.phID).Pinned {
+		t.Fatal("not pinned")
+	}
+	remoteCommit(t, e.url, "flip", func(d string) {
+		seedVault(t, d, true, e.lapM) // an unsigned project vault in .nvolt/.nvolt
+	})
+	if err := e.phone.Sync(e.phID); !errors.Is(err, errKindChanged) {
+		t.Fatalf("sync after the flip: %v", err)
+	}
+	if _, err := e.phone.VaultStatus(e.phID); !errors.Is(err, errKindChanged) {
+		t.Fatalf("status after the flip: %v", err)
+	}
+	if out, err := e.phone.ListEnvs(e.phID, ""); err == nil {
+		t.Fatalf("envs read from the flipped layout: %s", out)
+	}
+}
+
+func TestKindFlipOfPinnedProjectVaultRefused(t *testing.T) {
+	e := setupSignedProject(t, true)
+	if !getVaultStatus(t, e.phone, e.phID).Pinned {
+		t.Fatal("not pinned")
+	}
+	remoteCommit(t, e.url, "flip", func(d string) {
+		os.RemoveAll(filepath.Join(d, ".nvolt"))
+		seedVault(t, d, false, e.lapM)
+	})
+	// refused as a downgrade at the recorded (project) location, or as a
+	// layout change
+	if err := e.phone.Sync(e.phID); !errors.Is(err, errKindChanged) && !errors.Is(err, vaultops.ErrDowngrade) {
+		t.Fatalf("sync after the flip: %v", err)
+	}
+}
+
+// An unsigned, never pinned repo keeps following its clone's layout.
+func TestKindFlipUnpinnedFollows(t *testing.T) {
+	e := setupOrg(t, false)
+	_, lm := laptop(t)
+	remoteCommit(t, e.url, "flip", func(d string) {
+		seedVault(t, d, true, lm)
+	})
+	if err := e.phone.Sync(e.phID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.phone.ListEnvs(e.phID, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Review 25.4 C-M3: two Clients on one data directory share one lock.
+func TestClientsShareDataDirLock(t *testing.T) {
+	dir := t.TempDir()
+	a, b := NewClient(dir, ""), NewClient(dir+"/", "")
+	if a.mu != b.mu {
+		t.Fatal("two clients on one data dir have separate locks")
+	}
+	if c := NewClient(t.TempDir(), ""); c.mu == a.mu {
+		t.Fatal("another data dir shares the lock")
+	}
+	var wg sync.WaitGroup
+	for _, c := range []*Client{a, b} {
+		wg.Add(1)
+		go func(c *Client) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				c.ListRepos()
+			}
+		}(c)
+	}
+	wg.Wait()
+}

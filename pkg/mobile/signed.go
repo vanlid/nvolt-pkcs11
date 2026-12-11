@@ -51,13 +51,73 @@ func (e *confirmFirstError) Unwrap() error { return e.np }
 // the CLI uses for the same remote (trust.LocationKey of the repo URL, plus
 // "#.nvolt" for a project vault), so a phone and a laptop pin the same
 // thing.
+//
+// The kind is the one recorded when the repo was added (review 25.4 C-H2),
+// never re-detected from the clone: a remote commit that adds or removes a
+// root .nvolt/ must not move a pinned vault to another, empty trust store.
 func (c *Client) trustLocation(r *repoEntry) string {
-	dir := c.repoDir(r.ID)
+	return c.trustLocationFor(r, recordedKind(r, c.repoDir(r.ID)))
+}
+
+func (c *Client) trustLocationFor(r *repoEntry, kind string) string {
 	sub := ""
-	if detectKind(dir) == kindProject {
+	if kind == kindProject {
 		sub = vault.NvoltDir
 	}
-	return trust.LocationKey(r.URL, sub, dir)
+	return trust.LocationKey(r.URL, sub, c.repoDir(r.ID))
+}
+
+// recordedKind is r's kind as recorded at add (detected for an entry
+// without one).
+func recordedKind(r *repoEntry, dir string) string {
+	if r.Kind == kindOrg || r.Kind == kindProject {
+		return r.Kind
+	}
+	return detectKind(dir)
+}
+
+// errKindChanged: the clone's vault layout (org or project) is not the one
+// the repo was added with, and this device pinned the vault.
+var errKindChanged = errors.New("vault layout changed")
+
+// checkKind compares the clone's layout with the recorded kind. A change is
+// refused when this device has a trust store for the repo under either kind
+// (a pinned signed vault must not turn into another vault, review 25.4
+// C-H2); otherwise the record follows the clone (saved in repos.json).
+func (c *Client) checkKind(r *repoEntry) error {
+	dir := c.repoDir(r.ID)
+	got, want := detectKind(dir), recordedKind(r, dir)
+	if got == want {
+		return nil
+	}
+	for _, k := range []string{kindOrg, kindProject} {
+		tr, err := trust.Load(c.trustPath(c.trustLocationFor(r, k)))
+		if err != nil {
+			return err
+		}
+		if tr.Pinned() != "" || len(tr.Machines) > 0 || len(tr.Envs) > 0 {
+			return fmt.Errorf("%w: %s was added as %s vault and now looks like %s vault; refused (this device trusts a signed vault there: "+
+				"a layout switch in git could hide it). Remove and re-add the repo only if the switch is intended", errKindChanged, r.ID, kindName(want), kindName(got))
+		}
+	}
+	rs, err := c.loadRepos()
+	if err != nil {
+		return err
+	}
+	for i := range rs {
+		if rs[i].ID == r.ID {
+			rs[i].Kind = got
+		}
+	}
+	r.Kind = got
+	return c.saveRepos(rs)
+}
+
+func kindName(k string) string {
+	if k == kindProject {
+		return "a project"
+	}
+	return "an org"
 }
 
 func (c *Client) trustPath(location string) string {
@@ -66,6 +126,9 @@ func (c *Client) trustPath(location string) string {
 
 // loadTrust loads the trust store of r (empty when none) and its path.
 func (c *Client) loadTrust(r *repoEntry) (*trust.Store, string, error) {
+	if err := c.checkKind(r); err != nil {
+		return nil, "", err
+	}
 	loc := c.trustLocation(r)
 	tp := c.trustPath(loc)
 	tr, err := trust.Load(tp)

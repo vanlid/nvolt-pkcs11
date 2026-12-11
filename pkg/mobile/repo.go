@@ -286,6 +286,9 @@ func (c *Client) vaultForEntry(r *repoEntry, project string) (vaultops.Vault, st
 	if err := checkVaultArea(dir); err != nil {
 		return vaultops.Vault{}, "", err
 	}
+	if err := c.checkKind(r); err != nil {
+		return vaultops.Vault{}, "", err
+	}
 	if detectKind(dir) == kindProject {
 		if project != "" {
 			return vaultops.Vault{}, "", fmt.Errorf("project vault %s has no project %q (use \"\")", r.ID, project)

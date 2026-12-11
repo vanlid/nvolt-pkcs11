@@ -85,7 +85,10 @@ func (u *unlocked) wipe() {
 // use: repo operations are serialized by mu; the unlocked keys have their own
 // lock, so Lock never waits behind a biometric prompt or a network call.
 type Client struct {
-	mu      sync.Mutex
+	// mu serializes repo operations of every Client on the same data
+	// directory (review 25.4 C-M3: the apps replace their Client when the
+	// token changes while an old call may still run).
+	mu      *sync.Mutex
 	dataDir string
 	token   string // GitHub token: only https://github.com
 
@@ -103,7 +106,19 @@ type Client struct {
 // "" means no authentication. Tokens for other git hosts are added with
 // SetHostToken.
 func NewClient(dataDir, githubToken string) *Client {
-	return &Client{dataDir: dataDir, token: githubToken, keys: map[string]*unlocked{}, hostCreds: map[string]hostCred{}}
+	return &Client{mu: dataDirLock(dataDir), dataDir: dataDir, token: githubToken, keys: map[string]*unlocked{}, hostCreds: map[string]hostCred{}}
+}
+
+// dataDirLocks holds one repo lock per data directory (cleaned, absolute).
+var dataDirLocks sync.Map
+
+func dataDirLock(dir string) *sync.Mutex {
+	k := filepath.Clean(dir)
+	if abs, err := filepath.Abs(k); err == nil {
+		k = abs
+	}
+	m, _ := dataDirLocks.LoadOrStore(k, &sync.Mutex{})
+	return m.(*sync.Mutex)
 }
 
 func unlockKey(repoID, project, env string) string {
