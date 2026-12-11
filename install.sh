@@ -15,6 +15,10 @@ set -e
 #                       what self-update goes by.
 #   PQVOLT_INSTALL_DIR=<dir>  ->  install somewhere other than /usr/local/bin
 #                       (NVOLT_INSTALL_DIR is accepted too).
+# macOS: also installs pqvolt-se, the Secure Enclave helper (release asset
+# pqvolt-se-darwin-<arch>, checksum-verified like pqvolt), next to pqvolt,
+# where pqvolt looks for it. `pqvolt self-update` replaces it there too. A
+# release without it (before 1.0.25.3-rc1) installs pqvolt only, with a note.
 # PQVOLT_* wins over NVOLT_* when both are set.
 
 REPO="pqvolt/pqvolt"
@@ -28,6 +32,7 @@ else
 fi
 INSTALL_DIR="${PQVOLT_INSTALL_DIR:-${NVOLT_INSTALL_DIR:-/usr/local/bin}}"
 BINARY_NAME="pqvolt"  # release asset base name
+SE_HELPER="pqvolt-se" # macOS Secure Enclave helper: install name; asset pqvolt-se-darwin-<arch>
 ALIAS_NAME="nvolt"    # alias install name, and the asset name before the rename
 INSTALL_NAME="pqvolt" # installed as
 MAKE_ALIAS=1
@@ -163,8 +168,12 @@ download_binary() {
 verify_checksum() {
     local binary_file="$1"
 
-    fetch "${BASE_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS" 2>/dev/null ||
-        error "Could not download SHA256SUMS: the download cannot be verified, not installing"
+    # One SHA256SUMS per install (pqvolt and pqvolt-se are checked against
+    # the same one).
+    if [ ! -f "${TMP_DIR}/SHA256SUMS" ]; then
+        fetch "${BASE_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS" 2>/dev/null ||
+            { rm -f "${TMP_DIR}/SHA256SUMS"; error "Could not download SHA256SUMS: the download cannot be verified, not installing"; }
+    fi
 
     # Exact file-name match: a prefix match would also pick up the
     # -tpm-static / -no-pkcs11-static lines for the same os/arch.
@@ -183,6 +192,33 @@ verify_checksum() {
     else
         error "sha256sum/shasum not found: cannot verify the download, not installing"
     fi
+}
+
+# download_se_helper ARCH (macOS): download pqvolt-se-darwin-ARCH into
+# $TMP_DIR and set SE_ASSET to its name, or to "" when the release has none
+# (a release before 1.0.25.3-rc1). Any other failure stops the install.
+download_se_helper() {
+    local name url code
+    name="${SE_HELPER}-darwin-$1"
+    url="${BASE_URL}/${name}"
+    info "Downloading ${url}..."
+    code=$(http_get "$url" "${TMP_DIR}/${name}")
+    case "$code" in
+        200) SE_ASSET="$name" ;;
+        404)
+            rm -f "${TMP_DIR}/${name}"
+            SE_ASSET=""
+            warn "${name} not found in this release: installing pqvolt without the Secure Enclave helper (build it with make pqvolt-se for --secure-enclave)"
+            ;;
+        *) error "Failed to download ${url} (HTTP ${code})" ;;
+    esac
+}
+
+# install_se_helper SRC: install the verified helper as INSTALL_DIR/pqvolt-se
+# (replacing an older one there).
+install_se_helper() {
+    as_installer install -m 0755 "$1" "${INSTALL_DIR}/${SE_HELPER}" || error "Failed to install ${SE_HELPER}"
+    info "Installed ${INSTALL_DIR}/${SE_HELPER} (Secure Enclave helper)"
 }
 
 # Run a command, with sudo when INSTALL_DIR is not writable.
@@ -245,7 +281,18 @@ main() {
 
     download_binary "$OS" "$ARCH"
     verify_checksum "$ASSET"
+    # Both files are downloaded and verified before anything is installed.
+    SE_ASSET=""
+    if [ "$OS" = "darwin" ]; then
+        download_se_helper "$ARCH"
+        if [ -n "$SE_ASSET" ]; then
+            verify_checksum "$SE_ASSET"
+        fi
+    fi
     install_binary "${TMP_DIR}/${ASSET}" "$OS"
+    if [ -n "$SE_ASSET" ]; then
+        install_se_helper "${TMP_DIR}/${SE_ASSET}"
+    fi
 
     # Verify installation. The version comes from the binary just installed,
     # not from the first pqvolt on PATH (that can be an older install).

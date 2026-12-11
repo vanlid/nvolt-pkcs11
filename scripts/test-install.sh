@@ -192,5 +192,33 @@ check_names dev linux "pqvolt-dev "
 check_names dev windows "pqvolt-dev.exe "
 check_names latest windows "nvolt.exe pqvolt.exe "
 
+# download_se_helper (macOS, U16): 200 = the asset, 404 = none (older
+# release, a note), anything else stops the install.
+se_case() {
+    out=$(
+        PQVOLT_INSTALL_SOURCED=1 PQVOLT_TAG=v0.0.0-test CODE="$1"
+        export PQVOLT_INSTALL_SOURCED PQVOLT_TAG CODE
+        . ./install.sh
+        TMP_DIR=$(mktemp -d) || exit 1
+        trap 'rm -rf "$TMP_DIR"' EXIT
+        http_get() { [ "$CODE" = 200 ] && echo x > "$2"; echo "$CODE"; }
+        download_se_helper arm64 2>/dev/null || exit 1
+        echo "asset=$SE_ASSET"
+    )
+    status=$?
+    if [ "$2" = FAIL ]; then
+        if [ $status -ne 0 ]; then pass=$((pass + 1)); else echo "FAIL se helper $1: expected an error, got '$out'"; fail=$((fail + 1)); fi
+    elif [ $status -eq 0 ] && [ "$out" = "$2" ]; then
+        pass=$((pass + 1))
+    else
+        echo "FAIL se helper $1: want '$2', got '$out' (exit $status)"
+        fail=$((fail + 1))
+    fi
+}
+se_case 200 "asset=pqvolt-se-darwin-arm64"
+se_case 404 "asset="
+se_case 500 FAIL
+se_case 000 FAIL
+
 echo "install.sh tests: $pass passed, $fail failed"
 [ $fail -eq 0 ]
