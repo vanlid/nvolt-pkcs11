@@ -1058,7 +1058,7 @@ jobs:
           key="$RUNNER_TEMP/dev-release.key"
           (umask 077 && printf '%s\n' "$DEV_RELEASE_SIGNING_KEY" >"$key")
           rc=0
-          "$pq" release-key sign --key "$key" upload/release.json || rc=$?
+          "$pq" release-key sign --key "$key" --release dev upload/release.json || rc=$?
           rm -f "$key"
           [ "$rc" = 0 ] || exit "$rc"
           "$pq" release-key verify --family dev upload/release.json

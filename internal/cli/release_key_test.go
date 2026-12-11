@@ -57,7 +57,7 @@ func TestReleaseKeyGenerateSignVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := releaseKeySign(&out, key, rj); err != nil {
+	if err := releaseKeySign(&out, key, rj, "v1.0.25.3-rc1"); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), seedLine) {
@@ -111,7 +111,7 @@ func TestReleaseKeySignRefuses(t *testing.T) {
 		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := releaseKeySign(&bytes.Buffer{}, key, f); err == nil {
+		if err := releaseKeySign(&bytes.Buffer{}, key, f, "v1.0.25.3-rc1"); err == nil {
 			t.Errorf("signed %q", body)
 		}
 		if _, err := os.Stat(f + ".sig"); err == nil {
@@ -122,14 +122,14 @@ func TestReleaseKeySignRefuses(t *testing.T) {
 	if err := os.WriteFile(f, []byte(rkReleaseJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := releaseKeySign(&bytes.Buffer{}, "", f); err == nil {
+	if err := releaseKeySign(&bytes.Buffer{}, "", f, "v1.0.25.3-rc1"); err == nil {
 		t.Fatal("sign without --key")
 	}
 	if runtime.GOOS != "windows" {
 		if err := os.Chmod(key, 0o640); err != nil {
 			t.Fatal(err)
 		}
-		if err := releaseKeySign(&bytes.Buffer{}, key, f); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+		if err := releaseKeySign(&bytes.Buffer{}, key, f, "v1.0.25.3-rc1"); err == nil || !strings.Contains(err.Error(), "chmod 600") {
 			t.Fatalf("group-readable key: %v", err)
 		}
 	}
@@ -138,7 +138,7 @@ func TestReleaseKeySignRefuses(t *testing.T) {
 	if err := os.WriteFile(bad, []byte(base64.StdEncoding.EncodeToString(make([]byte, 32))), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := releaseKeySign(&bytes.Buffer{}, bad, f); err == nil {
+	if err := releaseKeySign(&bytes.Buffer{}, bad, f, "v1.0.25.3-rc1"); err == nil {
 		t.Fatal("signed with a bare seed file")
 	}
 }
@@ -170,10 +170,10 @@ func TestReleaseKeySignFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "release.json")
-	if err := releaseJSONFrom(unsigned, []string{apk}, out); err != nil {
+	if err := releaseJSONFrom(unsigned, []string{apk}, out, "v1.0.25.3-rc1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := releaseKeySign(&bytes.Buffer{}, key, out); err != nil {
+	if err := releaseKeySign(&bytes.Buffer{}, key, out, "v1.0.25.3-rc1"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(out)
@@ -191,10 +191,48 @@ func TestReleaseKeySignFrom(t *testing.T) {
 	// Only app files, and never twice.
 	bin := filepath.Join(dir, "pqvolt-linux-amd64")
 	_ = os.WriteFile(bin, []byte("x"), 0o644)
-	if err := releaseJSONFrom(unsigned, []string{bin}, filepath.Join(dir, "r2.json")); err == nil {
+	if err := releaseJSONFrom(unsigned, []string{bin}, filepath.Join(dir, "r2.json"), "v1.0.25.3-rc1"); err == nil {
 		t.Fatal("added a CLI binary")
 	}
-	if err := releaseJSONFrom(unsigned, []string{apk, apk}, filepath.Join(dir, "r3.json")); err == nil {
+	if err := releaseJSONFrom(unsigned, []string{apk, apk}, filepath.Join(dir, "r3.json"), "v1.0.25.3-rc1"); err == nil {
 		t.Fatal("added the APK twice")
+	}
+	// The expected release is the caller's, never the file's (L1, rc1 review).
+	for _, tag := range []string{"", "v1.0.25.3", "v1.0.25.3-rc2", "dev"} {
+		o := filepath.Join(dir, "r4.json")
+		if err := releaseJSONFrom(unsigned, []string{apk}, o, tag); err == nil {
+			t.Errorf("--from built a release.json for --release %q", tag)
+		}
+		if _, err := os.Stat(o); err == nil {
+			t.Fatalf("--release %q: wrote %s", tag, o)
+		}
+	}
+}
+
+// sign needs --release and signs only a release.json for that release.
+func TestReleaseKeySignNeedsTheRelease(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "release.key")
+	if err := releaseKeyGenerate(&bytes.Buffer{}, key); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(dir, "release.json")
+	if err := os.WriteFile(f, []byte(rkReleaseJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"", "v1.0.25.3", "v1.0.25.3-rc2", "dev", "v1.0.25.3-RC1"} {
+		err := releaseKeySign(&bytes.Buffer{}, key, f, tag)
+		if err == nil {
+			t.Errorf("signed for --release %q", tag)
+		}
+		if _, err := os.Stat(f + ".sig"); err == nil {
+			t.Fatalf("--release %q: wrote a signature", tag)
+		}
+	}
+	if err := releaseKeySign(&bytes.Buffer{}, key, f, ""); err == nil || !strings.Contains(err.Error(), "--release TAG is required") {
+		t.Fatalf("no --release: %v", err)
+	}
+	if err := releaseKeySign(&bytes.Buffer{}, key, f, "v1.0.25.3-rc1"); err != nil {
+		t.Fatal(err)
 	}
 }

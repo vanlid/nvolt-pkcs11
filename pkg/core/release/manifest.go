@@ -3,7 +3,9 @@ package release
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -82,11 +84,26 @@ const MaxManifestSize = 1 << 20
 // whose channel is the stated one and whose base is the build's base (the dev
 // release: any base), a full 40-hex commit, plain file names and lowercase
 // hex sha256 digests, a positive size, no name twice, names in C order (as
-// release-json.sh and Marshal write them).
+// release-json.sh and Marshal write them), and each asset's kind, platform
+// and variant exactly ClassifyAsset(name).
+//
+// Strict JSON: only the known keys, spelled exactly (Go matches keys
+// case-insensitively and lets the last of two win, jq does neither, so a
+// "RELEASE" or a second "release" could make the signer's jq and this parser
+// read different values), no key twice, no unknown field, nothing after the
+// object.
 func ParseManifest(b []byte) (*Manifest, error) {
-	var j manifestJSON
-	if err := json.Unmarshal(b, &j); err != nil {
+	if err := checkManifestKeys(b); err != nil {
 		return nil, fmt.Errorf("release.json: %w", err)
+	}
+	var j manifestJSON
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&j); err != nil {
+		return nil, fmt.Errorf("release.json: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("release.json: data after the JSON object")
 	}
 	if j.Schema != ManifestSchema {
 		return nil, fmt.Errorf("release.json: schema %d is not supported (this pqvolt reads schema %d; update by hand with install.sh)", j.Schema, ManifestSchema)
@@ -124,8 +141,86 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		if i > 0 && j.Assets[i-1].Name >= a.Name {
 			return nil, fmt.Errorf("release.json: asset %s is listed twice or out of order", a.Name)
 		}
+		if k, p, v := ClassifyAsset(a.Name); a.Kind != k || a.Platform != p || a.Variant != v {
+			return nil, fmt.Errorf("release.json: asset %s is listed as kind %q platform %q variant %q, but its name makes it %q %q %q", a.Name, a.Kind, a.Platform, a.Variant, k, p, v)
+		}
 	}
 	return &Manifest{Release: j.Release, Channel: ch, Build: build, Assets: j.Assets}, nil
+}
+
+// The exact keys of release.json (manifestJSON) and of an asset (Asset).
+var (
+	manifestKeys = map[string]bool{"schema": true, "release": true, "channel": true, "base": true, "build": true, "commit": true, "assets": true}
+	assetKeys    = map[string]bool{"name": true, "kind": true, "platform": true, "variant": true, "sha256": true, "size": true}
+)
+
+// checkManifestKeys walks release.json's tokens: one object with only
+// manifestKeys, "assets" an array of objects with only assetKeys, every other
+// value a scalar, and no key twice in an object.
+func checkManifestKeys(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err := checkObject(dec, manifestKeys, true); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("data after the JSON object")
+	}
+	return nil
+}
+
+// checkObject reads one object; top: its "assets" value is the asset array.
+func checkObject(dec *json.Decoder, allowed map[string]bool, top bool) error {
+	if t, err := dec.Token(); err != nil {
+		return err
+	} else if t != json.Delim('{') {
+		return fmt.Errorf("expected an object, found %v", t)
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := t.(string)
+		if !allowed[key] {
+			return fmt.Errorf("unknown key %q", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("key %q twice", key)
+		}
+		seen[key] = true
+		if top && key == "assets" {
+			if err := checkAssets(dec); err != nil {
+				return err
+			}
+			continue
+		}
+		v, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if _, nested := v.(json.Delim); nested {
+			return fmt.Errorf("key %q: expected a plain value", key)
+		}
+	}
+	_, err := dec.Token() // '}'
+	return err
+}
+
+func checkAssets(dec *json.Decoder) error {
+	if t, err := dec.Token(); err != nil {
+		return err
+	} else if t != json.Delim('[') {
+		return errors.New(`"assets" is not an array`)
+	}
+	for dec.More() {
+		if err := checkObject(dec, assetKeys, false); err != nil {
+			return fmt.Errorf("assets: %w", err)
+		}
+	}
+	_, err := dec.Token() // ']'
+	return err
 }
 
 // CLIAsset is the CLI binary for platform (<goos>-<goarch>) and variant.

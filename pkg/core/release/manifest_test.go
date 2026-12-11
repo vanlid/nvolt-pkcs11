@@ -84,6 +84,18 @@ func TestParseManifestRefuses(t *testing.T) {
 		{"no size", sub(`, "size": 10}`, `}`)},
 		{"size as text", sub(`"size": 10}`, `"size": "10"}`)},
 		{"names out of order", sub(`"name": "install.sh"`, `"name": "zz.sh"`)},
+		// L1 (rc1 review): strict JSON, so jq (the signer) and Go read the same values.
+		{"case-variant keys (review example)", sub(`"assets": [`, `"RELEASE": "v1.0.25.3", "CHANNEL": "stable", "assets": [`)},
+		{"case-variant key alone", sub(`"release": "v1.0.25.3-rc1"`, `"Release": "v1.0.25.3-rc1"`)},
+		{"key twice", sub(`"channel": "rc",`, `"channel": "rc", "channel": "rc",`)},
+		{"unknown top-level key", sub(`"schema": 2`, `"schema": 2, "note": "x"`)},
+		{"unknown asset key", sub(`"name": "install.sh"`, `"name": "install.sh", "url": "https://x"`)},
+		{"asset key twice", sub(`"name": "install.sh"`, `"name": "install.sh", "name": "install.sh"`)},
+		{"case-variant asset key", sub(`"name": "install.sh"`, `"Name": "install.sh"`)},
+		{"nested value", sub(`"base": "1.0.25.3"`, `"base": ["1.0.25.3"]`)},
+		{"data after the object", good + `{}`},
+		{"two objects", good + good},
+		{"kind not the name's", sub(`{"name": "install.sh", "kind": "installer"`, `{"name": "install.sh", "kind": "cli"`)},
 	}
 	for _, tt := range tests {
 		if _, err := ParseManifest([]byte(tt.body)); err == nil {
@@ -98,16 +110,33 @@ func TestParseManifestRefuses(t *testing.T) {
 	}
 }
 
-func TestParseManifestDuplicateCLIAsset(t *testing.T) {
+// A file can only be what its name says (ClassifyAsset): a second "plain
+// linux-amd64 CLI" under another name, or an app listed as the CLI, is
+// refused when parsing (L1, rc1 review), so CLIAsset never sees one.
+func TestParseManifestKindMustMatchName(t *testing.T) {
 	sha := strings.Repeat("a", 64)
-	m, err := ParseManifest([]byte(`{"schema": 2, "release": "v1.0.25.3", "channel": "stable", "base": "1.0.25.3", "build": 3, "commit": "` + strings.Repeat("b", 40) + `", "assets": [
-	  {"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `", "size": 1},
-	  {"name": "pqvolt-linux-amd64-copy", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `", "size": 1}]}`))
+	head := `{"schema": 2, "release": "v1.0.25.3", "channel": "stable", "base": "1.0.25.3", "build": 3, "commit": "` + strings.Repeat("b", 40) + `", "assets": [`
+	cli := func(name string) string {
+		return `{"name": "` + name + `", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `", "size": 1}`
+	}
+	for _, body := range []string{
+		head + cli("pqvolt-linux-amd64") + `,` + cli("pqvolt-linux-amd64-copy") + `]}`,
+		head + cli("a") + `]}`,
+		head + cli("pqvolt-android-unsigned.apk") + `]}`,
+		head + `{"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-arm64", "variant": "plain", "sha256": "` + sha + `", "size": 1}]}`,
+		head + `{"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "tpm-static", "sha256": "` + sha + `", "size": 1}]}`,
+		head + `{"name": "pqvolt-linux-amd64", "kind": "file", "sha256": "` + sha + `", "size": 1}]}`,
+	} {
+		if _, err := ParseManifest([]byte(body)); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+	m, err := ParseManifest([]byte(head + cli("pqvolt-linux-amd64") + `]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CLIAsset("linux-amd64", VariantPlain); err == nil {
-		t.Fatal("two plain linux-amd64 binaries accepted")
+	if a, err := m.CLIAsset("linux-amd64", VariantPlain); err != nil || a.Name != "pqvolt-linux-amd64" {
+		t.Fatalf("%+v %v", a, err)
 	}
 }
 

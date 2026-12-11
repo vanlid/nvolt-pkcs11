@@ -184,10 +184,20 @@ mk_json() {
     while read -r sum name; do
       [ -n "$first" ] || printf ','
       first=""
-      printf '{"name": "%s", "kind": "file", "sha256": "%s", "size": %s}' "$name" "$sum" "$(wc -c <"$a/$name")"
+      printf '{"name": "%s", %s, "sha256": "%s", "size": %s}' "$name" "$(kind_of "$name")" "$sum" "$(wc -c <"$a/$name")"
     done < <(LC_ALL=C sort -k2 "$a/SHA256SUMS")
     printf ']}\n'
   } >"$a/release-unsigned.json"
+}
+# kind_of <name>: release-json.sh's kind/platform/variant for the fixture names
+# (pqvolt checks them against the name: L1 of the rc1 review).
+kind_of() {
+  case $1 in
+    pqvolt-linux-amd64) echo '"kind": "cli", "platform": "linux-amd64", "variant": "plain"' ;;
+    wolfpkcs11-tpm-linux-amd64.so) echo '"kind": "module", "platform": "linux-amd64", "variant": "tpm"' ;;
+    pqvolt-android-unsigned.apk) echo '"kind": "app", "platform": "android", "variant": "unsigned"' ;;
+    *) echo '"kind": "file"' ;;
+  esac
 }
 reset; mkdir -p "$(dirname "$RKEY")"
 pqvolt release-key generate --out "$RKEY" >"$T/keygen.log"

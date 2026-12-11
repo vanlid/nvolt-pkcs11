@@ -27,9 +27,10 @@ var releaseKeyCmd = &cobra.Command{
                           goes to FILE (mode 0600, never printed), the public key
                           is printed as a line for pkg/core/release/keys.go
   public --key FILE       print that line again
-  sign --key FILE RELEASE_JSON
-                          write RELEASE_JSON.sig (only a valid release.json)
-  sign --key FILE --from UNSIGNED_JSON [--add APP_FILE]... RELEASE_JSON
+  sign --key FILE --release TAG RELEASE_JSON
+                          write RELEASE_JSON.sig (only a valid release.json
+                          for release TAG)
+  sign --key FILE --release TAG --from UNSIGNED_JSON [--add APP_FILE]... RELEASE_JSON
                           (the signer) write RELEASE_JSON = UNSIGNED_JSON plus
                           each app file (name, sha256, size; e.g. the signed
                           pqvolt-android.apk), then sign it
@@ -46,6 +47,7 @@ var (
 	releaseKeyFamily string
 	releaseKeyFrom   string
 	releaseKeyAdd    []string
+	releaseKeyTag    string
 )
 
 var releaseKeyGenerateCmd = &cobra.Command{
@@ -73,18 +75,18 @@ var releaseKeyPublicCmd = &cobra.Command{
 }
 
 var releaseKeySignCmd = &cobra.Command{
-	Use:   "sign --key FILE [--from UNSIGNED_JSON --add APP_FILE...] RELEASE_JSON",
+	Use:   "sign --key FILE --release TAG [--from UNSIGNED_JSON --add APP_FILE...] RELEASE_JSON",
 	Short: "Sign a release.json (writes RELEASE_JSON.sig)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if releaseKeyFrom != "" {
-			if err := releaseJSONFrom(releaseKeyFrom, releaseKeyAdd, args[0]); err != nil {
+			if err := releaseJSONFrom(releaseKeyFrom, releaseKeyAdd, args[0], releaseKeyTag); err != nil {
 				return err
 			}
 		} else if len(releaseKeyAdd) > 0 {
 			return errors.New("--add needs --from")
 		}
-		return releaseKeySign(cmd.OutOrStdout(), releaseKeyFile, args[0])
+		return releaseKeySign(cmd.OutOrStdout(), releaseKeyFile, args[0], releaseKeyTag)
 	},
 }
 
@@ -136,20 +138,37 @@ func releaseKeyGenerate(out io.Writer, path string) error {
 	return nil
 }
 
-// releaseJSONFrom writes out = the release.json from (release-unsigned.json)
-// with each app file in add listed (release.Manifest.AddAsset; only kind app,
-// never a name already listed). Same layout as release-json.sh.
-func releaseJSONFrom(from string, add []string, out string) error {
-	data, err := os.ReadFile(from)
+// parseForRelease reads file as a valid release.json for release tag (the
+// caller's expectation, never taken from the file: L1 of the rc1 review).
+func parseForRelease(file, tag string) (*release.Manifest, []byte, error) {
+	if tag == "" {
+		return nil, nil, errors.New("--release TAG is required (the release this release.json must be for)")
+	}
+	data, err := os.ReadFile(file)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if len(data) > release.MaxManifestSize {
-		return fmt.Errorf("%s is larger than %d bytes", from, release.MaxManifestSize)
+		return nil, nil, fmt.Errorf("%s is larger than %d bytes", file, release.MaxManifestSize)
 	}
 	m, err := release.ParseManifest(data)
 	if err != nil {
-		return fmt.Errorf("%s: %w", from, err)
+		return nil, nil, fmt.Errorf("%s: %w; not signing it", file, err)
+	}
+	if m.Release != tag {
+		return nil, nil, fmt.Errorf("%s is for release %s, not %s; not signing it", file, m.Release, tag)
+	}
+	return m, data, nil
+}
+
+// releaseJSONFrom writes out = the release.json from (release-unsigned.json,
+// for release tag) with each app file in add listed
+// (release.Manifest.AddAsset; only kind app, never a name already listed).
+// Same layout as release-json.sh.
+func releaseJSONFrom(from string, add []string, out, tag string) error {
+	m, _, err := parseForRelease(from, tag)
+	if err != nil {
+		return err
 	}
 	for _, f := range add {
 		name := filepath.Base(f)
@@ -176,21 +195,14 @@ func releaseJSONFrom(from string, add []string, out string) error {
 	return nil
 }
 
-func releaseKeySign(out io.Writer, keyPath, file string) error {
+func releaseKeySign(out io.Writer, keyPath, file, tag string) error {
 	if keyPath == "" {
 		return errors.New("--key FILE is required")
 	}
-	data, err := os.ReadFile(file)
+	// Only a valid release.json for the expected release is ever signed.
+	m, data, err := parseForRelease(file, tag)
 	if err != nil {
 		return err
-	}
-	if len(data) > release.MaxManifestSize {
-		return fmt.Errorf("%s is larger than %d bytes", file, release.MaxManifestSize)
-	}
-	// Only a valid release.json is ever signed.
-	m, err := release.ParseManifest(data)
-	if err != nil {
-		return fmt.Errorf("%s: %w; not signing it", file, err)
 	}
 	k, err := release.LoadSigningKey(keyPath)
 	if err != nil {
@@ -257,6 +269,7 @@ func init() {
 	for _, c := range []*cobra.Command{releaseKeyPublicCmd, releaseKeySignCmd, releaseKeyVerifyCmd} {
 		c.Flags().StringVar(&releaseKeyFile, "key", "", "Private key file (from generate)")
 	}
+	releaseKeySignCmd.Flags().StringVar(&releaseKeyTag, "release", "", "The release (tag) RELEASE_JSON must be for: v<base>-rc<M>, v<base> or dev (required)")
 	releaseKeySignCmd.Flags().StringVar(&releaseKeyFrom, "from", "", "Build RELEASE_JSON from this release-unsigned.json first")
 	releaseKeySignCmd.Flags().StringArrayVar(&releaseKeyAdd, "add", nil, "With --from: an app file to list (e.g. the signed pqvolt-android.apk); repeatable")
 	releaseKeyVerifyCmd.Flags().StringVar(&releaseKeyFamily, "family", "", "Verify with the keys compiled into this pqvolt: release or dev")

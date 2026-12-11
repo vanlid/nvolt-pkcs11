@@ -67,7 +67,7 @@ into pqvolt (`pkg/core/release/keys.go`).
      `refs/tags/<tag>`, GitHub-hosted runner, sha256) and that it names `<tag>`;
   2. adds the signed `pqvolt-android.apk` of step 1 (name, sha256, size; none
      when the release has no APK) and signs the result:
-     `pqvolt release-key sign --key $RELEASE_KEY --from release-unsigned.json
+     `pqvolt release-key sign --key $RELEASE_KEY --release <tag> --from release-unsigned.json
      --add pqvolt-android.apk release.json` (pqvolt signs only a valid
      `release.json` and writes it in `release-json.sh`'s exact layout), in a
      process without the GitHub token or the ntfy secrets;

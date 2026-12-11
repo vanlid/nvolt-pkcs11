@@ -288,7 +288,7 @@ release_json_main() {
   local add=()
   if [ -n "$signed_apk" ]; then add=(--add "$signed_apk"); fi
   env -u GH_TOKEN -u GITHUB_TOKEN -u NTFY_TOPIC -u PQVOLT_SIGNER_TOPIC -u NTFY_AUTH \
-    pqvolt release-key sign --key "$RELEASE_KEY" --from "$u" ${add[@]+"${add[@]}"} "$w/rjout/$JSON_ASSET" >/dev/null ||
+    pqvolt release-key sign --key "$RELEASE_KEY" --release "$tag" --from "$u" ${add[@]+"${add[@]}"} "$w/rjout/$JSON_ASSET" >/dev/null ||
     refuse "pqvolt release-key sign refused $UNSIGNED_JSON_ASSET"
   pqvolt release-key verify --key "$RELEASE_KEY" "$w/rjout/$JSON_ASSET" >/dev/null ||
     refuse "the new $JSON_ASSET.sig does not verify"
