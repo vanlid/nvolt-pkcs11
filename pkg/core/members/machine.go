@@ -197,10 +197,14 @@ func UnwrapSeed(m *types.MachineInfo, ck hybrid.ClassicalKey, pq hybrid.PQKey) (
 	want, err := PublicFrom(m.Signing.Public)
 	if err != nil || !k.Public().Equal(want) {
 		clear(seed)
-		return nil, errors.New("members: signing seed does not match the published signing key")
+		return nil, ErrSeedMismatch
 	}
 	return seed, nil
 }
+
+// ErrSeedMismatch: a signing seed opened, but its key is not the published
+// signing key.
+var ErrSeedMismatch = errors.New("members: signing seed does not match the published signing key")
 
 // OpenSigningSeed unwraps m's signing seed and returns the signing key. It
 // fails unless the derived public key equals m.Signing.Public.

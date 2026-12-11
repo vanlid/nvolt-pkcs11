@@ -1122,7 +1122,13 @@ func upgradeSigning(mi *types.MachineInfo, pqInfo *types.PQInfo, pqByFP map[stri
 	}
 	seed, err := members.UnwrapSeed(mi, ck, old)
 	if err != nil {
-		return nil, nil, true, nil
+		// Only a seed these keys provably cannot open is lost (review 25.4
+		// B-M6); a token that is busy, a PIN or touch that timed out, or
+		// any other failure aborts the upgrade with nothing changed.
+		if errors.Is(err, hybrid.ErrAuthFailed) || errors.Is(err, members.ErrSeedMismatch) {
+			return nil, nil, true, nil
+		}
+		return nil, nil, false, fmt.Errorf("cannot open this machine's signing seed (nothing was changed; run the upgrade again): %w", err)
 	}
 	defer clear(seed)
 	key, err = sign.NewKeyFromSeed(seed)

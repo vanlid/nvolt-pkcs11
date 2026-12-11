@@ -304,10 +304,14 @@ func unwrapWith(prefix string, s *Sealed, ctx Context, ck ClassicalKey, pq PQKey
 	}
 	mk, err := aead.Open(nil, s.Nonce, s.Ciphertext, info)
 	if err != nil {
-		return nil, errors.New("hybrid: authentication failed")
+		return nil, ErrAuthFailed
 	}
 	return mk, nil
 }
+
+// ErrAuthFailed: the keys opened the wrap's parts but the result does not
+// authenticate (the wrap was not made for these keys, or was changed).
+var ErrAuthFailed = errors.New("hybrid: authentication failed")
 
 type rsaKey struct{ priv *rsa.PrivateKey }
 
