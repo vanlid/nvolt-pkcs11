@@ -41,6 +41,9 @@ var (
 	selfUpdateChannel string
 	// selfUpdateExit is replaced in tests.
 	selfUpdateExit = os.Exit
+	// selfUpdateAsRoot reports whether pqvolt runs as root (Unix; replaced
+	// in tests). Windows: Geteuid is -1.
+	selfUpdateAsRoot = func() bool { return os.Geteuid() == 0 }
 )
 
 var selfUpdateCmd = &cobra.Command{
@@ -76,7 +79,8 @@ when you run it: there is no background check.
 update is available, 1 on an error. It downloads only release.json and
 release.json.sig files.
 
-The install directory must be writable (e.g. /usr/local/bin needs sudo). On
+The install directory must be writable (e.g. /usr/local/bin needs sudo).
+Under sudo the channel setting is root's (a note says so). On
 Windows the running pqvolt.exe is renamed to pqvolt.exe.old (removed on the
 next update).`,
 	Example: `  pqvolt self-update --check
@@ -180,6 +184,12 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 			return 1, fmt.Errorf("saving the channel: %w", err)
 		}
 		fmt.Fprintf(out, "Channel set to %s for this machine (%s).\n", setting, p)
+	}
+	// L7 of the rc1 review: under sudo the pqvolt home is root's, so is the
+	// channel setting. Say so instead of adding machinery.
+	if fam == release.FamilyRelease && selfUpdateAsRoot() {
+		fmt.Fprintf(out, "Note: running as root, so root's channel setting is used (%s: %s), not the one of the user who ran sudo. Change it with: sudo %s self-update --channel stable|rc\n",
+			filepath.Join(home, selfUpdateConfigFile), setting, selfupdate.NameRelease)
 	}
 	keys := o.keys
 	if keys == nil {

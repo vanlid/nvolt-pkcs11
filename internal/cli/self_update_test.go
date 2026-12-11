@@ -293,3 +293,28 @@ func TestDisplayVersion(t *testing.T) {
 		}
 	}
 }
+
+// L7 (rc1 review): as root (sudo) a note says root's channel setting is used;
+// not for pqvolt-dev (no channel setting) and not for other users.
+func TestSelfUpdateRootChannelNote(t *testing.T) {
+	old := selfUpdateAsRoot
+	t.Cleanup(func() { selfUpdateAsRoot = old })
+	gh := releaseServer(t, testReleases...)
+	for _, tc := range []struct {
+		name string
+		root bool
+		want bool
+	}{{"pqvolt", true, true}, {"pqvolt", false, false}, {selfupdate.NameDev, true, false}} {
+		selfUpdateAsRoot = func() bool { return tc.root }
+		o := suOpts(t, gh, tc.name)
+		o.check = true
+		var out bytes.Buffer
+		if _, err := runSelfUpdate(context.Background(), &out, o); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(out.String(), "Note: running as root, so root's channel setting is used ("+filepath.Join(o.home, "self-update.json")+": stable)")
+		if got != tc.want {
+			t.Errorf("%s root=%v: note shown %v, want %v:\n%s", tc.name, tc.root, got, tc.want, out.String())
+		}
+	}
+}
