@@ -19,6 +19,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.Button
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import dev.vanlid.pqvolt.AppLock
+import dev.vanlid.pqvolt.AppLockText
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.Screen
 import dev.vanlid.pqvolt.vault.OnboardingLink
@@ -35,6 +41,11 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+                // App lock (rc1 A11): nothing else is composed while locked (no names, no dialogs).
+                if (state.appLock.locked) {
+                    AppLockScreen(state.appLock)
+                    return@Column
+                }
                 val fatal = state.fatal
                 if (fatal != null) {
                     HardwareErrorScreen(fatal)
@@ -74,6 +85,21 @@ fun NvoltRoot(state: AppState, scanner: QrScannerUi = { onResult, onCancel -> Ca
                     Screen.License -> LicenseScreen(state)
                 }
             }
+        }
+    }
+}
+
+const val APP_UNLOCK_TAG = "appUnlockButton"
+
+/** The lock screen: the app name and Unlock; the system prompt does the rest. */
+@Composable
+private fun AppLockScreen(lock: AppLock) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text("pqvolt", style = MaterialTheme.typography.headlineSmall)
+        Text(AppLockText.LOCKED, Modifier.padding(top = 8.dp))
+        lock.failure?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall) }
+        Button(onClick = { lock.unlock() }, enabled = !lock.prompting, modifier = Modifier.padding(top = 16.dp).testTag(APP_UNLOCK_TAG)) {
+            Text(AppLockText.UNLOCK_BUTTON)
         }
     }
 }

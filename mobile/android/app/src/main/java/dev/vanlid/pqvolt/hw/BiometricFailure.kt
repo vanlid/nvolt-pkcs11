@@ -14,6 +14,8 @@ class BiometricFailure(val kind: Kind) : Exception(kind.message) {
         UNAVAILABLE("biometric: sensor unavailable"),
         FAILED("biometric: authentication failed"),
         TIMEOUT("biometric: timed out waiting for the fingerprint"),
+        /** App lock (rc1 A11): its prompt falls back to the screen lock, and there is none. */
+        NO_CREDENTIAL("biometric: no screen lock (PIN, pattern or password) is set on this phone"),
     }
 
     companion object {
@@ -27,6 +29,7 @@ class BiometricFailure(val kind: Kind) : Exception(kind.message) {
                 BiometricPrompt.ERROR_LOCKOUT_PERMANENT,
                 -> Kind.LOCKOUT
                 BiometricPrompt.ERROR_NO_BIOMETRICS -> Kind.NOT_ENROLLED
+                BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL -> Kind.NO_CREDENTIAL
                 BiometricPrompt.ERROR_HW_UNAVAILABLE,
                 BiometricPrompt.ERROR_HW_NOT_PRESENT,
                 -> Kind.UNAVAILABLE

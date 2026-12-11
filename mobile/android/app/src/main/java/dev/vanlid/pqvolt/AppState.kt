@@ -206,6 +206,8 @@ class AppState(
     private val io: CoroutineContext = Dispatchers.IO,
     /** Settings > About > Check for updates (rc3 item 1). */
     val updates: UpdateState = UpdateState.unavailable(main, io),
+    /** Settings > Lock app with fingerprint (rc1 A11); off by default. */
+    val appLock: AppLock = AppLock.disabled(main, io),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + main)
     private var client: VaultClient? = null
@@ -1444,6 +1446,7 @@ class AppState(
      * iOS `AppModel.reloadTokenIfMissing`.
      */
     fun onStart() {
+        appLock.onStart()
         val old = client ?: return // start() still running, or it failed
         if (hasToken) return
         scope.launch {
@@ -1469,6 +1472,7 @@ class AppState(
 
     /** Activity stopped (background, screen off): zero master keys, drop shown values. */
     fun onStop() {
+        appLock.onStop()
         dropSecrets()
         dropQrToken()
         // Review 25.4 D-N5 / D-N6: the .env check of a dropped text, and a scanned link (it may hold a token).
