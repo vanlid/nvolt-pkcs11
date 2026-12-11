@@ -229,6 +229,11 @@ run_once || bad "repair run exited non-zero"
 check "lost signature re-made" pqvolt release-key verify --key "$RKEY" "$a/release.json"
 check "release.json unchanged (deterministic)" cmp -s "$a/release.json" "$T/rj.before"
 check "no 'replaced' alert for a missing file" test "$(ntfy_count 'release.json replaced')" = 0
+# Only the signature got up (the pass died between the uploads): the next pass completes it.
+rm "$a/release.json"
+run_once || bad "completion run exited non-zero"
+check "lost release.json (signature already up) re-made" cmp -s "$a/release.json" "$T/rj.before"
+check "  ... and its signature still verifies" pqvolt release-key verify --key "$RKEY" "$a/release.json"
 # A replaced release.json (signature kept) is caught once the release is opened again.
 rm "$a/release.json.sig"; printf '{"evil":1}\n' >"$a/release.json"
 run_once || true

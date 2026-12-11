@@ -408,10 +408,11 @@ pass_main() {
   mkdir -p "$STATE_DIR/done"
   local list tag unsigned signed ujson jsig work rc n=0 errors=0
   if ! list=$(gh api --paginate "repos/$REPO/releases?per_page=100" | jq -rs \
-       --arg u "$UNSIGNED_ASSET" --arg s "$SIGNED_ASSET" --arg uj "$UNSIGNED_JSON_ASSET" --arg js "$JSON_SIG_ASSET" '
+       --arg u "$UNSIGNED_ASSET" --arg s "$SIGNED_ASSET" --arg uj "$UNSIGNED_JSON_ASSET" --arg js "$JSON_SIG_ASSET" \
+       --arg j "$JSON_ASSET" '
        add // [] | .[] | select(.draft | not) | select(.tag_name | startswith("v")) |
        [.tag_name, (any(.assets[]; .name == $u)), (any(.assets[]; .name == $s)),
-        (any(.assets[]; .name == $uj)), (any(.assets[]; .name == $js))] | @tsv'); then
+        (any(.assets[]; .name == $uj)), (any(.assets[]; .name == $js) and any(.assets[]; .name == $j))] | @tsv'); then
     alert "list" "pqvolt signer error" "listing releases of $REPO failed, see container logs"
     return 1
   fi
@@ -429,7 +430,8 @@ pass_main() {
         work=1
       fi
     fi
-    # release.json not signed yet.
+    # release.json not signed yet, or only its signature uploaded (a pass
+    # that died between the two uploads: the signature goes up first).
     if [ "$ujson" = true ] && [ "$jsig" != true ]; then work=1; fi
     [ -n "$work" ] || continue
     n=$((n + 1))
