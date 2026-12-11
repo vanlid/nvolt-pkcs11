@@ -186,7 +186,7 @@ func (s *Signed) PutSecret(env, key, value string, mk []byte, by Signer) (Signed
 	if err := s.checkBy(by); err != nil {
 		return SignedWrite{}, err
 	}
-	es, err := s.EnvState(env)
+	es, err := s.writableEnvState(env)
 	if err != nil {
 		return SignedWrite{}, err
 	}

@@ -25,6 +25,38 @@ type EnvState struct {
 	Public       sign.PublicKey
 	Older        map[string]sign.PublicKey
 	Info         *model.EnvKeyInfo
+	// Behind: the trust store knows a newer key of this environment (an
+	// older branch, or files rolled back in git). Readable, never written
+	// (review 25.4 A3: the newer key may revoke a machine that holds this one).
+	Behind bool
+	// Newest is the newest key fingerprint the trust store knows (Behind).
+	Newest string
+}
+
+// ErrEnvBehind: an environment's key on disk is older than the newest key
+// this machine has seen for it; writers refuse it.
+var ErrEnvBehind = errors.New("environment key is older than this machine has seen")
+
+// writable refuses an environment state that is behind the trust store.
+func (e *EnvState) writable() error {
+	if !e.Behind {
+		return nil
+	}
+	return members.Errorf([]error{ErrEnvBehind}, "signed vault: environment %s is older than this machine has seen (its key was rotated after this one): "+
+		"nothing is written under an older key; pull, or switch to the branch with the current key", e.Label)
+}
+
+// writableEnvState is EnvState for a writer: it refuses a key the trust
+// store knows was rotated away (ErrEnvBehind).
+func (s *Signed) writableEnvState(env string) (*EnvState, error) {
+	es, err := s.EnvState(env)
+	if err != nil {
+		return nil, err
+	}
+	if err := es.writable(); err != nil {
+		return nil, err
+	}
+	return es, nil
 }
 
 // keyFor returns the environment public key of a master-key ID (current or
@@ -199,6 +231,9 @@ func (s *Signed) envStateFrom(env string, data []byte) (*EnvState, error) {
 	}
 	pub, _ := members.PublicFrom(ki.EnvPublic)
 	es := &EnvState{Label: label, KeyID: ki.KeyID, Public: pub, Older: map[string]sign.PublicKey{}, Info: ki}
+	if stored := s.Trust.Envs[label]; len(stored) > len(chain) {
+		es.Behind, es.Newest = true, stored[len(stored)-1]
+	}
 	for _, h := range ki.History {
 		p, _ := members.PublicFrom(h.EnvPublic)
 		es.Older[h.KeyID] = p

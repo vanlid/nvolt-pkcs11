@@ -262,7 +262,7 @@ func (s *Signed) RepairSecret(env, key string, oldMK, curMK []byte, by Signer) (
 	if err := s.checkBy(by); err != nil {
 		return SignedWrite{}, err
 	}
-	es, err := s.EnvState(env)
+	es, err := s.writableEnvState(env)
 	if err != nil {
 		return SignedWrite{}, err
 	}

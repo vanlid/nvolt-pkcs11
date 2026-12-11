@@ -271,7 +271,7 @@ func (s *Signed) Grant(env, machineID string, mk []byte, by Signer, approved ...
 	if err := s.checkBy(by); err != nil {
 		return nil, false, err
 	}
-	es, err := s.EnvState(env)
+	es, err := s.writableEnvState(env)
 	if err != nil {
 		return nil, false, err
 	}
@@ -337,7 +337,7 @@ func (s *Signed) RewrapExisting(env string, mk []byte, by Signer) ([]SignedWrite
 	if err := s.checkBy(by); err != nil {
 		return nil, err
 	}
-	es, err := s.EnvState(env)
+	es, err := s.writableEnvState(env)
 	if err != nil {
 		return nil, err
 	}

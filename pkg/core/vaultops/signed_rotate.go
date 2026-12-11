@@ -50,7 +50,7 @@ func (s *Signed) prepareSigned(env string, oldKey, newKey []byte, by Signer, rev
 	if err := s.checkBy(by); err != nil {
 		return nil, err
 	}
-	es, err := s.EnvState(env)
+	es, err := s.writableEnvState(env)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (s *Signed) PendingWrite(env string, mk []byte, by Signer, add []model.Pend
 	if err := s.checkBy(by); err != nil {
 		return SignedWrite{}, err
 	}
-	es, err := s.EnvState(env)
+	es, err := s.writableEnvState(env)
 	if err != nil {
 		return SignedWrite{}, err
 	}
