@@ -89,13 +89,16 @@ file with its kind, sha256 and size. `pqvolt self-update` (and, next, the apps) 
 - **The release key** signs the `release.json` of every release candidate and stable release. It is
   generated on, and never leaves, the signer machine (`deploy/signer`, in its Docker data volume):
   not in GitHub, not in the repository. The signer takes the tag run's attested `release-unsigned.json`,
-  checks its attestation, adds the signed APK (name, sha256, size), publishes the result as
-  `release.json` and signs it. What it protects: someone who controls the GitHub repository or its
-  releases alone cannot make `pqvolt self-update` install anything, because they cannot sign a
-  `release.json`. What it does not protect against: the signer signs what an attested tag run of the
-  release workflow produced (as for the APK), so a pushed tag with a changed workflow would still be
-  signed; every signing sends the maintainer a push notification, which is the alarm for that case.
-- **The dev key** signs the rolling `dev` release in CI (GitHub secret `DEV_RELEASE_SIGNING_KEY`). Only
+  checks its attestation (at the commit it names), checks itself that this commit is on `develop` and
+  that every CLI binary and module it lists is the attested develop build of that commit, adds the
+  signed APK (name, sha256, size), publishes the result as `release.json` and signs it. What it
+  protects: someone who controls the GitHub repository or its releases alone cannot make
+  `pqvolt self-update` install anything, because they cannot sign a `release.json`, and a tag with a
+  changed workflow cannot get other CLI binaries signed. What it does not protect against: the
+  develop build itself, and the apps and `release.json` of an attested tag run (as for the APK);
+  every signing sends the maintainer a push notification, which is the alarm for that case.
+- **The dev key** signs the rolling `dev` release in CI (GitHub secret `DEV_RELEASE_SIGNING_KEY`), with a
+  pqvolt built from source in the signing job (never a run artifact). Only
   `pqvolt-dev` trusts it; `pqvolt` and `nvolt` never do, so a leaked dev key cannot reach a release
   install.
 - **Rotation:** the trusted keys are a list in `pkg/core/release/keys.go`. A rotation release trusts

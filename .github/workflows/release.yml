@@ -1088,10 +1088,26 @@ jobs:
           # signature; the signer builds both from release-unsigned.json.
           if [ "$VERSION" != dev ]; then mv upload/release.json upload/release-unsigned.json; fi
 
-      # Dev release only: release.json.sig with the dev key, by this run's own
-      # (attested, smoke-tested) pqvolt-linux-amd64; then the same binary
-      # checks it with the dev key compiled into it, so a secret that is not
-      # the compiled-in dev key fails here. No secret = nothing published.
+      # Dev release only: release.json.sig with the dev key, by a pqvolt built
+      # here from this checkout (M2 of the rc1 review: the key is never handed
+      # to a run artifact, which another job of the run could have replaced);
+      # then the same binary checks it with the dev key compiled into it, so a
+      # secret that is not the compiled-in dev key fails here. No secret =
+      # nothing published. No Go cache: nothing restored from a cache runs
+      # next to the key.
+      - name: Set up Go (dev release signing)
+        if: needs.version.outputs.version == 'dev'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      # Its own step, so the build (and go mod download, checked against
+      # go.sum) never runs with the key in its environment.
+      - name: Build pqvolt for dev release signing
+        if: needs.version.outputs.version == 'dev'
+        run: CGO_ENABLED=0 go build -trimpath -tags nethttpomithttp2 -o "$RUNNER_TEMP/pqvolt" ./cmd/pqvolt
+
       - name: Sign release.json with the dev key (dev release)
         if: needs.version.outputs.version == 'dev'
         env:
@@ -1102,8 +1118,7 @@ jobs:
             echo "::error::secret DEV_RELEASE_SIGNING_KEY is not set; the dev release must be signed (pqvolt-dev refuses an unsigned release.json); not publishing"
             exit 1
           fi
-          pq="$RUNNER_TEMP/pqvolt"
-          install -m 0755 binaries/pqvolt-linux-amd64/pqvolt-linux-amd64 "$pq"
+          pq="$RUNNER_TEMP/pqvolt" # built from this checkout (step above)
           key="$RUNNER_TEMP/dev-release.key"
           (umask 077 && printf '%s\n' "$DEV_RELEASE_SIGNING_KEY" >"$key")
           rc=0
