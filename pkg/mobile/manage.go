@@ -459,7 +459,8 @@ func (c *Client) RemoveMachinePlan(repoID, machineID, selfID string) (string, er
 // unlocked with this device's keys (selfID, ck, and the seed in sealedBlob,
 // unsealed once: one biometric prompt for all of them). rotate=false records
 // a rotation-pending entry per environment (vaults this fork manages, as the
-// CLI's --no-rotate) and needs no unlock.
+// CLI's --no-rotate); in an unsigned vault it still needs ck and s (one
+// unseal: the biometric prompt) and this device's own record must hold them.
 //
 // Everything is computed in memory first and written as one unit; refused,
 // writing nothing: see RemoveMachinePlan's can_remove / can_rotate.
@@ -491,6 +492,16 @@ func (c *Client) RemoveMachine(repoID, machineID, selfID string, rotate bool, ck
 	}
 	ch := vaultops.Changes{Remove: []string{filepath.Join(root.MachinesDir, machineID+".json")}}
 	if !rotate {
+		// Like Revoke, removing a machine needs this device's keys: one
+		// biometric prompt, and this device's own record must hold them
+		// (review 25.4 D-M1: someone holding the unlocked phone cannot
+		// remove machines from every environment without it).
+		if ck == nil || s == nil {
+			return errors.New("remove machine: this device's keys are required (Face ID / fingerprint) to remove a machine")
+		}
+		if _, err := ownRecord(root, selfID, ck, s, sealedBlob); err != nil {
+			return fmt.Errorf("remove machine: %w (nothing changed)", err)
+		}
 		now := time.Now().UTC().Truncate(time.Second)
 		for _, e := range envs {
 			ch.Remove = append(ch.Remove, filepath.Join(e.v.WrappedKeysDir, e.env, machineID+".json"))

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/iluxav/nvolt/pkg/core/trust"
@@ -108,5 +109,25 @@ func TestTrustPinMovesFromLegacyLocation(t *testing.T) {
 	}
 	if _, err := os.Stat(cur); err != nil {
 		t.Fatal("pin not moved")
+	}
+}
+
+// Review 25.4 D-M1: removing a machine without rotation in an unsigned vault
+// needs this device's keys (one biometric prompt), like Revoke.
+func TestRemoveMachineNoRotateNeedsDeviceKeys(t *testing.T) {
+	e, _ := setupRemove(t)
+	pi := e.phoneI
+	if err := e.phone.RemoveMachine(e.phID, "x1", pi.id, false, nil, nil, pi.blob); err == nil {
+		t.Fatal("removed without the device keys")
+	}
+	if _, err := os.Stat(filepath.Join(e.phone.repoDir(e.phID), "machines", "x1.json")); err != nil {
+		t.Fatal("record removed")
+	}
+	var unseals atomic.Int32
+	if err := e.phone.RemoveMachine(e.phID, "x1", pi.id, false, pi.ck, countingSealer{pi.s, &unseals}, pi.blob); err != nil {
+		t.Fatal(err)
+	}
+	if unseals.Load() != 1 {
+		t.Fatalf("%d unseals, want 1", unseals.Load())
 	}
 }
