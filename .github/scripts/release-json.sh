@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
-# release-json.sh UPLOAD_DIR VERSION [COMMIT]
+# release-json.sh UPLOAD_DIR RELEASE BASE BUILD COMMIT
 #
-# Writes UPLOAD_DIR/release.json from UPLOAD_DIR/SHA256SUMS (built by
-# release-files.sh): the release's version, channel and family, and every
-# published file with its kind, platform/variant and sha256. It is the one
-# answer to "what would self-update pull" (ledger, rc3 item 1): `pqvolt
-# self-update` (internal/selfupdate) reads it, the apps will too.
+# Writes UPLOAD_DIR/release.json (schema 2) from UPLOAD_DIR/SHA256SUMS (built
+# by release-files.sh): which release it is, the build its binaries are, and
+# every published file with its kind, platform/variant and sha256. It is the
+# one answer to "what would self-update pull": `pqvolt self-update`
+# (internal/selfupdate) reads it, the apps will too.
+#
+# Build once, promote (user ruling 2026-12-11): binaries carry no channel.
+# BASE (1.0.25.3), BUILD (commit count of the built commit) and COMMIT (full
+# 40-hex) are the build identity stamped into the binaries; an rc or stable
+# release re-publishes the develop build of the same commit, so its
+# release.json names the same build. RELEASE is the release's tag:
+#   dev                     channel dev     (the rolling dev release)
+#   v<BASE>-rc<M>           channel rc
+#   v<BASE> or v<BASE>-p11  channel stable
+# A tag whose base is not BASE, or any other tag, is refused (fail closed: the
+# job fails).
 #
 # Used by TWO jobs of release.yml, like release-files.sh: attest attests
 # UPLOAD_DIR/release.json, github-release builds it again and refuses to
@@ -13,12 +24,6 @@
 # deterministic: no timestamps, entries in SHA256SUMS order (C-sorted).
 # release.json is NOT listed in SHA256SUMS (it is made from it); it has its own
 # attestation.
-#
-# Channel and family from VERSION (the same rules the publish step uses):
-#   v<N>(.<N>)*-dev.<commits>.g<sha>  channel dev,    family dev
-#   v<N>(.<N>)*-rc<M>                 channel rc,     family release
-#   v<N>(.<N>)*-p11 or no suffix      channel stable, family release
-# Any other suffix is refused (fail closed: the attest job fails).
 #
 # Asset kinds (name -> kind/platform/variant):
 #   pqvolt-<os>-<arch>[.exe]                    cli        <os>-<arch>  plain
@@ -36,30 +41,31 @@
 set -euo pipefail
 export LC_ALL=C
 
-if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || [ -z "$1" ] || [ -z "$2" ]; then
-  echo "usage: $0 UPLOAD_DIR VERSION [COMMIT]" >&2
+if [ "$#" -ne 5 ] || [ -z "$1" ]; then
+  echo "usage: $0 UPLOAD_DIR RELEASE BASE BUILD COMMIT" >&2
   exit 2
 fi
 up=$1
-version=$2
-commit=${3:-}
+release=$2
+base=$3
+build=$4
+commit=$5
 die() { echo "release-json: $*" >&2; exit 1; }
 
 [ -f "$up/SHA256SUMS" ] || die "$up/SHA256SUMS not found"
 [ ! -e "$up/release.json" ] || die "$up/release.json already exists"
 
-num='[0-9]+(\.[0-9]+)*'
-if [[ $version =~ ^v${num}-dev\.[0-9]+\.g[0-9a-f]+$ ]]; then
-  channel=dev family=dev
-elif [[ $version =~ ^v${num}-rc[0-9]+$ ]]; then
-  channel=rc family=release
-elif [[ $version =~ ^v${num}(-p11)?$ ]]; then
-  channel=stable family=release
+[[ $base =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "base '$base' is not <N>[.<N>...]"
+[[ $build =~ ^[1-9][0-9]{0,8}$ ]] || die "build '$build' is not a positive number"
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || die "commit '$commit' is not a full 40-hex commit"
+if [ "$release" = dev ]; then
+  channel=dev
+elif [ "$release" = "v$base" ] || [ "$release" = "v$base-p11" ]; then
+  channel=stable
+elif [[ $release =~ ^v(.*)-rc[1-9][0-9]*$ ]] && [ "${BASH_REMATCH[1]}" = "$base" ]; then
+  channel=rc
 else
-  die "version '$version' is not v<N>[.<N>...] with -dev.<n>.g<sha>, -rc<N>, -p11 or no suffix"
-fi
-if [ -n "$commit" ] && [[ ! $commit =~ ^[0-9a-f]{7,40}$ ]]; then
-  die "commit '$commit' is not a hex git object name"
+  die "release '$release' is not dev, v$base, v$base-p11 or v$base-rc<M>"
 fi
 
 entries=()
@@ -99,13 +105,12 @@ done <"$up/SHA256SUMS"
 tmp="$up/.release.json.tmp"
 {
   echo "{"
-  echo "  \"schema\": 1,"
-  echo "  \"version\": \"$version\","
+  echo "  \"schema\": 2,"
+  echo "  \"release\": \"$release\","
   echo "  \"channel\": \"$channel\","
-  echo "  \"family\": \"$family\","
-  if [ -n "$commit" ]; then
-    echo "  \"commit\": \"$commit\","
-  fi
+  echo "  \"base\": \"$base\","
+  echo "  \"build\": $build,"
+  echo "  \"commit\": \"$commit\","
   echo "  \"assets\": ["
   last=$((${#entries[@]} - 1))
   i=0

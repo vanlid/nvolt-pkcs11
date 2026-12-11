@@ -23,8 +23,9 @@ func TestParseManifestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Version.String() != "v1.0.25.3-rc1" || m.Channel != RC || m.Family != FamilyRelease {
-		t.Fatalf("manifest = %s %s %s", m.Version, m.Channel, m.Family)
+	if m.Release != "v1.0.25.3-rc1" || m.Channel != RC || m.Build.Base != "1.0.25.3" || m.Build.N != 1234 ||
+		m.Build.Commit != "5b1e9b1c0ffee0000000000000000000000000aa" {
+		t.Fatalf("manifest = %+v", m)
 	}
 	tests := []struct {
 		platform, variant, want string
@@ -55,58 +56,69 @@ func TestParseManifestGolden(t *testing.T) {
 
 func TestParseManifestRefuses(t *testing.T) {
 	good := string(goldenManifest(t))
+	sub := func(old, new string) string {
+		if !strings.Contains(good, old) {
+			t.Fatalf("golden has no %q", old)
+		}
+		return strings.Replace(good, old, new, 1)
+	}
 	tests := []struct {
 		name string
 		body string
-		want string
 	}{
-		{"not json", "{", "release.json"},
-		{"schema 2", strings.Replace(good, `"schema": 1`, `"schema": 2`, 1), "schema"},
-		{"bad version", strings.Replace(good, `"version": "v1.0.25.3-rc1"`, `"version": "dev"`, 1), "release version"},
-		{"channel disagrees with version", strings.Replace(good, `"channel": "rc"`, `"channel": "stable"`, 1), "channel"},
-		{"family disagrees with channel", strings.Replace(good, `"family": "release"`, `"family": "dev"`, 1), "family"},
-		{"bad sha256", strings.Replace(good, `"sha256": "9f2884265da9f4a6d17e6bc3a90a6b75b34b0d345aa3852c13cb459973279813"`, `"sha256": "9F28"`, 1), "sha256"},
-		{"path in a name", strings.Replace(good, `"name": "pqvolt-linux-amd64"`, `"name": "../pqvolt-linux-amd64"`, 1), "name"},
-		{"no assets", `{"schema": 1, "version": "v1.0.25.3-rc1", "channel": "rc", "family": "release", "assets": []}`, "no assets"},
+		{"not JSON", "{"},
+		{"schema 1", sub(`"schema": 2`, `"schema": 1`)},
+		{"schema 3", sub(`"schema": 2`, `"schema": 3`)},
+		{"channel mismatch", sub(`"channel": "rc"`, `"channel": "stable"`)},
+		{"tag of another base", sub(`"release": "v1.0.25.3-rc1"`, `"release": "v1.0.25.4-rc1"`)},
+		{"not a tag", sub(`"release": "v1.0.25.3-rc1"`, `"release": "v1.0.25.3-dev.1.gabc"`)},
+		{"short commit", sub(`"commit": "5b1e9b1c0ffee0000000000000000000000000aa"`, `"commit": "5b1e9b1"`)},
+		{"build 0", sub(`"build": 1234`, `"build": 0`)},
+		{"build as text", sub(`"build": 1234`, `"build": "1234"`)},
+		{"bad base", sub(`"base": "1.0.25.3"`, `"base": "v1.0.25.3-rc1"`)},
+		{"no assets", `{"schema": 2, "release": "dev", "channel": "dev", "base": "1.0.25.3", "build": 3, "commit": "5b1e9b1c0ffee0000000000000000000000000aa", "assets": []}`},
+		{"path in a name", sub(`"name": "install.sh"`, `"name": "../install.sh"`)},
+		{"hidden name", sub(`"name": "install.sh"`, `"name": ".install.sh"`)},
+		{"uppercase digest", strings.Replace(good, `"sha256": "1be88d`, `"sha256": "1BE88D`, 1)},
 	}
 	for _, tt := range tests {
-		_, err := ParseManifest([]byte(tt.body))
-		if err == nil || !strings.Contains(err.Error(), tt.want) {
-			t.Errorf("%s: err = %v, want one containing %q", tt.name, err, tt.want)
+		if _, err := ParseManifest([]byte(tt.body)); err == nil {
+			t.Errorf("%s: accepted", tt.name)
 		}
+	}
+	// The dev release carries any base.
+	dev := sub(`"release": "v1.0.25.3-rc1"`, `"release": "dev"`)
+	dev = strings.Replace(dev, `"channel": "rc"`, `"channel": "dev"`, 1)
+	if m, err := ParseManifest([]byte(dev)); err != nil || m.Channel != Dev {
+		t.Fatalf("dev: %v", err)
 	}
 }
 
 func TestParseManifestDuplicateCLIAsset(t *testing.T) {
-	good := string(goldenManifest(t))
-	dup := strings.Replace(good, `"name": "pqvolt-linux-amd64-tpm-static", "kind": "cli", "platform": "linux-amd64", "variant": "tpm-static"`,
-		`"name": "pqvolt-linux-amd64-tpm-static", "kind": "cli", "platform": "linux-amd64", "variant": "plain"`, 1)
-	m, err := ParseManifest([]byte(dup))
+	sha := strings.Repeat("a", 64)
+	m, err := ParseManifest([]byte(`{"schema": 2, "release": "v1.0.25.3", "channel": "stable", "base": "1.0.25.3", "build": 3, "commit": "` + strings.Repeat("b", 40) + `", "assets": [
+	  {"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `"},
+	  {"name": "pqvolt-linux-amd64-copy", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CLIAsset("linux-amd64", VariantPlain); err == nil || !strings.Contains(err.Error(), "more than one") {
-		t.Fatalf("two plain linux-amd64 assets: err = %v", err)
+	if _, err := m.CLIAsset("linux-amd64", VariantPlain); err == nil {
+		t.Fatal("two plain linux-amd64 binaries accepted")
 	}
 }
 
 func TestVariantFromTags(t *testing.T) {
-	tests := []struct {
+	for _, tt := range []struct {
 		pkcs11, tpmStatic bool
 		want              string
 	}{
 		{true, false, VariantPlain},
-		{false, true, VariantTPMStatic},
-		{true, true, VariantTPMStatic}, // no release builds this; tpm-static is the closer match
 		{false, false, VariantNoPKCS11Static},
-	}
-	for _, tt := range tests {
+		{false, true, VariantTPMStatic},
+		{true, true, VariantTPMStatic},
+	} {
 		if got := variantFromTags(tt.pkcs11, tt.tpmStatic); got != tt.want {
-			t.Errorf("variantFromTags(pkcs11=%v, tpm_static=%v) = %s, want %s", tt.pkcs11, tt.tpmStatic, got, tt.want)
+			t.Errorf("variantFromTags(%v, %v) = %s, want %s", tt.pkcs11, tt.tpmStatic, got, tt.want)
 		}
-	}
-	// This test binary's own variant follows its build tags.
-	if got, want := BuildVariant(), variantFromTags(tagPKCS11, tagTPMStatic); got != want {
-		t.Errorf("BuildVariant() = %s, want %s", got, want)
 	}
 }

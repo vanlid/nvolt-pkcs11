@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -24,13 +25,16 @@ const (
 	KindFile      = "file"
 )
 
-// Manifest is a release's release.json.
+// ManifestSchema is the release.json schema this pqvolt reads.
+const ManifestSchema = 2
+
+// Manifest is a release's release.json (schema 2): which release it is, the
+// build its binaries are (base, N, commit: for rc/stable the same as the dev
+// build they were promoted from) and every file with its sha256.
 type Manifest struct {
-	Schema  int
-	Version Version
-	Channel Channel
-	Family  Family
-	Commit  string
+	Release string  // the tag: v<base>-rc<M>, v<base>[-p11], or dev
+	Channel Channel // from the tag
+	Build   Build
 	Assets  []Asset
 }
 
@@ -45,41 +49,51 @@ type Asset struct {
 
 type manifestJSON struct {
 	Schema  int     `json:"schema"`
-	Version string  `json:"version"`
+	Release string  `json:"release"`
 	Channel string  `json:"channel"`
-	Family  string  `json:"family"`
-	Commit  string  `json:"commit,omitempty"`
+	Base    string  `json:"base"`
+	Build   int     `json:"build"`
+	Commit  string  `json:"commit"`
 	Assets  []Asset `json:"assets"`
 }
 
 var (
 	assetNameRE = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
 	sha256RE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	fullSHARE   = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
 // MaxManifestSize bounds the release.json download.
 const MaxManifestSize = 1 << 20
 
-// ParseManifest parses and checks a release.json: schema 1, a release
-// version whose channel and family match the stated ones, plain file names
-// and lowercase hex sha256 digests.
+// ParseManifest parses and checks a release.json: schema 2, a release tag
+// whose channel is the stated one and whose base is the build's base (the dev
+// release: any base), a full 40-hex commit, plain file names and lowercase
+// hex sha256 digests.
 func ParseManifest(b []byte) (*Manifest, error) {
 	var j manifestJSON
 	if err := json.Unmarshal(b, &j); err != nil {
 		return nil, fmt.Errorf("release.json: %w", err)
 	}
-	if j.Schema != 1 {
-		return nil, fmt.Errorf("release.json: schema %d is not supported (this pqvolt reads schema 1; update by hand with install.sh)", j.Schema)
+	if j.Schema != ManifestSchema {
+		return nil, fmt.Errorf("release.json: schema %d is not supported (this pqvolt reads schema %d; update by hand with install.sh)", j.Schema, ManifestSchema)
 	}
-	v, err := ParseVersion(j.Version)
+	ch, tagBase, ok := ParseTag(j.Release)
+	if !ok {
+		return nil, fmt.Errorf("release.json: release %q is not a pqvolt release tag", j.Release)
+	}
+	if Channel(j.Channel) != ch {
+		return nil, fmt.Errorf("release.json: channel %q does not match release %s (%s)", j.Channel, j.Release, ch)
+	}
+	if !fullSHARE.MatchString(j.Commit) {
+		return nil, fmt.Errorf("release.json: commit %q is not a full hex commit", j.Commit)
+	}
+	build, err := ParseBuild(j.Base, strconv.Itoa(j.Build), j.Commit)
 	if err != nil {
 		return nil, fmt.Errorf("release.json: %w", err)
 	}
-	if Channel(j.Channel) != v.Channel {
-		return nil, fmt.Errorf("release.json: channel %q does not match version %s (%s)", j.Channel, v, v.Channel)
-	}
-	if Family(j.Family) != v.Family() {
-		return nil, fmt.Errorf("release.json: family %q does not match version %s (%s)", j.Family, v, v.Family())
+	if ch != Dev && tagBase != build.Base {
+		return nil, fmt.Errorf("release.json: release %s is not of base v%s", j.Release, build.Base)
 	}
 	if len(j.Assets) == 0 {
 		return nil, fmt.Errorf("release.json: no assets")
@@ -92,7 +106,7 @@ func ParseManifest(b []byte) (*Manifest, error) {
 			return nil, fmt.Errorf("release.json: asset %s: sha256 %q is not 64 lowercase hex digits", a.Name, a.SHA256)
 		}
 	}
-	return &Manifest{Schema: j.Schema, Version: v, Channel: v.Channel, Family: v.Family(), Commit: j.Commit, Assets: j.Assets}, nil
+	return &Manifest{Release: j.Release, Channel: ch, Build: build, Assets: j.Assets}, nil
 }
 
 // CLIAsset is the CLI binary for platform (<goos>-<goarch>) and variant.
@@ -106,9 +120,9 @@ func (m *Manifest) CLIAsset(platform, variant string) (Asset, error) {
 	}
 	switch len(found) {
 	case 0:
-		return Asset{}, fmt.Errorf("release %s has no %s build for %s", m.Version, variant, platform)
+		return Asset{}, fmt.Errorf("release %s has no %s build for %s", m.Release, variant, platform)
 	case 1:
 		return found[0], nil
 	}
-	return Asset{}, fmt.Errorf("release %s lists more than one %s build for %s", m.Version, variant, platform)
+	return Asset{}, fmt.Errorf("release %s lists more than one %s build for %s", m.Release, variant, platform)
 }

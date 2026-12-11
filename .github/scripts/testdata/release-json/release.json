@@ -1,8 +1,9 @@
 {
-  "schema": 1,
-  "version": "v1.0.25.3-rc1",
+  "schema": 2,
+  "release": "v1.0.25.3-rc1",
   "channel": "rc",
-  "family": "release",
+  "base": "1.0.25.3",
+  "build": 1234,
   "commit": "5b1e9b1c0ffee0000000000000000000000000aa",
   "assets": [
     {"name": "install.sh", "kind": "installer", "sha256": "1be88d769677d34dc66d6227d8a754e940f9eb2ac4d2f0f7306815fa25db6e49"},

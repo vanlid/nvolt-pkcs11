@@ -17,34 +17,55 @@ import (
 	"github.com/iluxav/nvolt/internal/selfupdate"
 )
 
+// testRelease is one release for releaseServer: tag, base and build number
+// (the commit is derived from the build number).
+type testRelease struct {
+	tag, base string
+	n         int
+}
+
+func testCommit(n int) string { return fmt.Sprintf("%040x", n) }
+
+// okVerifier accepts every attestation and records what was asked.
+type okVerifier struct{ refs []string }
+
+func (v *okVerifier) Verify(_ context.Context, _ string, w selfupdate.Want) error {
+	v.refs = append(v.refs, w.Ref)
+	return nil
+}
+
+type noVerifier struct{}
+
+func (noVerifier) Verify(context.Context, string, selfupdate.Want) error {
+	return fmt.Errorf("%w (test)", selfupdate.ErrNotAttested)
+}
+
 // releaseServer serves a GitHub releases API and the release files, with one
-// CLI binary (for this test's platform and variant) per release.
-func releaseServer(t *testing.T, versions ...string) (*selfupdate.GitHub, map[string][]byte) {
+// CLI binary (for this test's platform and variant) per release; the same
+// build number gives the same bytes (build once, promote).
+func releaseServer(t *testing.T, rels ...testRelease) *selfupdate.GitHub {
 	t.Helper()
 	files := map[string][]byte{}
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	var rels []string
-	for _, v := range versions {
-		bin := []byte("binary " + v)
+	var list []string
+	for _, r := range rels {
+		bin := []byte(fmt.Sprintf("binary build %d", r.n))
 		sum := sha256.Sum256(bin)
-		vv, err := selfupdate.ParseVersion(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rj := fmt.Sprintf(`{"schema": 1, "version": %q, "channel": %q, "family": %q, "assets": [
+		ch, _, _ := selfupdate.ParseTag(r.tag)
+		rj := fmt.Sprintf(`{"schema": 2, "release": %q, "channel": %q, "base": %q, "build": %d, "commit": %q, "assets": [
 		  {"name": "pqvolt-test", "kind": "cli", "platform": %q, "variant": %q, "sha256": %q}]}`,
-			v, vv.Channel, vv.Family(), selfupdate.Platform(), selfupdate.BuildVariant(), hex.EncodeToString(sum[:]))
-		base := srv.URL + "/pqvolt/pqvolt/releases/download/" + v + "/"
-		files["/pqvolt/pqvolt/releases/download/"+v+"/pqvolt-test"] = bin
-		files["/pqvolt/pqvolt/releases/download/"+v+"/release.json"] = []byte(rj)
-		rels = append(rels, fmt.Sprintf(`{"tag_name": %q, "name": %q, "html_url": "https://github.com/pqvolt/pqvolt/releases/tag/%s",
+			r.tag, ch, r.base, r.n, testCommit(r.n), selfupdate.Platform(), selfupdate.BuildVariant(), hex.EncodeToString(sum[:]))
+		base := srv.URL + "/pqvolt/pqvolt/releases/download/" + r.tag + "/"
+		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/pqvolt-test"] = bin
+		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/release.json"] = []byte(rj)
+		list = append(list, fmt.Sprintf(`{"tag_name": %q, "name": %q, "html_url": "https://github.com/pqvolt/pqvolt/releases/tag/%s",
 		  "assets": [{"name": "release.json", "browser_download_url": %q}, {"name": "pqvolt-test", "browser_download_url": %q}]}`,
-			v, v, v, base+"release.json", base+"pqvolt-test"))
+			r.tag, r.tag, r.tag, base+"release.json", base+"pqvolt-test"))
 	}
 	mux.HandleFunc("/repos/pqvolt/pqvolt/releases", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("[" + strings.Join(rels, ",") + "]"))
+		_, _ = w.Write([]byte("[" + strings.Join(list, ",") + "]"))
 	})
 	mux.HandleFunc("/pqvolt/pqvolt/releases/download/", func(w http.ResponseWriter, r *http.Request) {
 		b, ok := files[r.URL.Path]
@@ -55,88 +76,164 @@ func releaseServer(t *testing.T, versions ...string) (*selfupdate.GitHub, map[st
 		_, _ = w.Write(b)
 	})
 	return &selfupdate.GitHub{API: srv.URL, Repo: "pqvolt/pqvolt", Client: srv.Client(),
-		DownloadPrefix: srv.URL + "/pqvolt/pqvolt/releases/download/"}, files
+		DownloadPrefix: srv.URL + "/pqvolt/pqvolt/releases/download/"}
 }
 
-func fakeExe(t *testing.T) string {
+var testReleases = []testRelease{
+	{"v1.0.25.2-p11", "1.0.25.2", 10},
+	{"v1.0.25.3-rc1", "1.0.25.3", 20},
+	{"dev", "1.0.25.3", 30},
+}
+
+func fakeExe(t *testing.T, name string) string {
 	t.Helper()
-	exe := filepath.Join(t.TempDir(), "pqvolt")
+	exe := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return exe
 }
 
-func TestSelfUpdateCheck(t *testing.T) {
-	gh, _ := releaseServer(t, "v1.0.25.2-p11", "v1.0.25.3-rc1")
-	exe := fakeExe(t)
+// opts: a build-5 binary of base 1.0.25.1 installed as name, its own home.
+func suOpts(t *testing.T, gh *selfupdate.GitHub, name string) selfUpdateOptions {
+	t.Helper()
+	return selfUpdateOptions{base: "v1.0.25.1", build: "5", commit: testCommit(5), source: gh,
+		verifier: &okVerifier{}, exe: fakeExe(t, name), home: t.TempDir()}
+}
+
+func TestSelfUpdateCheckAndChannelSetting(t *testing.T) {
+	gh := releaseServer(t, testReleases...)
+	o := suOpts(t, gh, "pqvolt")
+	o.check = true
 	var out bytes.Buffer
-	code, err := runSelfUpdate(context.Background(), &out, selfUpdateOptions{
-		current: "v1.0.25.1-p11", check: true, source: gh, exe: exe,
-	})
+	code, err := runSelfUpdate(context.Background(), &out, o)
 	if err != nil || code != selfUpdateExitAvailable {
 		t.Fatalf("code %d, err %v; output:\n%s", code, err, out.String())
 	}
-	for _, want := range []string{"v1.0.25.1-p11", "channel stable", "Update available: v1.0.25.2-p11", "pqvolt-test", "sha256"} {
+	for _, want := range []string{"v1.0.25.1 (build 5, g0000000)", "release family, channel stable",
+		"Update available: v1.0.25.2 (build 10, g0000000), release v1.0.25.2-p11", "pqvolt-test", "sha256"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
 	}
-	if b, _ := os.ReadFile(exe); string(b) != "old" {
+	if b, _ := os.ReadFile(o.exe); string(b) != "old" {
 		t.Fatal("--check replaced the binary")
 	}
 
+	// --channel rc is saved for this machine...
 	out.Reset()
-	code, err = runSelfUpdate(context.Background(), &out, selfUpdateOptions{
-		current: "v1.0.25.1-p11", channel: "rc", check: true, source: gh, exe: exe,
-	})
-	if err != nil || code != selfUpdateExitAvailable || !strings.Contains(out.String(), "Update available: v1.0.25.3-rc1") {
+	o.channel = "rc"
+	code, err = runSelfUpdate(context.Background(), &out, o)
+	if err != nil || code != selfUpdateExitAvailable || !strings.Contains(out.String(), "Channel set to rc for this machine") ||
+		!strings.Contains(out.String(), "release v1.0.25.3-rc1") {
 		t.Fatalf("--channel rc: code %d, err %v; output:\n%s", code, err, out.String())
 	}
-
+	if b, err := os.ReadFile(filepath.Join(o.home, selfUpdateConfigFile)); err != nil || !strings.Contains(string(b), `"rc"`) {
+		t.Fatalf("setting file: %q %v", b, err)
+	}
+	// ...and kept on the next run.
 	out.Reset()
-	code, err = runSelfUpdate(context.Background(), &out, selfUpdateOptions{
-		current: "v1.0.25.2-p11", check: true, source: gh, exe: exe,
-	})
+	o.channel = ""
+	if _, err := runSelfUpdate(context.Background(), &out, o); err != nil || !strings.Contains(out.String(), "channel rc") ||
+		!strings.Contains(out.String(), "release v1.0.25.3-rc1") {
+		t.Fatalf("kept setting: %v\n%s", err, out.String())
+	}
+	// Back to stable.
+	out.Reset()
+	o.channel = "stable"
+	if _, err := runSelfUpdate(context.Background(), &out, o); err != nil || !strings.Contains(out.String(), "release v1.0.25.2-p11") {
+		t.Fatalf("back to stable: %v\n%s", err, out.String())
+	}
+
+	// The same build is up to date.
+	out.Reset()
+	o.base, o.build, o.commit, o.channel = "v1.0.25.2", "10", testCommit(10), ""
+	code, err = runSelfUpdate(context.Background(), &out, o)
 	if err != nil || code != 0 || !strings.Contains(out.String(), "up to date") {
 		t.Fatalf("up to date: code %d, err %v; output:\n%s", code, err, out.String())
 	}
 }
 
-func TestSelfUpdateApply(t *testing.T) {
-	gh, _ := releaseServer(t, "v1.0.25.2-p11")
-	exe := fakeExe(t)
+// The family comes from the install name: pqvolt-dev follows dev only and
+// takes no channel setting; the nvolt alias is the release family.
+func TestSelfUpdateFamilyFromInstallName(t *testing.T) {
+	gh := releaseServer(t, testReleases...)
+	o := suOpts(t, gh, "pqvolt-dev")
+	o.check = true
 	var out bytes.Buffer
-	code, err := runSelfUpdate(context.Background(), &out, selfUpdateOptions{
-		current: "v1.0.25.1-p11", source: gh, exe: exe,
-	})
+	if code, err := runSelfUpdate(context.Background(), &out, o); err != nil || code != selfUpdateExitAvailable ||
+		!strings.Contains(out.String(), "dev family, channel dev") || !strings.Contains(out.String(), "release dev") {
+		t.Fatalf("dev: %d %v\n%s", code, err, out.String())
+	}
+	o.channel = "rc"
+	if _, err := runSelfUpdate(context.Background(), &bytes.Buffer{}, o); err == nil || !strings.Contains(err.Error(), "follows the dev builds") {
+		t.Fatalf("--channel on pqvolt-dev: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(o.home, selfUpdateConfigFile)); err == nil {
+		t.Fatal("setting saved for pqvolt-dev")
+	}
+
+	o = suOpts(t, gh, "nvolt")
+	o.check = true
+	out.Reset()
+	if _, err := runSelfUpdate(context.Background(), &out, o); err != nil || !strings.Contains(out.String(), "release v1.0.25.2-p11") {
+		t.Fatalf("nvolt: %v\n%s", err, out.String())
+	}
+}
+
+func TestSelfUpdateApply(t *testing.T) {
+	gh := releaseServer(t, testReleases...)
+	o := suOpts(t, gh, "pqvolt")
+	v := &okVerifier{}
+	o.verifier = v
+	var out bytes.Buffer
+	code, err := runSelfUpdate(context.Background(), &out, o)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d, err %v; output:\n%s", code, err, out.String())
 	}
-	if b, _ := os.ReadFile(exe); string(b) != "binary v1.0.25.2-p11" {
+	if b, _ := os.ReadFile(o.exe); string(b) != "binary build 10" {
 		t.Fatalf("exe = %q", b)
 	}
-	if !strings.Contains(out.String(), "Updated pqvolt v1.0.25.1-p11 -> v1.0.25.2-p11") {
+	if !strings.Contains(out.String(), "Updated pqvolt v1.0.25.1 (build 5, g0000000) -> v1.0.25.2 (build 10, g0000000)") {
 		t.Errorf("output:\n%s", out.String())
+	}
+	// release.json attested by the tag's run, the binary by develop.
+	if strings.Join(v.refs, ",") != "refs/tags/v1.0.25.2-p11,"+selfupdate.DevelopRef {
+		t.Fatalf("verified %v", v.refs)
 	}
 }
 
 func TestSelfUpdateRefusals(t *testing.T) {
-	gh, _ := releaseServer(t, "v1.0.25.2-p11")
+	gh := releaseServer(t, testReleases...)
 	for _, tt := range []struct {
 		name string
-		opts selfUpdateOptions
+		edit func(o *selfUpdateOptions)
 		want string
 	}{
-		{"local build", selfUpdateOptions{current: "dev"}, "local build"},
-		{"cross family", selfUpdateOptions{current: "v1.0.25.1-p11", channel: "dev"}, "never crosses families"},
-		{"unknown channel", selfUpdateOptions{current: "v1.0.25.1-p11", channel: "nightly"}, "unknown channel"},
+		{"local build", func(o *selfUpdateOptions) { o.base, o.build, o.commit = "dev", "", "" }, "local build"},
+		{"stamped base without build", func(o *selfUpdateOptions) { o.build = "" }, "local build"},
+		{"unknown channel", func(o *selfUpdateOptions) { o.channel = "nightly" }, "unknown channel"},
+		{"dev is not a setting", func(o *selfUpdateOptions) { o.channel = "dev" }, "unknown channel"},
+		{"unknown install name", func(o *selfUpdateOptions) { o.exe = fakeExe(t, "pqvolt-linux-amd64") }, "installed as"},
+		{"no attestation", func(o *selfUpdateOptions) { o.verifier = noVerifier{} }, "no valid build attestation"},
 	} {
-		tt.opts.source, tt.opts.exe = gh, fakeExe(t)
-		_, err := runSelfUpdate(context.Background(), &bytes.Buffer{}, tt.opts)
+		o := suOpts(t, gh, "pqvolt")
+		tt.edit(&o)
+		_, err := runSelfUpdate(context.Background(), &bytes.Buffer{}, o)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.want)
 		}
+		if b, _ := os.ReadFile(o.exe); string(b) != "old" {
+			t.Errorf("%s: binary replaced", tt.name)
+		}
+	}
+	// A broken setting file is an error, not a silent stable.
+	o := suOpts(t, gh, "pqvolt")
+	if err := os.WriteFile(filepath.Join(o.home, selfUpdateConfigFile), []byte(`{"channel":"beta"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSelfUpdate(context.Background(), &bytes.Buffer{}, o); err == nil || !strings.Contains(err.Error(), "beta") {
+		t.Fatalf("broken setting: %v", err)
 	}
 }
 
@@ -144,14 +241,14 @@ func TestSelfUpdateNotWritable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can write anywhere")
 	}
-	gh, _ := releaseServer(t, "v1.0.25.2-p11")
-	exe := fakeExe(t)
-	dir := filepath.Dir(exe)
+	gh := releaseServer(t, testReleases...)
+	o := suOpts(t, gh, "pqvolt")
+	dir := filepath.Dir(o.exe)
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	_, err := runSelfUpdate(context.Background(), &bytes.Buffer{}, selfUpdateOptions{current: "v1.0.25.1-p11", source: gh, exe: exe})
+	_, err := runSelfUpdate(context.Background(), &bytes.Buffer{}, o)
 	if !errors.Is(err, selfupdate.ErrNotWritable) || !strings.Contains(err.Error(), "sudo") {
 		t.Fatalf("err = %v", err)
 	}
@@ -165,6 +262,19 @@ func TestSelfUpdateRegistered(t *testing.T) {
 	for _, f := range []string{"check", "channel"} {
 		if c.Flags().Lookup(f) == nil {
 			t.Errorf("self-update has no --%s", f)
+		}
+	}
+}
+
+func TestDisplayVersion(t *testing.T) {
+	c := "a6e3fe5892ec631096c3614044d92bdb8ddd169c"
+	for _, tc := range [][4]string{
+		{"v1.0.25.3", "1234", c, "v1.0.25.3 (build 1234, ga6e3fe5)"},
+		{"dev", "", "", "dev"},
+		{"v1.0.25.3", "", "", "v1.0.25.3"},
+	} {
+		if got := displayVersion(tc[0], tc[1], tc[2]); got != tc[3] {
+			t.Errorf("displayVersion%q = %q", tc[:3], got)
 		}
 	}
 }

@@ -1,15 +1,24 @@
 // Package selfupdate implements `pqvolt self-update`: which GitHub release a
-// running pqvolt may move to (channels and families, ledger "rc3 item 1"),
-// the release.json each release publishes (.github/scripts/release-json.sh),
-// the GitHub releases client, the download with sha256 verification and the
-// in-place replacement of the running binary.
+// running pqvolt may move to, the release.json each release publishes
+// (.github/scripts/release-json.sh), the GitHub releases client, the
+// attestation check (sigstore-go), the download with sha256 verification and
+// the in-place replacement of the running binary.
 //
-// Rules (the same for the CLI and the apps):
-//   - channels stable, rc, dev; families release (stable + rc) and dev
-//   - stable -> newer stable (opt-in: include release candidates)
-//   - rc     -> newer rc or the matching (or any newer) stable
-//   - dev    -> newer dev only
-//   - never across families, never a downgrade, never the same version
+// Build once, promote (user ruling 2026-12-11, "Both in rc1"): a binary is
+// built once, on develop, and an rc or stable release re-publishes the same
+// bytes. So a binary carries no channel. It carries its build identity
+//
+//	v<base> (build <N>, g<commit>)
+//
+// with N the commit count of the built commit (same commit = same N). What a
+// binary follows comes from outside the bytes:
+//   - family from its install name: pqvolt (and the nvolt alias) = release,
+//     pqvolt-dev = dev; families never mix;
+//   - channel, release family only: a per-machine setting, stable (default)
+//     or rc (= release candidates and stables). The dev family follows dev.
+//
+// A binary updates only to a strictly higher (base, N) in a release of a
+// channel it follows: never a downgrade, and the same build is up to date.
 package selfupdate
 
 import (
@@ -19,7 +28,7 @@ import (
 	"strings"
 )
 
-// Channel is a release channel.
+// Channel is the kind of a release: stable, rc or the rolling dev release.
 type Channel string
 
 const (
@@ -28,9 +37,8 @@ const (
 	Dev    Channel = "dev"
 )
 
-// Family groups channels that may update into each other. The release family
-// (stable + rc) and the dev family never mix: the dev apps have their own app
-// ID and signing key, and a dev CLI follows dev builds only.
+// Family groups the binaries that update into each other. It comes from the
+// install name, never from the binary.
 type Family string
 
 const (
@@ -38,93 +46,94 @@ const (
 	FamilyDev     Family = "dev"
 )
 
-// Family of a channel.
-func (c Channel) Family() Family {
-	if c == Dev {
-		return FamilyDev
-	}
-	return FamilyRelease
+// Build is a binary's (or a release's) build identity.
+type Build struct {
+	base   []int
+	Base   string // "1.0.25.3"
+	N      int    // commit count of the built commit
+	Commit string // full or short hex commit
 }
 
-// Version is a parsed pqvolt release version, as release.yml computes it:
-//
-//	v<N>(.<N>)*                       stable (upstream-style, no suffix)
-//	v<N>(.<N>)*-p11                   stable
-//	v<N>(.<N>)*-rc<M>                 release candidate M
-//	v<N>(.<N>)*-dev.<commits>.g<sha>  dev build, <commits> after the base tag
-type Version struct {
-	raw        string
-	nums       []int
-	Channel    Channel
-	rc         int
-	devCommits int
-}
+var (
+	baseRE   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+	commitRE = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+)
 
-var versionRE = regexp.MustCompile(`^v([0-9]+(?:\.[0-9]+)*)(?:-(p11|rc([0-9]+)|dev\.([0-9]+)\.g[0-9a-f]+))?$`)
-
-// ParseVersion parses a release version. A local build ("dev") or any other
-// format is an error.
-func ParseVersion(s string) (Version, error) {
-	m := versionRE.FindStringSubmatch(s)
-	if m == nil {
-		return Version{}, fmt.Errorf("%q is not a pqvolt release version (v<N>.<N>... with -p11, -rc<N> or -dev.<n>.g<sha>)", s)
+// ParseBuild checks a build identity: base "1.0.25.3" (a leading "v" is
+// accepted), N as decimal text, commit as hex (a leading "g" is accepted).
+// An unstamped local build (base "dev") is an error.
+func ParseBuild(base, n, commit string) (Build, error) {
+	base = strings.TrimPrefix(base, "v")
+	if !baseRE.MatchString(base) {
+		return Build{}, fmt.Errorf("version %q is not a release base (v<N>.<N>...)", base)
 	}
-	v := Version{raw: s, Channel: Stable}
-	for _, p := range strings.Split(m[1], ".") {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return Version{}, fmt.Errorf("version %q: %w", s, err)
-		}
-		v.nums = append(v.nums, n)
-	}
+	b := Build{Base: base, Commit: strings.TrimPrefix(commit, "g")}
 	var err error
-	switch {
-	case m[3] != "":
-		v.Channel = RC
-		v.rc, err = strconv.Atoi(m[3])
-	case m[4] != "":
-		v.Channel = Dev
-		v.devCommits, err = strconv.Atoi(m[4])
+	if b.base, err = parseBase(base); err != nil {
+		return Build{}, err
 	}
-	if err != nil {
-		// Fail closed: an out-of-range number must not read as 0.
-		return Version{}, fmt.Errorf("version %q: %w", s, err)
+	if b.N, err = strconv.Atoi(n); err != nil || b.N <= 0 || strconv.Itoa(b.N) != n {
+		return Build{}, fmt.Errorf("build number %q is not a positive decimal", n)
 	}
-	return v, nil
+	if !commitRE.MatchString(b.Commit) {
+		return Build{}, fmt.Errorf("commit %q is not a hex commit", commit)
+	}
+	return b, nil
 }
 
-func (v Version) String() string { return v.raw }
+// String is the version as `pqvolt --version` shows it.
+func (b Build) String() string {
+	c := b.Commit
+	if len(c) > 7 {
+		c = c[:7]
+	}
+	return fmt.Sprintf("v%s (build %d, g%s)", b.Base, b.N, c)
+}
 
-// Family of the version's channel.
-func (v Version) Family() Family { return v.Channel.Family() }
+func parseBase(base string) ([]int, error) {
+	if !baseRE.MatchString(base) {
+		return nil, fmt.Errorf("version %q is not a release base (v<N>.<N>...)", base)
+	}
+	var out []int
+	for _, p := range strings.Split(base, ".") {
+		x, err := strconv.Atoi(p)
+		if err != nil {
+			return nil, fmt.Errorf("version %q: %w", base, err)
+		}
+		out = append(out, x)
+	}
+	return out, nil
+}
 
-// Compare orders two versions: -1, 0 or 1. The numeric base compares first
-// (missing parts count as 0, so v1.0.25 == v1.0.25.0 < v1.0.25.1). On the same
-// base: an rc sorts before the stable (rc1 < rc2 < stable), dev builds by their
-// commit count. Versions of different families are only ever compared by
-// callers that filtered by family first; there the channel rank decides
-// (dev < rc < stable), which is arbitrary but total.
-func Compare(a, b Version) int {
-	n := len(a.nums)
-	if len(b.nums) > n {
-		n = len(b.nums)
+// compareBase orders bases (missing parts count as 0).
+func compareBase(a, b []int) int {
+	n := len(a)
+	if len(b) > n {
+		n = len(b)
 	}
 	for i := 0; i < n; i++ {
-		x, y := at(a.nums, i), at(b.nums, i)
-		if x != y {
+		if x, y := at(a, i), at(b, i); x != y {
 			return sign(x - y)
 		}
 	}
-	if ra, rb := rank(a.Channel), rank(b.Channel); ra != rb {
-		return sign(ra - rb)
-	}
-	switch a.Channel {
-	case RC:
-		return sign(a.rc - b.rc)
-	case Dev:
-		return sign(a.devCommits - b.devCommits)
-	}
 	return 0
+}
+
+// Compare orders builds by base, then by N.
+func Compare(a, b Build) int {
+	if c := compareBase(a.base, b.base); c != 0 {
+		return c
+	}
+	return sign(a.N - b.N)
+}
+
+// SameCommit reports whether a and b name the same commit (one may be the
+// short form of the other, at least 7 digits).
+func SameCommit(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return len(a) >= 7 && strings.HasPrefix(b, a)
 }
 
 func at(s []int, i int) int {
@@ -132,16 +141,6 @@ func at(s []int, i int) int {
 		return s[i]
 	}
 	return 0
-}
-
-func rank(c Channel) int {
-	switch c {
-	case Dev:
-		return 0
-	case RC:
-		return 1
-	}
-	return 2
 }
 
 func sign(x int) int {
@@ -152,4 +151,27 @@ func sign(x int) int {
 		return 1
 	}
 	return 0
+}
+
+// DevTag is the tag of the rolling dev release.
+const DevTag = "dev"
+
+var (
+	rcTagRE     = regexp.MustCompile(`^v([0-9]+(?:\.[0-9]+)*)-rc([1-9][0-9]*)$`)
+	stableTagRE = regexp.MustCompile(`^v([0-9]+(?:\.[0-9]+)*)(?:-p11)?$`)
+)
+
+// ParseTag returns a release tag's channel and base ("" for dev):
+// v<base>-rc<M> = rc, v<base> or v<base>-p11 = stable, dev = the dev release.
+func ParseTag(tag string) (Channel, string, bool) {
+	if tag == DevTag {
+		return Dev, "", true
+	}
+	if m := rcTagRE.FindStringSubmatch(tag); m != nil {
+		return RC, m[1], true
+	}
+	if m := stableTagRE.FindStringSubmatch(tag); m != nil {
+		return Stable, m[1], true
+	}
+	return "", "", false
 }

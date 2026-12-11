@@ -6,13 +6,34 @@ import (
 	"path/filepath"
 
 	"github.com/iluxav/nvolt/internal/keyprovider"
+	"github.com/iluxav/nvolt/internal/selfupdate"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
 )
 
+// Build stamps (release.yml sets them with -ldflags -X): version is the
+// release base (v1.0.25.3), buildNumber the commit count of the built
+// commit, buildCommit its full hash. The binary carries no channel (build once,
+// promote): `pqvolt --version` shows "v1.0.25.3 (build 1234, gabc1234)"; an
+// unstamped local build shows "dev".
 var (
-	version = "dev"
+	version     = "dev"
+	buildNumber = ""
+	buildCommit = ""
+)
+
+// displayVersion is the version string `pqvolt --version` prints.
+func displayVersion(base, n, c string) string {
+	if b, err := selfupdate.ParseBuild(base, n, c); err == nil {
+		return b.String()
+	}
+	return base
+}
+
+func versionString() string { return displayVersion(version, buildNumber, buildCommit) }
+
+var (
 	verbose bool
 	debug   bool
 	quiet   bool
@@ -30,7 +51,6 @@ the nvolt command name is kept as an alias of pqvolt.
 All data lives in Git repositories, with encryption/decryption happening
 locally using per-machine keypairs. Access control is cryptographically
 enforced through wrapped key files.`,
-	Version: version,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		// Disable colors if requested
 		if noColor {
@@ -74,7 +94,7 @@ enforced through wrapped key files.`,
 	},
 	Run: func(cmd *cobra.Command, args []string) {
 		// Show logo when running without subcommand
-		ui.PrintLogoWithVersion(version)
+		ui.PrintLogoWithVersion(versionString())
 		cmd.Help()
 	},
 }
@@ -112,6 +132,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&quiet, "quiet", "q", false, "Suppress all output except errors")
 	rootCmd.PersistentFlags().BoolVar(&noColor, "no-color", false, "Disable colored output")
 
+	rootCmd.Version = versionString()
 	// Custom version template with logo
 	rootCmd.SetVersionTemplate(`{{with .Name}}{{printf "%s " .}}{{end}}{{printf "%s" .Version}}
 `)
@@ -121,7 +142,7 @@ func init() {
 		Use:   "version",
 		Short: "Print the version number",
 		Run: func(cmd *cobra.Command, args []string) {
-			ui.PrintLogoWithVersion(version)
+			ui.PrintLogoWithVersion(versionString())
 		},
 	}
 	rootCmd.AddCommand(versionCmd)

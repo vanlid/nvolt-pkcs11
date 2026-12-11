@@ -2,73 +2,60 @@ package selfupdate
 
 import (
 	"fmt"
-	"sort"
+	"path/filepath"
+	"strings"
 )
 
-// FollowChannel is the channel a binary of version current follows: flag
-// when set (--channel), else the binary's own channel. Within the release
-// family stable and rc are a per-machine choice (stable + "include release
-// candidates" = rc); the dev family is dev only. Crossing families is refused.
-func FollowChannel(current Version, flag string) (Channel, error) {
-	if flag == "" {
-		return current.Channel, nil
+// Install names.
+const (
+	NameRelease = "pqvolt"
+	NameAlias   = "nvolt" // install.sh's alias of pqvolt
+	NameDev     = "pqvolt-dev"
+)
+
+// FamilyOf is the family of a binary installed at path (its base name, .exe
+// dropped, case-insensitive): pqvolt and nvolt = release, pqvolt-dev = dev.
+// Any other name is refused: self-update cannot tell what it should follow.
+func FamilyOf(path string) (Family, error) {
+	name := strings.ToLower(filepath.Base(path))
+	name = strings.TrimSuffix(name, ".exe")
+	switch name {
+	case NameRelease, NameAlias:
+		return FamilyRelease, nil
+	case NameDev:
+		return FamilyDev, nil
 	}
-	c := Channel(flag)
-	switch c {
-	case Stable, RC, Dev:
-	default:
-		return "", fmt.Errorf("unknown channel %q (stable, rc or dev)", flag)
-	}
-	if c.Family() != current.Family() {
-		return "", fmt.Errorf("channel %s is in the %s family, this pqvolt (%s) is in the %s family; self-update never crosses families (install the other build with install.sh)",
-			c, c.Family(), current, current.Family())
-	}
-	return c, nil
+	return "", fmt.Errorf("this binary is installed as %q; self-update needs the name %s (releases) or %s (dev builds), as install.sh installs them",
+		filepath.Base(path), NameRelease, NameDev)
 }
 
-// Allowed reports whether a binary of version current that follows channel
-// follow may update to cand: same family, a channel the follow setting takes,
-// and strictly newer.
-func Allowed(current Version, follow Channel, cand Version) bool {
-	if cand.Family() != current.Family() || follow.Family() != current.Family() {
-		return false
+// ParseChannelSetting checks a channel setting (release family only).
+func ParseChannelSetting(s string) (Channel, error) {
+	switch Channel(s) {
+	case Stable, RC:
+		return Channel(s), nil
 	}
-	switch follow {
-	case Stable:
-		if cand.Channel != Stable {
-			return false
-		}
-	case RC:
-		if cand.Channel != RC && cand.Channel != Stable {
-			return false
-		}
-	case Dev:
-		if cand.Channel != Dev {
-			return false
-		}
-	default:
-		return false
-	}
-	return Compare(cand, current) > 0
+	return "", fmt.Errorf("unknown channel %q: stable or rc (dev builds are installed as %s and follow dev)", s, NameDev)
 }
 
-// Ranked returns the allowed candidates, newest first.
-func Ranked(current Version, follow Channel, cands []Version) []Version {
-	var out []Version
-	for _, c := range cands {
-		if Allowed(current, follow, c) {
-			out = append(out, c)
-		}
+// Follows reports whether a binary of family fam with channel setting
+// setting takes releases of channel c: dev family = dev only; release family
+// = stable, plus rc when the setting is rc.
+func Follows(fam Family, setting, c Channel) bool {
+	switch fam {
+	case FamilyDev:
+		return c == Dev
+	case FamilyRelease:
+		return c == Stable || (c == RC && setting == RC)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return Compare(out[i], out[j]) > 0 })
-	return out
+	return false
 }
 
-// Pick returns the newest allowed candidate, if any.
-func Pick(current Version, follow Channel, cands []Version) (Version, bool) {
-	r := Ranked(current, follow, cands)
-	if len(r) == 0 {
-		return Version{}, false
+// Effective is the channel shown for a binary: dev for the dev family, else
+// the setting.
+func Effective(fam Family, setting Channel) Channel {
+	if fam == FamilyDev {
+		return Dev
 	}
-	return r[0], true
+	return setting
 }
