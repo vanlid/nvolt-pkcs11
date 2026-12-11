@@ -1,10 +1,14 @@
 package vaultops
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/iluxav/nvolt/pkg/core/signedfile"
 )
@@ -112,5 +116,39 @@ func TestSecretNeedsEnvSig(t *testing.T) {
 	f.write(lp, data)
 	if _, err := f.open().RevealSecret("prod", "API_KEY", f.mk); !errors.Is(err, ErrUnverified) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A7: the ciphertext is under HKDF(mk, "pqvolt/secret-key/v1"), not under mk.
+func TestSecretV3UsesDerivedKey(t *testing.T) {
+	mk := bytes.Repeat([]byte{0x07}, 32)
+	raw, err := SealSecretV3(mk, "", "prod", "K", "value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sec model.SecretV3
+	if err := json.Unmarshal(raw, &sec); err != nil {
+		t.Fatal(err)
+	}
+	ct, _ := base64.StdEncoding.DecodeString(sec.Data)
+	nonce, _ := base64.StdEncoding.DecodeString(sec.Nonce)
+	aad := secretAAD("", "prod", "K", sec.KeyID)
+	open := func(key []byte) error {
+		g, err := newGCM(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = g.Open(nil, nonce, ct, aad)
+		return err
+	}
+	if open(mk) == nil {
+		t.Fatal("secret opens with the raw master key")
+	}
+	sk, err := sign.SecretKeyFromMaster(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := open(sk); err != nil {
+		t.Fatalf("secret does not open with the derived key: %v", err)
 	}
 }

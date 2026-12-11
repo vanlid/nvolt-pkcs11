@@ -81,6 +81,7 @@ type EnvKeyVector struct {
 	EnvSeedB64   []byte         `json:"env_seed_b64"`
 	Public       sign.PublicKey `json:"public"`
 	MasterKeyID  string         `json:"master_key_id"`
+	SecretKeyB64 []byte         `json:"secret_key_b64"`
 }
 
 // VaultIDVector (kind "vault-id"): vault ID and short form of a root key.
@@ -304,6 +305,14 @@ func checkEnvKey(v *EnvKeyVector) error {
 	}
 	if id != v.MasterKeyID {
 		return mismatch("master_key_id")
+	}
+	sk, err := sign.SecretKeyFromMaster(v.MasterKeyB64)
+	if err != nil {
+		return err
+	}
+	defer clear(sk)
+	if !bytes.Equal(sk, v.SecretKeyB64) {
+		return mismatch("secret_key_b64")
 	}
 	return nil
 }

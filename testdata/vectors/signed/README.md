@@ -88,8 +88,9 @@ A public key `{ed25519, mldsa65}` is a 32-byte Ed25519 public key and a
 `fingerprint`; sign `message_b64` and check that the bytes equal `signature`, and that
 `signature` verifies.
 
-**`env-key`**: `master_key_b64`; check `env_seed_b64`, `public` (the key of that seed) and
-`master_key_id`.
+**`env-key`**: `master_key_b64`; check `env_seed_b64`, `public` (the key of that seed),
+`master_key_id` and `secret_key_b64` (HKDF-SHA256 label `pqvolt/secret-key/v1`: the AES-256-GCM key of the
+environment's secrets; the master key itself is never an AES key in a signed vault).
 
 **`vault-id`**: `root`; check `vault_id` and `short`.
 

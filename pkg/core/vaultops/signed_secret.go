@@ -1,6 +1,7 @@
 package vaultops
 
 import (
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -59,9 +60,20 @@ func staleSecretErr(key, label, have, current string) error {
 		key, label, id8(have), id8(current))
 }
 
-// SealSecretV3 encrypts value for a signed vault (AES-256-GCM, random 12-byte
-// nonce, AAD secretAAD, key_id = sign.MasterKeyID(mk)). The result is
-// unsigned.
+// secretGCM is AES-256-GCM under sign.SecretKeyFromMaster(mk) (review 25.4
+// A7: the master key is not used as the AES key itself).
+func secretGCM(mk []byte) (cipher.AEAD, error) {
+	sk, err := sign.SecretKeyFromMaster(mk)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(sk)
+	return newGCM(sk)
+}
+
+// SealSecretV3 encrypts value for a signed vault (AES-256-GCM under
+// sign.SecretKeyFromMaster(mk), random 12-byte nonce, AAD secretAAD, key_id =
+// sign.MasterKeyID(mk)). The result is unsigned.
 func SealSecretV3(mk []byte, project, env, key, value string) ([]byte, error) {
 	if err := checkSecretNames(project, env, key); err != nil {
 		return nil, err
@@ -70,7 +82,7 @@ func SealSecretV3(mk []byte, project, env, key, value string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	gcm, err := newGCM(mk)
+	gcm, err := secretGCM(mk)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +141,7 @@ func OpenSecretV3(data, mk []byte, project, env, key string) (string, error) {
 	if err1 != nil || err2 != nil {
 		return "", members.Unverified("signed vault: %s: malformed ciphertext", lp)
 	}
-	gcm, err := newGCM(mk)
+	gcm, err := secretGCM(mk)
 	if err != nil {
 		return "", err
 	}

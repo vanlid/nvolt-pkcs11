@@ -110,12 +110,17 @@ func genEnvKey(string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	sk, err := sign.SecretKeyFromMaster(masterKey)
+	if err != nil {
+		return nil, err
+	}
 	return &sv.EnvKeyVector{
-		Header:       header("env-key", sv.KindEnvKey, "Environment signing seed (HKDF-SHA256 label pqvolt/env-signing-seed/v1), its hybrid public key, and the master-key ID (HMAC-SHA256 of pqvolt/master-key-id/v1, first 32 hex characters) of the master key 32 x 0x01."),
+		Header:       header("env-key", sv.KindEnvKey, "Environment signing seed (HKDF-SHA256 label pqvolt/env-signing-seed/v1), its hybrid public key, the master-key ID (HMAC-SHA256 of pqvolt/master-key-id/v1, first 32 hex characters) and the secret encryption key (HKDF-SHA256 label pqvolt/secret-key/v1) of the master key 32 x 0x01."),
 		MasterKeyB64: masterKey,
 		EnvSeedB64:   seed,
 		Public:       k.Public(),
 		MasterKeyID:  id,
+		SecretKeyB64: sk,
 	}, nil
 }
 

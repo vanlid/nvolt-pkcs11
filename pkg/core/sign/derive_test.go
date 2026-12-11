@@ -126,3 +126,27 @@ func TestShortVaultID(t *testing.T) {
 		t.Fatalf("short %q", got)
 	}
 }
+
+// A7 (review 25.4): signed-vault secrets are encrypted with a key derived
+// from the master key, never with the master key itself.
+func TestSecretKeyFromMasterSeparate(t *testing.T) {
+	mk := fill(0x01)
+	sk, err := SecretKeyFromMaster(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := EnvSeedFromMaster(mk)
+	if len(sk) != 32 || bytes.Equal(sk, mk) || bytes.Equal(sk, seed) {
+		t.Fatal("secret key not separate from the master key and the env seed")
+	}
+	again, _ := SecretKeyFromMaster(mk)
+	if !bytes.Equal(sk, again) {
+		t.Fatal("not deterministic")
+	}
+	if !bytes.Equal(mk, fill(0x01)) {
+		t.Fatal("master key was modified")
+	}
+	if _, err := SecretKeyFromMaster(fill(0x01)[:31]); err == nil {
+		t.Fatal("short master key accepted")
+	}
+}

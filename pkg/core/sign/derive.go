@@ -14,6 +14,7 @@ const (
 	labelEnvSeed     = "pqvolt/env-signing-seed/v1"
 	labelMasterKeyID = "pqvolt/master-key-id/v1"
 	labelVaultID     = "pqvolt/vault-id/v1"
+	labelSecretKey   = "pqvolt/secret-key/v1"
 
 	masterKeySize = 32
 )
@@ -47,6 +48,18 @@ func EnvKeyFromMaster(masterKey []byte) (*PrivateKey, error) {
 	}
 	defer clear(seed)
 	return NewKeyFromSeed(seed)
+}
+
+// SecretKeyFromMaster derives the AES-256-GCM key for an environment's
+// signed-vault secrets: HKDF-SHA256(masterKey, salt nil,
+// "pqvolt/secret-key/v1"). The master key itself is never an AES key in a
+// signed vault (review 25.4 A7: one key per use; it also feeds the env
+// signing seed and MasterKeyID).
+func SecretKeyFromMaster(masterKey []byte) ([]byte, error) {
+	if len(masterKey) != masterKeySize {
+		return nil, errMasterKeyLen
+	}
+	return derive(masterKey, labelSecretKey)
 }
 
 // MasterKeyID identifies a master key without revealing it:
