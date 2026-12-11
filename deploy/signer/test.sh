@@ -41,6 +41,13 @@ else
   echo "  skip (actionlint not installed: brew install actionlint)"
 fi
 
+echo "== lint: signer scripts and test mocks (shellcheck, warnings and errors)"
+if command -v shellcheck >/dev/null; then
+  shellcheck -x -S warning bin/*.sh tests/mocks/* tests/run-tests.sh && echo "  ok   shellcheck"
+else
+  echo "  skip (shellcheck not installed: brew install shellcheck)"
+fi
+
 echo "== test suite (read-only root fs, tmpfs work dir, tests + release.yml mounted read-only)"
 docker run --rm --platform linux/amd64 --read-only --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /work:uid=10001,gid=10001,mode=0700,size=256m \

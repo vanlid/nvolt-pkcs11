@@ -155,25 +155,30 @@ release_main() {
   release_json_main
 }
 
-# verify_attested <file> <sha256>: built by $SIGNER_WORKFLOW of $REPO from
-# refs/tags/$tag on a GitHub-hosted runner (gh, then gh's JSON again). Never
-# sign when this fails.
+# verify_attested <file> <sha256> [<ref> [<commit>]]: built by
+# $SIGNER_WORKFLOW of $REPO from <ref> (default refs/tags/$tag) on a
+# GitHub-hosted runner, and with <commit>: from that very commit (gh, then the
+# exact-match check on gh's JSON). Never sign when this fails.
 verify_attested() {
-  local f=$1 fsha=$2 name; name=$(basename "$1")
+  local f=$1 fsha=$2 ref=${3:-refs/tags/$tag} commit=${4:-} name; name=$(basename "$1")
+  local dig=()
+  if [ -n "$commit" ]; then dig=(--source-digest "$commit"); fi
   if ! gh attestation verify "$f" --repo "$REPO" \
-       --signer-workflow "$REPO/$SIGNER_WORKFLOW" --source-ref "refs/tags/$tag" \
+       --signer-workflow "$REPO/$SIGNER_WORKFLOW" --source-ref "$ref" ${dig[@]+"${dig[@]}"} \
        --deny-self-hosted-runners --format json >"$w/att.json" 2>"$w/att.err"; then
     sed 's/^/  gh: /' "$w/att.err"
-    refuse "attestation verification failed for $name ($fsha): $(tr '\n' ' ' <"$w/att.err" | cut -c1-300)"
+    refuse "attestation verification failed for $name ($fsha, $ref${commit:+ at $commit}): $(tr '\n' ' ' <"$w/att.err" | cut -c1-300)"
   fi
-  # Defense in depth on gh's JSON (fails closed if the format ever changes).
-  if ! jq -e --arg ref "refs/tags/$tag" --arg repo "https://github.com/$REPO" \
-        --arg wf "https://github.com/$REPO/$SIGNER_WORKFLOW@refs/tags/$tag" --arg sha "$fsha" '
+  # Defense in depth on gh's JSON (fails closed if the format ever changes):
+  # gh's --signer-workflow is a regex prefix, so the exact URI is checked here.
+  if ! jq -e --arg ref "$ref" --arg repo "https://github.com/$REPO" \
+        --arg wf "https://github.com/$REPO/$SIGNER_WORKFLOW@$ref" --arg sha "$fsha" --arg commit "$commit" '
         length > 0 and all(.[]; .verificationResult as $v | $v.signature.certificate as $c |
           $c.sourceRepositoryRef == $ref and $c.sourceRepositoryURI == $repo and
           $c.buildSignerURI == $wf and $c.runnerEnvironment == "github-hosted" and
+          ($commit == "" or $c.sourceRepositoryDigest == $commit) and
           any($v.statement.subject[]; .digest.sha256 == $sha))' "$w/att.json" >/dev/null; then
-    refuse "attestation for $name ($fsha) does not name $REPO/$SIGNER_WORKFLOW@refs/tags/$tag on a GitHub-hosted runner"
+    refuse "attestation for $name ($fsha) does not name $REPO/$SIGNER_WORKFLOW@$ref${commit:+ at $commit} on a GitHub-hosted runner"
   fi
 }
 
@@ -258,33 +263,66 @@ apk_main() {
 # ---------------------------------------------------------------- release.json
 # release_json_main: user ruling 3 (2026-12-11), "use our own hybrid
 # signature". release.yml publishes a tag's release.json as
-# $UNSIGNED_JSON_ASSET (attested by the tag run). Here it is verified like the
-# APK (attestation for refs/tags/$tag, the release named $tag), the signed
-# APK of step 1 is added (name, sha256, size), and the result is published as
-# $JSON_ASSET with $JSON_SIG_ASSET, signed with the release key
-# ($RELEASE_KEY, in the data volume; `pqvolt release-key sign`, which signs
-# only a valid release.json). The key is used by a process that sees neither
-# the GitHub token nor the ntfy secrets. Signing is deterministic, so a pass
-# rebuilds both files from the attested input and uploads only when the
-# published ones differ (an earlier pass that died between uploads, or a
-# replaced file, is repaired; a repair is alerted).
+# $UNSIGNED_JSON_ASSET (attested by the tag run). The signer enforces "build
+# once, promote" itself (H1 of the rc1 review), never trusting the tag's own
+# workflow for it:
+#   - $UNSIGNED_JSON_ASSET is attested by $SIGNER_WORKFLOW at refs/tags/$tag
+#     AND at the commit its "commit" field names (sourceRepositoryDigest);
+#   - that commit is on develop (GitHub's compare: develop...commit is
+#     "behind" or "identical"); a commit only on another branch, dist
+#     included, has no develop build and is refused;
+#   - every cli, cli-alias and module asset it lists is downloaded from the
+#     release, has the listed sha256 and size, and is attested by
+#     $SIGNER_WORKFLOW at refs/heads/develop at that commit (the develop
+#     build), checked like the tag's files.
+# Then the signed APK of step 1 is added (name, sha256, size) and the result is
+# published as $JSON_ASSET with $JSON_SIG_ASSET, signed with the release key
+# ($RELEASE_KEY, in the data volume; `pqvolt release-key sign --release
+# $tag`, which signs only a valid release.json for $tag). The key is used by a
+# process that sees neither the GitHub token nor the ntfy secrets. Signing is
+# deterministic, so a pass rebuilds both files from the attested input and
+# uploads only when the published ones differ (an earlier pass that died
+# between uploads, or a replaced file, is repaired; a repair is alerted).
 release_json_main() {
   has "$UNSIGNED_JSON_ASSET" || { log "$tag: no $UNSIGNED_JSON_ASSET (released before release.json signing), nothing to sign"; return 0; }
   [ -f "$RELEASE_KEY" ] || {
     alert "$tag" "pqvolt signer error ($tag)" "release key $RELEASE_KEY is missing; $JSON_ASSET not signed (see README, release key)"
     exit 4
   }
-  mkdir -p "$w/rj" "$w/rjout" "$w/pub"
+  mkdir -p "$w/rj" "$w/rjout" "$w/pub" "$w/bin"
   gh release download "$tag" -R "$REPO" -p "$UNSIGNED_JSON_ASSET" -D "$w/rj"
-  local u="$w/rj/$UNSIGNED_JSON_ASSET" ush rel_in
+  local u="$w/rj/$UNSIGNED_JSON_ASSET" ush rel_in commit status
   [ -s "$u" ] || refuse "downloaded $UNSIGNED_JSON_ASSET is empty"
   ush=$(sha256 "$u")
-  verify_attested "$u" "$ush"
   rel_in=$(jq -r '.release // ""' "$u" 2>/dev/null) || refuse "$UNSIGNED_JSON_ASSET is not JSON"
   [ "$rel_in" = "$tag" ] || refuse "$UNSIGNED_JSON_ASSET is for release '$rel_in', not $tag"
+  commit=$(jq -r '.commit // ""' "$u")
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || refuse "$UNSIGNED_JSON_ASSET names no full commit ('$commit')"
+  verify_attested "$u" "$ush" "refs/tags/$tag" "$commit"
+  status=$(gh api "repos/$REPO/compare/develop...$commit" | jq -r '.status // ""') ||
+    refuse "cannot compare $commit with develop"
+  case $status in
+    behind | identical) ;;
+    *) refuse "$tag is at $commit, which is not on develop (compare develop...$commit: '$status'); only develop builds are promoted" ;;
+  esac
   if jq -e --arg n "$SIGNED_ASSET" 'any(.assets[]; .name == $n)' "$u" >/dev/null; then
     refuse "$UNSIGNED_JSON_ASSET already lists $SIGNED_ASSET"
   fi
+  # The develop build: every binary and module the release.json lists.
+  local name lsha lsize f nb=0
+  while IFS=$'\t' read -r name lsha lsize; do
+    [[ $name =~ ^[A-Za-z0-9._+-]+$ && $name != .* ]] || refuse "$UNSIGNED_JSON_ASSET lists a bad file name '$name'"
+    has "$name" || refuse "$UNSIGNED_JSON_ASSET lists $name, but the release has no such file"
+    gh release download "$tag" -R "$REPO" -p "$name" -D "$w/bin"
+    f="$w/bin/$name"
+    [ "$(sha256 "$f")" = "$lsha" ] && [ "$(stat -c %s "$f")" = "$lsize" ] ||
+      refuse "$name on $tag is not the file $UNSIGNED_JSON_ASSET lists (sha256 $lsha, $lsize bytes)"
+    verify_attested "$f" "$lsha" refs/heads/develop "$commit"
+    rm -f "$f"
+    nb=$((nb + 1))
+  done < <(jq -r '.assets[] | select(.kind == "cli" or .kind == "cli-alias" or .kind == "module") | [.name, .sha256, (.size | tostring)] | @tsv' "$u")
+  [ "$nb" -gt 0 ] || refuse "$UNSIGNED_JSON_ASSET lists no CLI binary or module"
+  log "$tag: $nb binaries/modules are the develop build of $commit (attested)"
   local add=()
   if [ -n "$signed_apk" ]; then add=(--add "$signed_apk"); fi
   env -u GH_TOKEN -u GITHUB_TOKEN -u NTFY_TOPIC -u PQVOLT_SIGNER_TOPIC -u NTFY_AUTH \
@@ -295,7 +333,7 @@ release_json_main() {
   local jsha; jsha=$(sha256 "$w/rjout/$JSON_ASSET")
 
   # Up to date already?
-  local had="" same=1 f
+  local had="" same=1
   for f in "$JSON_ASSET" "$JSON_SIG_ASSET"; do
     if has "$f"; then
       gh release download "$tag" -R "$REPO" -p "$f" -D "$w/pub"

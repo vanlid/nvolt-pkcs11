@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Mock gh for the signer tests. State: $MOCK_GH_DIR/releases/<tag>/{meta.json,assets/}.
 # Every call is appended to $MOCK_GH_DIR/calls.log (argv only).
-# Knobs: $MOCK_GH_DIR/attest.mode = ok | fail | wrongref ; $MOCK_GH_DIR/upload.fail (exists = uploads fail)
+# Knobs: $MOCK_GH_DIR/attest.mode = ok | fail | wrongref | wrongdigest | wrongwf ;
+#        attest.commit = the commit every file is attested at (default $MOCK_COMMIT);
+#        attest.ref.<file> = the only ref <file> is attested for (e.g. a CLI the tag run built);
+#        attest.fail.<file> (exists = <file> has no attestation);
+#        compare.status = GitHub's compare status of develop...<commit> (default behind);
+#        upload.fail (exists = uploads fail)
 set -euo pipefail
 D=${MOCK_GH_DIR:?}
 printf '%s\n' "$*" >>"$D/calls.log"
@@ -11,7 +16,10 @@ rel_json() { # tag
   jq --arg t "$t" --argjson assets "$(cd "$r/assets" && for f in *; do [ -e "$f" ] && jq -n --arg n "$f" '{name:$n}'; done | jq -s .)" \
      '. + {tag_name:$t, assets:$assets}' "$r/meta.json"
 }
+MOCK_COMMIT=5b1e9b1c0ffee0000000000000000000000000aa
 case "$1 $2" in
+  api\ repos/*/compare/*)
+    jq -n --arg s "$(cat "$D/compare.status" 2>/dev/null || echo behind)" '{status: $s, ahead_by: 0, behind_by: 3}' ;;
   "api --paginate")
     for r in "$D"/releases/*/; do [ -d "$r" ] || continue; rel_json "$(basename "$r")"; done | jq -s . ;;
   api\ repos/*)
@@ -30,17 +38,24 @@ case "$1 $2" in
     cp "$f" "$D/releases/$t/assets/"
     echo "UPLOAD $t $(basename "$f")" >>"$D/uploads.log" ;;
   "attestation verify")
-    f=$3; shift 3; ref=""; repo=""; wf=""
-    while [ $# -gt 0 ]; do case $1 in --source-ref) ref=$2; shift 2;; --repo) repo=$2; shift 2;; --signer-workflow) wf=$2; shift 2;; *) shift;; esac; done
+    f=$3; shift 3; ref=""; repo=""; wf=""; digest=""
+    while [ $# -gt 0 ]; do case $1 in --source-ref) ref=$2; shift 2;; --source-digest) digest=$2; shift 2;; --repo) repo=$2; shift 2;; --signer-workflow) wf=$2; shift 2;; *) shift;; esac; done
     mode=$(cat "$D/attest.mode" 2>/dev/null || echo ok)
+    n=$(basename "$f")
+    attested=$(cat "$D/attest.commit" 2>/dev/null || echo "$MOCK_COMMIT")
+    nomatch() { echo "Error: verifying with issuer \"sigstore.dev\": no matching attestations (mock: $1)" >&2; exit 1; }
+    [ "$mode" != fail ] && [ ! -e "$D/attest.fail.$n" ] || nomatch "no attestation"
+    if [ -e "$D/attest.ref.$n" ] && [ "$(cat "$D/attest.ref.$n")" != "$ref" ]; then nomatch "attested for $(cat "$D/attest.ref.$n")"; fi
+    if [ -n "$digest" ] && [ "$digest" != "$attested" ]; then nomatch "attested at $attested"; fi
     case $mode in
-      fail) echo "Error: verifying with issuer \"sigstore.dev\": no matching attestations (mock)" >&2; exit 1 ;;
       wrongref) ref=refs/heads/main ;;
+      wrongdigest) attested=0000000000000000000000000000000000000000 ;;
+      wrongwf) wf=${wf}2.yml ;;
     esac
     sha=$(sha256sum "$f" | cut -d' ' -f1)
-    jq -n --arg ref "$ref" --arg repo "https://github.com/$repo" --arg wf "https://github.com/${wf}@$ref" --arg sha "$sha" '
+    jq -n --arg ref "$ref" --arg repo "https://github.com/$repo" --arg wf "https://github.com/${wf}@$ref" --arg sha "$sha" --arg c "$attested" --arg n "$n" '
       [{verificationResult: {signature: {certificate: {sourceRepositoryRef: $ref, sourceRepositoryURI: $repo,
-        buildSignerURI: $wf, runnerEnvironment: "github-hosted", issuer: "https://token.actions.githubusercontent.com"}},
-        statement: {subject: [{name: "pqvolt-android-unsigned.apk", digest: {sha256: $sha}}]}}}]' ;;
+        sourceRepositoryDigest: $c, buildSignerURI: $wf, runnerEnvironment: "github-hosted", issuer: "https://token.actions.githubusercontent.com"}},
+        statement: {subject: [{name: $n, digest: {sha256: $sha}}]}}}]' ;;
   *) echo "mock gh: unsupported: $*" >&2; exit 2 ;;
 esac

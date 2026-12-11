@@ -20,6 +20,7 @@ TRIGGER=trigger-topic-must-not-appear-42
 AUTH=tk_ntfyauth_must_not_appear_5
 UNSIGNED=pqvolt-android-unsigned.apk
 SIGNED=pqvolt-android.apk
+COMMIT=5b1e9b1c0ffee0000000000000000000000000aa   # the fixtures' commit (= mocks/gh MOCK_COMMIT)
 REAL_CERT=c5b2c963c131ca64970578faa16302b930cd10a95d91ce0910fb88aa2b9ff65a
 
 pass=0 fail=0
@@ -179,7 +180,7 @@ mk_json() {
   local a; a=$(assets "$1")
   {
     printf '{"schema": 2, "release": "%s", "channel": "%s", "base": "%s", "build": 77, "commit": "%s", "assets": [' \
-      "$1" "$(case $1 in *-rc*) echo rc ;; *) echo stable ;; esac)" "$2" 5b1e9b1c0ffee0000000000000000000000000aa
+      "$1" "$(case $1 in *-rc*) echo rc ;; *) echo stable ;; esac)" "$2" "$COMMIT"
     local first=1 sum name
     while read -r sum name; do
       [ -n "$first" ] || printf ','
@@ -211,7 +212,10 @@ sha=$(sha256sum "$a/$SIGNED" | cut -d' ' -f1)
 check "release.json lists the signed APK (sha256, size)" jq -e --arg s "$sha" --argjson z "$(wc -c <"$a/$SIGNED")" \
   'any(.assets[]; .name == "pqvolt-android.apk" and .sha256 == $s and .size == $z and .kind == "app" and .variant == "signed")' "$a/release.json"
 check "release.json keeps release-unsigned.json's assets" test "$(jq '.assets | length' "$a/release.json")" = 3
-check "release-unsigned.json attested for the tag" grep -q -- "attestation verify .*release-unsigned.json .*--source-ref refs/tags/v1.0.25.2-rc2" "$MOCK_GH_DIR/calls.log"
+check "release-unsigned.json attested for the tag at its commit" grep -q -- "attestation verify .*release-unsigned.json .*--source-ref refs/tags/v1.0.25.2-rc2 --source-digest $COMMIT --deny-self-hosted-runners" "$MOCK_GH_DIR/calls.log"
+check "its commit checked to be on develop" grep -qx -- "api repos/test-org/test-repo/compare/develop...$COMMIT" "$MOCK_GH_DIR/calls.log"
+check "the CLI binary verified as the develop build of the commit" grep -q -- "attestation verify .*/pqvolt-linux-amd64 --repo test-org/test-repo --signer-workflow test-org/test-repo/.github/workflows/release.yml --source-ref refs/heads/develop --source-digest $COMMIT --deny-self-hosted-runners" "$MOCK_GH_DIR/calls.log"
+check "release-key sign told the expected release" grep -q -- "release-key sign --key .* --release v1.0.25.2-rc2 --from " "$MOCK_VAULT/calls.log"
 check "SHA256SUMS does not list release.json*" bash -c '! grep -q "release.json" "$0"' "$a/SHA256SUMS"
 check "ntfy 'release.json signed'" grep -q "pqvolt v1.0.25.2-rc2 release.json signed" "$MOCK_CURL_LOG"
 check "the release key never in logs" bash -c '! grep -qF "$0" "$1" "$2"' "$KEYSEED" "$T/out.log" "$MOCK_CURL_LOG"
@@ -253,6 +257,46 @@ reset   # no key generated
 mk_release v1.0.47; no_apk v1.0.47; mk_json v1.0.47 1.0.47
 run_once || true
 check "missing release key: error alert, nothing signed" bash -c 'test ! -e "$0/release.json" && grep -q "release key .* is missing" "$1"' "$(assets v1.0.47)" "$MOCK_CURL_LOG"
+
+echo "3f. build once, promote: the signer itself checks commit, develop and every binary (rc1 review H1)"
+# refused_json <tag> <what>: nothing signed, a refusal alert for <tag>
+refused_json() {
+  local a; a=$(assets "$1")
+  test ! -e "$a/release.json" && test ! -e "$a/release.json.sig" && grep -q "REFUSED $1" "$MOCK_CURL_LOG" &&
+    ! grep -q "release-key sign" "$MOCK_VAULT/calls.log"
+}
+# promo <tag>: a fresh release with release-unsigned.json and a release key
+promo() { reset; mkdir -p "$(dirname "$RKEY")"; pqvolt release-key generate --out "$RKEY" >/dev/null; mk_release "$1"; no_apk "$1"; mk_json "$1" "${1#v}"; }
+promo v1.0.70; echo diverged >"$MOCK_GH_DIR/compare.status"; run_once || true
+check "commit not on develop (diverged): refused" refused_json v1.0.70
+check "  ... the alert names develop" grep -q "not on develop" "$MOCK_CURL_LOG"
+promo v1.0.71; echo ahead >"$MOCK_GH_DIR/compare.status"; run_once || true
+check "commit ahead of develop: refused" refused_json v1.0.71
+promo v1.0.72; echo identical >"$MOCK_GH_DIR/compare.status"; run_once || bad "signer exited non-zero"
+check "commit = develop's head (identical): signed" pqvolt release-key verify --key "$RKEY" "$(assets v1.0.72)/release.json"
+promo v1.0.73; echo 0123456789012345678901234567890123456789 >"$MOCK_GH_DIR/attest.commit"; run_once || true
+check "release-unsigned.json attested at another commit than it names: refused" refused_json v1.0.73
+promo v1.0.74; echo wrongdigest >"$MOCK_GH_DIR/attest.mode"; run_once || true
+check "gh passes but its JSON names another commit: refused" refused_json v1.0.74
+promo v1.0.75; echo wrongwf >"$MOCK_GH_DIR/attest.mode"; run_once || true
+check "another workflow (release.yml2.yml): refused" refused_json v1.0.75
+promo v1.0.76; echo refs/tags/v1.0.76 >"$MOCK_GH_DIR/attest.ref.pqvolt-linux-amd64"; run_once || true
+check "CLI binary built by the tag run, not develop: refused" refused_json v1.0.76
+check "  ... the alert names the binary and develop" grep -q "pqvolt-linux-amd64 .*refs/heads/develop" "$MOCK_CURL_LOG"
+promo v1.0.77; touch "$MOCK_GH_DIR/attest.fail.pqvolt-linux-amd64"; run_once || true
+check "unattested CLI binary: refused" refused_json v1.0.77
+promo v1.0.78; printf 'swapped\n' >"$(assets v1.0.78)/pqvolt-linux-amd64"; run_once || true
+check "published CLI binary differs from release-unsigned.json: refused" refused_json v1.0.78
+promo v1.0.79; rm "$(assets v1.0.79)/pqvolt-linux-amd64"; run_once || true
+check "listed CLI binary missing from the release: refused" refused_json v1.0.79
+promo v1.0.80; sed -i 's/{"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain"/{"name": "pqvolt-linux-amd64", "kind": "file"/' "$(assets v1.0.80)/release-unsigned.json"
+run_once || true
+check "CLI binary listed as kind file (dodging the check): pqvolt refuses to sign" bash -c 'test ! -e "$0/release.json" && grep -q "REFUSED v1.0.80" "$1"' "$(assets v1.0.80)" "$MOCK_CURL_LOG"
+promo v1.0.81; jq '.assets |= map(select(.kind != "cli"))' "$(assets v1.0.81)/release-unsigned.json" >"$T/x.json" && cp "$T/x.json" "$(assets v1.0.81)/release-unsigned.json"
+run_once || true
+check "no CLI binary listed at all: refused" refused_json v1.0.81
+promo v1.0.82; sed -i "s/\"commit\": \"$COMMIT\"/\"commit\": \"5b1e9b1\"/" "$(assets v1.0.82)/release-unsigned.json"; run_once || true
+check "short commit: refused" refused_json v1.0.82
 
 echo "4. attestation verification failure"
 reset; mk_release v1.0.26; echo fail >"$MOCK_GH_DIR/attest.mode"
