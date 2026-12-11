@@ -191,7 +191,7 @@ Org vaults are committed and pushed by pqvolt.
 # on the new machine
 pqvolt join org/secrets-repo                  # signed vault: shows the vault ID and asks
 # on a machine that already has access
-pqvolt machine grant <new-machine-id> -e production   # signed vault: shows its fingerprints, vouches for it
+pqvolt machine grant <new-machine-id> -e production   # signed vault: asks whether it shows the code, vouches for it
 ```
 
 `machine grant` prints the new machine's **machine code** (e.g. `RVYK-WSBT-DU02-5QDS-7K3M`) and asks
@@ -268,8 +268,9 @@ that may write it, so such edits are refused.
   without either, the command stops. The trust store also remembers every member's keys (a key change needs a change
   signed by the previous key), the removals it saw and each environment's key chain (a rotation needs a handover signed
   by the previous environment key; a fork is refused).
-- **Members.** The first grant to a machine that joined writes a vouch record after showing its fingerprints
-  (`--yes` for scripts); `pqvolt machine vouch <id>` vouches without granting. `machine rm` writes a removal record that
+- **Members.** The first grant to a machine that joined writes a vouch record once its machine code (which covers its
+  signing key) is confirmed on a terminal or given with `--fingerprint <code>` (`--yes` and a piped `y` never vouch);
+  `pqvolt machine vouch <id>` vouches without granting. `machine rm` writes a removal record that
   keeps the removed machine's earlier signatures valid (listed by path and hash) and refuses anything it signs later;
   re-admitting it needs `pqvolt machine grant <id> --readmit` (asks). `machine add` (registering someone else's public
   key) is refused: that machine has no ML-KEM or signing key; run `pqvolt join` on it. `sync --auto-grant` grants
@@ -438,7 +439,7 @@ pqvolt vault policy --min-scheme hybrid
 | `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA); refused in signed vaults (use `join` there) |
 | `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p`; asks whether the device shows the printed machine code, `--fingerprint <code>` compares instead (scripts); signed vaults: the first grant vouches (the code, which covers the signing key, must be confirmed on a terminal or given with `--fingerprint`; `--yes` skips only the last question), `--readmit` re-admits a removed machine |
 | `pqvolt machine show` | this machine's ID and machine code; `--qr` also prints its machine QR for the apps' "Approve by scan" |
-| `pqvolt machine vouch <machine-id>` | signed vaults: vouch for a machine's signing key after checking its fingerprints (pending machines after `vault policy --signed`): `--yes` |
+| `pqvolt machine vouch <machine-id>` | signed vaults: vouch for a machine's signing key (pending machines after `vault policy --signed`) once its machine code is confirmed on a terminal or given with `--fingerprint <code>`; `--yes` skips only the last question |
 | `pqvolt machine list` | list machines with access, with their machine codes and [protection tags](#protection-levels) (signed vaults: also their status) |
 | `pqvolt machine rm <name>...` | remove machines and their wraps everywhere, then rotate each affected environment's master key: `--no-rotate`, `--force` |
 | `pqvolt machine upgrade` | give this machine an ML-KEM-768 key and rewrap its own wraps as hybrid: `--sealer`, `--publish-sealed`, `--rotate-pq`, `--republish-pq`, `--force` |
@@ -672,7 +673,8 @@ Face ID/Touch ID unlocks it.
   environment, same machines, pushed at once.
 - Machines (repo screen): every machine of the repo; Remove is `pqvolt machine rm` for one machine (its record and its
   access to every environment, listed in the confirmation). "Rotate the keys (recommended)" is on by default (one
-  fingerprint or Face ID for the environments not unlocked yet); off records "rotation pending". Refused for this
+  fingerprint or Face ID for the environments not unlocked yet); off records "rotation pending" and, in an unsigned
+  vault, still asks for one fingerprint or Face ID (this device's keys, as for Revoke). Refused for this
   device's own machine and for the last machine that can open an environment (no `--force` in the apps).
 - Import .env (key list): paste a `.env`, read exactly as `pqvolt push -f` reads it (`#` comments, `export `, quotes);
   Check lists the key names it adds and replaces, Import writes them (Push publishes). Copy as .env asks first, then
@@ -684,12 +686,18 @@ Face ID/Touch ID unlocks it.
   (the 20-character short form large, the full ID small) and the members with their signing keys, to compare with
   `pqvolt vault show` on a computer you trust, and asks once ("Trust this vault"). Until then the vault is not used
   ("Review vault ID"). Files that do not verify are listed as "Unverified" with the reason and cannot be revealed,
-  copied or edited. Granting a machine that is not a member yet shows its signing, device and PQ key fingerprints and
-  asks before it vouches ("Vouch and grant"); machines waiting after a switch get "Vouch"; a removed machine is
-  re-admitted from a computer (`pqvolt machine grant <id> --readmit`). A device's code screen shows its own signing
-  key, for the other side to compare. New environment, Rotate key, Remove machine and .env import/export sign their
+  copied or edited. Granting a machine that is not a member yet shows its machine code (it covers the signing key, so
+  a matching scan of the device's machine QR checks it too) and its signing, device and PQ key fingerprints, and asks
+  before it vouches ("Vouch and grant"); machines waiting after a switch get "Vouch" (compare the code). The core writes
+  the vouch only if the machine file still has the code the user confirmed. A removed machine is re-admitted from a
+  computer (`pqvolt machine grant <id> --readmit`). A device's code screen shows its own code and signing key, and a
+  red warning (nobody may vouch for it) when the vault's record carries another signing key, none, or one this device
+  does not hold. New environment, Rotate key, Remove machine and .env import/export sign their
   changes like the CLI. "Forget trust for this vault" (behind a confirmation) is the app's `pqvolt vault forget-trust`
   for a vault re-created at the same address. Unlock stays one fingerprint or Face ID (it also opens the signing key).
+  Show QR draws no code while the vault cannot be checked (e.g. a vault ID mismatch), and a scanned token is stored
+  only after its repo was added. A repo whose clone holds a symbolic link, or whose pinned vault changed its layout
+  (org / project) in git, is refused with the reason: remove it and add it again (the app has no per-repo Remove yet).
 
 Install: `pqvolt-android.apk` (needs a phone with StrongBox) and `pqvolt-ios.ipa` (sideload; needs Face ID or Touch ID)
 from the [Releases](https://github.com/pqvolt/pqvolt/releases) page.
