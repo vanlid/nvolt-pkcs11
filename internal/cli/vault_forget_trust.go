@@ -50,6 +50,9 @@ func runVaultForgetTrust(yes bool) error {
 			ui.Warning("%s", fmt.Sprintf("Could not pull, showing the local copy: %v", firstLine(err.Error())))
 		}
 	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		ui.Warning("%s", firstLine(err.Error()))
+	}
 	tr, tp, err := loadTrust(vaultPath)
 	if err != nil {
 		return err

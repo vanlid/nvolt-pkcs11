@@ -33,6 +33,9 @@ func runVaultOptIn(vaultPath string, yes bool) (err error) {
 			return fmt.Errorf("failed to pull latest changes: %w", err)
 		}
 	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
+	}
 	if isSignedVault(vaultPath) {
 		return errAlreadySigned
 	}
