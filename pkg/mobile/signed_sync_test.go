@@ -86,8 +86,8 @@ func TestNoOperationPinsImplicitly(t *testing.T) {
 		"Put":         func() error { return c.Put(id, "demo", "default", "K", "v") },
 		"Delete":      func() error { return c.Delete(id, "demo", "default", "API_KEY") },
 		"Grant":       func() error { return c.Grant(id, "demo", "default", "laptop") },
-		"GrantSigned": func() error { return c.GrantSigned(id, "demo", "default", "laptop", true) },
-		"Vouch":       func() error { return c.Vouch(id, "laptop") },
+		"GrantSigned": func() error { return c.GrantSigned(id, "demo", "default", "laptop", true, "") },
+		"Vouch":       func() error { return c.Vouch(id, "laptop", "") },
 		"Rewrap":      func() error { return c.Rewrap(id, "demo", "default", "laptop") },
 		"Revoke":      func() error { return c.Revoke(id, "demo", "default", `["laptop"]`, true) },
 	}
@@ -156,7 +156,7 @@ func TestSyncRemembersRemoval(t *testing.T) {
 	if err := e.phone.Rewrap(e.phID, "demo", "default", "newbie"); err == nil || !strings.Contains(err.Error(), "was removed") {
 		t.Fatalf("rewrap of a removed machine: %v", err)
 	}
-	if err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", true); err == nil || !strings.Contains(err.Error(), "was removed") {
+	if err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", true, ""); err == nil || !strings.Contains(err.Error(), "was removed") {
 		t.Fatalf("grant of a removed machine: %v", err)
 	}
 }
@@ -171,7 +171,7 @@ func TestSyncForgedSecretNotUsed(t *testing.T) {
 	if _, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); err == nil || !strings.Contains(err.Error(), "demo/secrets/default/API_KEY.enc.json") {
 		t.Fatalf("forged secret used: %v", err)
 	}
-	if err := e.phone.GrantSigned(e.phID, "demo", "default", "forged", true); err == nil {
+	if err := e.phone.GrantSigned(e.phID, "demo", "default", "forged", true, ""); err == nil {
 		t.Fatal("forged machine granted")
 	}
 	// the phone's own writes still work and verify on the laptop

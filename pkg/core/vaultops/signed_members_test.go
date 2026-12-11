@@ -18,7 +18,7 @@ func TestRemovalKeepListValidatesOldFiles(t *testing.T) {
 			c := signedMachine(t, "mach-c", "p256")
 			f.write("machines/"+c.m.ID+".json", c.machineFile(t, f.id))
 			// B grants C (B signs C's vouch and wrap) and writes a secret.
-			ws, _, err := f.open().Grant("prod", c.m.ID, f.mk, f.b.signer())
+			ws, _, err := f.open().Grant("prod", c.m.ID, f.mk, f.b.signer(), approvedCode(t, c.m))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -116,7 +116,7 @@ func TestReadmitAfterPQLoss(t *testing.T) {
 	}
 	s := f.open()
 	removal := s.State.Outstanding(f.b.m.ID)[0]
-	ws, err := s.PrepareReadmit(f.b.m, f.a.signer())
+	ws, err := s.PrepareReadmit(f.b.m, f.a.signer(), approvedCode(t, f.b.m))
 	if err != nil || len(ws) != 1 {
 		t.Fatal(ws, err)
 	}
@@ -145,7 +145,7 @@ func TestReadmitAfterPQLoss(t *testing.T) {
 
 func TestReadmitWithoutRemovalRefused(t *testing.T) {
 	f := newSignedFixture(t, "project")
-	_, err := f.open().PrepareReadmit(f.b.m, f.a.signer())
+	_, err := f.open().PrepareReadmit(f.b.m, f.a.signer(), approvedCode(t, f.b.m))
 	if err == nil || err.Error() != "signed vault: machine "+f.b.m.ID+" was not removed: grant it normally" {
 		t.Fatalf("got %v", err)
 	}
@@ -171,7 +171,7 @@ func TestReplayedOldVouchAfterRemovalRefused(t *testing.T) {
 		t.Fatal("granted to removed")
 	}
 	// A vouch for B's removed key by a member does not bring it back either.
-	if _, err := s.PrepareVouch(f.b.m.ID, f.a.signer()); err == nil {
+	if _, err := s.PrepareVouch(f.b.m.ID, f.a.signer(), approvedCode(t, f.b.m)); err == nil {
 		t.Fatal("vouch for removed")
 	}
 	if !errors.Is(s.VerifyFile(f.abs(members.Dir+"/vouch-"+f.b.m.ID+"-ffffffffffffffff.json")), ErrUnverified) {

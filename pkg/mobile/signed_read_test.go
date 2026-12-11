@@ -193,7 +193,7 @@ func removeMachine(t *testing.T, e *signedEnv, id string) {
 		if sv.State.StatusOf(id) == members.StatusMember {
 			return nil
 		}
-		w, err := sv.PrepareVouch(id, e.lapSigner())
+		w, err := sv.PrepareVouch(id, e.lapSigner(), vouchCode(t, sv, id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -368,4 +368,41 @@ func TestRevealSignedPending(t *testing.T) {
 	if v, err := e.phone.Reveal(e.phID, "demo", "default", "API_KEY"); err != nil || v != "v1" {
 		t.Fatalf("reveal %q %v", v, err)
 	}
+}
+
+// vouchCode is the v2 machine code of id's machine file in sv: what a member
+// confirms on the device before vouching (review 25.4 A2).
+func vouchCode(t *testing.T, sv *vaultops.Signed, id string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(sv.MachinesDir, id+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := members.VerifyMachineFile(data, id, sv.VaultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := vaultops.MachineCodeV2(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// ownCode is the machine code the device shows on its own machine screen
+// (OwnMachine: computed from its own keys and its own signing key).
+func ownCode(t *testing.T, c *Client, repo string, pi *identity) string {
+	t.Helper()
+	out, err := c.OwnMachine(repo, pi.id, pi.ck, pi.s, pi.blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o struct {
+		Code    string `json:"code"`
+		Signing string `json:"signing"`
+	}
+	if err := json.Unmarshal([]byte(out), &o); err != nil {
+		t.Fatal(err)
+	}
+	return o.Code
 }

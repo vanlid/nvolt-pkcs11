@@ -85,7 +85,7 @@ func signedMachines(sv *vaultops.Signed) ([]machineJSON, error) {
 	}
 	out := []machineJSON{}
 	for _, m := range ms {
-		j := newMachineJSON(m.Info)
+		j := newMachineJSON(m.Info, true)
 		j.Status, j.Problem = statusLabel(m), m.Problem
 		out = append(out, j)
 	}
@@ -140,7 +140,7 @@ func signedAccess(sv *vaultops.Signed, env string) ([]accessJSON, error) {
 	out := []accessJSON{}
 	for _, m := range ms {
 		st := statusLabel(m)
-		a := accessJSON{machineJSON: newMachineJSON(m.Info), MemberStatus: st}
+		a := accessJSON{machineJSON: newMachineJSON(m.Info, true), MemberStatus: st}
 		a.ClassicalAlg, _ = keytype.SchemeFor(a.KeyType)
 		exists, problem, err := signedWrapState(sv, env, m.Info.ID, m)
 		if err != nil {
@@ -218,7 +218,7 @@ func (c *Client) putSigned(sr *signedRepo, repoID, project, env, key, value stri
 // CheckTarget). Without allowVouch only members and pending members are
 // granted; a machine that is not a member yet is refused with the core's
 // "not a member" text.
-func (c *Client) grantSigned(sr *signedRepo, repoID, project, env, machineID string, allowVouch bool) error {
+func (c *Client) grantSigned(sr *signedRepo, repoID, project, env, machineID string, allowVouch bool, code string) error {
 	if !allowVouch {
 		switch sr.sv.State.StatusOf(machineID) {
 		case members.StatusMember, members.StatusPending, members.StatusRemoved:
@@ -237,7 +237,7 @@ func (c *Client) grantSigned(sr *signedRepo, repoID, project, env, machineID str
 	if err != nil {
 		return err
 	}
-	ws, _, err := sr.sv.Grant(env, machineID, mk, by)
+	ws, _, err := sr.sv.Grant(env, machineID, mk, by, code)
 	if err != nil {
 		return err
 	}
@@ -250,7 +250,14 @@ func (c *Client) grantSigned(sr *signedRepo, repoID, project, env, machineID str
 // (spec 4: the first grant vouches). allowVouch false is Grant. A removed
 // machine is refused (re-admission is CLI-only in 25.4: `pqvolt machine
 // grant <id> --readmit`). In an unsigned vault it is Grant.
-func (c *Client) GrantSigned(repoID, project, environment, machineID string, allowVouch bool) error {
+//
+// code is the machine code the user confirmed on the device (GrantInfo's
+// "code", compared with the device's own machine QR or screen; review 25.4
+// A2/C-M2). A vouch is written only when it is the v2 code of the machine
+// file present at the time of the write, after any sync: a file that
+// changed since the confirmation is refused (vaultops.ErrApproval). It is
+// ignored when no vouch is needed.
+func (c *Client) GrantSigned(repoID, project, environment, machineID string, allowVouch bool, code string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := checkName("machine id", machineID); err != nil {
@@ -267,7 +274,7 @@ func (c *Client) GrantSigned(repoID, project, environment, machineID string, all
 	if sr == nil {
 		return c.grantUnsigned(v, repoID, project, environment, machineID)
 	}
-	return c.grantSigned(sr, repoID, project, environment, machineID, allowVouch)
+	return c.grantSigned(sr, repoID, project, environment, machineID, allowVouch, code)
 }
 
 type grantInfoJSON struct {
@@ -279,11 +286,15 @@ type grantInfoJSON struct {
 	SigningFP   string `json:"signing_fp"`
 	PublicKeyFP string `json:"public_key_fp"`
 	PQFP        string `json:"pq_fp"`
+	// Code is the record's approval code (signed vaults: v2, covering
+	// signing_fp too): the device must show the same code (OwnMachine) and
+	// the app passes it to GrantSigned / Vouch.
+	Code string `json:"code"`
 }
 
 // GrantInfo describes machineID for the grant confirmation, as JSON
 // {"id", "hostname", "status", "needs_vouch": bool, "readmit": bool,
-// "signing_fp", "public_key_fp", "pq_fp"}: status as ListMachines;
+// "signing_fp", "public_key_fp", "pq_fp", "code"}: status as ListMachines;
 // needs_vouch when a grant would vouch for the machine (not a member yet,
 // its machine file verifies): the app shows the fingerprints and asks before
 // calling GrantSigned with allowVouch true; readmit for a removed machine
@@ -316,6 +327,7 @@ func (c *Client) GrantInfo(repoID, machineID string) (string, error) {
 				if m.PQ != nil {
 					out.PQFP = m.PQ.Fingerprint
 				}
+				out.Code, _ = vaultops.MachineCode(m)
 				return jsonString(out)
 			}
 		}
@@ -339,6 +351,7 @@ func (c *Client) GrantInfo(repoID, machineID string) (string, error) {
 			if m.Info.Signing != nil {
 				out.SigningFP = m.Info.Signing.Fingerprint
 			}
+			out.Code, _ = vaultops.ApprovalCode(m.Info, true)
 		}
 		return jsonString(out)
 	}
@@ -373,8 +386,10 @@ func (c *Client) anySigner(repoID string) (vaultops.Signer, error) {
 // after the app showed GrantInfo and the user confirmed: it writes the
 // vouch record (Signed.PrepareVouch) in the local clone; Push publishes it.
 // It needs any unlocked environment of the repo (for this device's signing
-// key), else "environment is locked". Signed vaults only.
-func (c *Client) Vouch(repoID, machineID string) error {
+// key), else "environment is locked". Signed vaults only. code is the
+// machine code the user confirmed on the device (GrantInfo "code"); it must
+// be the v2 code of the machine file present now (vaultops.ErrApproval).
+func (c *Client) Vouch(repoID, machineID, code string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := checkName("machine id", machineID); err != nil {
@@ -394,7 +409,7 @@ func (c *Client) Vouch(repoID, machineID string) error {
 	if err != nil {
 		return err
 	}
-	w, err := sr.sv.PrepareVouch(machineID, by)
+	w, err := sr.sv.PrepareVouch(machineID, by, code)
 	if err != nil {
 		return err
 	}

@@ -65,8 +65,10 @@ func lapChanges(t *testing.T, e *signedEnv, msg string, fn func(sv *vaultops.Sig
 // grantPhone: the laptop grants (and so vouches for) the phone in "default".
 func grantPhone(t *testing.T, e *signedEnv, pi *identity) {
 	t.Helper()
+	// The code the laptop's user confirms is the one the phone shows.
+	code := ownCode(t, e.phone, e.phID, pi)
 	lapChange(t, e, "grant phone", func(sv *vaultops.Signed) []vaultops.SignedWrite {
-		ws, _, err := sv.Grant("default", pi.id, e.mk, e.lapSigner())
+		ws, _, err := sv.Grant("default", pi.id, e.mk, e.lapSigner(), code)
 		if err != nil {
 			t.Fatal(err)
 		}

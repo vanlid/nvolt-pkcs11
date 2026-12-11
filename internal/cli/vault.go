@@ -109,7 +109,7 @@ func runVaultShow() error {
 		ui.PrintKeyValue("  Hostname", currentMachineInfo.Hostname)
 		ui.PrintKeyValue("  Protection", keyprovider.FormatTags(keyprovider.MachineTags(currentMachineInfo, "")))
 		ui.PrintKeyValue("  Fingerprint", ui.Gray(currentMachineInfo.Fingerprint))
-		ui.PrintKeyValue("  Machine code", machineCodeLabel(currentMachineInfo))
+		ui.PrintKeyValue("  Machine code", ownCodeLabel(currentMachineInfo, sc != nil))
 		fmt.Println()
 	}
 
@@ -141,7 +141,7 @@ func runVaultShow() error {
 			ui.PrintKeyValue("    Hostname", m.Hostname)
 			ui.PrintKeyValue("    Protection", keyprovider.FormatTags(keyprovider.MachineTags(m, "")))
 			ui.PrintKeyValue("    Fingerprint", ui.Gray(m.Fingerprint))
-			ui.PrintKeyValue("    Machine code", machineCodeLabel(m))
+			ui.PrintKeyValue("    Machine code", machineCodeLabelFor(m, sc != nil))
 			if st, ok := status[m.ID]; ok {
 				ui.PrintKeyValue("    Status", st)
 			}

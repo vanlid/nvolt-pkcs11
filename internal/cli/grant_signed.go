@@ -10,6 +10,7 @@ import (
 	"github.com/iluxav/nvolt/internal/git"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -104,7 +105,43 @@ func printMachineKeys(m *types.MachineInfo) {
 	if m.PQ != nil {
 		ui.PrintKeyValue("  PQ key", m.PQ.Fingerprint)
 	}
-	ui.PrintKeyValue("  Machine code", machineCodeLabel(m))
+	ui.PrintKeyValue("  Machine code", machineCodeLabelFor(m, true))
+}
+
+// deviceCode is the machine code the member confirmed on the device before
+// a vouch or re-admission (review 25.4 A2, B-M2): --fingerprint, or "y" to
+// "Does the device show this code?" on a terminal. --yes and piped answers
+// never vouch. The core compares it again with the machine file it signs
+// for (vaultops.CheckApproved).
+func deviceCode(m *types.MachineInfo, fingerprint string) (string, error) {
+	code, err := vaultops.ApprovalCode(m, true)
+	if err != nil {
+		return "", fmt.Errorf("machine %s has no machine code (its keys in the vault do not decode): %w", m.ID, err)
+	}
+	if fingerprint != "" {
+		want, err := hybrid.ParseMachineCode(fingerprint)
+		if err != nil {
+			return "", fmt.Errorf("--fingerprint: %w", err)
+		}
+		if want != code {
+			return "", fmt.Errorf("the machine code of %s in the vault is %s, which does not match --fingerprint %s: nothing was granted or vouched "+
+				"(the record is not the device you checked, or someone replaced its signing key; compare with `pqvolt machine show` or the app on that device)",
+				m.ID, code, want)
+		}
+		ui.Success("Machine code matches --fingerprint")
+		return want, nil
+	}
+	if !stdinIsTerminal() {
+		return "", fmt.Errorf("vouching for %s pins its signing key: pass --fingerprint <the code `pqvolt machine show` or the app shows on that device>, "+
+			"or confirm the code on a terminal (--yes and piped answers do not vouch in a signed vault)", m.ID)
+	}
+	fmt.Println()
+	ui.Info("Compare it with `pqvolt machine show` or the app's own machine QR on that device: the code covers its signing key.")
+	if !askYesNo(fmt.Sprintf("Does %s show the machine code %s? [y/N]: ", m.ID, code)) {
+		ui.Warning("Aborted")
+		return "", errAborted("machine code not confirmed: nothing was vouched")
+	}
+	return code, nil
 }
 
 // grantSigned is `machine grant` in a signed vault. A member or pending
@@ -113,7 +150,8 @@ func printMachineKeys(m *types.MachineInfo) {
 // are shown and the grant vouches for it (asked, unless yes). A removed
 // machine is re-admitted only with a confirmation (--readmit, or a y to
 // the re-admission question): readmit records first, then the grant.
-func grantSigned(sc *signedCtx, id, env, project string, yes, readmit bool) (err error) {
+// fingerprint is --fingerprint (the machine code the device shows).
+func grantSigned(sc *signedCtx, id, env, project string, yes, readmit bool, fingerprint string) (err error) {
 	self := selfID()
 	label := sc.sv.Label(env)
 	st := sc.sv.State.StatusOf(id)
@@ -124,12 +162,26 @@ func grantSigned(sc *signedCtx, id, env, project string, yes, readmit bool) (err
 	}
 	ui.PrintKeyValue("  Environment", ui.Cyan(env))
 	var target *types.MachineInfo
+	var approved string
 	doReadmit := false
 	switch st {
 	case members.StatusMember, members.StatusPending:
 		ui.PrintKeyValue("  Machine", ui.Cyan(id))
-		if m, err := verifiedMachineFile(sc, id); err == nil {
-			ui.PrintKeyValue("  Machine code", machineCodeLabel(m))
+		m, err := verifiedMachineFile(sc, id)
+		if err != nil {
+			// a pending member's file may still be unsigned (opt-in)
+			m, err = findVaultMachine(vault.GetVaultPaths(sc.vaultPath, ""), id)
+		}
+		if err == nil {
+			ui.PrintKeyValue("  Machine code", machineCodeLabelFor(m, true))
+		}
+		if fingerprint != "" {
+			if err != nil {
+				return fmt.Errorf("cannot grant access: %w", err)
+			}
+			if _, err := deviceCode(m, fingerprint); err != nil {
+				return err
+			}
 		}
 		if !yes {
 			fmt.Printf("\n%s ", ui.Yellow("Are you sure you want to grant access?"))
@@ -156,6 +208,9 @@ func grantSigned(sc *signedCtx, id, env, project string, yes, readmit bool) (err
 			ui.Warning("Aborted")
 			return errAborted("machine not re-admitted")
 		}
+		if approved, err = deviceCode(m, fingerprint); err != nil {
+			return err
+		}
 		target, doReadmit = m, true
 	default:
 		m, err := verifiedMachineFile(sc, id)
@@ -163,6 +218,9 @@ func grantSigned(sc *signedCtx, id, env, project string, yes, readmit bool) (err
 			return err
 		}
 		printMachineKeys(m)
+		if approved, err = deviceCode(m, fingerprint); err != nil {
+			return err
+		}
 		if !yes && !askYesNo(fmt.Sprintf("Vouch for %s and grant it %s? [y/N]: ", id, label)) {
 			ui.Warning("Aborted")
 			return errAborted("machine not vouched for, access not granted")
@@ -201,7 +259,7 @@ func grantSigned(sc *signedCtx, id, env, project string, yes, readmit bool) (err
 		}
 	}()
 	if doReadmit {
-		ws, err := sc.sv.PrepareReadmit(target, signer)
+		ws, err := sc.sv.PrepareReadmit(target, signer, approved)
 		if err != nil {
 			return err
 		}
@@ -213,7 +271,7 @@ func grantSigned(sc *signedCtx, id, env, project string, yes, readmit bool) (err
 		}
 	}
 	ui.Step("%s", fmt.Sprintf("Granting access to %s", ui.Cyan(id)))
-	ws, vouched, err := sc.sv.Grant(env, id, mk, signer)
+	ws, vouched, err := sc.sv.Grant(env, id, mk, signer, approved)
 	if err != nil {
 		return fmt.Errorf("failed to grant access: %w", err)
 	}

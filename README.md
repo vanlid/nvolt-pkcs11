@@ -436,7 +436,7 @@ pqvolt vault policy --min-scheme hybrid
 |---|---|
 | `pqvolt machine init` | create this machine's identity without touching a vault |
 | `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA); refused in signed vaults (use `join` there) |
-| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p`; asks whether the device shows the printed machine code, `--fingerprint <code>` compares instead (scripts); signed vaults: the first grant vouches (asks, `--yes`), `--readmit` re-admits a removed machine |
+| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p`; asks whether the device shows the printed machine code, `--fingerprint <code>` compares instead (scripts); signed vaults: the first grant vouches (the code, which covers the signing key, must be confirmed on a terminal or given with `--fingerprint`; `--yes` skips only the last question), `--readmit` re-admits a removed machine |
 | `pqvolt machine show` | this machine's ID and machine code; `--qr` also prints its machine QR for the apps' "Approve by scan" |
 | `pqvolt machine vouch <machine-id>` | signed vaults: vouch for a machine's signing key after checking its fingerprints (pending machines after `vault policy --signed`): `--yes` |
 | `pqvolt machine list` | list machines with access, with their machine codes and [protection tags](#protection-levels) (signed vaults: also their status) |
@@ -553,6 +553,14 @@ it and grants.
 The machine code: `SHA-256("nvolt/machine-fingerprint/v1" || len || classical SPKI DER || len || "ml-kem-768" || len ||
 ML-KEM public key)` (16-bit big-endian lengths; empty pq parts for a classical-only machine), first 100 bits in Crockford
 base32 as five groups of four. Test vectors: `testdata/vectors/machine-code/`.
+
+In a **signed vault** the code also covers the machine's signing key, because a vouch pins that key: label
+`nvolt/machine-fingerprint/v2`, followed by the same three parts plus the Ed25519 and the ML-DSA-65 signing public keys
+(`machine-codes-v2.json`). `machine show`, `machine list`, `vault show`, the machine QR and the apps show this code in
+signed vaults; unsigned vaults keep the v1 code. A vouch or re-admission needs the code confirmed on a terminal or
+`--fingerprint <code>` (`--yes` and a piped `y` never vouch), and the code is compared again with the machine file at
+the moment the vouch is written. `machine show` warns when the vault's record carries a signing key that is not this
+machine's.
 
 ## Using a hardware key (PKCS#11)
 

@@ -73,7 +73,7 @@ func TestJoinSignedSelfSigned(t *testing.T) {
 			t.Fatalf("%s: local seed %v %v", layout, local, err)
 		}
 		// the laptop's first grant vouches for it
-		ws, vouched, err := sv.Grant("default", pi.id, e.mk, e.lapSigner())
+		ws, vouched, err := sv.Grant("default", pi.id, e.mk, e.lapSigner(), ownCode(t, e.phone, e.phID, pi))
 		if err != nil || !vouched || len(ws) != 2 {
 			t.Fatalf("%s: grant %v %v %d", layout, err, vouched, len(ws))
 		}
@@ -127,7 +127,7 @@ func TestJoinSignedHalfJoinRecovery(t *testing.T) {
 	}
 	// once vouched (a member), a rejoin is refused even without a wrap
 	sv, d := laptopView(t, e)
-	w, err := sv.PrepareVouch(pi.id, e.lapSigner())
+	w, err := sv.PrepareVouch(pi.id, e.lapSigner(), vouchCode(t, sv, pi.id))
 	if err != nil {
 		t.Fatal(err)
 	}

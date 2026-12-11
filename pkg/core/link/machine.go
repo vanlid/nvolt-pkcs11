@@ -18,7 +18,10 @@ import (
 //	nvolt://machine?id=<machine ID>&fp=<machine code>[&vault=<vault ID>]
 //
 // It carries the machine ID and the machine code (hybrid.MachineCode: the
-// combined fingerprint of the classical and the ML-KEM public key), never a
+// combined fingerprint of the classical and the ML-KEM public key; in a
+// signed vault the v2 code, hybrid.MachineCodeV2, which also covers the
+// machine's signing key, review 25.4 A2: same form, the scanner compares it
+// with the record's vaultops.ApprovalCode), never a
 // key and nothing secret; git stays the transport (join writes
 // machines/<id>.json, grant writes the wraps). The scanning app looks the ID
 // up in its pulled copy of the vault and offers Grant only when the record's

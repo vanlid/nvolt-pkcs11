@@ -45,7 +45,11 @@ machine.
 
 The code is computed from this machine's own keys. When the vault's record
 for this machine has other keys, show says so: someone changed the record,
-and a grant of it would not be for this machine.`,
+and a grant of it would not be for this machine.
+
+In a signed vault the code also covers this machine's signing key (the key a
+vouch pins): it differs from the code in unsigned vaults, and show warns when
+the vault's record carries another signing key.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		plain := os.Getenv("NO_COLOR") != "" || !term.IsTerminal(int(os.Stdout.Fd()))
@@ -57,24 +61,37 @@ and a grant of it would not be for this machine.`,
 }
 
 // machineCodeLabel is m's code for listings, or why there is none.
-func machineCodeLabel(m *types.MachineInfo) string {
-	c, err := vaultops.MachineCode(m)
+func machineCodeLabel(m *types.MachineInfo) string { return machineCodeLabelFor(m, false) }
+
+// machineCodeLabelFor is m's approval code in a vault (signed: the v2 code
+// over its signing key too, when m has one).
+func machineCodeLabelFor(m *types.MachineInfo, signed bool) string {
+	c, err := vaultops.ApprovalCode(m, signed)
 	if err != nil {
 		return ui.Red("(none: the machine's keys do not decode)")
 	}
 	return ui.Cyan(c)
 }
 
+// ownCodeLabel is this machine's own code for a vault: in a signed vault the
+// v2 code over its own signing key (machine-info.json, never the vault's
+// record), when it has one.
+func ownCodeLabel(mi *types.MachineInfo, signed bool) string { return machineCodeLabelFor(mi, signed) }
+
 // runMachineShow prints this machine's ID and code, with qr also the
 // machine QR (writeQR, as `mobile link`) and its payload as text. It warns
 // when the vault in reach (local copy, no pull) lists this machine with
-// other keys.
+// other keys. In a signed vault (or with no vault in reach, on a machine
+// with a signing key) the code is the v2 code, which also covers this
+// machine's own signing key (review 25.4 A2).
 func runMachineShow(w io.Writer, qr, plain bool) error {
 	mi, err := vault.LoadMachineInfo()
 	if err != nil {
 		return fmt.Errorf("this machine has no identity yet (run `pqvolt init` or `pqvolt machine init`): %w", err)
 	}
-	code, err := vaultops.MachineCode(mi)
+	inReach, signed := vaultInReach()
+	useV2 := mi.Signing != nil && (signed || !inReach)
+	code, err := vaultops.ApprovalCode(mi, useV2)
 	if err != nil {
 		return err
 	}
@@ -98,6 +115,21 @@ func runMachineShow(w io.Writer, qr, plain bool) error {
 		fmt.Fprintln(w, "Keys: classical only (`pqvolt machine upgrade` adds the post-quantum key; the code then changes)")
 	}
 	fmt.Fprintf(w, "Machine code: %s\n", code)
+	if useV2 {
+		fmt.Fprintf(w, "Signing key: %s (covered by the machine code: signed vaults)\n", mi.Signing.Fingerprint)
+		if v1, err := vaultops.MachineCode(mi); err == nil && !signed {
+			fmt.Fprintf(w, "Machine code in unsigned vaults: %s\n", v1)
+		}
+	}
+	if signed && mi.Signing == nil {
+		fmt.Fprintln(w, "WARNING: the vault in reach is signed but this machine has no signing key yet: nobody can vouch for it until it has one "+
+			"(it is created when it joins the signed vault).")
+	}
+	rec, listed := vaultRecord(mi.ID)
+	if listed && signed && rec.Signing != nil && (mi.Signing == nil || rec.Signing.Public != mi.Signing.Public) {
+		fmt.Fprintf(w, "WARNING: the vault's record for %s publishes a signing key (%s) that is not this machine's.\n"+
+			"Do not let anyone vouch for it: someone replaced the signing key in git.\n", mi.ID, rec.Signing.Fingerprint)
+	}
 	if vc, listed := vaultRecordCode(mi.ID); listed && vc != code {
 		shown := vc
 		if shown == "" {
@@ -113,16 +145,35 @@ func runMachineShow(w io.Writer, qr, plain bool) error {
 // vault in reach ("" when its keys do not decode) and whether it lists id.
 // Best effort, no pull: no vault means not listed.
 func vaultRecordCode(id string) (string, bool) {
+	m, ok := vaultRecord(id)
+	if !ok {
+		return "", false
+	}
+	_, signed := vaultInReach()
+	c, _ := vaultops.ApprovalCode(m, signed)
+	return c, true
+}
+
+// vaultRecord is the vault-in-reach's record for id (unverified).
+func vaultRecord(id string) (*types.MachineInfo, bool) {
 	vaultPath, err := findVaultPath()
 	if err != nil {
-		return "", false
+		return nil, false
 	}
 	m, err := findVaultMachine(vault.GetVaultPaths(vaultPath, ""), id)
 	if err != nil {
-		return "", false
+		return nil, false
 	}
-	c, _ := vaultops.MachineCode(m)
-	return c, true
+	return m, true
+}
+
+// vaultInReach reports whether a vault is in reach and whether it is signed.
+func vaultInReach() (inReach, signed bool) {
+	vaultPath, err := findVaultPath()
+	if err != nil {
+		return false, false
+	}
+	return true, isSignedVault(vaultPath)
 }
 
 // grantMachineCode returns the code of the vault's record for machineID and,

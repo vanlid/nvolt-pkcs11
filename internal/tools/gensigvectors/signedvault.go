@@ -113,7 +113,13 @@ func genSignedVault(in string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, err := s.PrepareVouch(b.info.ID, a.signer())
+	// The generator vouches for its own test machine: its code is the one
+	// the device would show.
+	code, err := vaultops.MachineCodeV2(b.info)
+	if err != nil {
+		return nil, err
+	}
+	w, err := s.PrepareVouch(b.info.ID, a.signer(), code)
 	if err != nil {
 		return nil, err
 	}

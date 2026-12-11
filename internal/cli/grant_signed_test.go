@@ -182,11 +182,15 @@ func TestGrantSignedFingerprint(t *testing.T) {
 	f := newSignedFixture(t, false)
 	f.seedEnv("prod", map[string]string{"API_KEY": "s3cret"})
 	f.joinOther()
-	code, err := vaultops.MachineCode(f.other.mi)
+	// Review 25.4 A2: in a signed vault the code is the v2 code.
+	code, err := vaultops.ApprovalCode(f.other.mi, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrong, err := vaultops.MachineCode(f.laptop.mi)
+	if v1, _ := vaultops.MachineCode(f.other.mi); v1 == code {
+		t.Fatal("v2 code equals v1")
+	}
+	wrong, err := vaultops.ApprovalCode(f.laptop.mi, true)
 	if err != nil || wrong == code {
 		t.Fatalf("laptop code %q, %v", wrong, err)
 	}

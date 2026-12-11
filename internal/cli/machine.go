@@ -716,7 +716,7 @@ func runMachineList() error {
 		ui.PrintKeyValue("  Hostname", m.Hostname)
 		ui.PrintKeyValue("  Protection", keyprovider.FormatTags(keyprovider.MachineTags(m, "")))
 		ui.PrintKeyValue("  Fingerprint", ui.Gray(m.Fingerprint))
-		ui.PrintKeyValue("  Machine code", machineCodeLabel(m))
+		ui.PrintKeyValue("  Machine code", machineCodeLabelFor(m, sc != nil))
 		if st, ok := status[m.ID]; ok {
 			ui.PrintKeyValue("  Status", st)
 		}
@@ -780,15 +780,10 @@ func runMachineGrantWith(machineID, environment, project string, yes, readmit bo
 		return err
 	} else if sc != nil {
 		defer sc.close()
-		// --fingerprint binds a signed grant to the device too: a
-		// mismatching machine code grants (and vouches) nothing.
-		if machineGrantFingerprint != "" {
-			if _, err := grantMachineCode(paths, machineID); err != nil {
-				return err
-			}
-			ui.Success("Machine code matches --fingerprint")
-		}
-		return grantSigned(sc, machineID, environment, project, yes, readmit)
+		// --fingerprint binds a signed grant to the device too (the v2
+		// code covers the signing key): a mismatch grants and vouches
+		// nothing.
+		return grantSigned(sc, machineID, environment, project, yes, readmit, machineGrantFingerprint)
 	}
 
 	// Get current machine info for grantedBy
@@ -1088,7 +1083,7 @@ func init() {
 	machineGrantCmd.Flags().StringP("project", "p", "", "Project name (auto-detected if not specified)")
 	machineGrantCmd.Flags().StringVar(&machineGrantFingerprint, "fingerprint", "",
 		"The machine code the device shows (`pqvolt machine show`); compared instead of asked, a mismatch grants nothing")
-	machineGrantCmd.Flags().Bool("yes", false, "Signed vaults: vouch for a new machine (or re-admit with --readmit) without asking")
+	machineGrantCmd.Flags().Bool("yes", false, "Signed vaults: vouch for a new machine (or re-admit with --readmit) without asking; vouching still needs --fingerprint or a terminal")
 	machineGrantCmd.Flags().Bool("readmit", false, "Signed vaults: re-admit a removed machine (writes a re-admission record) and grant it")
 
 	rootCmd.AddCommand(machineCmd)

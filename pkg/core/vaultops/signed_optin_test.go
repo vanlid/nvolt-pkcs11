@@ -211,7 +211,7 @@ func TestOptInPendingThenVouched(t *testing.T) {
 	if s.State.StatusOf(f.b.m.ID) != members.StatusPending {
 		t.Fatal("still pending until vouched")
 	}
-	w, err := s.PrepareVouch(f.b.m.ID, f.a.signer())
+	w, err := s.PrepareVouch(f.b.m.ID, f.a.signer(), approvedCode(t, f.b.m))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestOptInPendingVouchNeedsPinnedKeys(t *testing.T) {
 	v := f.projects[0]
 	evil := signedMachine(t, f.b.m.ID, "p256")
 	os.WriteFile(filepath.Join(v.MachinesDir, f.b.m.ID+".json"), evil.machineFile(t, id), 0o644)
-	if _, err := f.open(t, id, v).PrepareVouch(f.b.m.ID, f.a.signer()); err == nil || !strings.Contains(err.Error(), "keys differ from the keys the vault pinned") {
+	if _, err := f.open(t, id, v).PrepareVouch(f.b.m.ID, f.a.signer(), approvedCode(t, evil.m)); err == nil || !strings.Contains(err.Error(), "keys differ from the keys the vault pinned") {
 		t.Fatalf("got %v", err)
 	}
 }

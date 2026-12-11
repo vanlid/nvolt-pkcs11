@@ -201,8 +201,10 @@ func (s *Signed) currentWrapFor(env string, m *types.MachineInfo, es *EnvState) 
 
 // vouchFor builds a vouch record for a machine with a valid self-signed
 // machine file that is not a member yet (spec 4: the first grant writes the
-// vouch).
-func (s *Signed) vouchFor(id string, by Signer) (SignedWrite, *types.MachineInfo, error) {
+// vouch). approved is the v2 machine code the member confirmed on the device
+// (review 25.4 A2): it must be the code of the machine file read here, the
+// one the vouch pins.
+func (s *Signed) vouchFor(id string, by Signer, approved string) (SignedWrite, *types.MachineInfo, error) {
 	if s.State.HasConflict(id) {
 		return SignedWrite{}, nil, notMemberErr(id)
 	}
@@ -215,6 +217,9 @@ func (s *Signed) vouchFor(id string, by Signer) (SignedWrite, *types.MachineInfo
 	}
 	m, pub, err := members.VerifyMachineFile(data, id, s.VaultID)
 	if err != nil {
+		return SignedWrite{}, nil, err
+	}
+	if err := CheckApproved(m, approved); err != nil {
 		return SignedWrite{}, nil, err
 	}
 	if err := s.Trust.CheckKnown(id, pub.Fingerprint()); err != nil {
@@ -259,7 +264,10 @@ func (s *Signed) buildRecord(rec any, by Signer) (SignedWrite, error) {
 // vouched first (spec 4: the first grant writes the vouch); then the
 // version-3 wrap, signed by by and the environment key. A current wrap is
 // not rewritten. Nothing is written by Grant itself: Apply the writes.
-func (s *Signed) Grant(env, machineID string, mk []byte, by Signer) (writes []SignedWrite, vouched bool, err error) {
+// approved is the machine code (v2) the member confirmed on the device; it
+// is needed only when the grant vouches (CheckApproved) and must match the
+// machine file Grant reads.
+func (s *Signed) Grant(env, machineID string, mk []byte, by Signer, approved ...string) (writes []SignedWrite, vouched bool, err error) {
 	if err := s.checkBy(by); err != nil {
 		return nil, false, err
 	}
@@ -276,7 +284,7 @@ func (s *Signed) Grant(env, machineID string, mk []byte, by Signer) (writes []Si
 	case members.StatusRemoved:
 		return nil, false, s.removedMachineErr(machineID)
 	default:
-		w, vm, err := s.vouchFor(machineID, by)
+		w, vm, err := s.vouchFor(machineID, by, firstOf(approved))
 		if err != nil {
 			return nil, false, err
 		}
@@ -423,4 +431,37 @@ func (s *Signed) CreateEnv(env string, mk []byte, by Signer, machines []string) 
 		out = append(out, SignedWrite{Path: s.wrapPath(env, m.ID), Data: data})
 	}
 	return out, nil
+}
+
+func firstOf(ss []string) string {
+	if len(ss) == 0 {
+		return ""
+	}
+	return ss[0]
+}
+
+// ErrApproval matches the errors of CheckApproved.
+var ErrApproval = errors.New("machine code not confirmed")
+
+// CheckApproved refuses unless approved (any form hybrid.ParseMachineCode
+// accepts) is m's v2 machine code (MachineCodeV2: its encryption keys and
+// its signing key). A vouch or re-admission pins m's signing key, so the
+// member must have compared exactly this code on the device (review 25.4
+// A2, C-M2).
+func CheckApproved(m *types.MachineInfo, approved string) error {
+	code, err := MachineCodeV2(m)
+	if err != nil {
+		return members.Errorf([]error{ErrApproval, members.ErrUnverified}, "signed vault: machine %s has no machine code: %v", m.ID, err)
+	}
+	if approved == "" {
+		return members.Errorf([]error{ErrApproval}, "signed vault: vouching for %s pins its signing key: confirm its machine code %s on that device first (pqvolt machine show, or the app's own machine QR)", m.ID, code)
+	}
+	want, err := hybrid.ParseMachineCode(approved)
+	if err != nil {
+		return members.Errorf([]error{ErrApproval}, "signed vault: %v", err)
+	}
+	if want != code {
+		return members.Errorf([]error{ErrApproval, members.ErrUnverified}, "signed vault: the machine file of %s has machine code %s, not the confirmed %s: nothing was vouched (the file is not the device you checked, or it changed)", m.ID, code, want)
+	}
+	return nil
 }

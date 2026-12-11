@@ -42,7 +42,15 @@ func TestSignedGrantWritesVouch(t *testing.T) {
 	if s.State.StatusOf(c.m.ID) != members.StatusUnknown {
 		t.Fatal("c already a member")
 	}
-	ws, vouched, err := s.Grant("prod", c.m.ID, f.mk, f.a.signer())
+	// Review 25.4 A2: vouching needs the confirmed v2 machine code.
+	if _, _, err := s.Grant("prod", c.m.ID, f.mk, f.a.signer()); !errors.Is(err, ErrApproval) {
+		t.Fatalf("vouch without a confirmed code: %v", err)
+	}
+	v1, _ := MachineCode(c.m)
+	if _, _, err := s.Grant("prod", c.m.ID, f.mk, f.a.signer(), v1); !errors.Is(err, ErrApproval) {
+		t.Fatalf("vouch with the v1 code: %v", err)
+	}
+	ws, vouched, err := s.Grant("prod", c.m.ID, f.mk, f.a.signer(), approvedCode(t, c.m))
 	if err != nil || !vouched || len(ws) != 2 || !strings.Contains(ws[0].Path, "vouch-"+c.m.ID+"-") {
 		t.Fatal(ws, vouched, err)
 	}

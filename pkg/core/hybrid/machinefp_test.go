@@ -152,3 +152,33 @@ func TestMachineCodeBits(t *testing.T) {
 		t.Fatalf("got %s", c)
 	}
 }
+
+func TestMachineCodeV2(t *testing.T) {
+	f := newP256(t)
+	ed := make([]byte, 32)
+	ml := make([]byte, 1952)
+	ml[0] = 1
+	v1, _ := MachineCode(f.rec.ClassicalPub, "ml-kem-768", f.rec.PQPub)
+	v2, err := MachineCodeV2(f.rec.ClassicalPub, "ml-kem-768", f.rec.PQPub, ed, ml)
+	if err != nil || len(v2) != MachineCodeLen || v2 == v1 {
+		t.Fatalf("v2 %q v1 %q %v", v2, v1, err)
+	}
+	ml2 := append([]byte(nil), ml...)
+	ml2[1951] = 9
+	if c, _ := MachineCodeV2(f.rec.ClassicalPub, "ml-kem-768", f.rec.PQPub, ed, ml2); c == v2 {
+		t.Fatal("v2 does not cover the ML-DSA key")
+	}
+	ed2 := append([]byte(nil), ed...)
+	ed2[0] = 1
+	if c, _ := MachineCodeV2(f.rec.ClassicalPub, "ml-kem-768", f.rec.PQPub, ed2, ml); c == v2 {
+		t.Fatal("v2 does not cover the Ed25519 key")
+	}
+	for _, bad := range [][]byte{nil, ed[:31]} {
+		if _, err := MachineCodeV2(f.rec.ClassicalPub, "ml-kem-768", f.rec.PQPub, bad, ml); err == nil {
+			t.Fatal("bad ed25519 accepted")
+		}
+	}
+	if _, err := MachineCodeV2(f.rec.ClassicalPub, "", nil, ed, ml); err == nil {
+		t.Fatal("v2 without pq key")
+	}
+}

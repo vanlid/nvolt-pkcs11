@@ -18,7 +18,7 @@ func addMemberWithWrap(t *testing.T, f *signedFix) *sMach {
 	t.Helper()
 	c := signedMachine(t, "mach-c", "p256")
 	f.write("machines/"+c.m.ID+".json", c.machineFile(t, f.id))
-	ws, _, err := f.open().Grant("prod", c.m.ID, f.mk, f.a.signer())
+	ws, _, err := f.open().Grant("prod", c.m.ID, f.mk, f.a.signer(), approvedCode(t, c.m))
 	if err != nil {
 		t.Fatal(err)
 	}

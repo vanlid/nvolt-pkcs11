@@ -20,7 +20,7 @@ func signedWithNewbie(t *testing.T) (*signedEnv, *identity) {
 	e, pi := signedPhone(t, layoutOrg)
 	addMachineFile(t, e, "newbie")
 	lapChange(t, e, "grant newbie", func(sv *vaultops.Signed) []vaultops.SignedWrite {
-		ws, _, err := sv.Grant("default", "newbie", e.mk, e.lapSigner())
+		ws, _, err := sv.Grant("default", "newbie", e.mk, e.lapSigner(), vouchCode(t, sv, "newbie"))
 		if err != nil {
 			t.Fatal(err)
 		}

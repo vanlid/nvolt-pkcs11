@@ -5,17 +5,27 @@ import (
 	"testing"
 
 	"github.com/iluxav/nvolt/pkg/core/members"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 )
 
 func TestMachineVouchNonMember(t *testing.T) {
 	forBoth(t, func(t *testing.T, org bool) {
 		f := newSignedFixture(t, org)
 		f.joinOther()
-		out, err := withStdin(t, "y\n", func() error { return runMachineVouch(f.other.mi.ID, false) })
+		// Review 25.4 B-M2: piped answers never vouch.
+		if _, err := withStdin(t, "y\ny\n", func() error { return runMachineVouch(f.other.mi.ID, false) }); err == nil ||
+			!strings.Contains(err.Error(), "--fingerprint") {
+			t.Fatalf("piped vouch: %v", err)
+		}
+		stdinIsTerminalForTest(t, true)
+		out, err := withStdin(t, "y\ny\n", func() error { return runMachineVouch(f.other.mi.ID, false) })
+		stdinIsTerminalForTest(t, false)
 		if err != nil {
 			t.Fatalf("vouch: %v\n%s", err, out)
 		}
-		if !strings.Contains(out, "Vouch for "+f.other.mi.ID+"? [y/N]: ") || !strings.Contains(out, f.other.mi.Signing.Fingerprint) {
+		code, _ := vaultops.ApprovalCode(f.other.mi, true)
+		if !strings.Contains(out, "Vouch for "+f.other.mi.ID+"? [y/N]: ") || !strings.Contains(out, f.other.mi.Signing.Fingerprint) ||
+			!strings.Contains(out, "Does "+f.other.mi.ID+" show the machine code "+code+"?") {
 			t.Fatalf("output:\n%s", out)
 		}
 		if st := f.open().State.StatusOf(f.other.mi.ID); st != members.StatusMember {

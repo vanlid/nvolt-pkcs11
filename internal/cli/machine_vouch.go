@@ -22,6 +22,10 @@ import (
 
 var machineVouchYes bool
 
+// machineVouchFingerprint is `machine vouch --fingerprint`: the machine code
+// the device shows.
+var machineVouchFingerprint string
+
 var machineVouchCmd = &cobra.Command{
 	Use:   "vouch <machine-id>",
 	Short: "Vouch for a machine's signing key (signed vaults)",
@@ -34,9 +38,14 @@ that machine ran pqvolt 1.0.25.4 once), and for a machine that should sign
 without being granted an environment yet. A first 'pqvolt machine grant'
 vouches too.
 
+The vouch pins the machine's signing key, so the machine code you compare
+(shown here, and by 'pqvolt machine show' or the app on that device) covers
+that key: confirm it on a terminal or pass it with --fingerprint. --yes and a
+piped "y" never vouch on their own.
+
 Examples:
   pqvolt machine vouch laptop-abc1234
-  pqvolt machine vouch ci-runner-def5678 --yes`,
+  pqvolt machine vouch ci-runner-def5678 --fingerprint RVYK-WSBT-DU02-5QDS-7K3M --yes`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMachineVouch(args[0], machineVouchYes)
@@ -77,6 +86,10 @@ func runMachineVouch(id string, yes bool) (err error) {
 		return err
 	}
 	printMachineKeys(m)
+	approved, err := deviceCode(m, machineVouchFingerprint)
+	if err != nil {
+		return err
+	}
 	if !yes && !askYesNo(fmt.Sprintf("Vouch for %s? [y/N]: ", id)) {
 		ui.Warning("Aborted")
 		return errAborted("machine not vouched for")
@@ -85,7 +98,7 @@ func runMachineVouch(id string, yes bool) (err error) {
 	if err != nil {
 		return err
 	}
-	w, err := sc.sv.PrepareVouch(id, signer)
+	w, err := sc.sv.PrepareVouch(id, signer, approved)
 	if err != nil {
 		return err
 	}
@@ -273,5 +286,6 @@ func recordHashOf(w vaultops.SignedWrite) (string, error) {
 }
 
 func init() {
-	machineVouchCmd.Flags().BoolVar(&machineVouchYes, "yes", false, "Vouch without asking (after checking the fingerprints elsewhere)")
+	machineVouchCmd.Flags().BoolVar(&machineVouchYes, "yes", false, "Vouch without the final question (the machine code still needs --fingerprint or a terminal)")
+	machineVouchCmd.Flags().StringVar(&machineVouchFingerprint, "fingerprint", "", "The machine code the device shows (`pqvolt machine show`); compared instead of asked, a mismatch vouches nothing")
 }

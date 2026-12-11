@@ -117,3 +117,23 @@ count above stays 13. To compute one:
 
 Go reference: `hybrid.MachineFingerprint`, `hybrid.MachineCode`; from a
 machine record: `vaultops.MachineCode`. Checked by `pkg/core` `TestMachineCodeVectors`.
+
+## Machine codes v2 (`machine-code/machine-codes-v2.json`, schema `nvolt-machine-code/2`)
+
+Signed vaults (review 25.4): approving a machine by its code also approves the
+signing key a vouch pins, so the code of a machine record with a signing block
+covers its signing public keys too. Unsigned vaults and machines without a
+signing block keep the v1 code above. Each hybrid vector gets a test signing key:
+`signing_seed_hex = SHA-256("nvolt test machine-code v2 signing seed/" + vector)`,
+the Ed25519 and ML-DSA-65 public keys derived from it as in `signed/` (both listed,
+base64). To compute the code:
+
+1. `msg = "nvolt/machine-fingerprint/v2"` followed by, for each of the classical
+   public key (SPKI DER), the pq algorithm (`"ml-kem-768"`), the pq public key,
+   the Ed25519 signing public key (32 bytes) and the ML-DSA-65 signing public key
+   (1952 bytes): a uint16 big-endian length, then the bytes.
+2. `fp = SHA-256(msg)`; the code is formed from `fp` as for v1.
+
+Go reference: `hybrid.MachineCodeV2`; from a machine record: `vaultops.MachineCodeV2`
+(`vaultops.ApprovalCode` picks v1 or v2). Checked by `pkg/core` `TestMachineCodeV2Vectors`;
+one code was cross-checked with an independent Python implementation.

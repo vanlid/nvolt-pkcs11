@@ -83,7 +83,7 @@ func TestGrantRefusesVouch(t *testing.T) {
 	if err == nil || !errors.Is(err, vaultops.ErrUnverified) || !strings.Contains(err.Error(), "signed vault: machine newbie is not a member") {
 		t.Fatalf("grant of a non-member: %v", err)
 	}
-	if err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", false); err == nil {
+	if err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", false, ""); err == nil {
 		t.Fatal("GrantSigned without vouch granted a non-member")
 	}
 	cleanClone(t, e.phone, e.phID)
@@ -98,6 +98,7 @@ type grantInfo struct {
 	SigningFP   string `json:"signing_fp"`
 	PublicKeyFP string `json:"public_key_fp"`
 	PQFP        string `json:"pq_fp"`
+	Code        string `json:"code"`
 }
 
 func getGrantInfo(t *testing.T, c *Client, repo, id string) grantInfo {
@@ -126,7 +127,14 @@ func TestGrantSignedVouches(t *testing.T) {
 	if g := getGrantInfo(t, e.phone, e.phID, "laptop"); g.Status != statusMember || g.NeedsVouch {
 		t.Fatalf("laptop %+v", g)
 	}
-	if err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", true); err != nil {
+	// Review 25.4 A2/C-M2: the vouch needs the confirmed code of the file.
+	if err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", true, ""); !errors.Is(err, vaultops.ErrApproval) {
+		t.Fatalf("vouch without the confirmed code: %v", err)
+	}
+	if g.Code == "" {
+		t.Fatalf("grant info without code: %+v", g)
+	}
+	if err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", true, g.Code); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.phone.Push(e.phID, "grant newbie"); err != nil {
@@ -150,7 +158,7 @@ func TestGrantSignedRefusesSwappedKey(t *testing.T) {
 	e, _ := signedPhone(t, layoutOrg)
 	addMachineFile(t, e, "newbie")
 	lapChange(t, e, "vouch newbie", func(sv *vaultops.Signed) []vaultops.SignedWrite {
-		w, err := sv.PrepareVouch("newbie", e.lapSigner())
+		w, err := sv.PrepareVouch("newbie", e.lapSigner(), vouchCode(t, sv, "newbie"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +173,7 @@ func TestGrantSignedRefusesSwappedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, vouch := range []bool{false, true} {
-		err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", vouch)
+		err := e.phone.GrantSigned(e.phID, "demo", "default", "newbie", vouch, "")
 		if err == nil || !errors.Is(err, vaultops.ErrUnverified) {
 			t.Fatalf("vouch=%v: swapped key granted: %v", vouch, err)
 		}
@@ -188,7 +196,7 @@ func TestGrantSignedRemovedRefused(t *testing.T) {
 		t.Fatalf("grant info %+v", g)
 	}
 	for _, vouch := range []bool{false, true} {
-		err := e.phone.GrantSigned(e.phID, "demo", "default", "gone", vouch)
+		err := e.phone.GrantSigned(e.phID, "demo", "default", "gone", vouch, "")
 		if err == nil || !strings.Contains(err.Error(), "signed vault: machine gone was removed") {
 			t.Fatalf("vouch=%v: removed machine: %v", vouch, err)
 		}
@@ -239,19 +247,19 @@ func TestVouchPendingMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	// locked: no signer
-	if err := e.phone.Vouch(e.phID, "tablet"); !errors.Is(err, errLocked) {
+	if err := e.phone.Vouch(e.phID, "tablet", ""); !errors.Is(err, errLocked) {
 		t.Fatalf("vouch while locked: %v", err)
 	}
 	// still pending itself: refused with the pending text
 	if err := e.phone.Unlock(e.phID, "demo", "default", pi.id, pi.ck, pi.s, pi.blob); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.phone.Vouch(e.phID, "tablet"); err == nil || !strings.Contains(err.Error(), "is pending") {
+	if err := e.phone.Vouch(e.phID, "tablet", ""); err == nil || !strings.Contains(err.Error(), "is pending") {
 		t.Fatalf("pending phone vouched: %v", err)
 	}
 	// the laptop vouches for the phone; the tablet publishes its key
 	orgChange(t, e.url, id, "vouch phone", func(sv *vaultops.Signed) []vaultops.SignedWrite {
-		w, err := sv.PrepareVouch(pi.id, lapBy)
+		w, err := sv.PrepareVouch(pi.id, lapBy, vouchCode(t, sv, pi.id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,13 +284,14 @@ func TestVouchPendingMember(t *testing.T) {
 	if err := e.phone.Sync(e.phID); err != nil {
 		t.Fatal(err)
 	}
-	if g := getGrantInfo(t, e.phone, e.phID, "tablet"); g.Status != statusPending || g.SigningFP != tabletKey.Public().Fingerprint() {
+	g := getGrantInfo(t, e.phone, e.phID, "tablet")
+	if g.Status != statusPending || g.SigningFP != tabletKey.Public().Fingerprint() {
 		t.Fatalf("tablet %+v", g)
 	}
 	if err := e.phone.Unlock(e.phID, "demo", "default", pi.id, pi.ck, pi.s, pi.blob); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.phone.Vouch(e.phID, "tablet"); err != nil {
+	if err := e.phone.Vouch(e.phID, "tablet", g.Code); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.phone.Push(e.phID, "vouch tablet"); err != nil {
@@ -302,7 +311,7 @@ func TestVouchPendingMember(t *testing.T) {
 	if k, _ := sv.State.KeyOf("tablet"); !k.Equal(tabletKey.Public()) {
 		t.Fatal("vouched another key")
 	}
-	if err := e.phone.Vouch(e.phID, "tablet"); err == nil || !strings.Contains(err.Error(), "already a member") {
+	if err := e.phone.Vouch(e.phID, "tablet", ""); err == nil || !strings.Contains(err.Error(), "already a member") {
 		t.Fatalf("vouch of a member: %v", err)
 	}
 }
@@ -372,10 +381,10 @@ func TestPutUnsignedUnchanged(t *testing.T) {
 	if m["version"] != float64(2) || m["sig"] != nil || m["key_id"] != nil {
 		t.Fatalf("unsigned secret %s", b)
 	}
-	if err := e.phone.Vouch(e.phID, "laptop"); err == nil {
+	if err := e.phone.Vouch(e.phID, "laptop", ""); err == nil {
 		t.Fatal("vouch in an unsigned vault")
 	}
-	if err := e.phone.GrantSigned(e.phID, "demo", "default", "laptop", true); err != nil {
+	if err := e.phone.GrantSigned(e.phID, "demo", "default", "laptop", true, ""); err != nil {
 		t.Fatalf("GrantSigned (unsigned) = Grant: %v", err)
 	}
 	if g := getGrantInfo(t, e.phone, e.phID, e.phoneI.id); g.Status != "" || g.NeedsVouch || g.PublicKeyFP == "" {

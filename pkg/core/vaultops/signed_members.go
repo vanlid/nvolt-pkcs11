@@ -238,8 +238,9 @@ func (s *Signed) PrepareRemoval(machineID string, by Signer) (SignedWrite, error
 // PrepareReadmit re-admits a removed machine ID with the keys of its current
 // self-signed machine file (m names it; its signing key must match the
 // file): one readmit record per outstanding removal, each referencing that
-// removal's hash.
-func (s *Signed) PrepareReadmit(m *types.MachineInfo, by Signer) ([]SignedWrite, error) {
+// removal's hash. approved is the machine code (v2) the member confirmed on
+// the device; it must be the code of the machine file (CheckApproved).
+func (s *Signed) PrepareReadmit(m *types.MachineInfo, by Signer, approved string) ([]SignedWrite, error) {
 	if m == nil || m.ID == "" {
 		return nil, errors.New("signed vault: readmit: machine without id")
 	}
@@ -261,6 +262,9 @@ func (s *Signed) PrepareReadmit(m *types.MachineInfo, by Signer) ([]SignedWrite,
 	if m.Signing != nil && m.Signing.Public != disk.Signing.Public {
 		return nil, fmt.Errorf("signed vault: machine %s: the given keys are not the ones in its machine file", m.ID)
 	}
+	if err := CheckApproved(disk, approved); err != nil {
+		return nil, err
+	}
 	sp := members.PublicOf(pub)
 	mem := members.Member{MachineID: m.ID, Signing: &sp, PublicKeyFP: disk.Fingerprint, PQFP: disk.PQ.Fingerprint}
 	var out []SignedWrite
@@ -277,7 +281,9 @@ func (s *Signed) PrepareReadmit(m *types.MachineInfo, by Signer) ([]SignedWrite,
 // PrepareVouch vouches explicitly for a machine with a valid self-signed
 // machine file: a pending member (opt-in; the vouch carries the
 // fingerprints genesis pinned) or a machine that is not a member yet.
-func (s *Signed) PrepareVouch(id string, by Signer) (SignedWrite, error) {
+// approved is the machine code (v2) the member confirmed on the device
+// (CheckApproved against the machine file read here).
+func (s *Signed) PrepareVouch(id string, by Signer, approved string) (SignedWrite, error) {
 	if err := s.checkBy(by); err != nil {
 		return SignedWrite{}, err
 	}
@@ -287,6 +293,6 @@ func (s *Signed) PrepareVouch(id string, by Signer) (SignedWrite, error) {
 	case members.StatusRemoved:
 		return SignedWrite{}, s.removedMachineErr(id)
 	}
-	w, _, err := s.vouchFor(id, by)
+	w, _, err := s.vouchFor(id, by, approved)
 	return w, err
 }

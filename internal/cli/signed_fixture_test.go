@@ -436,9 +436,28 @@ func (f *signedFixture) joinOther() {
 	f.as(f.laptop)
 }
 
-// grant runs `machine grant` as the current home with stdin input.
+// grant runs `machine grant` as the current home with stdin input. With
+// yes (a script) it passes --fingerprint with the code the device shows
+// (its own machine info), unless the test set one; with input it answers
+// on a terminal (review 25.4 B-M2: piped answers never vouch).
 func (f *signedFixture) grant(input, id, env string, yes, readmit bool) (string, error) {
 	f.t.Helper()
+	if yes && machineGrantFingerprint == "" {
+		for _, h := range []*sHome{f.laptop, f.other} {
+			if h != nil && h.mi != nil && h.mi.ID == id {
+				code, err := vaultops.ApprovalCode(h.mi, true)
+				if err != nil {
+					f.t.Fatal(err)
+				}
+				machineGrantFingerprint = code
+				defer func() { machineGrantFingerprint = "" }()
+			}
+		}
+	}
+	if input != "" {
+		stdinIsTerminalForTest(f.t, true)
+		defer stdinIsTerminalForTest(f.t, false)
+	}
 	return withStdin(f.t, input, func() error { return runMachineGrantWith(id, env, "", yes, readmit) })
 }
 

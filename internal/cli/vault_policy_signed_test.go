@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"os"
 	"strings"
 	"testing"
@@ -176,6 +177,12 @@ func TestOtherMachineShowAndAsk(t *testing.T) {
 		}
 		// laptop vouches
 		f.as(f.laptop)
+		// --yes needs --fingerprint: the code the device shows (review 25.4 B-M2)
+		if _, err := withStdin(t, "", func() error { return runMachineVouch(f.other.mi.ID, true) }); err == nil {
+			t.Fatal("vouch --yes without --fingerprint")
+		}
+		machineVouchFingerprint, _ = vaultops.ApprovalCode(f.other.mi, true)
+		defer func() { machineVouchFingerprint = "" }()
 		if out, err := withStdin(t, "", func() error { return runMachineVouch(f.other.mi.ID, true) }); err != nil {
 			t.Fatalf("vouch: %v\n%s", err, out)
 		}

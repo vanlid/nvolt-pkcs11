@@ -570,17 +570,19 @@ func (c *Client) ListMachines(repoID string) (string, error) {
 	}
 	out := []machineJSON{}
 	for _, m := range ms {
-		out = append(out, newMachineJSON(m))
+		out = append(out, newMachineJSON(m, false))
 	}
 	return jsonString(out)
 }
 
-func newMachineJSON(m *types.MachineInfo) machineJSON {
+// newMachineJSON: code is the approval code (vaultops.ApprovalCode): in a
+// signed vault the v2 code, which also covers the record's signing key.
+func newMachineJSON(m *types.MachineInfo, signed bool) machineJSON {
 	kt := m.KeyType
 	if kt == "" {
 		kt = "rsa"
 	}
-	code, _ := vaultops.MachineCode(m)
+	code, _ := vaultops.ApprovalCode(m, signed)
 	return machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil, Code: code}
 }
 
@@ -986,7 +988,7 @@ func (c *Client) Grant(repoID, project, environment, machineID string) error {
 		return err
 	}
 	if sr != nil {
-		return c.grantSigned(sr, repoID, project, environment, machineID, false)
+		return c.grantSigned(sr, repoID, project, environment, machineID, false, "")
 	}
 	return c.grantUnsigned(v, repoID, project, environment, machineID)
 }

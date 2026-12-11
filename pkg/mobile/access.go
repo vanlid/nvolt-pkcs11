@@ -118,7 +118,7 @@ func unsignedAccess(v vaultops.Vault, environment string) ([]accessJSON, error) 
 	}
 	out := []accessJSON{}
 	for _, m := range ms {
-		a := accessJSON{machineJSON: newMachineJSON(m)}
+		a := accessJSON{machineJSON: newMachineJSON(m, false)}
 		a.ClassicalAlg, _ = keytype.SchemeFor(a.KeyType)
 		scheme, ok, perr := wrapScheme(v, environment, m.ID)
 		if perr != nil && !ok {

@@ -2,6 +2,7 @@ package vaultops
 
 import (
 	"encoding/json"
+	"github.com/iluxav/nvolt/pkg/types"
 	"os"
 	"path/filepath"
 	"testing"
@@ -223,3 +224,14 @@ func apply(t *testing.T, ws ...SignedWrite) {
 }
 
 func layouts() []string { return []string{members.LayoutOrg, members.LayoutProject} }
+
+// approvedCode is the machine code (v2) a member confirms before vouching
+// for m (review 25.4 A2).
+func approvedCode(t *testing.T, m *types.MachineInfo) string {
+	t.Helper()
+	c, err := MachineCodeV2(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}

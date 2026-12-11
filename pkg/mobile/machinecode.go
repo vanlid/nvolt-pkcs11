@@ -14,6 +14,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
+	"github.com/iluxav/nvolt/pkg/types"
 )
 
 // Machine QR for approving (25.3). Git stays the transport: Join writes
@@ -68,6 +69,15 @@ type ownMachineJSON struct {
 	// replaced the signing block in git.
 	SigningFP      string `json:"signing_fp,omitempty"`
 	VaultSigningFP string `json:"vault_signing_fp,omitempty"`
+	// Signed vaults only (review 25.4 A2, D-M3): code is the v2 code over
+	// this device's own signing key when it has one. signing is "ok" (the
+	// vault file publishes this device's own signing key), "mismatch" (it
+	// publishes another one), "not-in-vault" (it publishes none), "none"
+	// (this device has no local signing key: no local copy) or
+	// "unreadable" (the local copy does not open); warning explains any
+	// state but "ok". A member must not vouch unless signing is "ok".
+	Signing string `json:"signing,omitempty"`
+	Warning string `json:"warning,omitempty"`
 }
 
 // OwnMachine returns this device's machine QR for repoID as JSON
@@ -118,9 +128,7 @@ func (c *Client) OwnMachine(repoID, machineID string, ck ClassicalKey, s Sealer,
 		return "", err
 	}
 	out := ownMachineJSON{ID: machineID, Code: code}
-	if out.Link, err = BuildMachineLink(machineID, code); err != nil {
-		return "", err
-	}
+	signed := vaultops.IsSigned(v)
 	ms, err := v.ListMachines()
 	if err != nil {
 		return "", err
@@ -133,25 +141,69 @@ func (c *Client) OwnMachine(repoID, machineID string, ck ClassicalKey, s Sealer,
 			return "", fmt.Errorf("machine %s in the vault has another device key: it is not this device", machineID)
 		}
 		out.InVault = true
-		out.VaultCode, _ = vaultops.MachineCode(m)
+		out.VaultCode, _ = vaultops.ApprovalCode(m, signed)
 		if m.Signing != nil {
 			out.VaultSigningFP = m.Signing.Fingerprint
 		}
 	}
-	if out.InVault && vaultops.IsSigned(v) {
-		out.SigningFP = c.ownSigningFP(repoID, machineID, ck, pq)
+	if signed {
+		own, state := c.ownSigningKey(repoID, machineID, ck, pq)
+		out.Signing = state
+		if own != nil {
+			out.SigningFP = own.Fingerprint()
+			// The code over this device's own keys, never the record's.
+			self := &types.MachineInfo{ID: machineID, PublicKey: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+				PQ: &types.PQInfo{Alg: model.AlgMLKEM, PublicKey: base64.StdEncoding.EncodeToString(ek)}}
+			if out.Code, err = vaultops.MachineCodeWith(self, *own); err != nil {
+				return "", err
+			}
+		}
+		switch {
+		case !out.InVault:
+		case own != nil && out.VaultSigningFP == out.SigningFP:
+			out.Signing = "ok"
+		case own != nil && out.VaultSigningFP == "":
+			out.Signing = "not-in-vault"
+		case own != nil:
+			out.Signing = "mismatch"
+		}
+		out.Warning = signingWarning(out.Signing, out.VaultSigningFP != "")
+	}
+	if out.Link, err = BuildMachineLink(machineID, out.Code); err != nil {
+		return "", err
 	}
 	return jsonString(out)
 }
 
-// ownSigningFP is the fingerprint of this device's own signing key in
-// repoID: its local wrapped-seed copy (made at Join / TrustVault), opened
-// with ck and pq, never the machine file's block. "" when there is no local
-// copy or it does not open.
-func (c *Client) ownSigningFP(repoID, machineID string, ck ClassicalKey, pq hybrid.PQKey) string {
+// signingWarning explains an OwnMachine signing state ("" for "ok").
+func signingWarning(state string, vaultHasKey bool) string {
+	switch state {
+	case "mismatch":
+		return "The vault publishes another signing key for this device: someone replaced it in git. Do not let anyone vouch for this device until it is fixed."
+	case "not-in-vault":
+		return "The vault's record of this device has no signing key yet: it cannot be vouched for until this device publishes its key (open the vault's trust screen on this device)."
+	case "none":
+		if vaultHasKey {
+			return "The vault publishes a signing key for this device, but this device holds none: someone else put it there. Do not let anyone vouch for this device."
+		}
+		return "This device has no signing key for this vault yet: confirm the vault ID on this device first."
+	case "unreadable":
+		return "This device's signing key copy does not open with its keys: do not let anyone vouch for this device; re-join or ask a member to remove and re-admit it."
+	}
+	return ""
+}
+
+// ownSigningKey is this device's own signing public key in repoID: its
+// local wrapped-seed copy (made at Join / TrustVault), opened with ck and
+// pq, never the machine file's block. state is "none" when there is no
+// local copy and "unreadable" when it does not open (key nil); "" else.
+func (c *Client) ownSigningKey(repoID, machineID string, ck ClassicalKey, pq hybrid.PQKey) (*sign.PublicKey, string) {
 	w, err := c.readLocalSeed(repoID, machineID)
-	if err != nil || w == nil || w.Scheme != members.SeedScheme {
-		return ""
+	if err == nil && w == nil {
+		return nil, "none"
+	}
+	if err != nil || w.Scheme != members.SeedScheme {
+		return nil, "unreadable"
 	}
 	dec := func(s string) []byte { b, _ := base64.StdEncoding.DecodeString(s); return b }
 	sealed := &hybrid.Sealed{
@@ -161,13 +213,14 @@ func (c *Client) ownSigningFP(repoID, machineID string, ck ClassicalKey, pq hybr
 	}
 	seed, err := hybrid.UnwrapSigningSeed(sealed, machineID, ck, pq)
 	if err != nil {
-		return ""
+		return nil, "unreadable"
 	}
 	defer clear(seed)
 	k, err := sign.NewKeyFromSeed(seed)
 	if err != nil {
-		return ""
+		return nil, "unreadable"
 	}
 	defer k.Wipe()
-	return k.Public().Fingerprint()
+	pub := k.Public()
+	return &pub, ""
 }
