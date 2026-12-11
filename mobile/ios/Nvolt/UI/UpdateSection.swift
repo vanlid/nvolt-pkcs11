@@ -10,14 +10,17 @@ struct UpdateSection: View {
         Section {
             if updates.isDev {
                 Text(UpdateText.devChannel).foregroundStyle(.secondary)
+                Text(UpdateText.devNoCheck).foregroundStyle(.secondary)
             } else {
                 Toggle(UpdateText.includeRC, isOn: $updates.includeRC)
                     .disabled(updates.working)
                     .accessibilityIdentifier("includeRCToggle")
             }
-            Button(UpdateText.button) { Task { await updates.check() } }
-                .disabled(updates.working)
-                .accessibilityIdentifier("checkUpdatesButton")
+            if updates.canCheck {
+                Button(UpdateText.button) { Task { await updates.check() } }
+                    .disabled(updates.working)
+                    .accessibilityIdentifier("checkUpdatesButton")
+            }
             if let status = updates.status {
                 Text(status)
                     .font(.footnote)

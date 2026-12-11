@@ -27,6 +27,7 @@ fun UpdateSection(u: UpdateState) {
     Column(Modifier.padding(top = 8.dp)) {
         if (u.isDev) {
             Text(UpdateText.DEV_CHANNEL, style = MaterialTheme.typography.bodySmall)
+            Text(UpdateText.DEV_NO_CHECK, style = MaterialTheme.typography.bodySmall)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(UpdateText.INCLUDE_RC, Modifier.weight(1f))
@@ -38,7 +39,7 @@ fun UpdateSection(u: UpdateState) {
                 )
             }
         }
-        OutlinedButton(onClick = { u.check() }, enabled = !u.working) { Text(UpdateText.BUTTON) }
+        if (u.canCheck) OutlinedButton(onClick = { u.check() }, enabled = !u.working) { Text(UpdateText.BUTTON) }
         u.status?.let { Text(it, Modifier.testTag(UPDATE_STATUS_TAG), style = MaterialTheme.typography.bodySmall) }
     }
     if (!u.needsInstallPermission) u.offer?.let { o ->

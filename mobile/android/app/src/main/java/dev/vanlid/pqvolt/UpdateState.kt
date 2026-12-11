@@ -25,7 +25,11 @@ class UpdateState(
     private val updater: AppUpdater,
     private val installer: ApkInstaller,
     private val channels: UpdateChannelStore,
-    /** The dev app follows dev builds only: no channel setting. */
+    /**
+     * The dev app follows dev builds only: no channel setting, and no update check until the dev
+     * release carries a dev-signed APK (it has none today, so a check could never find one; rc1
+     * review L7). Then let the dev app check again.
+     */
     val isDev: Boolean,
     private val main: CoroutineContext,
     private val io: CoroutineContext,
@@ -49,7 +53,10 @@ class UpdateState(
         status = null
     }
 
-    fun check() = launchUpdate {
+    /** False in the dev app (see [isDev]): no "Check for updates" there. */
+    val canCheck: Boolean get() = !isDev
+
+    fun check() = if (!canCheck) Unit else launchUpdate {
         status = UpdateText.CHECKING
         val r = UpdateCheck.parse(withContext(io) { updater.check(channel) })
         if (r.available) {
@@ -72,6 +79,7 @@ class UpdateState(
 
     /** The user confirmed [offer]: download (Go checks size and sha256), then hand it to the installer. */
     fun downloadAndInstall() {
+        if (!canCheck) return
         val o = offer ?: return
         if (!installer.canInstall()) {
             needsInstallPermission = true
@@ -133,6 +141,7 @@ object UpdateText {
     const val BUTTON = "Check for updates"
     const val INCLUDE_RC = "Include release candidates"
     const val DEV_CHANNEL = "This dev build follows dev builds only."
+    const val DEV_NO_CHECK = "The dev release has no dev-signed app yet: install a newer dev build by hand."
     const val CHECKING = "Checking for updates…"
     const val CONFIRM = "Confirm the install in the system dialog."
     const val INSTALLED = "Update installed."

@@ -53,6 +53,18 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(m.status, "Update check failed: signature does not verify")
     }
 
+    /// rc1 review L7: the dev app does not check (the dev release has no dev app build yet).
+    func testDevAppDoesNotCheck() async {
+        let c = RecordingChecker(.success(available))
+        let m = UpdateModel(checker: c, channels: MemoryUpdateChannelStore(), isDev: true)
+        XCTAssertFalse(m.canCheck)
+        await m.check()
+        XCTAssertEqual(c.channels, [])
+        XCTAssertNil(m.update)
+        XCTAssertNil(m.status)
+        XCTAssertTrue(UpdateModel(checker: c, channels: MemoryUpdateChannelStore(), isDev: false).canCheck)
+    }
+
     func testIdentityFromInfoPlist() {
         let id = AppUpdateIdentity.fromBundle()
         XCTAssertEqual(id.family, "release")

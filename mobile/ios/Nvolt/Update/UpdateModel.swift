@@ -123,8 +123,12 @@ final class UpdateModel {
         }
     }
 
+    /// False in the dev app: the dev release has no dev app build yet, so a check could never find
+    /// one (rc1 review L7). Let the dev app check again once the dev release carries one.
+    var canCheck: Bool { !isDev }
+
     func check() async {
-        guard !working else { return }
+        guard canCheck, !working else { return }
         working = true
         defer { working = false }
         status = UpdateText.checking
@@ -151,6 +155,7 @@ enum UpdateText {
     static let button = "Check for updates"
     static let includeRC = "Include release candidates"
     static let devChannel = "This dev build follows dev builds only."
+    static let devNoCheck = "The dev release has no dev app build yet: install a newer dev build by hand."
     static let checking = "Checking for updates…"
 
     static func upToDate(_ r: UpdateCheck) -> String {

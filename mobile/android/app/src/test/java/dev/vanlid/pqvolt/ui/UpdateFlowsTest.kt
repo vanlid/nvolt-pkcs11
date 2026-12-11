@@ -80,6 +80,19 @@ class UpdateFlowsTest {
         rule.onNodeWithTag(INCLUDE_RC_TAG).assertDoesNotExist()
     }
 
+    /** rc1 review L7: the dev release has no dev-signed APK yet, so the dev app does not check at all. */
+    @Test
+    fun devAppHasNoUpdateCheckYet() {
+        val s = show(Setup(FakeAppUpdater(updateJson(true)), isDev = true))
+        rule.onNodeWithText(UpdateText.DEV_NO_CHECK).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(UpdateText.BUTTON).assertDoesNotExist()
+        s.h.state.updates.check()
+        s.h.state.updates.downloadAndInstall()
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), s.updater.calls)
+        assertTrue(s.installer.installed.isEmpty())
+    }
+
     @Test
     fun updateDownloadsAndInstallsOnlyAfterConfirm() {
         val sha = "cd".repeat(32)
