@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/iluxav/nvolt/internal/selfupdate"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
 // testRelease is one release for releaseServer: tag, base and build number
@@ -26,23 +27,24 @@ type testRelease struct {
 
 func testCommit(n int) string { return fmt.Sprintf("%040x", n) }
 
-// okVerifier accepts every attestation and records what was asked.
-type okVerifier struct{ refs []string }
+// TEST-ONLY signing keys (fixed seeds).
+var (
+	suReleaseKey = suTestKey(0x11)
+	suDevKey     = suTestKey(0x22)
+)
 
-func (v *okVerifier) Verify(_ context.Context, _ string, w selfupdate.Want) error {
-	v.refs = append(v.refs, w.Ref)
-	return nil
-}
-
-type noVerifier struct{}
-
-func (noVerifier) Verify(context.Context, string, selfupdate.Want) error {
-	return fmt.Errorf("%w (test)", selfupdate.ErrNotAttested)
+func suTestKey(b byte) *sign.PrivateKey {
+	k, err := sign.NewKeyFromSeed(bytes.Repeat([]byte{b}, sign.SeedSize))
+	if err != nil {
+		panic(err)
+	}
+	return k
 }
 
 // releaseServer serves a GitHub releases API and the release files, with one
-// CLI binary (for this test's platform and variant) per release; the same
-// build number gives the same bytes (build once, promote).
+// CLI binary (for this test's platform and variant) per release and
+// release.json.sig (dev release: the test dev key, others: the test release
+// key); the same build number gives the same bytes (build once, promote).
 func releaseServer(t *testing.T, rels ...testRelease) *selfupdate.GitHub {
 	t.Helper()
 	files := map[string][]byte{}
@@ -60,9 +62,19 @@ func releaseServer(t *testing.T, rels ...testRelease) *selfupdate.GitHub {
 		base := srv.URL + "/pqvolt/pqvolt/releases/download/" + r.tag + "/"
 		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/pqvolt-test"] = bin
 		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/release.json"] = []byte(rj)
+		k := suReleaseKey
+		if ch == selfupdate.Dev {
+			k = suDevKey
+		}
+		sig, err := selfupdate.SignReleaseJSON(k, []byte(rj))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/release.json.sig"] = sig
 		list = append(list, fmt.Sprintf(`{"tag_name": %q, "name": %q, "html_url": "https://github.com/pqvolt/pqvolt/releases/tag/%s",
-		  "assets": [{"name": "release.json", "browser_download_url": %q}, {"name": "pqvolt-test", "browser_download_url": %q}]}`,
-			r.tag, r.tag, r.tag, base+"release.json", base+"pqvolt-test"))
+		  "assets": [{"name": "release.json", "browser_download_url": %q}, {"name": "release.json.sig", "browser_download_url": %q},
+		  {"name": "pqvolt-test", "browser_download_url": %q}]}`,
+			r.tag, r.tag, r.tag, base+"release.json", base+"release.json.sig", base+"pqvolt-test"))
 	}
 	mux.HandleFunc("/repos/pqvolt/pqvolt/releases", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("[" + strings.Join(list, ",") + "]"))
@@ -94,11 +106,16 @@ func fakeExe(t *testing.T, name string) string {
 	return exe
 }
 
-// opts: a build-5 binary of base 1.0.25.1 installed as name, its own home.
+// opts: a build-5 binary of base 1.0.25.1 installed as name, its own home,
+// trusting the test key of its family (as KeysFor would the real ones).
 func suOpts(t *testing.T, gh *selfupdate.GitHub, name string) selfUpdateOptions {
 	t.Helper()
+	k := suReleaseKey
+	if name == selfupdate.NameDev {
+		k = suDevKey
+	}
 	return selfUpdateOptions{base: "v1.0.25.1", build: "5", commit: testCommit(5), source: gh,
-		verifier: &okVerifier{}, exe: fakeExe(t, name), home: t.TempDir()}
+		keys: []sign.PublicKey{k.Public()}, exe: fakeExe(t, name), home: t.TempDir()}
 }
 
 func TestSelfUpdateCheckAndChannelSetting(t *testing.T) {
@@ -184,8 +201,6 @@ func TestSelfUpdateFamilyFromInstallName(t *testing.T) {
 func TestSelfUpdateApply(t *testing.T) {
 	gh := releaseServer(t, testReleases...)
 	o := suOpts(t, gh, "pqvolt")
-	v := &okVerifier{}
-	o.verifier = v
 	var out bytes.Buffer
 	code, err := runSelfUpdate(context.Background(), &out, o)
 	if err != nil || code != 0 {
@@ -194,12 +209,9 @@ func TestSelfUpdateApply(t *testing.T) {
 	if b, _ := os.ReadFile(o.exe); string(b) != "binary build 10" {
 		t.Fatalf("exe = %q", b)
 	}
-	if !strings.Contains(out.String(), "Updated pqvolt v1.0.25.1 (build 5, g0000000) -> v1.0.25.2 (build 10, g0000000)") {
+	if !strings.Contains(out.String(), "Updated pqvolt v1.0.25.1 (build 5, g0000000) -> v1.0.25.2 (build 10, g0000000)") ||
+		!strings.Contains(out.String(), "signature and sha256 checked") {
 		t.Errorf("output:\n%s", out.String())
-	}
-	// release.json attested by the tag's run, the binary by develop.
-	if strings.Join(v.refs, ",") != "refs/tags/v1.0.25.2-p11,"+selfupdate.DevelopRef {
-		t.Fatalf("verified %v", v.refs)
 	}
 }
 
@@ -215,7 +227,8 @@ func TestSelfUpdateRefusals(t *testing.T) {
 		{"unknown channel", func(o *selfUpdateOptions) { o.channel = "nightly" }, "unknown channel"},
 		{"dev is not a setting", func(o *selfUpdateOptions) { o.channel = "dev" }, "unknown channel"},
 		{"unknown install name", func(o *selfUpdateOptions) { o.exe = fakeExe(t, "pqvolt-linux-amd64") }, "installed as"},
-		{"no attestation", func(o *selfUpdateOptions) { o.verifier = noVerifier{} }, "no valid build attestation"},
+		{"release signed by an untrusted key", func(o *selfUpdateOptions) { o.keys = []sign.PublicKey{suTestKey(0x33).Public()} }, "does not trust"},
+		{"pqvolt trusting only the dev key", func(o *selfUpdateOptions) { o.keys = []sign.PublicKey{suDevKey.Public()} }, "does not trust"},
 	} {
 		o := suOpts(t, gh, "pqvolt")
 		tt.edit(&o)

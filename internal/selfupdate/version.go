@@ -1,8 +1,8 @@
 // Package selfupdate implements `pqvolt self-update`: which GitHub release a
 // running pqvolt may move to, the release.json each release publishes
 // (.github/scripts/release-json.sh), the GitHub releases client, the
-// attestation check (sigstore-go), the download with sha256 verification and
-// the in-place replacement of the running binary.
+// release.json signature check (keys.go, releasesig.go), the download with
+// sha256 verification and the in-place replacement of the running binary.
 //
 // Build once, promote (user ruling 2026-12-11, "Both in rc1"): a binary is
 // built once, on develop, and an rc or stable release re-publishes the same
@@ -113,7 +113,7 @@ func compareBase(a, b []int) int {
 	}
 	for i := 0; i < n; i++ {
 		if x, y := at(a, i), at(b, i); x != y {
-			return sign(x - y)
+			return signum(x - y)
 		}
 	}
 	return 0
@@ -124,7 +124,7 @@ func Compare(a, b Build) int {
 	if c := compareBase(a.base, b.base); c != 0 {
 		return c
 	}
-	return sign(a.N - b.N)
+	return signum(a.N - b.N)
 }
 
 // SameCommit reports whether a and b name the same commit (one may be the
@@ -143,7 +143,7 @@ func at(s []int, i int) int {
 	return 0
 }
 
-func sign(x int) int {
+func signum(x int) int {
 	switch {
 	case x < 0:
 		return -1

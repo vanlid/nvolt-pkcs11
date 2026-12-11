@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+
+	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
 // MaxBinarySize bounds a CLI binary download (today's are ~20-60 MB).
@@ -22,8 +24,10 @@ const ManifestName = "release.json"
 
 // Updater finds the release a binary may update to.
 type Updater struct {
-	Source   Source
-	Verifier Verifier
+	Source Source
+	// Keys: the family's trusted release-signing keys (KeysFor; tests
+	// inject their own).
+	Keys     []sign.PublicKey
 	Current  Build
 	Family   Family
 	Setting  Channel // stable or rc (release family)
@@ -36,7 +40,7 @@ type Plan struct {
 	Current Build
 	Family  Family
 	Channel Channel // effective: dev, or the setting
-	// Set when an update is available (its release.json attestation verified).
+	// Set when an update is available (its release.json signature verified).
 	Release  Release
 	Manifest *Manifest
 	Asset    Asset  // the CLI binary from release.json (name + sha256)
@@ -51,19 +55,24 @@ func (p *Plan) UpdateAvailable() bool { return p != nil && p.Manifest != nil }
 type candidate struct {
 	rel Release
 	m   *Manifest
-	raw []byte
 }
 
-// Check lists the releases, reads the release.json of each release of a
-// channel this binary follows (Follows) that can be newer, and picks the
-// newest build above the current one that has a binary of this platform and
-// variant (a promoted stable wins over the rc of the same build). Newer
-// releases that do not qualify are listed in Plan.Skipped. The pick's
-// release.json must carry a valid attestation (Verifier): a failure there is
-// an error, never a fall back to an older release.
+// Check lists the releases and, for each release of a channel this binary
+// follows (Follows) that can be newer, downloads its release.json and
+// release.json.sig and verifies the signature with u.Keys BEFORE reading
+// release.json. Then release.json must be for that very release (tag, its
+// channel and base) and is a candidate when its build is above the current
+// one. The newest candidate that has a binary of this platform and variant is
+// picked (a promoted stable wins over the rc of the same build).
+//
+// Fail closed: a release with a release.json but no valid signature, or a
+// signed release.json for another release, is an error for the whole check,
+// never a fall back to an older release. A newer release without
+// release.json (published before self-update existed) or without this
+// platform/variant is listed in Plan.Skipped.
 func (u *Updater) Check(ctx context.Context) (*Plan, error) {
-	if u.Verifier == nil {
-		return nil, errors.New("self-update: no attestation verifier")
+	if len(u.Keys) == 0 {
+		return nil, errors.New("self-update: no trusted release-signing key")
 	}
 	rels, err := u.Source.Releases(ctx)
 	if err != nil {
@@ -86,13 +95,16 @@ func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 				continue // an older base can hold no newer build
 			}
 		}
-		m, raw, why := u.manifest(ctx, r)
-		if why != "" {
-			plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: %s", r.Tag, why))
+		if _, ok := r.Asset(ManifestName); !ok {
+			plan.Skipped = append(plan.Skipped, r.Tag+": no release.json (published before self-update existed)")
 			continue
 		}
+		m, err := u.manifest(ctx, r)
+		if err != nil {
+			return nil, fmt.Errorf("release %s: %w; not updating", r.Tag, err)
+		}
 		if Compare(m.Build, u.Current) > 0 {
-			cands = append(cands, candidate{r, m, raw})
+			cands = append(cands, candidate{r, m})
 		}
 	}
 	sort.SliceStable(cands, func(i, j int) bool {
@@ -112,33 +124,43 @@ func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 			plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: release.json lists %s but the release has no such file", c.rel.Tag, a.Name))
 			continue
 		}
-		sum := sha256.Sum256(c.raw)
-		if err := u.Verifier.Verify(ctx, hex.EncodeToString(sum[:]), ManifestWant(c.m)); err != nil {
-			return nil, fmt.Errorf("release %s: release.json: %w; not updating", c.rel.Tag, err)
-		}
 		plan.Release, plan.Manifest, plan.Asset, plan.AssetURL = c.rel, c.m, a, ra.URL
 		return plan, nil
 	}
 	return plan, nil
 }
 
-func (u *Updater) manifest(ctx context.Context, r Release) (*Manifest, []byte, string) {
-	mj, ok := r.Asset(ManifestName)
+// manifest downloads r's release.json and release.json.sig, verifies the
+// signature over the exact bytes, and only then parses release.json and
+// checks it is r's: same tag (so the channel and base of the tag), a channel
+// this binary follows.
+func (u *Updater) manifest(ctx context.Context, r Release) (*Manifest, error) {
+	mj, _ := r.Asset(ManifestName)
+	sj, ok := r.Asset(SigName)
 	if !ok {
-		return nil, nil, "no release.json (published before self-update existed)"
+		return nil, fmt.Errorf("%w: the release has no %s (not signed yet? try again later)", ErrBadReleaseSig, SigName)
 	}
-	var buf bytes.Buffer
+	var buf, sig bytes.Buffer
 	if err := u.Source.Download(ctx, mj.URL, MaxManifestSize, &buf); err != nil {
-		return nil, nil, err.Error()
+		return nil, err
+	}
+	if err := u.Source.Download(ctx, sj.URL, MaxSigSize, &sig); err != nil {
+		return nil, err
+	}
+	if _, err := VerifyReleaseJSON(u.Keys, buf.Bytes(), sig.Bytes()); err != nil {
+		return nil, err
 	}
 	m, err := ParseManifest(buf.Bytes())
 	if err != nil {
-		return nil, nil, err.Error()
+		return nil, err
 	}
 	if m.Release != r.Tag {
-		return nil, nil, fmt.Sprintf("its release.json is for %s", m.Release)
+		return nil, fmt.Errorf("its signed release.json is for %s", m.Release)
 	}
-	return m, buf.Bytes(), ""
+	if !Follows(u.Family, u.Setting, m.Channel) {
+		return nil, fmt.Errorf("its release.json is of channel %s, which this pqvolt does not follow", m.Channel)
+	}
+	return m, nil
 }
 
 // ErrNotWritable: the directory of the running binary cannot be written, so
@@ -169,19 +191,14 @@ func Executable() (string, error) {
 	return filepath.EvalSymlinks(p)
 }
 
-// Apply checks the attestation of plan's binary (built once on develop at
-// the release's commit: BinaryWant), downloads it next to exe, checks its
-// sha256 against release.json and replaces exe with it (Unix: one atomic
+// Apply downloads plan's binary next to exe, checks its sha256 against the
+// signed release.json (Check) and replaces exe with it (Unix: one atomic
 // rename; Windows: the running exe is renamed aside to <exe>.old first).
-// Nothing is downloaded when exe's directory is not writable or the
-// attestation does not verify; on any failure exe is left as it was and the
-// temporary file removed.
-func Apply(ctx context.Context, src Source, ver Verifier, plan *Plan, exe string) error {
+// Nothing is downloaded when exe's directory is not writable; on any failure
+// exe is left as it was and the temporary file removed.
+func Apply(ctx context.Context, src Source, plan *Plan, exe string) error {
 	if !plan.UpdateAvailable() {
 		return errors.New("no update to apply")
-	}
-	if ver == nil {
-		return errors.New("self-update: no attestation verifier")
 	}
 	dir := filepath.Dir(exe)
 	if err := CheckWritable(dir); err != nil {
@@ -198,9 +215,6 @@ func Apply(ctx context.Context, src Source, ver Verifier, plan *Plan, exe string
 		return fmt.Errorf("%s is not a regular file; not replacing it", exe)
 	}
 	mode := fi.Mode().Perm()
-	if err := ver.Verify(ctx, plan.Asset.SHA256, BinaryWant(plan.Manifest)); err != nil {
-		return fmt.Errorf("%s: %w; not installing it", plan.Asset.Name, err)
-	}
 
 	tmp, err := os.CreateTemp(dir, ".pqvolt-update-*")
 	if err != nil {

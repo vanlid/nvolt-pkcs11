@@ -53,7 +53,7 @@ func TestCompare(t *testing.T) {
 	}
 	for i := range order {
 		for j := range order {
-			want := sign(i - j)
+			want := signum(i - j)
 			if got := Compare(order[i], order[j]); got != want {
 				t.Errorf("Compare(%s, %s) = %d, want %d", order[i], order[j], got, want)
 			}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/iluxav/nvolt/internal/selfupdate"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/spf13/cobra"
 )
 
@@ -28,9 +29,9 @@ type selfUpdateOptions struct {
 	channel             string // --channel: set the machine's channel first ("" = keep)
 	check               bool
 	source              selfupdate.Source
-	verifier            selfupdate.Verifier
-	exe                 string // the binary to replace ("" = the running one)
-	home                string // the pqvolt home ("" = vault.GetHomePaths)
+	keys                []sign.PublicKey // trusted signing keys (nil = the family's compiled-in ones)
+	exe                 string           // the binary to replace ("" = the running one)
+	home                string           // the pqvolt home ("" = vault.GetHomePaths)
 }
 
 var (
@@ -56,15 +57,19 @@ v<base> (build <N>, g<commit>), not a channel. What it follows comes from:
 self-update moves only to a higher build: never a downgrade, and the same
 build (an rc promoted to stable) is up to date.
 
-Before anything is installed, self-update checks the release's release.json
-and the new binary against their GitHub build attestations (Sigstore,
-verified in pqvolt itself: made by pqvolt/pqvolt's release workflow, the
-binary on develop and release.json for the release, both at the release's
-commit), then the binary's sha256 against release.json, and replaces the
-binary in place. It only runs when you run it: there is no background check.
+Every release publishes release.json (its build and the sha256 of every
+file) and release.json.sig, a hybrid signature (Ed25519 + ML-DSA-65, both
+must verify) by pqvolt's release key, which lives on the maintainer's
+signing machine, not on GitHub. The public keys are compiled into pqvolt
+(pqvolt-dev trusts only the dev key that signs the dev builds). self-update
+verifies the signature before it reads release.json, then that release.json
+is for that release, then the downloaded binary's sha256, and replaces the
+binary in place. A missing or bad signature stops the update: nothing older
+is tried. It only runs when you run it: there is no background check.
 
 --check prints what would be pulled and exits 0 when up to date, 10 when an
-update is available, 1 on an error. It downloads only release.json files.
+update is available, 1 on an error. It downloads only release.json and
+release.json.sig files.
 
 The install directory must be writable (e.g. /usr/local/bin needs sudo). On
 Windows the running pqvolt.exe is renamed to pqvolt.exe.old (removed on the
@@ -171,13 +176,15 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 		}
 		fmt.Fprintf(out, "Channel set to %s for this machine (%s).\n", setting, p)
 	}
-	ver := o.verifier
-	if ver == nil {
-		ver = selfupdate.NewSigstore(filepath.Join(home, "sigstore"))
+	keys := o.keys
+	if keys == nil {
+		if keys, err = selfupdate.KeysFor(fam); err != nil {
+			return 1, err
+		}
 	}
 	u := &selfupdate.Updater{
 		Source:   o.source,
-		Verifier: ver,
+		Keys:     keys,
 		Current:  cur,
 		Family:   fam,
 		Setting:  setting,
@@ -203,7 +210,7 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 		return 0, nil
 	}
 	m := plan.Manifest
-	fmt.Fprintf(out, "Update available: %s, release %s (%s; release.json attestation verified)\n", m.Build, m.Release, m.Channel)
+	fmt.Fprintf(out, "Update available: %s, release %s (%s; release.json signature verified)\n", m.Build, m.Release, m.Channel)
 	fmt.Fprintf(out, "  file    %s\n  sha256  %s\n", plan.Asset.Name, plan.Asset.SHA256)
 	if plan.Release.HTMLURL != "" {
 		fmt.Fprintf(out, "  release %s\n", plan.Release.HTMLURL)
@@ -212,13 +219,13 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 		return selfUpdateExitAvailable, nil
 	}
 	selfupdate.CleanupOld(exe)
-	if err := selfupdate.Apply(ctx, o.source, ver, plan, exe); err != nil {
+	if err := selfupdate.Apply(ctx, o.source, plan, exe); err != nil {
 		if errors.Is(err, selfupdate.ErrNotWritable) {
 			return 1, err
 		}
 		return 1, fmt.Errorf("self-update: %w", err)
 	}
-	fmt.Fprintf(out, "Updated pqvolt %s -> %s (%s; attestation and sha256 checked).\n", cur, m.Build, exe)
+	fmt.Fprintf(out, "Updated pqvolt %s -> %s (%s; signature and sha256 checked).\n", cur, m.Build, exe)
 	return 0, nil
 }
 

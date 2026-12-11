@@ -1,6 +1,7 @@
 package selfupdate
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
 // fakeSource serves releases from memory; files by URL.
@@ -37,27 +40,27 @@ func (f *fakeSource) Download(_ context.Context, url string, max int64, w io.Wri
 	return err
 }
 
-// fakeVerifier accepts what attested holds (digest -> want) and records
-// every call.
-type fakeVerifier struct {
-	attested map[string]Want
-	calls    []string
+// TEST-ONLY signing keys (fixed seeds; never trusted by a real build).
+var (
+	testReleaseKey = mustTestKey(0x11)
+	testDevKey     = mustTestKey(0x22)
+	testOtherKey   = mustTestKey(0x33)
+)
+
+func mustTestKey(b byte) *sign.PrivateKey {
+	k, err := sign.NewKeyFromSeed(bytes.Repeat([]byte{b}, sign.SeedSize))
+	if err != nil {
+		panic(err)
+	}
+	return k
 }
 
-func (v *fakeVerifier) Verify(_ context.Context, digest string, want Want) error {
-	v.calls = append(v.calls, want.Ref+" "+digest[:8])
-	if got, ok := v.attested[digest]; ok && got == want {
-		return nil
+func trust(ks ...*sign.PrivateKey) []sign.PublicKey {
+	var out []sign.PublicKey
+	for _, k := range ks {
+		out = append(out, k.Public())
 	}
-	return fmt.Errorf("%w (fake)", ErrNotAttested)
-}
-
-func (v *fakeVerifier) attest(b []byte, w Want) {
-	if v.attested == nil {
-		v.attested = map[string]Want{}
-	}
-	sum := sha256.Sum256(b)
-	v.attested[hex.EncodeToString(sum[:])] = w
+	return out
 }
 
 func commitOf(n int) string { return fmt.Sprintf("%040x", n) }
@@ -68,13 +71,14 @@ type rel struct {
 	n         int
 	noJSON    bool
 	bins      map[string][]byte
-	noAttest  bool // nothing attested (release.json nor binaries)
+	noSig     bool             // release.json without release.json.sig
+	signer    *sign.PrivateKey // nil: testDevKey for dev, else testReleaseKey
 }
 
 // addRelease publishes a release with a schema-2 release.json listing one
-// CLI binary per (platform, variant) and attests (fake) release.json for its
-// tag and the binaries for develop, as release.yml does.
-func (f *fakeSource) addRelease(v *fakeVerifier, r rel) {
+// CLI binary per (platform, variant) and its release.json.sig, as release.yml
+// and the signer do.
+func (f *fakeSource) addRelease(r rel) {
 	if f.files == nil {
 		f.files = map[string][]byte{}
 	}
@@ -91,21 +95,26 @@ func (f *fakeSource) addRelease(v *fakeVerifier, r rel) {
 		rl.Assets = append(rl.Assets, ReleaseAsset{Name: name, URL: url, Size: int64(len(body))})
 		sum := sha256.Sum256(body)
 		assets = append(assets, Asset{Name: name, Kind: KindCLI, Platform: linuxBins[name][0], Variant: linuxBins[name][1], SHA256: hex.EncodeToString(sum[:])})
-		if !r.noAttest {
-			v.attest(body, Want{Ref: DevelopRef, Commit: commit})
-		}
 	}
 	if !r.noJSON {
 		b, _ := json.Marshal(manifestJSON{Schema: 2, Release: r.tag, Channel: string(ch), Base: r.base, Build: r.n, Commit: commit, Assets: assets})
 		url := "https://dl/" + r.tag + "/release.json"
 		f.files[url] = b
 		rl.Assets = append(rl.Assets, ReleaseAsset{Name: "release.json", URL: url, Size: int64(len(b))})
-		if !r.noAttest {
-			ref := DevelopRef
-			if ch != Dev {
-				ref = "refs/tags/" + r.tag
+		if !r.noSig {
+			k := r.signer
+			if k == nil {
+				k = testReleaseKey
+				if ch == Dev {
+					k = testDevKey
+				}
 			}
-			v.attest(b, Want{Ref: ref, Commit: commit})
+			sig, err := SignReleaseJSON(k, b)
+			if err != nil {
+				panic(err)
+			}
+			f.files[url+".sig"] = sig
+			rl.Assets = append(rl.Assets, ReleaseAsset{Name: SigName, URL: url + ".sig", Size: int64(len(sig))})
 		}
 	}
 	f.releases = append(f.releases, rl)
@@ -125,25 +134,29 @@ func bins(n int) map[string][]byte {
 	}
 }
 
-func newUpdater(t *testing.T, src Source, v Verifier, base string, n int, fam Family, setting Channel, variant string) *Updater {
+func newUpdater(t *testing.T, src Source, base string, n int, fam Family, setting Channel, variant string) *Updater {
 	t.Helper()
-	return &Updater{Source: src, Verifier: v, Current: mustBuild(t, base, fmt.Sprint(n), commitOf(n)),
+	keys := trust(testReleaseKey)
+	if fam == FamilyDev {
+		keys = trust(testDevKey)
+	}
+	return &Updater{Source: src, Keys: keys, Current: mustBuild(t, base, fmt.Sprint(n), commitOf(n)),
 		Family: fam, Setting: setting, Platform: "linux-amd64", Variant: variant}
 }
 
 // Three releases of a promotion history: the dev build 30, its rc (build 20)
 // and an older stable (build 10).
-func history(t *testing.T) (*fakeSource, *fakeVerifier) {
+func history(t *testing.T) *fakeSource {
 	t.Helper()
-	src, v := &fakeSource{}, &fakeVerifier{}
-	src.addRelease(v, rel{tag: "v1.0.25.2-p11", base: "1.0.25.2", n: 10, bins: bins(10)})
-	src.addRelease(v, rel{tag: "v1.0.25.3-rc1", base: "1.0.25.3", n: 20, bins: bins(20)})
-	src.addRelease(v, rel{tag: "dev", base: "1.0.25.3", n: 30, bins: bins(30)})
-	return src, v
+	src := &fakeSource{}
+	src.addRelease(rel{tag: "v1.0.25.2-p11", base: "1.0.25.2", n: 10, bins: bins(10)})
+	src.addRelease(rel{tag: "v1.0.25.3-rc1", base: "1.0.25.3", n: 20, bins: bins(20)})
+	src.addRelease(rel{tag: "dev", base: "1.0.25.3", n: 30, bins: bins(30)})
+	return src
 }
 
 func TestCheckFollowsFamilyAndChannel(t *testing.T) {
-	src, v := history(t)
+	src := history(t)
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name    string
@@ -157,7 +170,7 @@ func TestCheckFollowsFamilyAndChannel(t *testing.T) {
 		{"dev family takes dev", FamilyDev, Stable, VariantPlain, "dev"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := newUpdater(t, src, v, "1.0.25.1", 5, tc.fam, tc.setting, tc.variant).Check(ctx)
+			p, err := newUpdater(t, src, "1.0.25.1", 5, tc.fam, tc.setting, tc.variant).Check(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +188,7 @@ func TestCheckFollowsFamilyAndChannel(t *testing.T) {
 // Never a downgrade, never the same build: an rc user on build 20 does not
 // get the older stable, and a release user never gets dev.
 func TestCheckNoDowngradeNoSameBuild(t *testing.T) {
-	src, v := history(t)
+	src := history(t)
 	for _, tc := range []struct {
 		fam     Family
 		setting Channel
@@ -188,7 +201,7 @@ func TestCheckNoDowngradeNoSameBuild(t *testing.T) {
 		{FamilyDev, Stable, "1.0.25.3", 30},
 		{FamilyDev, Stable, "1.0.25.3", 31},
 	} {
-		p, err := newUpdater(t, src, v, tc.base, tc.n, tc.fam, tc.setting, VariantPlain).Check(context.Background())
+		p, err := newUpdater(t, src, tc.base, tc.n, tc.fam, tc.setting, VariantPlain).Check(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,32 +215,32 @@ func TestCheckNoDowngradeNoSameBuild(t *testing.T) {
 // to date, a stable user on an older build gets the stable (not the rc,
 // whatever the listing order).
 func TestCheckPromotedStableIsTheSameBuild(t *testing.T) {
-	src, v := &fakeSource{}, &fakeVerifier{}
-	src.addRelease(v, rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
-	src.addRelease(v, rel{tag: "v1.0.25.3-rc1", base: "1.0.25.3", n: 20, bins: bins(20)})
-	p, err := newUpdater(t, src, v, "1.0.25.3", 20, FamilyRelease, RC, VariantPlain).Check(context.Background())
+	src := &fakeSource{}
+	src.addRelease(rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
+	src.addRelease(rel{tag: "v1.0.25.3-rc1", base: "1.0.25.3", n: 20, bins: bins(20)})
+	p, err := newUpdater(t, src, "1.0.25.3", 20, FamilyRelease, RC, VariantPlain).Check(context.Background())
 	if err != nil || p.UpdateAvailable() {
 		t.Fatalf("rc user on the promoted build: %+v %v", p, err)
 	}
-	p, err = newUpdater(t, src, v, "1.0.25.2", 10, FamilyRelease, RC, VariantPlain).Check(context.Background())
+	p, err = newUpdater(t, src, "1.0.25.2", 10, FamilyRelease, RC, VariantPlain).Check(context.Background())
 	if err != nil || p.Release.Tag != "v1.0.25.3" {
 		t.Fatalf("older rc user: %+v %v", p, err)
 	}
 }
 
 func TestCheckSkipsReleasesItCannotUse(t *testing.T) {
-	src, v := &fakeSource{}, &fakeVerifier{}
-	src.addRelease(v, rel{tag: "v1.0.25.2", base: "1.0.25.2", n: 10, bins: bins(10)})
+	src := &fakeSource{}
+	src.addRelease(rel{tag: "v1.0.25.2", base: "1.0.25.2", n: 10, bins: bins(10)})
 	// Newer, but published before release.json existed.
-	src.addRelease(v, rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20), noJSON: true})
+	src.addRelease(rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20), noJSON: true})
 	// Newest, but its tpm-static build failed (best effort) and is missing.
-	src.addRelease(v, rel{tag: "v1.0.25.4", base: "1.0.25.4", n: 30, bins: map[string][]byte{"pqvolt-linux-amd64": []byte("x")}})
+	src.addRelease(rel{tag: "v1.0.25.4", base: "1.0.25.4", n: 30, bins: map[string][]byte{"pqvolt-linux-amd64": []byte("x")}})
 	// A draft is never used; not a release tag, never read.
-	src.addRelease(v, rel{tag: "v1.0.25.9", base: "1.0.25.9", n: 90, bins: bins(90)})
+	src.addRelease(rel{tag: "v1.0.25.9", base: "1.0.25.9", n: 90, bins: bins(90)})
 	src.releases[len(src.releases)-1].Draft = true
-	src.addRelease(v, rel{tag: "nightly", base: "1.0.99", n: 99, bins: bins(99)})
+	src.addRelease(rel{tag: "nightly", base: "1.0.99", n: 99, bins: bins(99)})
 
-	p, err := newUpdater(t, src, v, "1.0.25.1", 5, FamilyRelease, Stable, VariantTPMStatic).Check(context.Background())
+	p, err := newUpdater(t, src, "1.0.25.1", 5, FamilyRelease, Stable, VariantTPMStatic).Check(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +261,8 @@ func TestCheckSkipsReleasesItCannotUse(t *testing.T) {
 
 // Older bases are not even read.
 func TestCheckReadsNoOlderBase(t *testing.T) {
-	src, v := history(t)
-	p, err := newUpdater(t, src, v, "1.0.25.3", 25, FamilyRelease, RC, VariantPlain).Check(context.Background())
+	src := history(t)
+	p, err := newUpdater(t, src, "1.0.25.3", 25, FamilyRelease, RC, VariantPlain).Check(context.Background())
 	if err != nil || p.UpdateAvailable() {
 		t.Fatalf("%+v %v", p, err)
 	}
@@ -260,53 +273,118 @@ func TestCheckReadsNoOlderBase(t *testing.T) {
 	}
 }
 
-func TestCheckRefusesAMismatchedReleaseJSON(t *testing.T) {
-	src, v := &fakeSource{}, &fakeVerifier{}
-	src.addRelease(v, rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
-	src.addRelease(v, rel{tag: "v1.0.25.4", base: "1.0.25.4", n: 30, bins: bins(30)})
-	// The v1.0.25.4 release carries v1.0.25.3's release.json.
+// A signed release.json moved to another release is refused, for the whole
+// check (no fall back to the older release).
+func TestCheckRefusesAMovedReleaseJSON(t *testing.T) {
+	src := &fakeSource{}
+	src.addRelease(rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
+	src.addRelease(rel{tag: "v1.0.25.4", base: "1.0.25.4", n: 30, bins: bins(30)})
+	// v1.0.25.4 carries v1.0.25.3's release.json and its (valid) signature.
 	src.files["https://dl/v1.0.25.4/release.json"] = src.files["https://dl/v1.0.25.3/release.json"]
-	p, err := newUpdater(t, src, v, "1.0.25.2", 10, FamilyRelease, Stable, VariantPlain).Check(context.Background())
+	src.files["https://dl/v1.0.25.4/release.json.sig"] = src.files["https://dl/v1.0.25.3/release.json.sig"]
+	_, err := newUpdater(t, src, "1.0.25.2", 10, FamilyRelease, Stable, VariantPlain).Check(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "release v1.0.25.4: its signed release.json is for v1.0.25.3") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Every way release.json.sig can be wrong fails the check (fail closed,
+// never an older release), and the release.json fields are not used.
+func TestCheckRefusesABadSignature(t *testing.T) {
+	ctx := context.Background()
+	const url = "https://dl/v1.0.25.3/release.json"
+	for _, tc := range []struct {
+		name string
+		r    rel
+		edit func(src *fakeSource)
+		want string
+	}{
+		{"no signature", rel{noSig: true}, nil, "no release.json.sig"},
+		{"unknown key", rel{signer: testOtherKey}, nil, "does not trust"},
+		{"dev key on a release", rel{signer: testDevKey}, nil, "does not trust"},
+		{"tampered release.json", rel{}, func(src *fakeSource) {
+			b := bytes.Clone(src.files[url])
+			b[len(b)/2] ^= 1
+			src.files[url] = b
+		}, "does not verify"},
+		{"one half missing", rel{}, func(src *fakeSource) {
+			src.files[url+".sig"] = editSig(t, src.files[url+".sig"], func(j map[string]string) { j["mldsa65"] = "" })
+		}, "malformed"},
+		{"other label", rel{}, func(src *fakeSource) {
+			src.files[url+".sig"] = editSig(t, src.files[url+".sig"], func(j map[string]string) { j["label"] = "pqvolt/release-json/v2" })
+		}, "label"},
+		{"unknown format", rel{}, func(src *fakeSource) {
+			src.files[url+".sig"] = editSig(t, src.files[url+".sig"], func(j map[string]string) { j["format"] = "pqvolt-release-sig/v2" })
+		}, "format"},
+		{"empty signature file", rel{}, func(src *fakeSource) { src.files[url+".sig"] = nil }, "empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &fakeSource{}
+			src.addRelease(rel{tag: "v1.0.25.2", base: "1.0.25.2", n: 10, bins: bins(10)})
+			r := tc.r
+			r.tag, r.base, r.n, r.bins = "v1.0.25.3", "1.0.25.3", 20, bins(20)
+			src.addRelease(r)
+			if tc.edit != nil {
+				tc.edit(src)
+			}
+			p, err := newUpdater(t, src, "1.0.25.1", 5, FamilyRelease, Stable, VariantPlain).Check(ctx)
+			if !errors.Is(err, ErrBadReleaseSig) || !strings.Contains(err.Error(), "v1.0.25.3") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("plan %+v err = %v, want %q", p, err, tc.want)
+			}
+		})
+	}
+	// No trusted key at all.
+	src := history(t)
+	if _, err := (&Updater{Source: src}).Check(ctx); err == nil {
+		t.Fatal("no keys accepted")
+	}
+}
+
+// pqvolt-dev trusts the dev key only: a dev release signed with the release
+// key is refused, and the release family never reads the dev release.
+func TestCheckFamiliesTrustTheirOwnKey(t *testing.T) {
+	src := &fakeSource{}
+	src.addRelease(rel{tag: "dev", base: "1.0.25.3", n: 30, bins: bins(30), signer: testReleaseKey})
+	_, err := newUpdater(t, src, "1.0.25.3", 20, FamilyDev, Stable, VariantPlain).Check(context.Background())
+	if !errors.Is(err, ErrBadReleaseSig) {
+		t.Fatalf("dev release signed by the release key: %v", err)
+	}
+	u := newUpdater(t, src, "1.0.25.3", 20, FamilyDev, Stable, VariantPlain)
+	u.Keys = trust(testReleaseKey, testDevKey) // even a merged list: the key must be the signer's
+	if p, err := u.Check(context.Background()); err != nil || !p.UpdateAvailable() {
+		t.Fatalf("%+v %v", p, err)
+	}
+	src.fetched = nil
+	p, err := newUpdater(t, src, "1.0.25.2", 10, FamilyRelease, RC, VariantPlain).Check(context.Background())
+	if err != nil || p.UpdateAvailable() || len(src.fetched) != 0 {
+		t.Fatalf("release family read the dev release: %+v %v %v", p, err, src.fetched)
+	}
+}
+
+// editSig rewrites fields of a release.json.sig.
+func editSig(t *testing.T, b []byte, f func(map[string]string)) []byte {
+	t.Helper()
+	var j map[string]string
+	if err := json.Unmarshal(b, &j); err != nil {
+		t.Fatal(err)
+	}
+	f(j)
+	out, err := json.Marshal(j)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Release.Tag != "v1.0.25.3" || len(p.Skipped) != 1 || !strings.Contains(p.Skipped[0], "is for v1.0.25.3") {
-		t.Fatalf("plan = %+v", p)
-	}
+	return out
 }
 
-// The pick's release.json must be attested by the tag's run at its commit:
-// otherwise an error, never a fall back to an older release.
-func TestCheckRefusesAnUnattestedReleaseJSON(t *testing.T) {
-	ctx := context.Background()
-	src, v := &fakeSource{}, &fakeVerifier{}
-	src.addRelease(v, rel{tag: "v1.0.25.2", base: "1.0.25.2", n: 10, bins: bins(10)})
-	src.addRelease(v, rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20), noAttest: true})
-	_, err := newUpdater(t, src, v, "1.0.25.1", 5, FamilyRelease, Stable, VariantPlain).Check(ctx)
-	if !errors.Is(err, ErrNotAttested) || !strings.Contains(err.Error(), "v1.0.25.3") {
-		t.Fatalf("err = %v", err)
-	}
-	// Attested, but by develop (a tag's release.json comes from the tag run).
-	src2, v2 := &fakeSource{}, &fakeVerifier{}
-	src2.addRelease(v2, rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
-	v2.attest(src2.files["https://dl/v1.0.25.3/release.json"], Want{Ref: DevelopRef, Commit: commitOf(20)})
-	if _, err := newUpdater(t, src2, v2, "1.0.25.1", 5, FamilyRelease, Stable, VariantPlain).Check(ctx); !errors.Is(err, ErrNotAttested) {
-		t.Fatalf("develop-attested tag release.json: %v", err)
-	}
-	if _, err := (&Updater{Source: src2}).Check(ctx); err == nil {
-		t.Fatal("no verifier accepted")
-	}
-}
-
-func applyPlan(t *testing.T) (*fakeSource, *fakeVerifier, *Plan) {
+func applyPlan(t *testing.T) (*fakeSource, *Plan) {
 	t.Helper()
-	src, v := &fakeSource{}, &fakeVerifier{}
-	src.addRelease(v, rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
-	p, err := newUpdater(t, src, v, "1.0.25.2", 10, FamilyRelease, Stable, VariantPlain).Check(context.Background())
+	src := &fakeSource{}
+	src.addRelease(rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
+	p, err := newUpdater(t, src, "1.0.25.2", 10, FamilyRelease, Stable, VariantPlain).Check(context.Background())
 	if err != nil || !p.UpdateAvailable() {
 		t.Fatalf("%+v %v", p, err)
 	}
-	return src, v, p
+	return src, p
 }
 
 func oldExe(t *testing.T, mode os.FileMode) (string, string) {
@@ -320,9 +398,9 @@ func oldExe(t *testing.T, mode os.FileMode) (string, string) {
 }
 
 func TestApplyReplacesTheBinary(t *testing.T) {
-	src, v, p := applyPlan(t)
+	src, p := applyPlan(t)
 	dir, exe := oldExe(t, 0o755)
-	if err := Apply(context.Background(), src, v, p, exe); err != nil {
+	if err := Apply(context.Background(), src, p, exe); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(exe)
@@ -334,44 +412,15 @@ func TestApplyReplacesTheBinary(t *testing.T) {
 			t.Fatalf("mode = %v", fi.Mode())
 		}
 	}
-	// The binary's attestation was checked for develop at the release commit.
-	if last := v.calls[len(v.calls)-1]; !strings.HasPrefix(last, DevelopRef+" "+p.Asset.SHA256[:8]) {
-		t.Fatalf("verifier calls %v", v.calls)
-	}
 	assertOnly(t, dir, "pqvolt")
-}
-
-// A binary attested only by a tag run (not built once on develop) or not at
-// all is not downloaded.
-func TestApplyRefusesAnUnattestedBinary(t *testing.T) {
-	src, v, p := applyPlan(t)
-	v.attested[p.Asset.SHA256] = Want{Ref: "refs/tags/v1.0.25.3", Commit: commitOf(20)}
-	dir, exe := oldExe(t, 0o755)
-	err := Apply(context.Background(), src, v, p, exe)
-	if !errors.Is(err, ErrNotAttested) {
-		t.Fatalf("err = %v", err)
-	}
-	for _, u := range src.fetched {
-		if u == p.AssetURL {
-			t.Fatal("downloaded an unattested binary")
-		}
-	}
-	got, _ := os.ReadFile(exe)
-	if string(got) != "old binary" {
-		t.Fatalf("exe changed to %q", got)
-	}
-	assertOnly(t, dir, "pqvolt")
-	if err := Apply(context.Background(), src, nil, p, exe); err == nil {
-		t.Fatal("no verifier accepted")
-	}
 }
 
 func TestApplyRefusesABadDigest(t *testing.T) {
-	src, v, p := applyPlan(t)
+	src, p := applyPlan(t)
 	// The download is not what release.json says (tampered or swapped asset).
 	src.files[p.AssetURL] = []byte("evil")
 	dir, exe := oldExe(t, 0o755)
-	err := Apply(context.Background(), src, v, p, exe)
+	err := Apply(context.Background(), src, p, exe)
 	if err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Fatalf("err = %v", err)
 	}
@@ -386,13 +435,13 @@ func TestApplyRefusesAnUnwritableDir(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs unix permissions and a non-root user")
 	}
-	src, v, p := applyPlan(t)
+	src, p := applyPlan(t)
 	dir, exe := oldExe(t, 0o755)
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	err := Apply(context.Background(), src, v, p, exe)
+	err := Apply(context.Background(), src, p, exe)
 	if !errors.Is(err, ErrNotWritable) || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("err = %v, want ErrNotWritable naming %s", err, dir)
 	}
@@ -404,7 +453,7 @@ func TestApplyRefusesAnUnwritableDir(t *testing.T) {
 }
 
 func TestApplyWithoutPlan(t *testing.T) {
-	if err := Apply(context.Background(), &fakeSource{}, &fakeVerifier{}, &Plan{}, filepath.Join(t.TempDir(), "pqvolt")); err == nil {
+	if err := Apply(context.Background(), &fakeSource{}, &Plan{}, filepath.Join(t.TempDir(), "pqvolt")); err == nil {
 		t.Fatal("Apply without an update did not fail")
 	}
 }
@@ -415,16 +464,16 @@ func TestApplyKeepsPermissionsAndNeedsTheOldBinary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permissions")
 	}
-	src, v, p := applyPlan(t)
+	src, p := applyPlan(t)
 	dir, exe := oldExe(t, 0o700)
-	if err := Apply(context.Background(), src, v, p, exe); err != nil {
+	if err := Apply(context.Background(), src, p, exe); err != nil {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Stat(exe); fi.Mode().Perm() != 0o700 {
 		t.Fatalf("mode = %v, want 0700", fi.Mode())
 	}
 	missing := filepath.Join(dir, "gone")
-	if err := Apply(context.Background(), src, v, p, missing); err == nil {
+	if err := Apply(context.Background(), src, p, missing); err == nil {
 		t.Fatal("Apply created a binary that did not exist")
 	}
 	if _, err := os.Stat(missing); err == nil {
