@@ -2,6 +2,7 @@ package pkcs11
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,5 +112,28 @@ func TestFinishMigrationBackupRefusesForeignPath(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal("foreign folder deleted")
+	}
+}
+
+// Review rc1 L23: a pending entry that only looks like a backup by prefix
+// ("<store>.backup-x/../..") is refused, not deleted.
+func TestFinishMigrationBackupRefusesTraversal(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, "tokens")
+	victim := filepath.Join(dir, "victim")
+	for _, d := range []string{store, store + ".backup-x", victim} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evil := store + ".backup-x/../victim"
+	if err := os.WriteFile(store+migrationPending, []byte(evil+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := finishMigrationBackupAt(store, false, io.Discard); err == nil {
+		t.Fatal("traversal entry accepted")
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("victim deleted: %v", err)
 	}
 }

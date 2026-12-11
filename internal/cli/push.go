@@ -31,7 +31,7 @@ Examples:
 		envFile, _ := cmd.Flags().GetString("file")
 		environment, _ := cmd.Flags().GetString("env")
 		project, _ := cmd.Flags().GetString("project")
-		keyValues, _ := cmd.Flags().GetStringSlice("key")
+		keyValues, _ := cmd.Flags().GetStringArray("key")
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
 
 		return runPush(envFile, environment, project, keyValues, dryRun)
@@ -330,7 +330,10 @@ func init() {
 	pushCmd.Flags().StringP("file", "f", "", "Environment file to encrypt")
 	pushCmd.Flags().StringP("env", "e", "default", "Environment name")
 	pushCmd.Flags().StringP("project", "p", "", "Project name (auto-detected if not specified)")
-	pushCmd.Flags().StringSliceP("key", "k", []string{}, "Key=value pairs (can be specified multiple times)")
+	// StringArray, not StringSlice: a value is never split on commas (review
+	// rc1 M11). Values given here are visible in the process list and shell
+	// history: prefer -f for real secrets.
+	pushCmd.Flags().StringArrayP("key", "k", []string{}, "KEY=value pair, one per -k (repeatable; commas stay in the value; visible in ps and shell history, prefer -f)")
 	pushCmd.Flags().Bool("dry-run", false, "Show what would be done without making any changes")
 	rootCmd.AddCommand(pushCmd)
 }

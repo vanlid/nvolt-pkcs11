@@ -41,12 +41,23 @@ func materializeModule(dir string, data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	path := filepath.Join(dir, fmt.Sprintf("wolfpkcs11-%x%s", sum[:8], moduleExt()))
 
-	// Reuse an existing, correct extraction.
-	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
-		return path, nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// The module is loaded from this directory by path later: it and its
+	// parent must be private to this user (review rc1 M12).
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create module cache dir: %w", err)
+	}
+	if err := checkModuleDir(filepath.Dir(dir), true); err != nil {
+		return "", err
+	}
+	if err := checkModuleDir(dir, false); err != nil {
+		return "", err
+	}
+
+	// Reuse an existing, correct extraction (a regular file, not a link).
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+			return path, nil
+		}
 	}
 
 	tmp, err := os.CreateTemp(dir, "wolfpkcs11-*.tmp")
@@ -92,6 +103,17 @@ func appendEmbeddedOption(mods []DiscoveredModule, available bool) []DiscoveredM
 	})
 }
 
+// moduleCacheDir is the per-user cache dir the embedded module is extracted
+// under. Never a shared temp directory (review rc1 M12): another local user
+// could plant or swap the module there, so no cache dir is an error.
+func moduleCacheDir() (string, error) {
+	dir, err := os.UserCacheDir()
+	if err != nil || dir == "" {
+		return "", fmt.Errorf("no per-user cache directory to extract the embedded PKCS#11 module into (set HOME or XDG_CACHE_HOME): %v", err)
+	}
+	return dir, nil
+}
+
 // extractEmbeddedModule materializes the wolfPKCS11 module compiled into this
 // binary and returns its on-disk path, extracting lazily on first use into the
 // per-user cache dir. Returns an actionable error when nvolt was built without
@@ -102,9 +124,9 @@ func extractEmbeddedModule() (string, error) {
 			"rebuild with -tags tpm_embed (see build/pkcs11/README.md) " +
 			"or pass --pkcs11-module with a real module path")
 	}
-	dir, err := os.UserCacheDir()
-	if err != nil || dir == "" {
-		dir = os.TempDir()
+	dir, err := moduleCacheDir()
+	if err != nil {
+		return "", err
 	}
 	// The wolfPKCS11 module uses a filesystem token store (not TPM NVRAM, which
 	// needs a Windows-locked hierarchy auth). Ensure its store dir — set by the

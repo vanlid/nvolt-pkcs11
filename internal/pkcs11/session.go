@@ -738,6 +738,9 @@ const oaepDecryptAttempts = 5
 // (IsTokenStateError) are never retried either: a wrong per-use PIN must not
 // be tried again (a PIV card locks after 3).
 func (s *Session) DecryptOAEPSHA256(priv Object, ct []byte) ([]byte, error) {
+	if len(ct) == 0 {
+		return nil, ErrEmptyCiphertext
+	}
 	var out []byte
 	var err error
 	for attempt := 0; attempt < oaepDecryptAttempts; attempt++ {
@@ -771,6 +774,9 @@ func (s *Session) decryptOAEPSHA256Once(priv Object, ct []byte) ([]byte, error) 
 // This is the fallback path for tokens (e.g. SoftHSM 2.6.1) that do not expose
 // native RSA-OAEP-SHA256; see ErrMechanismUnsupported.
 func (s *Session) DecryptRawRSA(priv Object, ct []byte) ([]byte, error) {
+	if len(ct) == 0 {
+		return nil, ErrEmptyCiphertext
+	}
 	mech := packMechanismSimple(CKM_RSA_X_509, s.packed())
 	rv := s.m.call(idxDecryptInit, s.handle,
 		uintptr(mech.ptr()), priv)
@@ -811,6 +817,9 @@ func (s *Session) doDecrypt(ct []byte) ([]byte, error) {
 	runtime.KeepAlive(outLen)
 	if rvOf(rv) != CKR_OK {
 		return nil, ckErr("C_Decrypt(size)", rvOf(rv))
+	}
+	if outLen.get() == 0 {
+		return nil, nil
 	}
 	out := make([]byte, outLen.get())
 	rv = s.m.call(idxDecrypt, s.handle,

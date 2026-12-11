@@ -32,23 +32,25 @@ func ParseEnvFile(path string) (map[string]string, error) {
 	return dotenv.ParseMap(file)
 }
 
-// ParseKeyValuePairs parses command-line KEY=VALUE pairs
+// ParseKeyValuePairs parses command-line KEY=VALUE pairs (one pair per -k:
+// the value is everything after the first '=', commas included). Keys must
+// be .env key names (dotenv.KeyPattern; no path separators). Errors name the
+// argument's position or the key, never a value (review rc1 M11).
 func ParseKeyValuePairs(pairs []string) (map[string]string, error) {
 	envVars := make(map[string]string)
 
-	for _, pair := range pairs {
-		parts := strings.SplitN(pair, "=", 2)
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("invalid key=value format: %s", pair)
+	for i, pair := range pairs {
+		key, value, ok := strings.Cut(pair, "=")
+		if !ok {
+			return nil, fmt.Errorf("-k value number %d is not KEY=VALUE", i+1)
 		}
-
-		key := strings.TrimSpace(parts[0])
-		value := parts[1] // Don't trim value to preserve spaces
-
+		key = strings.TrimSpace(key) // the value is not trimmed: spaces are kept
 		if key == "" {
-			return nil, fmt.Errorf("empty key in: %s", pair)
+			return nil, fmt.Errorf("-k value number %d has an empty key", i+1)
 		}
-
+		if !dotenv.ValidKey(key) {
+			return nil, fmt.Errorf("-k value number %d: %q is not a valid key name (letters, digits, '_', '.', '-'; not starting with a digit, '.' or '-')", i+1, key)
+		}
 		envVars[key] = value
 	}
 
@@ -470,7 +472,8 @@ func spkiEqual(a, b string) bool {
 }
 
 // FormatEnvOutput formats secrets as .env format, sorted by key (the shared
-// writer, pkg/core/dotenv, also used by the apps' .env export).
-func FormatEnvOutput(secrets map[string]string) string {
+// writer, pkg/core/dotenv, also used by the apps' .env export): values
+// single-quoted, safe to source; a key that is no .env key name is refused.
+func FormatEnvOutput(secrets map[string]string) (string, error) {
 	return dotenv.Format(secrets)
 }

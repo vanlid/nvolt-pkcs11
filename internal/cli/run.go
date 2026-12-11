@@ -207,11 +207,14 @@ func runWithSecrets(environment string, projects []string, cmdArgs []string) err
 }
 
 // scrubbedChildEnv are the credentials pqvolt itself consumes (the CI SSH key
-// passphrase and the PKCS#11 PIN for pin_mode env, with their PQVOLT_
-// aliases). They are never handed to the command `run` starts.
+// passphrase, the PKCS#11 PIN for pin_mode env and the new PIN of a PIN
+// change, the GitHub token of `mobile link`, with their PQVOLT_ aliases).
+// They are never handed to the command `run` starts (review rc1 L13).
 var scrubbedChildEnv = []string{
 	"NVOLT_SSH_KEY_PASSPHRASE", "PQVOLT_SSH_KEY_PASSPHRASE",
 	"NVOLT_PKCS11_PIN", "PQVOLT_PKCS11_PIN",
+	"NVOLT_PKCS11_NEW_PIN", "PQVOLT_PKCS11_NEW_PIN",
+	"NVOLT_GITHUB_TOKEN", "PQVOLT_GITHUB_TOKEN",
 }
 
 // childEnv is base without scrubbedChildEnv, plus the decrypted secrets.

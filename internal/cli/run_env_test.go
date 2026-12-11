@@ -15,11 +15,13 @@ func TestRunChildEnvScrubsCredentials(t *testing.T) {
 		"PATH=/usr/bin", "HOME=/h",
 		"NVOLT_SSH_KEY_PASSPHRASE=pw", "PQVOLT_SSH_KEY_PASSPHRASE=pw",
 		"NVOLT_PKCS11_PIN=1234", "PQVOLT_PKCS11_PIN=1234",
+		"NVOLT_PKCS11_NEW_PIN=5678", "pqvolt_pkcs11_new_pin=5678",
+		"NVOLT_GITHUB_TOKEN=ghp_x", "PQVOLT_GITHUB_TOKEN=ghp_x",
 	}
 	env := childEnv(base, map[string]string{"FOO": "bar"})
 	got := strings.Join(env, "\n")
 	for _, n := range scrubbedChildEnv {
-		if strings.Contains(got, n+"=") {
+		if strings.Contains(strings.ToUpper(got), n+"=") {
 			t.Fatalf("%s reaches the child:\n%s", n, got)
 		}
 	}

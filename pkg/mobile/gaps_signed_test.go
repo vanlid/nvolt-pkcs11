@@ -297,7 +297,7 @@ func TestDotEnvSigned(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(out, "API_KEY=x") || !strings.Contains(out, `NEW_ONE="a b"`) {
+			if !strings.Contains(out, "API_KEY=x") || !strings.Contains(out, `NEW_ONE='a b'`) {
 				t.Fatalf("export %q", out)
 			}
 			if err := e.lap.Push(e.lapID, "import"); err != nil {
