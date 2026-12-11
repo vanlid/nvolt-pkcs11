@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -64,7 +65,7 @@ func TestApplyMacReplacesTheSEHelper(t *testing.T) {
 	if readFile(t, exe) != "new pqvolt" || readFile(t, se) != "new helper" {
 		t.Fatalf("pqvolt %q, pqvolt-se %q", readFile(t, exe), readFile(t, se))
 	}
-	if fi, _ := os.Stat(se); fi.Mode().Perm() != 0o700 {
+	if fi, _ := os.Stat(se); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Errorf("pqvolt-se mode %v, want its old 0700", fi.Mode())
 	}
 	if strings.Join(res.Replaced, ",") != se+","+exe || len(res.Notes) != 0 {

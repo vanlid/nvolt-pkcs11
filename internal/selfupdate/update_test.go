@@ -514,6 +514,10 @@ func assertOnly(t *testing.T, dir string, names ...string) {
 	}
 	var got []string
 	for _, e := range ents {
+		// Windows renames the running binary aside (`.old`); the next update removes it.
+		if runtime.GOOS == "windows" && strings.HasSuffix(e.Name(), ".old") {
+			continue
+		}
 		got = append(got, e.Name())
 	}
 	if strings.Join(got, ",") != strings.Join(names, ",") {

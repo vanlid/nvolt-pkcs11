@@ -257,6 +257,9 @@ func TestSelfUpdateNotWritable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can write anywhere")
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits do not stop writes on Windows")
+	}
 	gh := releaseServer(t, testReleases...)
 	o := suOpts(t, gh, "pqvolt")
 	dir := filepath.Dir(o.exe)
