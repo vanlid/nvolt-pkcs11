@@ -88,6 +88,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("licenseLink")
                 LabeledContent("Version", value: Self.version)
             }
+            UpdateSection()
         }
         .navigationTitle("Settings")
         .onChange(of: model.privacyEpoch) { token = "" }
