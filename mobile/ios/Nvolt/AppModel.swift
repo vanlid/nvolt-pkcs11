@@ -234,6 +234,7 @@ final class AppModel {
     private(set) var unpushed: [String: Int] = [:]
     static let unpushedUnknown = -1
     /// Bumped whenever the app leaves the foreground: screens drop typed drafts.
+    /// Not bumped for the `.inactive` of our own Face ID prompt (N8).
     private(set) var privacyEpoch = 0
     /// Bumped when the app goes to the background. An unlock or reveal that
     /// spans a bump is dropped. Not bumped for `.inactive`: the Face ID
@@ -1510,7 +1511,8 @@ final class AppModel {
     /// The Face ID prompt also makes the app inactive: that lock runs before
     /// the authenticated unlock starts, so it does not undo it, but it does
     /// re-lock every OTHER unlocked environment (by design: `.inactive` is
-    /// also the app switcher; LifecycleTests pins this, rc2 item 27 G).
+    /// also the app switcher; LifecycleTests pins this, rc2 item 27 G). It
+    /// keeps typed drafts, though (`BiometricPrompt.isShowing`, N8).
     func scenePhaseChanged(_ phase: ScenePhase) {
         if phase == .active { reloadTokenIfMissing() }
         let action = Self.lifecycleAction(for: phase)
@@ -1523,7 +1525,9 @@ final class AppModel {
         lock()
         // A token QR never survives leaving the foreground.
         qrIncludeToken = false
-        privacyEpoch += 1
+        // Our own Face ID prompt (`.inactive` while it is up) keeps typed
+        // drafts: the user did not leave the app (review 25.4 N8).
+        if action.dropInFlight || !BiometricPrompt.isShowing { privacyEpoch += 1 }
     }
 
     /// What a scene phase does to the keys (the decision `scenePhaseChanged`
