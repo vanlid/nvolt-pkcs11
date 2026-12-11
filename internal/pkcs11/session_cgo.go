@@ -732,6 +732,9 @@ const oaepDecryptAttempts = 5
 // token, with a bounded last-resort retry. A permanent failure fails every
 // attempt; the capability error (ErrMechanismUnsupported) is never retried.
 func (s *Session) DecryptOAEPSHA256(priv Object, ct []byte) ([]byte, error) {
+	if len(ct) == 0 {
+		return nil, ErrEmptyCiphertext
+	}
 	var out []byte
 	var err error
 	for attempt := 0; attempt < oaepDecryptAttempts; attempt++ {
@@ -774,6 +777,9 @@ func (s *Session) decryptOAEPSHA256Once(priv Object, ct []byte) ([]byte, error) 
 // padding in software. This is the fallback for tokens lacking native
 // OAEP-SHA256; see ErrMechanismUnsupported.
 func (s *Session) DecryptRawRSA(priv Object, ct []byte) ([]byte, error) {
+	if len(ct) == 0 {
+		return nil, ErrEmptyCiphertext
+	}
 	mech := C.CK_MECHANISM{mechanism: C.CKM_RSA_X_509}
 	rv := s.m.c(func() C.CK_RV { return C.C_DecryptInit(s.handle, &mech, C.CK_OBJECT_HANDLE(priv)) })
 	if rv != C.CKR_OK {
