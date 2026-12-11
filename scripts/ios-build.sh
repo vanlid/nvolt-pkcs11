@@ -293,7 +293,9 @@ cmd_ipa() {
 		-sdk iphoneos \
 		-destination "generic/platform=iOS" \
 		-derivedDataPath "$DERIVED" \
-		CODE_SIGNING_ALLOWED=NO
+		CODE_SIGNING_ALLOWED=NO \
+		${PQVOLT_BUILD_NUMBER:+PQVOLT_BUILD_NUMBER="$PQVOLT_BUILD_NUMBER"} \
+		${PQVOLT_BUILD_COMMIT:+PQVOLT_BUILD_COMMIT="$PQVOLT_BUILD_COMMIT"}
 	local app="$DERIVED/Build/Products/Release-iphoneos/$APP_NAME.app"
 	[ -d "$app" ] || { echo "no $app" >&2; exit 1; }
 	local stage

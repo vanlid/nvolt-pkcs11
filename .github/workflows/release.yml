@@ -611,7 +611,9 @@ jobs:
           set -euo pipefail
           # Never let a keystore from the environment reach this build.
           unset NVOLT_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS
-          ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" -Pnvolt.unsigned=true assembleRelease
+          # The build identity self-update compares (same N and commit as the CLI of this tag/develop commit).
+          ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" -Pnvolt.unsigned=true \
+            -Ppqvolt.buildNumber="${{ needs.version.outputs.build }}" -Ppqvolt.buildCommit="$GITHUB_SHA" assembleRelease
 
       # Refuse to publish anything that carries a signature: apksigner verify
       # MUST fail on the unsigned APK.
@@ -671,6 +673,8 @@ jobs:
         env:
           DERIVED_DATA: ${{ runner.temp }}/DerivedData
           IPA_OUT: ${{ github.workspace }}/pqvolt-ios.ipa
+          PQVOLT_BUILD_NUMBER: ${{ needs.version.outputs.build }}
+          PQVOLT_BUILD_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           scripts/ios-build.sh ipa
