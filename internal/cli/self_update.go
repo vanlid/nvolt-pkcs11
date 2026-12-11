@@ -2,13 +2,18 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 
 	"github.com/iluxav/nvolt/internal/selfupdate"
+	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/release"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/spf13/cobra"
 )
 
@@ -16,58 +21,71 @@ import (
 // update is available (0: up to date, 1: error).
 const selfUpdateExitAvailable = 10
 
+// selfUpdateConfigFile holds this machine's channel setting (in the pqvolt
+// home, ~/.nvolt or NVOLT_CONFIG).
+const selfUpdateConfigFile = "self-update.json"
+
 type selfUpdateOptions struct {
-	current string // this binary's version
-	channel string // --channel ("" = this binary's own channel)
-	check   bool
-	source  selfupdate.Source
-	exe     string // the binary to replace ("" = the running one)
+	base, build, commit string // this binary's stamps (root.go)
+	channel             string // --channel: set the machine's channel first ("" = keep)
+	check               bool
+	source              selfupdate.Source
+	keys                []sign.PublicKey // trusted signing keys (nil = the family's compiled-in ones)
+	exe                 string           // the binary to replace ("" = the running one)
+	home                string           // the pqvolt home ("" = vault.GetHomePaths)
 }
 
 var (
 	selfUpdateCheck   bool
 	selfUpdateChannel string
-	// osExit is replaced in tests.
+	// selfUpdateExit is replaced in tests.
 	selfUpdateExit = os.Exit
 )
 
 var selfUpdateCmd = &cobra.Command{
 	Use:   "self-update",
-	Short: "Update pqvolt to the newest release of its channel (GitHub releases)",
+	Short: "Update pqvolt to the newest build of its channel (GitHub releases)",
 	Long: `Update this pqvolt binary from the GitHub releases of pqvolt/pqvolt.
 
-Each release publishes release.json (version, channel, and the sha256 of every
-file). self-update picks the newest release this binary may move to, downloads
-the build of the same platform and variant (plain, no-pkcs11-static,
-tpm-static), checks its sha256 against release.json and replaces the binary in
-place. It only runs when you run it: there is no background check.
+pqvolt is built once, on the develop branch; release candidates and stable
+releases publish those same bytes. So a binary knows its build, shown as
+v<base> (build <N>, g<commit>), not a channel. What it follows comes from:
+  - its install name: pqvolt (and the nvolt alias) follows releases,
+    pqvolt-dev follows the dev builds; the two never mix;
+  - for pqvolt, this machine's channel setting: stable (the default) or rc
+    (release candidates and stable releases). Set it with --channel; it is
+    saved for this machine.
+self-update moves only to a higher build: never a downgrade, and the same
+build (an rc promoted to stable) is up to date.
 
-Channels: stable, rc (release candidates), dev. stable and rc are one family
-(stable + "include release candidates"); dev is its own family.
-  stable  -> newer stable releases
-  rc      -> newer release candidates, or the matching (or a newer) stable
-  dev     -> newer dev builds only
-Never across families, never a downgrade. The default channel is the one of
-this binary's version; --channel rc on a stable binary includes release
-candidates, --channel stable on an rc binary waits for the stable release.
+Every release publishes release.json (its build and the sha256 of every
+file) and release.json.sig, a hybrid signature (Ed25519 + ML-DSA-65, both
+must verify) by pqvolt's release key, which lives on the maintainer's
+signing machine, not on GitHub. The public keys are compiled into pqvolt
+(pqvolt-dev trusts only the dev key that signs the dev builds). self-update
+verifies the signature before it reads release.json, then that release.json
+is for that release, then the downloaded binary's sha256, and replaces the
+binary in place. A missing or bad signature stops the update: nothing older
+is tried. It only runs when you run it: there is no background check.
 
 --check prints what would be pulled and exits 0 when up to date, 10 when an
-update is available, 1 on an error. Nothing is downloaded but release.json.
+update is available, 1 on an error. It downloads only release.json and
+release.json.sig files.
 
 The install directory must be writable (e.g. /usr/local/bin needs sudo). On
 Windows the running pqvolt.exe is renamed to pqvolt.exe.old (removed on the
-next update). Provenance: see 'Updating' in the README; the GitHub build
-attestation of the new binary can be checked with
-  gh attestation verify <file> --repo pqvolt/pqvolt`,
+next update).`,
 	Example: `  pqvolt self-update --check
   pqvolt self-update
-  pqvolt self-update --channel rc`,
+  pqvolt self-update --channel rc      # follow release candidates from now on`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 		defer stop()
 		code, err := runSelfUpdate(ctx, cmd.OutOrStdout(), selfUpdateOptions{
-			current: version,
+			base:    version,
+			build:   buildNumber,
+			commit:  buildCommit,
 			channel: selfUpdateChannel,
 			check:   selfUpdateCheck,
 			source:  selfupdate.NewGitHub(),
@@ -82,14 +100,47 @@ attestation of the new binary can be checked with
 	},
 }
 
-func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int, error) {
-	cur, err := selfupdate.ParseVersion(o.current)
-	if err != nil {
-		return 1, fmt.Errorf("this pqvolt is a local build (version %q), not a release; self-update only updates release binaries (install one with install.sh)", o.current)
+type selfUpdateConfig struct {
+	Channel string `json:"channel"`
+}
+
+// loadChannelSetting reads this machine's channel (stable when unset).
+func loadChannelSetting(home string) (release.Channel, error) {
+	b, err := os.ReadFile(filepath.Join(home, selfUpdateConfigFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return release.Stable, nil
 	}
-	follow, err := selfupdate.FollowChannel(cur, o.channel)
 	if err != nil {
-		return 1, err
+		return "", err
+	}
+	var c selfUpdateConfig
+	if err := json.Unmarshal(b, &c); err != nil {
+		return "", fmt.Errorf("%s: %w", filepath.Join(home, selfUpdateConfigFile), err)
+	}
+	ch, err := release.ParseChannelSetting(c.Channel)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", filepath.Join(home, selfUpdateConfigFile), err)
+	}
+	return ch, nil
+}
+
+func saveChannelSetting(home string, ch release.Channel) (string, error) {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(selfUpdateConfig{Channel: string(ch)})
+	p := filepath.Join(home, selfUpdateConfigFile)
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return "", err
+	}
+	return p, os.Rename(tmp, p)
+}
+
+func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int, error) {
+	cur, err := release.ParseBuild(o.base, o.build, o.commit)
+	if err != nil {
+		return 1, fmt.Errorf("this pqvolt is a local build (version %q), not a release build; self-update only updates release binaries (install one with install.sh)", displayVersion(o.base, o.build, o.commit))
 	}
 	exe := o.exe
 	if exe == "" {
@@ -97,15 +148,53 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 			return 1, fmt.Errorf("cannot find the running binary: %w", err)
 		}
 	}
+	fam, err := selfupdate.FamilyOf(exe)
+	if err != nil {
+		return 1, err
+	}
+	home := o.home
+	if home == "" {
+		hp, err := vault.GetHomePaths()
+		if err != nil {
+			return 1, err
+		}
+		home = hp.Root
+	}
+	setting, err := loadChannelSetting(home)
+	if err != nil {
+		return 1, err
+	}
+	if o.channel != "" {
+		if fam == release.FamilyDev {
+			return 1, fmt.Errorf("%s follows the dev builds; the channel setting (stable or rc) is for %s", selfupdate.NameDev, selfupdate.NameRelease)
+		}
+		if setting, err = release.ParseChannelSetting(o.channel); err != nil {
+			return 1, err
+		}
+		p, err := saveChannelSetting(home, setting)
+		if err != nil {
+			return 1, fmt.Errorf("saving the channel: %w", err)
+		}
+		fmt.Fprintf(out, "Channel set to %s for this machine (%s).\n", setting, p)
+	}
+	keys := o.keys
+	if keys == nil {
+		if keys, err = release.KeysFor(fam); err != nil {
+			return 1, err
+		}
+	}
 	u := &selfupdate.Updater{
 		Source:   o.source,
+		Keys:     keys,
 		Current:  cur,
-		Follow:   follow,
+		Family:   fam,
+		Setting:  setting,
 		Platform: selfupdate.Platform(),
 		Variant:  selfupdate.BuildVariant(),
 	}
-	fmt.Fprintf(out, "This pqvolt: %s (%s family, channel %s), %s %s build, %s\n",
-		cur, cur.Family(), follow, u.Platform, u.Variant, exe)
+	ch := release.Effective(fam, setting)
+	fmt.Fprintf(out, "This pqvolt: %s, %s family, channel %s, %s %s build, %s\n",
+		cur, fam, ch, u.Platform, u.Variant, exe)
 	plan, err := u.Check(ctx)
 	if err != nil {
 		return 1, err
@@ -115,13 +204,14 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 	}
 	if !plan.UpdateAvailable() {
 		if len(plan.Skipped) > 0 {
-			fmt.Fprintf(out, "No update this pqvolt can pull (channel %s): the newer releases above were skipped. Update by hand with install.sh.\n", follow)
+			fmt.Fprintf(out, "No update this pqvolt can pull (channel %s): the newer releases above were skipped. Update by hand with install.sh.\n", ch)
 		} else {
-			fmt.Fprintf(out, "pqvolt is up to date (channel %s).\n", follow)
+			fmt.Fprintf(out, "pqvolt is up to date (channel %s).\n", ch)
 		}
 		return 0, nil
 	}
-	fmt.Fprintf(out, "Update available: %s (%s)\n", plan.Manifest.Version, plan.Manifest.Channel)
+	m := plan.Manifest
+	fmt.Fprintf(out, "Update available: %s, release %s (%s; release.json signature verified)\n", m.Build, m.Release, m.Channel)
 	fmt.Fprintf(out, "  file    %s\n  sha256  %s\n", plan.Asset.Name, plan.Asset.SHA256)
 	if plan.Release.HTMLURL != "" {
 		fmt.Fprintf(out, "  release %s\n", plan.Release.HTMLURL)
@@ -136,12 +226,12 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 		}
 		return 1, fmt.Errorf("self-update: %w", err)
 	}
-	fmt.Fprintf(out, "Updated pqvolt %s -> %s (%s, sha256 checked against release.json).\n", cur, plan.Manifest.Version, exe)
+	fmt.Fprintf(out, "Updated pqvolt %s -> %s (%s; signature and sha256 checked).\n", cur, m.Build, exe)
 	return 0, nil
 }
 
 func init() {
 	selfUpdateCmd.Flags().BoolVar(&selfUpdateCheck, "check", false, "Only print what would be pulled; exit 0 = up to date, 10 = update available")
-	selfUpdateCmd.Flags().StringVar(&selfUpdateChannel, "channel", "", "Channel to follow: stable, rc or dev (default: this binary's own; never across families)")
+	selfUpdateCmd.Flags().StringVar(&selfUpdateChannel, "channel", "", "Set this machine's channel first and keep it: stable or rc (pqvolt only; pqvolt-dev follows dev)")
 	rootCmd.AddCommand(selfUpdateCmd)
 }

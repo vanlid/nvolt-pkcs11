@@ -144,7 +144,7 @@
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
                 </div>
-                <p>It downloads the release asset for your OS and architecture from GitHub Releases, checks it against the release's <code>SHA256SUMS</code>, installs <code>pqvolt</code> in <code>/usr/local/bin</code> and adds <code>nvolt</code> as an alias (a symlink; a copy on Windows), then prints the installed binary's version and warns when another <code>pqvolt</code> comes first in your <code>PATH</code>. Release assets carry GitHub build attestations (<a href="https://github.com/pqvolt/pqvolt/blob/dist/SECURITY.md#verifying-a-release">verifying a release</a>). <code>PQVOLT_TAG=dev</code> or <code>PQVOLT_TAG=&lt;tag&gt;</code> picks another release, <code>PQVOLT_INSTALL_DIR</code> another directory (<code>NVOLT_TAG</code>/<code>NVOLT_INSTALL_DIR</code> work too).</p>
+                <p>It downloads the release asset for your OS and architecture from GitHub Releases, checks it against the release's <code>SHA256SUMS</code>, installs <code>pqvolt</code> in <code>/usr/local/bin</code> and adds <code>nvolt</code> as an alias (a symlink; a copy on Windows), then prints the installed binary's version and warns when another <code>pqvolt</code> comes first in your <code>PATH</code>. Release assets carry GitHub build attestations (<a href="https://github.com/pqvolt/pqvolt/blob/dist/SECURITY.md#verifying-a-release">verifying a release</a>). <code>PQVOLT_TAG=dev</code> installs the dev build as <code>pqvolt-dev</code> (no <code>nvolt</code> alias), <code>PQVOLT_TAG=&lt;tag&gt;</code> picks another release, <code>PQVOLT_INSTALL_DIR</code> another directory (<code>NVOLT_TAG</code>/<code>NVOLT_INSTALL_DIR</code> work too).</p>
 
                 <h3>Release candidates and dev builds</h3>
                 <p>Every release carries its own <code>install.sh</code>:</p>
@@ -154,7 +154,8 @@
                 </div>
 
                 <h3>Updating</h3>
-                <p><code>pqvolt self-update --check</code> shows what would be pulled (exit 0 = up to date, 10 = update available); <code>pqvolt self-update</code> pulls it and replaces the binary. It reads the GitHub releases and each release's <code>release.json</code> (version, channel, sha256 of every file), takes the build of the same platform and variant and checks its sha256. Channels: stable gets newer stable releases (<code>--channel rc</code> includes release candidates), rc gets newer release candidates or the matching stable, dev gets newer dev builds only; never across families, never a downgrade. Only when you run it, no background checks. The install directory must be writable (<code>sudo</code> for <code>/usr/local/bin</code>). Releases before 1.0.25.3 have no <code>release.json</code>: install those with <code>install.sh</code>.</p>
+                <p><code>pqvolt self-update --check</code> shows what would be pulled (exit 0 = up to date, 10 = update available); <code>pqvolt self-update</code> pulls it and replaces the binary. Every build is made once on <code>develop</code> and release candidates and stable releases publish the same bytes, so <code>pqvolt --version</code> shows the build (<code>v1.0.25.3 (build 1234, gabc1234)</code>), not a channel. Installed as <code>pqvolt</code> (or <code>nvolt</code>) it follows stable releases, or release candidates too after <code>pqvolt self-update --channel rc</code> (saved per machine); installed as <code>pqvolt-dev</code> (<code>PQVOLT_TAG=dev</code> with <code>install.sh</code>) it follows the dev builds. Only a strictly higher build, never a downgrade, never across families.</p>
+                <p>Each release's <code>release.json</code> (the build, and every file with its sha256 and size) is trusted only with <code>release.json.sig</code>, a hybrid signature (Ed25519 + ML-DSA-65, both must verify) by pqvolt's release key, which lives on the maintainer's signing machine, not on GitHub (<code>pqvolt-dev</code> trusts only the dev key). The public keys are compiled into pqvolt. The signature is checked before anything in <code>release.json</code> is used, then the binary's size and sha256; a missing or bad signature stops the update. Only when you run it, no background checks. The install directory must be writable (<code>sudo</code> for <code>/usr/local/bin</code>). Releases before 1.0.25.3 have no <code>release.json</code>: install those with <code>install.sh</code>. Binaries also carry GitHub attestations of the develop run that built them (<a href="https://github.com/pqvolt/pqvolt/blob/dist/SECURITY.md#verifying-a-release">verifying a release</a>).</p>
 
                 <h3>Which binary</h3>
                 <ul>
@@ -169,8 +170,8 @@
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>git clone https://github.com/pqvolt/pqvolt.git
 cd pqvolt
-go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt   # PKCS#11 for external modules
-# CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt   # software keys only, static
+go install -tags "pkcs11 nethttpomithttp2" ./cmd/pqvolt ./cmd/nvolt   # PKCS#11 for external modules
+# CGO_ENABLED=0 go install -tags nethttpomithttp2 ./cmd/pqvolt ./cmd/nvolt   # software keys only, static
 # make install-embedded                             # PKCS#11 + built-in TPM module (Linux/Windows)
 # make pqvolt-se                                    # macOS Secure Enclave helper</code>
                 </div>

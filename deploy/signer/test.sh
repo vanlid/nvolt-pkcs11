@@ -10,7 +10,7 @@ IMAGE=pqvolt-signer:test
 
 echo "== build local pqvolt (linux/amd64, static)"
 mkdir -p local
-(cd ../.. && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o deploy/signer/local/pqvolt ./cmd/pqvolt)
+(cd ../.. && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -tags nethttpomithttp2 -o deploy/signer/local/pqvolt ./cmd/pqvolt)
 
 echo "== check: the release build refuses the pqvolt placeholder"
 if grep -q '^PQVOLT_SHA256=PLACEHOLDER' versions.env; then

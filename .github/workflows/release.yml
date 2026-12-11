@@ -1,11 +1,25 @@
 name: Build and Release Binaries
 
 on:
-  # Tags (v*) cut stable/rc releases. A push (merge) to `develop` builds the
-  # rolling dev release (user decision 2026-12-06: one shared integration branch,
-  # not a dev build per PR/branch; the branch can't be called `dev` because the
-  # rolling release's tag is `dev`). workflow_dispatch still builds a dev release
-  # from any branch on demand.
+  # Build once, promote (user ruling 2026-12-11, "Both in rc1"):
+  # - A push (merge) to `develop` BUILDS: the CLI binaries and TPM modules,
+  #   stamped with their build identity `v<base> (build <N>, g<commit>)`
+  #   (N = commit count of the commit), smoke-tested, attested by this
+  #   develop run, published as the rolling dev release, and kept as run
+  #   artifacts for 90 days (the promotion source).
+  # - A tag (`v<base>-rc<M>`, `v<base>`) BUILDS NO CLI: it fetches the
+  #   artifacts of the successful develop run of the SAME commit, verifies each
+  #   one (`gh attestation verify`: release.yml on refs/heads/develop at this
+  #   commit, GitHub-hosted runner, sha256 = the attested subject), smoke-tests
+  #   and re-publishes those identical bytes with a release.json for the tag.
+  #   Only the apps are built per tag. The signer (deploy/signer) then signs
+  #   release.json with the release key (release.json.sig).
+  #   Tag a commit whose develop run succeeded (a docs-only push builds nothing,
+  #   and a run that has not finished yet is not found: re-run the tag's run).
+  # - workflow_dispatch: on develop the same as a push; on another branch it
+  #   builds, smokes and attests but publishes nothing (Mac's call 2026-12-11:
+  #   the dev release comes from develop only, so pqvolt-dev never gets a build
+  #   numbered from another branch).
   push:
     branches: [develop]
     paths-ignore: ["docs/**", "**/*.md"]
@@ -13,11 +27,11 @@ on:
       - "v*"
   workflow_dispatch:
 
-# A newer merge to develop cancels the older dev build; tags and manual runs
-# each get their own group and are never cancelled.
+# Never cancelled: a develop build that was cancelled could not be promoted.
+# A newer push to develop waits (a still-pending older one is replaced).
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/develop' }}
+  cancel-in-progress: false
 
 # Least privilege: every job gets a read-only token unless it says otherwise
 # (github-release: contents write; attest: id-token + attestations write;
@@ -40,14 +54,28 @@ env:
   LLVM_MINGW_VERSION: "20260616"
 
 jobs:
-  # Compute the version ONCE so the injected binary version and the release
-  # title can never drift apart.
+  # Compute the build identity ONCE. Outputs:
+  #   version         the release: the tag (v<base>-rc<M>, v<base>[-p11]) or dev
+  #   base            v<upstream X.Y.Z>.<FORK_BUILD> without the v (1.0.25.3);
+  #                   a tag's base must equal it
+  #   build           N = git rev-list --count HEAD (same commit = same N)
+  #   version_string  what `pqvolt --version` prints: v<base> (build <N>, g<sha7>)
+  #   promote         true on tags: fetch the develop build instead of building
+  #   source_run      tags: the successful develop run of this commit
   version:
     name: Compute version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # gh run list (tags: find the develop run)
     outputs:
       version: ${{ steps.compute.outputs.version }}
       is_dev: ${{ steps.compute.outputs.is_dev }}
+      base: ${{ steps.compute.outputs.base }}
+      build: ${{ steps.compute.outputs.build }}
+      version_string: ${{ steps.compute.outputs.version_string }}
+      promote: ${{ steps.compute.outputs.promote }}
+      source_run: ${{ steps.source.outputs.source_run }}
       mac_runner: ${{ steps.mac.outputs.mac_runner }}
     steps:
       - name: Checkout code
@@ -59,33 +87,57 @@ jobs:
       - name: Compute version
         id: compute
         run: |
-          if [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9] ]]; then
-            # Tagged release: use the tag verbatim.
-            VERSION="${GITHUB_REF#refs/tags/}"
-            IS_DEV=false
+          set -euo pipefail
+          die() { echo "::error::$*"; exit 1; }
+          # base = the newest upstream vX.Y.Z tag in history + FORK_BUILD
+          # (build/pkcs11/versions.env). Only 3-part tags count: our own
+          # v<X.Y.Z.N>[-rc<M>|-p11] tags never do.
+          fb=$(sed -n 's/^FORK_BUILD=//p' build/pkcs11/versions.env | tr -dc '0-9')
+          [ -n "$fb" ] || die "FORK_BUILD missing in build/pkcs11/versions.env"
+          up=$(git tag --merged HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+          [ -n "$up" ] || die "no upstream vX.Y.Z tag in the history"
+          base="${up#v}.$fb"
+          build=$(git rev-list --count HEAD)
+          if [[ "$GITHUB_REF" =~ ^refs/tags/(v.*)$ ]]; then
+            release=${BASH_REMATCH[1]}
+            [[ $release =~ ^v([0-9]+(\.[0-9]+)*)(-rc[1-9][0-9]*|-p11)?$ ]] \
+              || die "tag $release is not v<base>, v<base>-rc<M> or v<base>-p11"
+            [ "${BASH_REMATCH[1]}" = "$base" ] \
+              || die "tag $release has base ${BASH_REMATCH[1]}, but this commit builds v$base (upstream $up + FORK_BUILD=$fb)"
+            promote=true is_dev=false
           else
-            # Dev build. Version scheme: v<upstream X.Y.Z>.<N>-dev.<commits>.<sha>.
-            # X.Y.Z is the ACTUAL upstream base tag — no patch bump, because the
-            # .N sub-version already sorts the fork build after upstream
-            # (v1.0.25.1 > v1.0.25). N is FORK_BUILD from versions.env. The
-            # git-describe --match keeps v-number tags and drops the rolling
-            # 'dev' tag; --exclude '*-*' drops fork (-p11/-rc) and upstream
-            # pre-release tags so we base on a real upstream release.
-            # <commits>.<sha> keep each dev build unique within a given N.
-            N=$(sed -n 's/^FORK_BUILD=//p' build/pkcs11/versions.env | tr -dc '0-9')
-            N="${N:-1}"
-            DESC=$(git describe --tags --long --match 'v[0-9]*' --exclude '*-*' 2>/dev/null || true)
-            if [[ "$DESC" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)-([0-9]+)-(g[0-9a-f]+)$ ]]; then
-              VERSION="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.${N}-dev.${BASH_REMATCH[4]}.${BASH_REMATCH[5]}"
-            else
-              # No upstream release tag anywhere in history.
-              VERSION="v0.0.0.${N}-dev.0.g${GITHUB_SHA::7}"
-            fi
-            IS_DEV=true
+            release=dev promote=false is_dev=true
           fi
-          echo "Computed version: $VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "is_dev=$IS_DEV" >> "$GITHUB_OUTPUT"
+          vs="v$base (build $build, g${GITHUB_SHA::7})"
+          echo "release $release: $vs, commit $GITHUB_SHA, promote=$promote"
+          {
+            echo "version=$release"
+            echo "is_dev=$is_dev"
+            echo "base=$base"
+            echo "build=$build"
+            echo "version_string=$vs"
+            echo "promote=$promote"
+          } >> "$GITHUB_OUTPUT"
+
+      # Tags: the develop run that built this commit (successful, on
+      # refs/heads/develop). Its artifacts are what this tag publishes.
+      - name: Find the develop build of this commit (tags)
+        id: source
+        if: steps.compute.outputs.promote == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow release.yml --branch develop \
+                  --commit "$GITHUB_SHA" --status success --limit 20 \
+                  --json databaseId,headSha,headBranch,conclusion |
+                jq -r --arg sha "$GITHUB_SHA" '[.[] | select(.headSha == $sha and .headBranch == "develop" and .conclusion == "success")][0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error::no successful develop run of release.yml for $GITHUB_SHA: tag a commit whose develop build succeeded (or re-run this run once it has)"
+            exit 1
+          fi
+          echo "develop run $run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          echo "source_run=$run" >> "$GITHUB_OUTPUT"
 
       # The darwin-arm64 smoke and the IPA build run on vanlid-mac (the
       # on-demand Tart VM on the Mac mini) when it is on and its heartbeat is at
@@ -113,6 +165,8 @@ jobs:
   build:
     name: Build ${{ matrix.output }}
     needs: version
+    # Tags build no CLI: they promote the develop build (see "on:").
+    if: needs.version.outputs.promote != 'true'
     # Most variants build (or cross-build) on amd64; the arm64 tpm-static variant
     # runs on a native arm64 runner so it can use apt's musl-gcc directly instead
     # of a flaky external cross-toolchain (see that matrix entry's runs_on).
@@ -134,47 +188,49 @@ jobs:
             goos: linux
             goarch: amd64
             output: pqvolt-linux-amd64
-            tags: "pkcs11 tpm_embed"
+            tags: "pkcs11 tpm_embed nethttpomithttp2"
             pkcs11_target: linux-amd64
             cross_setup: "" # native gcc/make already on the runner
           - variant: pkcs11
             goos: linux
             goarch: arm64
             output: pqvolt-linux-arm64
-            tags: "pkcs11 tpm_embed"
+            tags: "pkcs11 tpm_embed nethttpomithttp2"
             pkcs11_target: linux-arm64
             cross_setup: arm64-gnu
           - variant: pkcs11
             goos: windows
             goarch: amd64
             output: pqvolt-windows-amd64.exe
-            tags: "pkcs11 tpm_embed"
+            tags: "pkcs11 tpm_embed nethttpomithttp2"
             pkcs11_target: windows-amd64
             cross_setup: mingw64
           - variant: pkcs11
             goos: windows
             goarch: arm64
             output: pqvolt-windows-arm64.exe
-            tags: "pkcs11 tpm_embed"
+            tags: "pkcs11 tpm_embed nethttpomithttp2"
             pkcs11_target: windows-arm64
             cross_setup: llvm-mingw
           - variant: pkcs11
             goos: darwin
             goarch: amd64
             output: pqvolt-darwin-amd64
-            tags: "pkcs11"
+            tags: "pkcs11 nethttpomithttp2"
             pkcs11_target: "" # no TPM on macOS -> no embedded module
             cross_setup: ""
           - variant: pkcs11
             goos: darwin
             goarch: arm64
             output: pqvolt-darwin-arm64
-            tags: "pkcs11"
+            tags: "pkcs11 nethttpomithttp2"
             pkcs11_target: ""
             cross_setup: ""
 
           # ---------------------------------------------------------------
-          # Variant 2: no-pkcs11 software-only static. No build tags,
+          # Every variant also carries nethttpomithttp2 (user ruling 4,
+          # 2026-12-11: net/http without HTTP/2; downloads use HTTP/1.1).
+          # Variant 2: no-pkcs11 software-only static. No feature tags,
           # CGO_ENABLED=0, Linux only. Kept as the release path that
           # cross-compiles the no-PKCS#11 (stub) code — a break in the stubs is
           # caught here across arches — and ships a minimal pure-Go fully-static
@@ -186,10 +242,12 @@ jobs:
             goos: linux
             goarch: amd64
             output: pqvolt-linux-amd64-no-pkcs11-static
+            tags: "nethttpomithttp2"
           - variant: static
             goos: linux
             goarch: arm64
             output: pqvolt-linux-arm64-no-pkcs11-static
+            tags: "nethttpomithttp2"
 
           # ---------------------------------------------------------------
           # Variant 3: pqvolt-<os>-<arch>-tpm-static, fully-static cgo binary (musl libc),
@@ -281,6 +339,11 @@ jobs:
       # -----------------------------------------------------------------
       # Build the Go binary
       # -----------------------------------------------------------------
+      # Build identity (internal/cli/root.go): version = base, buildNumber =
+      # N, buildCommit = the full commit. No channel and no family: the bytes
+      # are the same for dev, rc and stable (build once, promote); the
+      # dev-only pkcs11 delete/relabel are gated at run time by the install
+      # name pqvolt-dev.
       - name: Build binary
         if: matrix.variant != 'tpm'
         env:
@@ -289,24 +352,14 @@ jobs:
           CGO_ENABLED: 0
           BUILD_TAGS: ${{ matrix.tags }}
           OUTPUT: ${{ matrix.output }}
-          VERSION: ${{ needs.version.outputs.version }}
+          BASE: ${{ needs.version.outputs.base }}
+          BUILD: ${{ needs.version.outputs.build }}
         run: |
           set -euo pipefail
-          TAGS="$BUILD_TAGS"
-          # Dev channel ONLY: fold in the nvolt_dev tag so dev builds ship the
-          # `pkcs11 delete`/`relabel` maintenance subcommands. rc/stable
-          # (-rc/-p11) must NOT get them. Gate on the version containing '-dev',
-          # mirroring the debug-module dev gating below. It only takes effect on
-          # the pkcs11 variants that carry the loader; harmless on the others.
-          case "$VERSION" in
-            *-dev*) TAGS="${TAGS:+$TAGS }nvolt_dev" ;;
-          esac
-          TAGS_ARGS=()
-          if [ -n "$TAGS" ]; then
-            TAGS_ARGS=(-tags "$TAGS")
-          fi
-
-          go build -trimpath "${TAGS_ARGS[@]}" -ldflags="-s -w -X github.com/iluxav/nvolt/internal/cli.version=${VERSION}" -o "$OUTPUT" ./cmd/pqvolt
+          p=github.com/iluxav/nvolt/internal/cli
+          go build -trimpath -tags "$BUILD_TAGS" \
+            -ldflags="-s -w -X $p.version=v${BASE} -X $p.buildNumber=${BUILD} -X $p.buildCommit=${GITHUB_SHA}" \
+            -o "$OUTPUT" ./cmd/pqvolt
 
       - name: Build pqvolt tpm-static binary (static musl, cgo)
         if: matrix.variant == 'tpm'
@@ -316,18 +369,13 @@ jobs:
           CGO_ENABLED: 1
           CC: ${{ matrix.musl_cc }}
           OUTPUT: ${{ matrix.output }}
-          VERSION: ${{ needs.version.outputs.version }}
+          BASE: ${{ needs.version.outputs.base }}
+          BUILD: ${{ needs.version.outputs.build }}
         run: |
           set -euo pipefail
-          # Dev channel ONLY: add nvolt_dev so the dev tpm-static binary also
-          # carries the `pkcs11 delete`/`relabel` maintenance subcommands (their
-          # Session methods are compiled under tpm_static too). rc/stable omit it.
-          TAGS="tpm_static netgo osusergo"
-          case "$VERSION" in
-            *-dev*) TAGS="$TAGS nvolt_dev" ;;
-          esac
-          go build -trimpath -tags "$TAGS" \
-            -ldflags="-s -w -X github.com/iluxav/nvolt/internal/cli.version=${VERSION} -linkmode external -extldflags \"-static\"" \
+          p=github.com/iluxav/nvolt/internal/cli
+          go build -trimpath -tags "tpm_static netgo osusergo nethttpomithttp2" \
+            -ldflags="-s -w -X $p.version=v${BASE} -X $p.buildNumber=${BUILD} -X $p.buildCommit=${GITHUB_SHA} -linkmode external -extldflags \"-static\"" \
             -o "$OUTPUT" ./cmd/pqvolt
 
       - name: Verify the tpm-static binary is statically linked
@@ -344,7 +392,8 @@ jobs:
         with:
           name: ${{ matrix.output }}
           path: ${{ matrix.output }}
-          retention-days: 1
+          # develop builds are the promotion source of rc/stable tags.
+          retention-days: ${{ github.ref == 'refs/heads/develop' && 90 || 1 }}
 
       # Publish the raw wolfPKCS11 module (the exact bytes embedded into module.bin)
       # as a standalone, sortably-named download for every TPM target — a
@@ -376,9 +425,10 @@ jobs:
         with:
           name: ${{ env.MODULE_ARTIFACT }}
           path: ${{ env.MODULE_ARTIFACT }}
-          retention-days: 1
+          retention-days: ${{ github.ref == 'refs/heads/develop' && 90 || 1 }}
 
-      # Debug variant of the module — DEV CHANNEL ONLY. Rebuilds the wolf stack
+      # Debug variant of the module — DEV RELEASE ONLY (a tag drops it when it
+      # promotes the develop build). Rebuilds the wolf stack
       # with WOLF_DEBUG=1 (-DDEBUG_WOLFTPM), so wolfTPM prints every TPM2 command
       # and its response code (TPM_RC) to stderr. That turns an opaque
       # CKR_FUNCTION_FAILED from C_Initialize into the actual failing operation +
@@ -388,7 +438,7 @@ jobs:
       # dev releases only. Absolute OUTPUT_PATH so the file lands at the repo root
       # regardless of the script's internal cd's.
       - name: Build + stage debug wolfPKCS11 module (dev only)
-        if: matrix.variant == 'pkcs11' && matrix.pkcs11_target != '' && contains(needs.version.outputs.version, '-dev')
+        if: matrix.variant == 'pkcs11' && matrix.pkcs11_target != '' && needs.version.outputs.version == 'dev'
         env:
           GOOS: ${{ matrix.goos }}
           TARGET: ${{ matrix.pkcs11_target }}
@@ -405,7 +455,7 @@ jobs:
           echo "DEBUG_MODULE_ARTIFACT=$out" >> "$GITHUB_ENV"
 
       - name: Upload debug wolfPKCS11 module (dev only)
-        if: matrix.variant == 'pkcs11' && matrix.pkcs11_target != '' && contains(needs.version.outputs.version, '-dev')
+        if: matrix.variant == 'pkcs11' && matrix.pkcs11_target != '' && needs.version.outputs.version == 'dev'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.DEBUG_MODULE_ARTIFACT }}
@@ -431,12 +481,17 @@ jobs:
   # (scripts/check-smoke-results.sh; fixture test scripts/test-smoke.sh in
   # ci.yml). darwin-amd64 runs natively on the Intel macos-15-intel runner.
   # ---------------------------------------------------------------------
+  # Tags smoke the promoted develop bytes again (their --version is the same
+  # build string), so every published runnable has a record of this run.
   smoke:
     name: Smoke ${{ matrix.target }}
     needs: [version, build]
     if: ${{ always() && needs.version.result == 'success' }}
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # tags: download the develop run's artifacts
     strategy:
       fail-fast: false
       matrix:
@@ -460,11 +515,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
+      # This run's build, or on a tag the develop run's (source_run).
       - name: Download this target's CLI binaries
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: pqvolt-${{ matrix.target }}*
           path: ./binaries
+          run-id: ${{ needs.version.outputs.source_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Download this target's TPM modules
         if: ${{ !startsWith(matrix.target, 'darwin-') }}
@@ -472,11 +530,17 @@ jobs:
         with:
           pattern: wolfpkcs11-tpm-${{ matrix.target }}*
           path: ./binaries
+          run-id: ${{ needs.version.outputs.source_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Drop the dev-only debug modules (tags)
+        if: needs.version.outputs.promote == 'true'
+        run: rm -rf ./binaries/wolfpkcs11-tpm-*-debug.*
 
       - name: Smoke test every artifact
         env:
           TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version_string }}
         run: |
           set -uo pipefail
           rc=0
@@ -636,6 +700,13 @@ jobs:
   # attests that final SHA256SUMS too. release.json (25.3, rc3 item 1; made
   # from SHA256SUMS by .github/scripts/release-json.sh, not listed in it) is
   # attested on its own and checked by digest in github-release the same way.
+  # Build once, promote: on a tag the CLI binaries and TPM modules come from
+  # the develop run of the same commit (.github/scripts/promote-fetch.sh
+  # verifies their develop attestations) and are NOT attested again: they
+  # stay attested to the develop run that built them. A tag run attests what
+  # it made: the app files, SHA256SUMS and release.json. release.json.sig
+  # (the release key's signature, added by the signer; dev: the dev key, in
+  # github-release) is not in SHA256SUMS and needs no attestation.
   # Runs before github-release so an asset is never public before its
   # attestation exists (the signer lists releases and refuses unattested APKs).
   # The signer checks:
@@ -650,6 +721,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read # tags: download the develop run's artifacts
       id-token: write
       attestations: write
     outputs:
@@ -660,8 +732,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # The same two patterns as github-release: exactly the files it publishes
+      # The same downloads as github-release: exactly the files it publishes
       # (no smoke records), so release-files.sh gives the same SHA256SUMS.
+      # This run: dev = CLI binaries, tag = the app files only.
       - name: Download the CLI binaries and app files
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -669,10 +742,18 @@ jobs:
           path: ./binaries
 
       - name: Download the TPM modules
+        if: needs.version.outputs.promote != 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: wolfpkcs11-*
           path: ./binaries
+
+      - name: Fetch + verify the develop build of this commit (tags)
+        if: needs.version.outputs.promote == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ needs.version.outputs.source_run }}
+        run: .github/scripts/promote-fetch.sh "$SOURCE_RUN" ./binaries "$GITHUB_SHA"
 
       # release.json (25.3, rc3 item 1): what self-update pulls, made from
       # SHA256SUMS by .github/scripts/release-json.sh (deterministic, so
@@ -681,19 +762,27 @@ jobs:
         id: files
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          BASE: ${{ needs.version.outputs.base }}
+          BUILD: ${{ needs.version.outputs.build }}
         run: |
           set -euo pipefail
           .github/scripts/release-files.sh ./binaries ./upload
-          .github/scripts/release-json.sh ./upload "$VERSION" "$GITHUB_SHA"
+          .github/scripts/release-json.sh ./upload "$VERSION" "$BASE" "$BUILD" "$GITHUB_SHA"
           echo "sums_sha256=$(sha256sum upload/SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "release_json_sha256=$(sha256sum upload/release.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           cat upload/SHA256SUMS
           cat upload/release.json
+          # Tags: published as release-unsigned.json; the signer makes the
+          # signed release.json from it (adds the signed APK).
+          if [ "$VERSION" != dev ]; then mv upload/release.json upload/release-unsigned.json; fi
 
       # Same globs as the attest steps below; a step is skipped when none of
       # its subjects built (the action fails on an empty subject list).
+      # Tags: no CLI binaries or TPM modules (attested by the develop run).
       - name: List subjects
         id: subjects
+        env:
+          PROMOTE: ${{ needs.version.outputs.promote }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -705,7 +794,8 @@ jobs:
             [ -f "$f" ] && apps+=("$f")
           done
           tpm=(binaries/wolfpkcs11-tpm-*/wolfpkcs11-tpm-*)
-          printf 'subject: %s\n' "${cli[@]}" "${apps[@]}" "${tpm[@]}" upload/SHA256SUMS
+          if [ "$PROMOTE" = true ]; then cli=() tpm=(); fi
+          printf 'subject: %s\n' ${cli[@]+"${cli[@]}"} ${apps[@]+"${apps[@]}"} ${tpm[@]+"${tpm[@]}"} upload/SHA256SUMS
           {
             echo "cli=${#cli[@]}"
             echo "apps=${#apps[@]}"
@@ -741,21 +831,28 @@ jobs:
         with:
           subject-path: upload/SHA256SUMS
 
-      # Always present. `pqvolt self-update` and the apps read it.
-      - name: Attest release.json
+      # Always present. Dev: release.json (signed in github-release with the
+      # dev key). Tags: release-unsigned.json, which the signer turns into the
+      # signed release.json + release.json.sig (with the signed APK listed).
+      # Clients read release.json only, and trust it by its signature.
+      - name: Attest release.json (tags release-unsigned.json)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: upload/release.json
+          subject-path: upload/release*.json
 
-      - name: Verify command for the signer
+      - name: Verify commands
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           {
             echo "### Attestations for \`$ATTEST_REPO\`"
             echo '```'
+            echo "# CLI binaries and TPM modules: built once by the develop run at $GITHUB_SHA"
+            echo "gh attestation verify pqvolt-linux-amd64 --repo $ATTEST_REPO \\"
+            echo "  --signer-workflow $ATTEST_REPO/.github/workflows/release.yml --source-ref refs/heads/develop --source-digest $GITHUB_SHA"
+            echo "# app files, SHA256SUMS, release.json: this run"
             echo "gh attestation verify pqvolt-android-unsigned.apk --repo $ATTEST_REPO \\"
-            echo "  --signer-workflow $ATTEST_REPO/.github/workflows/release.yml --source-ref refs/tags/$VERSION"
+            echo "  --signer-workflow $ATTEST_REPO/.github/workflows/release.yml --source-ref $GITHUB_REF"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -839,17 +936,23 @@ jobs:
     # passed its smoke test on its native runner, for the exact bytes about to
     # be published (scripts/check-smoke-results.sh). The smoke records are
     # downloaded apart from the assets and never published.
-    if: ${{ always() && needs.version.result == 'success' }}
+    # Build once, promote: a tag publishes the develop build of its commit
+    # (fetched and verified again here, .github/scripts/promote-fetch.sh); the
+    # dev release is signed here with the dev key (secret
+    # DEV_RELEASE_SIGNING_KEY, trusted only by pqvolt-dev) and published from
+    # develop only. A tag's release.json.sig comes from the signer.
+    if: ${{ always() && needs.version.result == 'success' && (needs.version.outputs.promote == 'true' || github.ref == 'refs/heads/develop') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read # tags: download the develop run's artifacts
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       # Assets by name pattern (CLI binaries + app files, TPM modules), so the
       # smoke-<target> records never land in ./binaries (and never in the
-      # release).
+      # release). The same downloads as the attest job.
       - name: Download the CLI binaries and app files
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -857,10 +960,18 @@ jobs:
           path: ./binaries
 
       - name: Download the TPM modules
+        if: needs.version.outputs.promote != 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: wolfpkcs11-*
           path: ./binaries
+
+      - name: Fetch + verify the develop build of this commit (tags)
+        if: needs.version.outputs.promote == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ needs.version.outputs.source_run }}
+        run: .github/scripts/promote-fetch.sh "$SOURCE_RUN" ./binaries "$GITHUB_SHA"
 
       - name: Download the smoke records
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -904,6 +1015,8 @@ jobs:
           ATTESTED_SUMS: ${{ needs.attest.outputs.sums_sha256 }}
           ATTESTED_RELEASE_JSON: ${{ needs.attest.outputs.release_json_sha256 }}
           VERSION: ${{ needs.version.outputs.version }}
+          BASE: ${{ needs.version.outputs.base }}
+          BUILD: ${{ needs.version.outputs.build }}
         run: |
           set -euo pipefail
           .github/scripts/release-files.sh ./binaries ./upload
@@ -912,28 +1025,52 @@ jobs:
             echo "::error::SHA256SUMS ($got) is not the attested one ('$ATTESTED_SUMS'); refusing to publish"
             exit 1
           fi
-          .github/scripts/release-json.sh ./upload "$VERSION" "$GITHUB_SHA"
+          .github/scripts/release-json.sh ./upload "$VERSION" "$BASE" "$BUILD" "$GITHUB_SHA"
           got=$(sha256sum upload/release.json | cut -d' ' -f1)
           if [[ "$got" != "$ATTESTED_RELEASE_JSON" ]]; then
             echo "::error::release.json ($got) is not the attested one ('$ATTESTED_RELEASE_JSON'); refusing to publish"
             exit 1
           fi
+          # Tags: clients read release.json only with its release-key
+          # signature; the signer builds both from release-unsigned.json.
+          if [ "$VERSION" != dev ]; then mv upload/release.json upload/release-unsigned.json; fi
+
+      # Dev release only: release.json.sig with the dev key, by this run's own
+      # (attested, smoke-tested) pqvolt-linux-amd64; then the same binary
+      # checks it with the dev key compiled into it, so a secret that is not
+      # the compiled-in dev key fails here. No secret = nothing published.
+      - name: Sign release.json with the dev key (dev release)
+        if: needs.version.outputs.version == 'dev'
+        env:
+          DEV_RELEASE_SIGNING_KEY: ${{ secrets.DEV_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DEV_RELEASE_SIGNING_KEY:-}" ]; then
+            echo "::error::secret DEV_RELEASE_SIGNING_KEY is not set; the dev release must be signed (pqvolt-dev refuses an unsigned release.json); not publishing"
+            exit 1
+          fi
+          pq="$RUNNER_TEMP/pqvolt"
+          install -m 0755 binaries/pqvolt-linux-amd64/pqvolt-linux-amd64 "$pq"
+          key="$RUNNER_TEMP/dev-release.key"
+          (umask 077 && printf '%s\n' "$DEV_RELEASE_SIGNING_KEY" >"$key")
+          rc=0
+          "$pq" release-key sign --key "$key" upload/release.json || rc=$?
+          rm -f "$key"
+          [ "$rc" = 0 ] || exit "$rc"
+          "$pq" release-key verify --family dev upload/release.json
 
       - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
           IS_DEV: ${{ needs.version.outputs.is_dev }}
+          VERSION_STRING: ${{ needs.version.outputs.version_string }}
         run: |
           if [[ "$IS_DEV" == "false" ]]; then
-            # Tagged release. Fork version scheme: v<upstream X.Y.Z>[.<fork N>]-<channel>,
-            # where the optional .N sub-version increments per fork build on the
-            # same upstream base, and the suffix is the channel:
-            #   -p11    -> stable PKCS#11 release (FULL release; e.g. v1.0.26.2-p11)
-            #   -rc<M>  -> release candidate      (prerelease; e.g. v1.0.26.1-rc1)
-            #   -dev    -> rolling dev build       (prerelease)
-            # -p11 is a FULL release so GitHub's /releases/latest/ (what
-            # install.sh pulls) resolves to it; every other -suffix is a prerelease.
+            # Tagged release: v<base> (or the older v<base>-p11) = stable, a
+            # FULL release so GitHub's /releases/latest/ (what install.sh
+            # pulls) resolves to it; v<base>-rc<M> = prerelease. Its binaries
+            # are the develop build of this commit ($VERSION_STRING).
             case "$VERSION" in
               *-p11) PRERELEASE="" ;;
               *-*)   PRERELEASE="--prerelease" ;;
@@ -942,15 +1079,15 @@ jobs:
             gh release create "$VERSION" ./upload/* \
               --title "$VERSION" --generate-notes $PRERELEASE
           else
-            # workflow_dispatch: a single rolling "dev" pre-release. The TAG stays
-            # "dev" (stable URL, re-pointed at the built commit each run); the
-            # TITLE carries the full SemVer dev version, matching `pqvolt version`.
+            # develop: a single rolling "dev" pre-release. The TAG stays "dev"
+            # (stable URL, re-pointed at the built commit each run); the TITLE
+            # is the build, as `pqvolt --version` prints it.
             gh release delete dev --yes --cleanup-tag 2>/dev/null || true
             gh release create dev ./upload/* \
               --target "$GITHUB_SHA" \
-              --title "$VERSION" \
+              --title "dev: $VERSION_STRING" \
               --prerelease \
-              --notes "Rolling development build \`${VERSION}\` (commit \`${GITHUB_SHA}\`) — not a stable release. The \`dev\` tag always points at the newest dev build."
+              --notes "Rolling development build \`${VERSION_STRING}\` (commit \`${GITHUB_SHA}\`), not a stable release. The \`dev\` tag always points at the newest dev build. Install it as \`pqvolt-dev\`: \`curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh\`."
           fi
 
   # Wakes the pqvolt-signer on the Mac (deploy/signer) once a v* release is

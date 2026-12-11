@@ -1,4 +1,4 @@
-//go:build nvolt_dev && (pkcs11 || tpm_static)
+//go:build pkcs11 || tpm_static
 
 package cli
 
@@ -12,11 +12,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// This file adds two DEV-BUILD-ONLY (build tag nvolt_dev) `pqvolt pkcs11`
-// subcommands — `delete` and `relabel` — for destructive token maintenance while
-// iterating on nvolt itself. They are deliberately absent from released binaries:
-// without the nvolt_dev tag this file is not compiled, so cobra simply reports
-// "unknown command". It additionally requires a real PKCS#11 loader
+// This file adds two DEV-INSTALL-ONLY `pqvolt pkcs11` subcommands — `delete`
+// and `relabel` — for destructive token maintenance while iterating on nvolt
+// itself. Build once, promote (2026-12-11): release binaries are the same
+// bytes as dev builds, so a build tag can no longer keep them out. They are
+// registered only when the binary runs under the dev install name
+// (pqvolt-dev, runningDevInstall); under pqvolt or nvolt cobra reports
+// "unknown command", and their RunE refuses again. It requires a real PKCS#11 loader
 // (pkcs11 || tpm_static) because it drives pkcs11.Open/Session directly; the
 // Session.DeleteKeyByID / RelabelKeyByID methods it calls live in the loader
 // files (session.go / session_cgo.go) and ship in every such build — only this
@@ -37,7 +39,7 @@ var (
 
 var pkcs11DeleteCmd = &cobra.Command{
 	Use:   "delete",
-	Short: "Destroy the RSA key object(s) with a given CKA_ID (dev builds only)",
+	Short: "Destroy the RSA key object(s) with a given CKA_ID (pqvolt-dev only)",
 	Long: `Destroy both halves (private and public) of the RSA key with the given
 CKA_ID on a token, via C_DestroyObject. Logs in first (private objects need the
 PIN). Dev-build-only maintenance command.
@@ -56,7 +58,7 @@ Example:
 
 var pkcs11RelabelCmd = &cobra.Command{
 	Use:   "relabel",
-	Short: "Set CKA_LABEL on the RSA key object(s) with a given CKA_ID (dev builds only)",
+	Short: "Set CKA_LABEL on the RSA key object(s) with a given CKA_ID (pqvolt-dev only)",
 	Long: `Set CKA_LABEL to a new value on both halves (private and public) of the
 RSA key with the given CKA_ID on a token, via C_SetAttributeValue. Logs in first.
 Dev-build-only maintenance command.
@@ -184,7 +186,6 @@ func init() {
 	pkcs11DeleteCmd.Flags().StringVar(&pkcs11DelPinMode, "pkcs11-pin-mode", "prompt", "How to obtain the PIN: prompt, env, or none")
 	_ = pkcs11DeleteCmd.MarkFlagRequired("token")
 	_ = pkcs11DeleteCmd.MarkFlagRequired("id")
-	pkcs11Cmd.AddCommand(pkcs11DeleteCmd)
 
 	pkcs11RelabelCmd.Flags().StringVar(&pkcs11RelModule, "pkcs11-module", "", "Path to PKCS#11 module (.so); autodetected if omitted")
 	pkcs11RelabelCmd.Flags().StringVar(&pkcs11RelToken, "token", "", "Token label the key lives on (required)")
@@ -194,5 +195,16 @@ func init() {
 	_ = pkcs11RelabelCmd.MarkFlagRequired("token")
 	_ = pkcs11RelabelCmd.MarkFlagRequired("id")
 	_ = pkcs11RelabelCmd.MarkFlagRequired("label")
-	pkcs11Cmd.AddCommand(pkcs11RelabelCmd)
+	for _, c := range []*cobra.Command{pkcs11DeleteCmd, pkcs11RelabelCmd} {
+		run := c.RunE
+		c.RunE = func(cmd *cobra.Command, args []string) error {
+			if !runningDevInstall() {
+				return errDevOnly(cmd)
+			}
+			return run(cmd, args)
+		}
+	}
+	if runningDevInstall() {
+		pkcs11Cmd.AddCommand(pkcs11DeleteCmd, pkcs11RelabelCmd)
+	}
 }

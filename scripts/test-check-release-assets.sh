@@ -49,7 +49,7 @@ expect() {
 }
 
 TAG=v1.0.25.2-rc2
-DEV=v1.0.25.2-dev.201.gabcdef0
+DEV=dev
 
 d=$(mkfix tag-full "${primary[@]}" "${modules[@]}" "${extras[@]}")
 expect 0 "tag: all primary binaries + modules" "$d" "$TAG"

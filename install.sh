@@ -8,7 +8,11 @@ set -e
 #
 # Usage: curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 #   PQVOLT_TAG=dev  ->  install the rolling development build instead of the
-#                       latest stable (-p11) release (NVOLT_TAG is accepted too).
+#                       latest stable release (NVOLT_TAG is accepted too). It is
+#                       installed as pqvolt-dev, without the nvolt alias:
+#                       `pqvolt-dev self-update` follows the dev builds, while
+#                       pqvolt (and nvolt) follow releases. The install name is
+#                       what self-update goes by.
 #   PQVOLT_INSTALL_DIR=<dir>  ->  install somewhere other than /usr/local/bin
 #                       (NVOLT_INSTALL_DIR is accepted too).
 # PQVOLT_* wins over NVOLT_* when both are set.
@@ -23,8 +27,14 @@ else
     BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 fi
 INSTALL_DIR="${PQVOLT_INSTALL_DIR:-${NVOLT_INSTALL_DIR:-/usr/local/bin}}"
-BINARY_NAME="pqvolt"
-ALIAS_NAME="nvolt"
+BINARY_NAME="pqvolt"  # release asset base name
+ALIAS_NAME="nvolt"    # alias install name, and the asset name before the rename
+INSTALL_NAME="pqvolt" # installed as
+MAKE_ALIAS=1
+if [ "$TAG" = "dev" ]; then
+    INSTALL_NAME="pqvolt-dev"
+    MAKE_ALIAS=0
+fi
 
 # Colors for output
 RED='\033[0;31m'
@@ -174,11 +184,11 @@ as_installer() {
     fi
 }
 
-# Install binary + the nvolt alias
+# Install binary (as INSTALL_NAME) + the nvolt alias (not for pqvolt-dev)
 install_binary() {
     local src="$1"
     local os="$2"
-    local name="$BINARY_NAME"
+    local name="$INSTALL_NAME"
     local alias="$ALIAS_NAME"
     if [ "$os" = "windows" ]; then
         name="${name}.exe"
@@ -195,6 +205,10 @@ install_binary() {
     as_installer chmod +x "$install_path" || error "Failed to make binary executable"
 
     # `nvolt` alias. Replaces an older nvolt binary at the same place.
+    if [ "$MAKE_ALIAS" != 1 ]; then
+        info "Installed as ${name} (dev build; no nvolt alias)"
+        return 0
+    fi
     if [ "$os" = "windows" ]; then
         # Symlinks need admin/developer mode on Windows: use a copy.
         as_installer cp -f "$install_path" "${INSTALL_DIR}/${alias}" || error "Failed to create the nvolt alias"
@@ -222,21 +236,25 @@ main() {
 
     # Verify installation. The version comes from the binary just installed,
     # not from the first pqvolt on PATH (that can be an older install).
-    local installed="${INSTALL_DIR}/${BINARY_NAME}"
+    local installed="${INSTALL_DIR}/${INSTALL_NAME}"
     if [ "$OS" = "windows" ]; then
         installed="${installed}.exe"
     fi
-    info "pqvolt installed successfully (nvolt works too)!"
+    if [ "$MAKE_ALIAS" = 1 ]; then
+        info "pqvolt installed successfully (nvolt works too)!"
+    else
+        info "${INSTALL_NAME} installed successfully!"
+    fi
     info "Version: $("$installed" --version 2>&1 || echo 'unknown')"
     local on_path
-    on_path=$(command -v "$BINARY_NAME" 2> /dev/null || true)
+    on_path=$(command -v "$INSTALL_NAME" 2> /dev/null || true)
     if [ -z "$on_path" ]; then
-        warn "pqvolt installed but not found in PATH. You may need to add ${INSTALL_DIR} to your PATH"
+        warn "${INSTALL_NAME} installed but not found in PATH. You may need to add ${INSTALL_DIR} to your PATH"
     elif [ "$(cd "$(dirname "$on_path")" && pwd -P)" != "$(cd "$INSTALL_DIR" && pwd -P)" ]; then
-        warn "Another pqvolt comes first in PATH: ${on_path}. Run ${installed}, or put ${INSTALL_DIR} before it in PATH"
+        warn "Another ${INSTALL_NAME} comes first in PATH: ${on_path}. Run ${installed}, or put ${INSTALL_DIR} before it in PATH"
     else
         info ""
-        info "Get started by running: pqvolt --help"
+        info "Get started by running: ${INSTALL_NAME} --help"
     fi
 }
 

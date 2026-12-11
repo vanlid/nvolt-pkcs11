@@ -1,17 +1,21 @@
 package selfupdate
 
-import "runtime"
+import (
+	"runtime"
+
+	"github.com/iluxav/nvolt/pkg/core/release"
+)
 
 // variantFromTags maps the build tags release.yml uses to the variant name in
 // release.json. tpm_static wins over pkcs11 (no release combines them).
 func variantFromTags(pkcs11, tpmStatic bool) string {
 	switch {
 	case tpmStatic:
-		return VariantTPMStatic
+		return release.VariantTPMStatic
 	case pkcs11:
-		return VariantPlain
+		return release.VariantPlain
 	}
-	return VariantNoPKCS11Static
+	return release.VariantNoPKCS11Static
 }
 
 // BuildVariant is this binary's variant, from its build tags: self-update

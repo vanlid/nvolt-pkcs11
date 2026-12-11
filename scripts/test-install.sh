@@ -68,5 +68,36 @@ run_case "windows pre-rename release" "nvolt-windows-amd64.exe" nvolt-windows-am
 run_case "windows pqvolt release" "pqvolt-windows-amd64.exe" pqvolt-windows-amd64.exe windows
 run_case "no binary for platform" "pqvolt-darwin-arm64" FAIL linux
 
+# install_names TAG OS: the install name and the alias install_binary makes
+# (stubbed file operations, temp INSTALL_DIR).
+install_names() {
+    (
+        PQVOLT_INSTALL_SOURCED=1
+        PQVOLT_TAG=$1
+        export PQVOLT_INSTALL_SOURCED PQVOLT_TAG
+        . ./install.sh
+        INSTALL_DIR=$(mktemp -d) || exit 1
+        trap 'rm -rf "$INSTALL_DIR"' EXIT
+        src="$INSTALL_DIR/.src"
+        echo bin > "$src"
+        install_binary "$src" "$2" 2>/dev/null || exit 1
+        (cd "$INSTALL_DIR" && ls -A | tr '\n' ' ')
+    )
+}
+check_names() {
+    got=$(install_names "$1" "$2")
+    if [ "$got" = "$3" ]; then
+        pass=$((pass + 1))
+    else
+        echo "FAIL install names for $1/$2: want '$3', got '$got'"
+        fail=$((fail + 1))
+    fi
+}
+check_names latest linux "nvolt pqvolt "
+check_names v1.0.25.3-rc1 linux "nvolt pqvolt "
+check_names dev linux "pqvolt-dev "
+check_names dev windows "pqvolt-dev.exe "
+check_names latest windows "nvolt.exe pqvolt.exe "
+
 echo "install.sh tests: $pass passed, $fail failed"
 [ $fail -eq 0 ]
