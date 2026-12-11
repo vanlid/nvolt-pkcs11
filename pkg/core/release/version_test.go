@@ -1,7 +1,6 @@
-package selfupdate
+package release
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -90,28 +89,6 @@ func TestParseTag(t *testing.T) {
 	for _, tag := range []string{"", "Dev", "v1.0.25.3-rc0", "v1.0.25.3-rc", "v1.0.25.3-dev.4.gabc", "1.0.25.3", "v1.0.25.3-beta1", "v1.0.25.3-p11-rc1"} {
 		if _, _, ok := ParseTag(tag); ok {
 			t.Errorf("ParseTag(%q) accepted", tag)
-		}
-	}
-}
-
-func TestFamilyOf(t *testing.T) {
-	for path, want := range map[string]Family{
-		"/usr/local/bin/pqvolt":          FamilyRelease,
-		"/usr/local/bin/nvolt":           FamilyRelease,
-		`C:\bin\pqvolt.exe`:              FamilyRelease,
-		"/opt/PQVOLT.EXE":                FamilyRelease,
-		"/home/u/bin/pqvolt-dev":         FamilyDev,
-		"/home/u/bin/pqvolt-dev.exe":     FamilyDev,
-		"pqvolt-dev":                     FamilyDev,
-		"/usr/local/bin/../bin/./pqvolt": FamilyRelease,
-	} {
-		if f, err := FamilyOf(strings.ReplaceAll(path, `\`, "/")); err != nil || f != want {
-			t.Errorf("FamilyOf(%s) = %s, %v", path, f, err)
-		}
-	}
-	for _, path := range []string{"/usr/local/bin/pqvolt-linux-amd64", "/tmp/go-build/cli.test", "/bin/pqvolt-rc", "/bin/nvolt-dev"} {
-		if _, err := FamilyOf(path); err == nil || !strings.Contains(err.Error(), "pqvolt-dev") {
-			t.Errorf("FamilyOf(%s): %v", path, err)
 		}
 	}
 }

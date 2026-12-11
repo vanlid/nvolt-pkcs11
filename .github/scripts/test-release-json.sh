@@ -20,8 +20,14 @@ ok() { pass=$((pass + 1)); echo "ok   $*"; }
 bad() { fail=$((fail + 1)); echo "FAIL $*"; }
 check() { local d=$1; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
 
-# up DIR: an upload dir holding the fixture SHA256SUMS
-up() { mkdir -p "$1"; cp "$sums" "$1/SHA256SUMS"; }
+# up DIR: an upload dir holding the fixture SHA256SUMS and its files (each
+# holding its own name, so its size is the name's length)
+up() {
+  mkdir -p "$1"
+  cp "$sums" "$1/SHA256SUMS"
+  local n
+  for n in $(awk '{print $2}' "$sums"); do printf '%s' "$n" >"$1/$n"; done
+}
 
 commit=5b1e9b1c0ffee0000000000000000000000000aa
 gen() { "$BASH" "$script" "$@"; } # DIR RELEASE BASE BUILD COMMIT
@@ -76,6 +82,8 @@ refused "a short digest is refused" "$tmp/e6" v1.0.25.3-rc1 1.0.25.3 7 "$commit"
 mkdir -p "$tmp/e7"; printf '%s *%s\n' "$(printf 'a%.0s' $(seq 64))" pqvolt-linux-amd64 >"$tmp/e7/SHA256SUMS"
 refused "a binary-mode (*name) line is refused" "$tmp/e7" v1.0.25.3-rc1 1.0.25.3 7 "$commit"
 up "$tmp/e8"; echo x >"$tmp/e8/release.json"; refused "an existing release.json is refused" "$tmp/e8" v1.0.25.3-rc1 1.0.25.3 7 "$commit"
+up "$tmp/e9"; rm "$tmp/e9/install.sh"; refused "a listed file missing from the dir is refused" "$tmp/e9" v1.0.25.3-rc1 1.0.25.3 7 "$commit"
+up "$tmp/e10"; : >"$tmp/e10/install.sh"; refused "an empty file is refused" "$tmp/e10" v1.0.25.3-rc1 1.0.25.3 7 "$commit"
 rc=0; "$BASH" "$script" "$tmp/a" v1.0.25.3-rc1 >/dev/null 2>&1 || rc=$?
 check "usage error exits 2" test "$rc" -eq 2
 
@@ -87,7 +95,8 @@ job_body() { # JOB: the lines of that job
 }
 check "attest runs release-json.sh" grep -q 'release-json.sh ./upload' <<<"$(job_body attest)"
 check "github-release runs release-json.sh" grep -q 'release-json.sh ./upload' <<<"$(job_body github-release)"
-check "attest attests upload/release.json" grep -q 'subject-path: upload/release.json' <<<"$(job_body attest)"
+check "attest attests release.json / release-unsigned.json" grep -q 'subject-path: upload/release\*.json' <<<"$(job_body attest)"
+check "tags publish release-unsigned.json (the signer makes release.json)" grep -q 'mv upload/release.json upload/release-unsigned.json' <<<"$(job_body github-release)"
 check "github-release compares release.json with the attested digest" grep -q 'ATTESTED_RELEASE_JSON' <<<"$(job_body github-release)"
 check "attest outputs the release.json digest" grep -q 'release_json_sha256:' <<<"$(job_body attest)"
 

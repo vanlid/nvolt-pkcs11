@@ -3,9 +3,17 @@
 #
 # Writes UPLOAD_DIR/release.json (schema 2) from UPLOAD_DIR/SHA256SUMS (built
 # by release-files.sh): which release it is, the build its binaries are, and
-# every published file with its kind, platform/variant and sha256. It is the
-# one answer to "what would self-update pull": `pqvolt self-update`
-# (internal/selfupdate) reads it, the apps will too.
+# every published file with its kind, platform/variant, sha256 and size (of
+# the file in UPLOAD_DIR). It is the one answer to "what would self-update
+# pull": `pqvolt self-update` and the apps read it through pkg/core/release,
+# whose Manifest.Marshal writes this exact layout (the signer uses it to add
+# the signed APK; tested against the golden file).
+#
+# Signing (user ruling 3): clients only trust release.json together with
+# release.json.sig. On the dev release release.yml signs it with the dev key.
+# On a tag release.yml publishes it as release-unsigned.json (attested); the
+# signer (deploy/signer) adds pqvolt-android.apk to it once signed, publishes
+# that as release.json and signs it with the release key.
 #
 # Build once, promote (user ruling 2026-12-11): binaries carry no channel.
 # BASE (1.0.25.3), BUILD (commit count of the built commit) and COMMIT (full
@@ -94,11 +102,14 @@ while IFS= read -r line || [ -n "$line" ]; do
   elif [ "$name" = install.sh ]; then
     kind=installer
   fi
+  [ -f "$up/$name" ] || die "$name is in SHA256SUMS but not in $up"
+  size=$(wc -c <"$up/$name" | tr -d ' ')
+  [ "$size" -gt 0 ] || die "$name is empty"
   e="{\"name\": \"$name\", \"kind\": \"$kind\""
   if [ -n "$platform" ]; then
     e="$e, \"platform\": \"$platform\", \"variant\": \"$variant\""
   fi
-  entries+=("$e, \"sha256\": \"$sha\"}")
+  entries+=("$e, \"sha256\": \"$sha\", \"size\": $size}")
 done <"$up/SHA256SUMS"
 [ "${#entries[@]}" -gt 0 ] || die "$up/SHA256SUMS is empty"
 

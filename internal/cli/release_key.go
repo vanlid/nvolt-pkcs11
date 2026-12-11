@@ -1,19 +1,21 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
-	"github.com/iluxav/nvolt/internal/selfupdate"
+	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/spf13/cobra"
 )
 
 // `pqvolt release-key`: the maintainers' tool for release.json signatures
-// (internal/selfupdate/releasesig.go). Hidden: the signer (deploy/signer)
+// (pkg/core/release/releasesig.go). Hidden: the signer (deploy/signer)
 // and release.yml (dev builds) use it, users do not.
 var releaseKeyCmd = &cobra.Command{
 	Use:    "release-key",
@@ -23,10 +25,14 @@ var releaseKeyCmd = &cobra.Command{
 
   generate --out FILE     new hybrid key (Ed25519 + ML-DSA-65); the private key
                           goes to FILE (mode 0600, never printed), the public key
-                          is printed as a line for internal/selfupdate/keys.go
+                          is printed as a line for pkg/core/release/keys.go
   public --key FILE       print that line again
   sign --key FILE RELEASE_JSON
                           write RELEASE_JSON.sig (only a valid release.json)
+  sign --key FILE --from UNSIGNED_JSON [--add APP_FILE]... RELEASE_JSON
+                          (the signer) write RELEASE_JSON = UNSIGNED_JSON plus
+                          each app file (name, sha256, size; e.g. the signed
+                          pqvolt-android.apk), then sign it
   verify (--family release|dev | --key FILE) RELEASE_JSON
                           check RELEASE_JSON.sig against the keys compiled into
                           this pqvolt for that family, or against FILE's key`,
@@ -38,6 +44,8 @@ var (
 	releaseKeyOut    string
 	releaseKeyFile   string
 	releaseKeyFamily string
+	releaseKeyFrom   string
+	releaseKeyAdd    []string
 )
 
 var releaseKeyGenerateCmd = &cobra.Command{
@@ -54,21 +62,28 @@ var releaseKeyPublicCmd = &cobra.Command{
 	Short: "Print the public key line of a signing key",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		k, err := selfupdate.LoadSigningKey(releaseKeyFile)
+		k, err := release.LoadSigningKey(releaseKeyFile)
 		if err != nil {
 			return err
 		}
 		defer k.Wipe()
-		fmt.Fprintln(cmd.OutOrStdout(), selfupdate.GoLiteral(k.Public()))
+		fmt.Fprintln(cmd.OutOrStdout(), release.GoLiteral(k.Public()))
 		return nil
 	},
 }
 
 var releaseKeySignCmd = &cobra.Command{
-	Use:   "sign --key FILE RELEASE_JSON",
+	Use:   "sign --key FILE [--from UNSIGNED_JSON --add APP_FILE...] RELEASE_JSON",
 	Short: "Sign a release.json (writes RELEASE_JSON.sig)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if releaseKeyFrom != "" {
+			if err := releaseJSONFrom(releaseKeyFrom, releaseKeyAdd, args[0]); err != nil {
+				return err
+			}
+		} else if len(releaseKeyAdd) > 0 {
+			return errors.New("--add needs --from")
+		}
 		return releaseKeySign(cmd.OutOrStdout(), releaseKeyFile, args[0])
 	},
 }
@@ -104,7 +119,7 @@ func releaseKeyGenerate(out io.Writer, path string) error {
 	if err != nil {
 		return err
 	}
-	b := selfupdate.EncodeSigningKey(seed)
+	b := release.EncodeSigningKey(seed)
 	defer clear(b)
 	if _, err := f.Write(b); err != nil {
 		_ = f.Close()
@@ -116,8 +131,48 @@ func releaseKeyGenerate(out io.Writer, path string) error {
 		return err
 	}
 	fmt.Fprintf(out, "Private key written to %s (mode 0600). Keep it there; never copy it to GitHub, the repo or a log.\n", path)
-	fmt.Fprintf(out, "Public key (fingerprint %s), for internal/selfupdate/keys.go:\n", k.Public().Fingerprint())
-	fmt.Fprintln(out, selfupdate.GoLiteral(k.Public()))
+	fmt.Fprintf(out, "Public key (fingerprint %s), for pkg/core/release/keys.go:\n", k.Public().Fingerprint())
+	fmt.Fprintln(out, release.GoLiteral(k.Public()))
+	return nil
+}
+
+// releaseJSONFrom writes out = the release.json from (release-unsigned.json)
+// with each app file in add listed (release.Manifest.AddAsset; only kind app,
+// never a name already listed). Same layout as release-json.sh.
+func releaseJSONFrom(from string, add []string, out string) error {
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	if len(data) > release.MaxManifestSize {
+		return fmt.Errorf("%s is larger than %d bytes", from, release.MaxManifestSize)
+	}
+	m, err := release.ParseManifest(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", from, err)
+	}
+	for _, f := range add {
+		name := filepath.Base(f)
+		if kind, _, _ := release.ClassifyAsset(name); kind != release.KindApp {
+			return fmt.Errorf("--add %s: only app files are added to a release.json", name)
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(b)
+		if err := m.AddAsset(name, hex.EncodeToString(sum[:]), int64(len(b))); err != nil {
+			return err
+		}
+	}
+	tmp := out + ".tmp"
+	if err := os.WriteFile(tmp, m.Marshal(), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, out); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
 	return nil
 }
 
@@ -129,24 +184,24 @@ func releaseKeySign(out io.Writer, keyPath, file string) error {
 	if err != nil {
 		return err
 	}
-	if len(data) > selfupdate.MaxManifestSize {
-		return fmt.Errorf("%s is larger than %d bytes", file, selfupdate.MaxManifestSize)
+	if len(data) > release.MaxManifestSize {
+		return fmt.Errorf("%s is larger than %d bytes", file, release.MaxManifestSize)
 	}
 	// Only a valid release.json is ever signed.
-	m, err := selfupdate.ParseManifest(data)
+	m, err := release.ParseManifest(data)
 	if err != nil {
 		return fmt.Errorf("%s: %w; not signing it", file, err)
 	}
-	k, err := selfupdate.LoadSigningKey(keyPath)
+	k, err := release.LoadSigningKey(keyPath)
 	if err != nil {
 		return err
 	}
 	defer k.Wipe()
-	sig, err := selfupdate.SignReleaseJSON(k, data)
+	sig, err := release.SignReleaseJSON(k, data)
 	if err != nil {
 		return err
 	}
-	if _, err := selfupdate.VerifyReleaseJSON([]sign.PublicKey{k.Public()}, data, sig); err != nil {
+	if _, err := release.VerifyReleaseJSON([]sign.PublicKey{k.Public()}, data, sig); err != nil {
 		return err
 	}
 	tmp := file + ".sig.tmp"
@@ -167,7 +222,7 @@ func releaseKeyVerify(out io.Writer, family, keyPath, file string) error {
 	case family != "" && keyPath != "":
 		return errors.New("--family and --key are exclusive")
 	case keyPath != "":
-		k, err := selfupdate.LoadSigningKey(keyPath)
+		k, err := release.LoadSigningKey(keyPath)
 		if err != nil {
 			return err
 		}
@@ -175,7 +230,7 @@ func releaseKeyVerify(out io.Writer, family, keyPath, file string) error {
 		k.Wipe()
 	case family == "release" || family == "dev":
 		var err error
-		if keys, err = selfupdate.KeysFor(selfupdate.Family(family)); err != nil {
+		if keys, err = release.KeysFor(release.Family(family)); err != nil {
 			return err
 		}
 	default:
@@ -189,7 +244,7 @@ func releaseKeyVerify(out io.Writer, family, keyPath, file string) error {
 	if err != nil {
 		return err
 	}
-	fp, err := selfupdate.VerifyReleaseJSON(keys, data, sig)
+	fp, err := release.VerifyReleaseJSON(keys, data, sig)
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)
 	}
@@ -202,6 +257,8 @@ func init() {
 	for _, c := range []*cobra.Command{releaseKeyPublicCmd, releaseKeySignCmd, releaseKeyVerifyCmd} {
 		c.Flags().StringVar(&releaseKeyFile, "key", "", "Private key file (from generate)")
 	}
+	releaseKeySignCmd.Flags().StringVar(&releaseKeyFrom, "from", "", "Build RELEASE_JSON from this release-unsigned.json first")
+	releaseKeySignCmd.Flags().StringArrayVar(&releaseKeyAdd, "add", nil, "With --from: an app file to list (e.g. the signed pqvolt-android.apk); repeatable")
 	releaseKeyVerifyCmd.Flags().StringVar(&releaseKeyFamily, "family", "", "Verify with the keys compiled into this pqvolt: release or dev")
 	releaseKeyCmd.AddCommand(releaseKeyGenerateCmd, releaseKeyPublicCmd, releaseKeySignCmd, releaseKeyVerifyCmd)
 	rootCmd.AddCommand(releaseKeyCmd)

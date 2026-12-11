@@ -11,16 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 
+	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
 // MaxBinarySize bounds a CLI binary download (today's are ~20-60 MB).
 const MaxBinarySize = 512 << 20
-
-// ManifestName is the release asset self-update reads.
-const ManifestName = "release.json"
 
 // Updater finds the release a binary may update to.
 type Updater struct {
@@ -28,23 +25,23 @@ type Updater struct {
 	// Keys: the family's trusted release-signing keys (KeysFor; tests
 	// inject their own).
 	Keys     []sign.PublicKey
-	Current  Build
-	Family   Family
-	Setting  Channel // stable or rc (release family)
-	Platform string  // <goos>-<goarch>
-	Variant  string  // plain, no-pkcs11-static, tpm-static
+	Current  release.Build
+	Family   release.Family
+	Setting  release.Channel // stable or rc (release family)
+	Platform string          // <goos>-<goarch>
+	Variant  string          // plain, no-pkcs11-static, tpm-static
 }
 
 // Plan is the answer to "what would self-update pull".
 type Plan struct {
-	Current Build
-	Family  Family
-	Channel Channel // effective: dev, or the setting
+	Current release.Build
+	Family  release.Family
+	Channel release.Channel // effective: dev, or the setting
 	// Set when an update is available (its release.json signature verified).
 	Release  Release
-	Manifest *Manifest
-	Asset    Asset  // the CLI binary from release.json (name + sha256)
-	AssetURL string // its download URL
+	Manifest *release.Manifest
+	Asset    release.Asset // the CLI binary from release.json (name + sha256)
+	AssetURL string        // its download URL
 	// Newer releases that could not be used, with why.
 	Skipped []string
 }
@@ -52,24 +49,19 @@ type Plan struct {
 // UpdateAvailable reports whether the plan has a release to pull.
 func (p *Plan) UpdateAvailable() bool { return p != nil && p.Manifest != nil }
 
-type candidate struct {
-	rel Release
-	m   *Manifest
-}
-
 // Check lists the releases and, for each release of a channel this binary
-// follows (Follows) that can be newer, downloads its release.json and
-// release.json.sig and verifies the signature with u.Keys BEFORE reading
-// release.json. Then release.json must be for that very release (tag, its
-// channel and base) and is a candidate when its build is above the current
-// one. The newest candidate that has a binary of this platform and variant is
-// picked (a promoted stable wins over the rc of the same build).
+// follows that can be newer, downloads its release.json and release.json.sig
+// and checks them with release.VerifyWithKeys (the signature with u.Keys
+// BEFORE release.json is read, then that it is for that very release). The
+// verified releases go through release.Candidates (strictly higher build,
+// a promoted stable before the rc of the same build), and the first that has
+// a binary of this platform and variant is picked.
 //
 // Fail closed: a release with a release.json but no valid signature, or a
 // signed release.json for another release, is an error for the whole check,
 // never a fall back to an older release. A newer release without
-// release.json (published before self-update existed) or without this
-// platform/variant is listed in Plan.Skipped.
+// release.json (not signed yet, or published before self-update existed) or
+// without this platform/variant is listed in Plan.Skipped.
 func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 	if len(u.Keys) == 0 {
 		return nil, errors.New("self-update: no trusted release-signing key")
@@ -78,89 +70,67 @@ func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan := &Plan{Current: u.Current, Family: u.Family, Channel: Effective(u.Family, u.Setting)}
+	plan := &Plan{Current: u.Current, Family: u.Family, Channel: release.Effective(u.Family, u.Setting)}
 	seen := map[string]bool{}
-	var cands []candidate
+	byManifest := map[*release.Manifest]Release{}
+	var verified []*release.Manifest
 	for _, r := range rels {
 		if r.Draft || seen[r.Tag] {
 			continue
 		}
 		seen[r.Tag] = true
-		ch, base, ok := ParseTag(r.Tag)
-		if !ok || !Follows(u.Family, u.Setting, ch) {
+		ch, base, ok := release.ParseTag(r.Tag)
+		if !ok || !release.Follows(u.Family, u.Setting, ch) {
 			continue
 		}
-		if ch != Dev {
-			if b, err := parseBase(base); err != nil || compareBase(b, u.Current.base) < 0 {
-				continue // an older base can hold no newer build
-			}
+		if ch != release.Dev && release.CompareBase(base, u.Current.Base) < 0 {
+			continue // an older base can hold no newer build
 		}
-		if _, ok := r.Asset(ManifestName); !ok {
-			plan.Skipped = append(plan.Skipped, r.Tag+": no release.json (published before self-update existed)")
+		if _, ok := r.Asset(release.ManifestName); !ok {
+			plan.Skipped = append(plan.Skipped, r.Tag+": no release.json (not signed yet, or published before self-update existed)")
 			continue
 		}
 		m, err := u.manifest(ctx, r)
 		if err != nil {
 			return nil, fmt.Errorf("release %s: %w; not updating", r.Tag, err)
 		}
-		if Compare(m.Build, u.Current) > 0 {
-			cands = append(cands, candidate{r, m})
-		}
+		byManifest[m] = r
+		verified = append(verified, m)
 	}
-	sort.SliceStable(cands, func(i, j int) bool {
-		if c := Compare(cands[i].m.Build, cands[j].m.Build); c != 0 {
-			return c > 0
-		}
-		return cands[i].m.Channel == Stable && cands[j].m.Channel != Stable
-	})
-	for _, c := range cands {
-		a, err := c.m.CLIAsset(u.Platform, u.Variant)
+	for _, m := range release.Candidates(u.Current, u.Family, u.Setting, verified) {
+		r := byManifest[m]
+		a, err := m.CLIAsset(u.Platform, u.Variant)
 		if err != nil {
-			plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: %s", c.rel.Tag, err))
+			plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: %s", r.Tag, err))
 			continue
 		}
-		ra, ok := c.rel.Asset(a.Name)
+		ra, ok := r.Asset(a.Name)
 		if !ok {
-			plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: release.json lists %s but the release has no such file", c.rel.Tag, a.Name))
+			plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: release.json lists %s but the release has no such file", r.Tag, a.Name))
 			continue
 		}
-		plan.Release, plan.Manifest, plan.Asset, plan.AssetURL = c.rel, c.m, a, ra.URL
+		plan.Release, plan.Manifest, plan.Asset, plan.AssetURL = r, m, a, ra.URL
 		return plan, nil
 	}
 	return plan, nil
 }
 
-// manifest downloads r's release.json and release.json.sig, verifies the
-// signature over the exact bytes, and only then parses release.json and
-// checks it is r's: same tag (so the channel and base of the tag), a channel
-// this binary follows.
-func (u *Updater) manifest(ctx context.Context, r Release) (*Manifest, error) {
-	mj, _ := r.Asset(ManifestName)
-	sj, ok := r.Asset(SigName)
+// manifest downloads r's release.json and release.json.sig and verifies
+// them (release.VerifyWithKeys).
+func (u *Updater) manifest(ctx context.Context, r Release) (*release.Manifest, error) {
+	mj, _ := r.Asset(release.ManifestName)
+	sj, ok := r.Asset(release.SigName)
 	if !ok {
-		return nil, fmt.Errorf("%w: the release has no %s (not signed yet? try again later)", ErrBadReleaseSig, SigName)
+		return nil, fmt.Errorf("%w: the release has no %s", release.ErrBadReleaseSig, release.SigName)
 	}
 	var buf, sig bytes.Buffer
-	if err := u.Source.Download(ctx, mj.URL, MaxManifestSize, &buf); err != nil {
+	if err := u.Source.Download(ctx, mj.URL, release.MaxManifestSize, &buf); err != nil {
 		return nil, err
 	}
-	if err := u.Source.Download(ctx, sj.URL, MaxSigSize, &sig); err != nil {
+	if err := u.Source.Download(ctx, sj.URL, release.MaxSigSize, &sig); err != nil {
 		return nil, err
 	}
-	if _, err := VerifyReleaseJSON(u.Keys, buf.Bytes(), sig.Bytes()); err != nil {
-		return nil, err
-	}
-	m, err := ParseManifest(buf.Bytes())
-	if err != nil {
-		return nil, err
-	}
-	if m.Release != r.Tag {
-		return nil, fmt.Errorf("its signed release.json is for %s", m.Release)
-	}
-	if !Follows(u.Family, u.Setting, m.Channel) {
-		return nil, fmt.Errorf("its release.json is of channel %s, which this pqvolt does not follow", m.Channel)
-	}
-	return m, nil
+	return release.VerifyWithKeys(u.Keys, buf.Bytes(), sig.Bytes(), u.Family, r.Tag)
 }
 
 // ErrNotWritable: the directory of the running binary cannot be written, so
@@ -228,9 +198,16 @@ func Apply(ctx context.Context, src Source, plan *Plan, exe string) error {
 			_ = os.Remove(tmpName)
 		}
 	}()
+	if plan.Asset.Size <= 0 || plan.Asset.Size > MaxBinarySize {
+		return fmt.Errorf("%s: size %d in release.json is out of range", plan.Asset.Name, plan.Asset.Size)
+	}
 	h := sha256.New()
-	if err := src.Download(ctx, plan.AssetURL, MaxBinarySize, io.MultiWriter(tmp, h)); err != nil {
+	cw := &countWriter{}
+	if err := src.Download(ctx, plan.AssetURL, plan.Asset.Size, io.MultiWriter(tmp, h, cw)); err != nil {
 		return err
+	}
+	if cw.n != plan.Asset.Size {
+		return fmt.Errorf("%s: %d bytes downloaded, release.json says %d; not installing it", plan.Asset.Name, cw.n, plan.Asset.Size)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != plan.Asset.SHA256 {
 		return fmt.Errorf("%s: sha256 %s does not match release.json (%s); not installing it", plan.Asset.Name, got, plan.Asset.SHA256)
@@ -250,3 +227,7 @@ func Apply(ctx context.Context, src Source, plan *Plan, exe string) error {
 	done = true
 	return nil
 }
+
+type countWriter struct{ n int64 }
+
+func (c *countWriter) Write(p []byte) (int, error) { c.n += int64(len(p)); return len(p), nil }

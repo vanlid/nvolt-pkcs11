@@ -1,4 +1,4 @@
-package selfupdate
+package release
 
 import (
 	"bytes"
@@ -35,7 +35,6 @@ import (
 // Anything else is refused: another format or label, unknown fields, a key
 // the family does not trust, either half failing.
 const (
-	SigName        = "release.json.sig"
 	SigFormat      = "pqvolt-release-sig/v1"
 	ReleaseJSONSig = "pqvolt/release-json/v1" // the label
 	MaxSigSize     = 16 << 10

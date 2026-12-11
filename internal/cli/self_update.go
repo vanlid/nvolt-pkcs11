@@ -12,6 +12,7 @@ import (
 
 	"github.com/iluxav/nvolt/internal/selfupdate"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/spf13/cobra"
 )
@@ -104,10 +105,10 @@ type selfUpdateConfig struct {
 }
 
 // loadChannelSetting reads this machine's channel (stable when unset).
-func loadChannelSetting(home string) (selfupdate.Channel, error) {
+func loadChannelSetting(home string) (release.Channel, error) {
 	b, err := os.ReadFile(filepath.Join(home, selfUpdateConfigFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return selfupdate.Stable, nil
+		return release.Stable, nil
 	}
 	if err != nil {
 		return "", err
@@ -116,14 +117,14 @@ func loadChannelSetting(home string) (selfupdate.Channel, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return "", fmt.Errorf("%s: %w", filepath.Join(home, selfUpdateConfigFile), err)
 	}
-	ch, err := selfupdate.ParseChannelSetting(c.Channel)
+	ch, err := release.ParseChannelSetting(c.Channel)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", filepath.Join(home, selfUpdateConfigFile), err)
 	}
 	return ch, nil
 }
 
-func saveChannelSetting(home string, ch selfupdate.Channel) (string, error) {
+func saveChannelSetting(home string, ch release.Channel) (string, error) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return "", err
 	}
@@ -137,7 +138,7 @@ func saveChannelSetting(home string, ch selfupdate.Channel) (string, error) {
 }
 
 func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int, error) {
-	cur, err := selfupdate.ParseBuild(o.base, o.build, o.commit)
+	cur, err := release.ParseBuild(o.base, o.build, o.commit)
 	if err != nil {
 		return 1, fmt.Errorf("this pqvolt is a local build (version %q), not a release build; self-update only updates release binaries (install one with install.sh)", displayVersion(o.base, o.build, o.commit))
 	}
@@ -164,10 +165,10 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 		return 1, err
 	}
 	if o.channel != "" {
-		if fam == selfupdate.FamilyDev {
+		if fam == release.FamilyDev {
 			return 1, fmt.Errorf("%s follows the dev builds; the channel setting (stable or rc) is for %s", selfupdate.NameDev, selfupdate.NameRelease)
 		}
-		if setting, err = selfupdate.ParseChannelSetting(o.channel); err != nil {
+		if setting, err = release.ParseChannelSetting(o.channel); err != nil {
 			return 1, err
 		}
 		p, err := saveChannelSetting(home, setting)
@@ -178,7 +179,7 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 	}
 	keys := o.keys
 	if keys == nil {
-		if keys, err = selfupdate.KeysFor(fam); err != nil {
+		if keys, err = release.KeysFor(fam); err != nil {
 			return 1, err
 		}
 	}
@@ -191,7 +192,7 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 		Platform: selfupdate.Platform(),
 		Variant:  selfupdate.BuildVariant(),
 	}
-	ch := selfupdate.Effective(fam, setting)
+	ch := release.Effective(fam, setting)
 	fmt.Fprintf(out, "This pqvolt: %s, %s family, channel %s, %s %s build, %s\n",
 		cur, fam, ch, u.Platform, u.Variant, exe)
 	plan, err := u.Check(ctx)

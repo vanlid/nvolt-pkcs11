@@ -1,4 +1,4 @@
-package selfupdate
+package release
 
 import (
 	"os"
@@ -11,7 +11,7 @@ import (
 // release job publishes is what this package reads.
 func goldenManifest(t *testing.T) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "scripts", "testdata", "release-json", "release.json"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "scripts", "testdata", "release-json", "release.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +80,10 @@ func TestParseManifestRefuses(t *testing.T) {
 		{"path in a name", sub(`"name": "install.sh"`, `"name": "../install.sh"`)},
 		{"hidden name", sub(`"name": "install.sh"`, `"name": ".install.sh"`)},
 		{"uppercase digest", strings.Replace(good, `"sha256": "1be88d`, `"sha256": "1BE88D`, 1)},
+		{"size 0", sub(`"size": 10}`, `"size": 0}`)},
+		{"no size", sub(`, "size": 10}`, `}`)},
+		{"size as text", sub(`"size": 10}`, `"size": "10"}`)},
+		{"names out of order", sub(`"name": "install.sh"`, `"name": "zz.sh"`)},
 	}
 	for _, tt := range tests {
 		if _, err := ParseManifest([]byte(tt.body)); err == nil {
@@ -97,8 +101,8 @@ func TestParseManifestRefuses(t *testing.T) {
 func TestParseManifestDuplicateCLIAsset(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	m, err := ParseManifest([]byte(`{"schema": 2, "release": "v1.0.25.3", "channel": "stable", "base": "1.0.25.3", "build": 3, "commit": "` + strings.Repeat("b", 40) + `", "assets": [
-	  {"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `"},
-	  {"name": "pqvolt-linux-amd64-copy", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `"}]}`))
+	  {"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `", "size": 1},
+	  {"name": "pqvolt-linux-amd64-copy", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "` + sha + `", "size": 1}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,18 +111,55 @@ func TestParseManifestDuplicateCLIAsset(t *testing.T) {
 	}
 }
 
-func TestVariantFromTags(t *testing.T) {
-	for _, tt := range []struct {
-		pkcs11, tpmStatic bool
-		want              string
-	}{
-		{true, false, VariantPlain},
-		{false, false, VariantNoPKCS11Static},
-		{false, true, VariantTPMStatic},
-		{true, true, VariantTPMStatic},
-	} {
-		if got := variantFromTags(tt.pkcs11, tt.tpmStatic); got != tt.want {
-			t.Errorf("variantFromTags(%v, %v) = %s, want %s", tt.pkcs11, tt.tpmStatic, got, tt.want)
+// Marshal writes exactly what release-json.sh writes: the signer's rebuilt
+// release.json has the same layout as release.yml's.
+func TestMarshalIsTheScriptLayout(t *testing.T) {
+	g := goldenManifest(t)
+	m, err := ParseManifest(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Marshal(); string(got) != string(g) {
+		t.Fatalf("Marshal differs from the golden release.json:\n%s", got)
+	}
+	for _, a := range m.Assets {
+		k, p, v := ClassifyAsset(a.Name)
+		if k != a.Kind || p != a.Platform || v != a.Variant {
+			t.Errorf("ClassifyAsset(%s) = %s %s %s, script says %s %s %s", a.Name, k, p, v, a.Kind, a.Platform, a.Variant)
+		}
+	}
+}
+
+// The signer adds the signed APK: in name order, classified, parsed back.
+func TestAddSignedAPK(t *testing.T) {
+	m, err := ParseManifest(goldenManifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("c", 64)
+	if err := m.AddAsset("pqvolt-android.apk", sha, 4242); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseManifest(m.Marshal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := back.AppAsset("android", "signed")
+	if err != nil || a.Name != "pqvolt-android.apk" || a.SHA256 != sha || a.Size != 4242 {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if _, err := back.AppAsset("ios", "unsigned"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddAsset("pqvolt-android.apk", sha, 1); err == nil {
+		t.Fatal("added twice")
+	}
+	for _, bad := range []struct {
+		name, sha string
+		size      int64
+	}{{"../x", sha, 1}, {"x", "abc", 1}, {"x", sha, 0}} {
+		if err := m.AddAsset(bad.name, bad.sha, bad.size); err == nil {
+			t.Errorf("added %+v", bad)
 		}
 	}
 }

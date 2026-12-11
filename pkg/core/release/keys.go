@@ -1,4 +1,4 @@
-package selfupdate
+package release
 
 import (
 	"encoding/base64"

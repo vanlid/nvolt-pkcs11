@@ -12,9 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
@@ -63,6 +65,14 @@ func trust(ks ...*sign.PrivateKey) []sign.PublicKey {
 	return out
 }
 
+func mustBuild(t *testing.T, base, n, commit string) release.Build {
+	b, err := release.ParseBuild(base, n, commit)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
 func commitOf(n int) string { return fmt.Sprintf("%040x", n) }
 
 // rel describes a release for addRelease.
@@ -82,22 +92,23 @@ func (f *fakeSource) addRelease(r rel) {
 	if f.files == nil {
 		f.files = map[string][]byte{}
 	}
-	ch, _, ok := ParseTag(r.tag)
+	ch, _, ok := release.ParseTag(r.tag)
 	if !ok {
-		ch = Stable
+		ch = release.Stable
 	}
 	commit := commitOf(r.n)
 	rl := Release{Tag: r.tag, HTMLURL: "https://example/releases/" + r.tag}
-	var assets []Asset
+	var assets []release.Asset
 	for name, body := range r.bins {
 		url := "https://dl/" + r.tag + "/" + name
 		f.files[url] = body
 		rl.Assets = append(rl.Assets, ReleaseAsset{Name: name, URL: url, Size: int64(len(body))})
 		sum := sha256.Sum256(body)
-		assets = append(assets, Asset{Name: name, Kind: KindCLI, Platform: linuxBins[name][0], Variant: linuxBins[name][1], SHA256: hex.EncodeToString(sum[:])})
+		assets = append(assets, release.Asset{Name: name, Kind: release.KindCLI, Platform: linuxBins[name][0], Variant: linuxBins[name][1], SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))})
 	}
 	if !r.noJSON {
-		b, _ := json.Marshal(manifestJSON{Schema: 2, Release: r.tag, Channel: string(ch), Base: r.base, Build: r.n, Commit: commit, Assets: assets})
+		sort.Slice(assets, func(i, j int) bool { return assets[i].Name < assets[j].Name })
+		b := (&release.Manifest{Release: r.tag, Channel: ch, Build: mustBuild(nil, r.base, fmt.Sprint(r.n), commit), Assets: assets}).Marshal()
 		url := "https://dl/" + r.tag + "/release.json"
 		f.files[url] = b
 		rl.Assets = append(rl.Assets, ReleaseAsset{Name: "release.json", URL: url, Size: int64(len(b))})
@@ -105,24 +116,24 @@ func (f *fakeSource) addRelease(r rel) {
 			k := r.signer
 			if k == nil {
 				k = testReleaseKey
-				if ch == Dev {
+				if ch == release.Dev {
 					k = testDevKey
 				}
 			}
-			sig, err := SignReleaseJSON(k, b)
+			sig, err := release.SignReleaseJSON(k, b)
 			if err != nil {
 				panic(err)
 			}
 			f.files[url+".sig"] = sig
-			rl.Assets = append(rl.Assets, ReleaseAsset{Name: SigName, URL: url + ".sig", Size: int64(len(sig))})
+			rl.Assets = append(rl.Assets, ReleaseAsset{Name: release.SigName, URL: url + ".sig", Size: int64(len(sig))})
 		}
 	}
 	f.releases = append(f.releases, rl)
 }
 
 var linuxBins = map[string][2]string{
-	"pqvolt-linux-amd64":            {"linux-amd64", VariantPlain},
-	"pqvolt-linux-amd64-tpm-static": {"linux-amd64", VariantTPMStatic},
+	"pqvolt-linux-amd64":            {"linux-amd64", release.VariantPlain},
+	"pqvolt-linux-amd64-tpm-static": {"linux-amd64", release.VariantTPMStatic},
 }
 
 // bins: the build's binaries; the same build (n) gives the same bytes in
@@ -134,10 +145,10 @@ func bins(n int) map[string][]byte {
 	}
 }
 
-func newUpdater(t *testing.T, src Source, base string, n int, fam Family, setting Channel, variant string) *Updater {
+func newUpdater(t *testing.T, src Source, base string, n int, fam release.Family, setting release.Channel, variant string) *Updater {
 	t.Helper()
 	keys := trust(testReleaseKey)
-	if fam == FamilyDev {
+	if fam == release.FamilyDev {
 		keys = trust(testDevKey)
 	}
 	return &Updater{Source: src, Keys: keys, Current: mustBuild(t, base, fmt.Sprint(n), commitOf(n)),
@@ -160,14 +171,14 @@ func TestCheckFollowsFamilyAndChannel(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name    string
-		fam     Family
-		setting Channel
+		fam     release.Family
+		setting release.Channel
 		variant string
 		want    string // release tag, "" = up to date
 	}{
-		{"stable takes the stable", FamilyRelease, Stable, VariantTPMStatic, "v1.0.25.2-p11"},
-		{"rc setting takes the rc", FamilyRelease, RC, VariantPlain, "v1.0.25.3-rc1"},
-		{"dev family takes dev", FamilyDev, Stable, VariantPlain, "dev"},
+		{"stable takes the stable", release.FamilyRelease, release.Stable, release.VariantTPMStatic, "v1.0.25.2-p11"},
+		{"rc setting takes the rc", release.FamilyRelease, release.RC, release.VariantPlain, "v1.0.25.3-rc1"},
+		{"dev family takes dev", release.FamilyDev, release.Stable, release.VariantPlain, "dev"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := newUpdater(t, src, "1.0.25.1", 5, tc.fam, tc.setting, tc.variant).Check(ctx)
@@ -190,18 +201,18 @@ func TestCheckFollowsFamilyAndChannel(t *testing.T) {
 func TestCheckNoDowngradeNoSameBuild(t *testing.T) {
 	src := history(t)
 	for _, tc := range []struct {
-		fam     Family
-		setting Channel
+		fam     release.Family
+		setting release.Channel
 		base    string
 		n       int
 	}{
-		{FamilyRelease, RC, "1.0.25.3", 20},
-		{FamilyRelease, Stable, "1.0.25.3", 20},
-		{FamilyRelease, Stable, "1.0.25.2", 10},
-		{FamilyDev, Stable, "1.0.25.3", 30},
-		{FamilyDev, Stable, "1.0.25.3", 31},
+		{release.FamilyRelease, release.RC, "1.0.25.3", 20},
+		{release.FamilyRelease, release.Stable, "1.0.25.3", 20},
+		{release.FamilyRelease, release.Stable, "1.0.25.2", 10},
+		{release.FamilyDev, release.Stable, "1.0.25.3", 30},
+		{release.FamilyDev, release.Stable, "1.0.25.3", 31},
 	} {
-		p, err := newUpdater(t, src, tc.base, tc.n, tc.fam, tc.setting, VariantPlain).Check(context.Background())
+		p, err := newUpdater(t, src, tc.base, tc.n, tc.fam, tc.setting, release.VariantPlain).Check(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,11 +229,11 @@ func TestCheckPromotedStableIsTheSameBuild(t *testing.T) {
 	src := &fakeSource{}
 	src.addRelease(rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
 	src.addRelease(rel{tag: "v1.0.25.3-rc1", base: "1.0.25.3", n: 20, bins: bins(20)})
-	p, err := newUpdater(t, src, "1.0.25.3", 20, FamilyRelease, RC, VariantPlain).Check(context.Background())
+	p, err := newUpdater(t, src, "1.0.25.3", 20, release.FamilyRelease, release.RC, release.VariantPlain).Check(context.Background())
 	if err != nil || p.UpdateAvailable() {
 		t.Fatalf("rc user on the promoted build: %+v %v", p, err)
 	}
-	p, err = newUpdater(t, src, "1.0.25.2", 10, FamilyRelease, RC, VariantPlain).Check(context.Background())
+	p, err = newUpdater(t, src, "1.0.25.2", 10, release.FamilyRelease, release.RC, release.VariantPlain).Check(context.Background())
 	if err != nil || p.Release.Tag != "v1.0.25.3" {
 		t.Fatalf("older rc user: %+v %v", p, err)
 	}
@@ -240,7 +251,7 @@ func TestCheckSkipsReleasesItCannotUse(t *testing.T) {
 	src.releases[len(src.releases)-1].Draft = true
 	src.addRelease(rel{tag: "nightly", base: "1.0.99", n: 99, bins: bins(99)})
 
-	p, err := newUpdater(t, src, "1.0.25.1", 5, FamilyRelease, Stable, VariantTPMStatic).Check(context.Background())
+	p, err := newUpdater(t, src, "1.0.25.1", 5, release.FamilyRelease, release.Stable, release.VariantTPMStatic).Check(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +273,7 @@ func TestCheckSkipsReleasesItCannotUse(t *testing.T) {
 // Older bases are not even read.
 func TestCheckReadsNoOlderBase(t *testing.T) {
 	src := history(t)
-	p, err := newUpdater(t, src, "1.0.25.3", 25, FamilyRelease, RC, VariantPlain).Check(context.Background())
+	p, err := newUpdater(t, src, "1.0.25.3", 25, release.FamilyRelease, release.RC, release.VariantPlain).Check(context.Background())
 	if err != nil || p.UpdateAvailable() {
 		t.Fatalf("%+v %v", p, err)
 	}
@@ -282,7 +293,7 @@ func TestCheckRefusesAMovedReleaseJSON(t *testing.T) {
 	// v1.0.25.4 carries v1.0.25.3's release.json and its (valid) signature.
 	src.files["https://dl/v1.0.25.4/release.json"] = src.files["https://dl/v1.0.25.3/release.json"]
 	src.files["https://dl/v1.0.25.4/release.json.sig"] = src.files["https://dl/v1.0.25.3/release.json.sig"]
-	_, err := newUpdater(t, src, "1.0.25.2", 10, FamilyRelease, Stable, VariantPlain).Check(context.Background())
+	_, err := newUpdater(t, src, "1.0.25.2", 10, release.FamilyRelease, release.Stable, release.VariantPlain).Check(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "release v1.0.25.4: its signed release.json is for v1.0.25.3") {
 		t.Fatalf("err = %v", err)
 	}
@@ -327,8 +338,8 @@ func TestCheckRefusesABadSignature(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(src)
 			}
-			p, err := newUpdater(t, src, "1.0.25.1", 5, FamilyRelease, Stable, VariantPlain).Check(ctx)
-			if !errors.Is(err, ErrBadReleaseSig) || !strings.Contains(err.Error(), "v1.0.25.3") || !strings.Contains(err.Error(), tc.want) {
+			p, err := newUpdater(t, src, "1.0.25.1", 5, release.FamilyRelease, release.Stable, release.VariantPlain).Check(ctx)
+			if !errors.Is(err, release.ErrBadReleaseSig) || !strings.Contains(err.Error(), "v1.0.25.3") || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("plan %+v err = %v, want %q", p, err, tc.want)
 			}
 		})
@@ -345,17 +356,17 @@ func TestCheckRefusesABadSignature(t *testing.T) {
 func TestCheckFamiliesTrustTheirOwnKey(t *testing.T) {
 	src := &fakeSource{}
 	src.addRelease(rel{tag: "dev", base: "1.0.25.3", n: 30, bins: bins(30), signer: testReleaseKey})
-	_, err := newUpdater(t, src, "1.0.25.3", 20, FamilyDev, Stable, VariantPlain).Check(context.Background())
-	if !errors.Is(err, ErrBadReleaseSig) {
+	_, err := newUpdater(t, src, "1.0.25.3", 20, release.FamilyDev, release.Stable, release.VariantPlain).Check(context.Background())
+	if !errors.Is(err, release.ErrBadReleaseSig) {
 		t.Fatalf("dev release signed by the release key: %v", err)
 	}
-	u := newUpdater(t, src, "1.0.25.3", 20, FamilyDev, Stable, VariantPlain)
+	u := newUpdater(t, src, "1.0.25.3", 20, release.FamilyDev, release.Stable, release.VariantPlain)
 	u.Keys = trust(testReleaseKey, testDevKey) // even a merged list: the key must be the signer's
 	if p, err := u.Check(context.Background()); err != nil || !p.UpdateAvailable() {
 		t.Fatalf("%+v %v", p, err)
 	}
 	src.fetched = nil
-	p, err := newUpdater(t, src, "1.0.25.2", 10, FamilyRelease, RC, VariantPlain).Check(context.Background())
+	p, err := newUpdater(t, src, "1.0.25.2", 10, release.FamilyRelease, release.RC, release.VariantPlain).Check(context.Background())
 	if err != nil || p.UpdateAvailable() || len(src.fetched) != 0 {
 		t.Fatalf("release family read the dev release: %+v %v %v", p, err, src.fetched)
 	}
@@ -380,7 +391,7 @@ func applyPlan(t *testing.T) (*fakeSource, *Plan) {
 	t.Helper()
 	src := &fakeSource{}
 	src.addRelease(rel{tag: "v1.0.25.3", base: "1.0.25.3", n: 20, bins: bins(20)})
-	p, err := newUpdater(t, src, "1.0.25.2", 10, FamilyRelease, Stable, VariantPlain).Check(context.Background())
+	p, err := newUpdater(t, src, "1.0.25.2", 10, release.FamilyRelease, release.Stable, release.VariantPlain).Check(context.Background())
 	if err != nil || !p.UpdateAvailable() {
 		t.Fatalf("%+v %v", p, err)
 	}
@@ -418,7 +429,7 @@ func TestApplyReplacesTheBinary(t *testing.T) {
 func TestApplyRefusesABadDigest(t *testing.T) {
 	src, p := applyPlan(t)
 	// The download is not what release.json says (tampered or swapped asset).
-	src.files[p.AssetURL] = []byte("evil")
+	src.files[p.AssetURL] = bytes.Repeat([]byte("e"), int(p.Asset.Size))
 	dir, exe := oldExe(t, 0o755)
 	err := Apply(context.Background(), src, p, exe)
 	if err == nil || !strings.Contains(err.Error(), "sha256") {
@@ -429,6 +440,23 @@ func TestApplyRefusesABadDigest(t *testing.T) {
 		t.Fatalf("exe changed to %q", got)
 	}
 	assertOnly(t, dir, "pqvolt")
+}
+
+// A download shorter or longer than release.json's size is refused.
+func TestApplyRefusesAnotherSize(t *testing.T) {
+	for _, body := range []string{"short", "plain build 20 and more"} {
+		src, p := applyPlan(t)
+		src.files[p.AssetURL] = []byte(body)
+		dir, exe := oldExe(t, 0o755)
+		if err := Apply(context.Background(), src, p, exe); err == nil {
+			t.Fatalf("%q installed", body)
+		}
+		got, _ := os.ReadFile(exe)
+		if string(got) != "old binary" {
+			t.Fatalf("exe changed to %q", got)
+		}
+		assertOnly(t, dir, "pqvolt")
+	}
 }
 
 func TestApplyRefusesAnUnwritableDir(t *testing.T) {

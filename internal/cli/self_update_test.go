@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/iluxav/nvolt/internal/selfupdate"
+	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
@@ -55,18 +56,18 @@ func releaseServer(t *testing.T, rels ...testRelease) *selfupdate.GitHub {
 	for _, r := range rels {
 		bin := []byte(fmt.Sprintf("binary build %d", r.n))
 		sum := sha256.Sum256(bin)
-		ch, _, _ := selfupdate.ParseTag(r.tag)
+		ch, _, _ := release.ParseTag(r.tag)
 		rj := fmt.Sprintf(`{"schema": 2, "release": %q, "channel": %q, "base": %q, "build": %d, "commit": %q, "assets": [
-		  {"name": "pqvolt-test", "kind": "cli", "platform": %q, "variant": %q, "sha256": %q}]}`,
-			r.tag, ch, r.base, r.n, testCommit(r.n), selfupdate.Platform(), selfupdate.BuildVariant(), hex.EncodeToString(sum[:]))
+		  {"name": "pqvolt-test", "kind": "cli", "platform": %q, "variant": %q, "sha256": %q, "size": %d}]}`,
+			r.tag, ch, r.base, r.n, testCommit(r.n), selfupdate.Platform(), selfupdate.BuildVariant(), hex.EncodeToString(sum[:]), len(bin))
 		base := srv.URL + "/pqvolt/pqvolt/releases/download/" + r.tag + "/"
 		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/pqvolt-test"] = bin
 		files["/pqvolt/pqvolt/releases/download/"+r.tag+"/release.json"] = []byte(rj)
 		k := suReleaseKey
-		if ch == selfupdate.Dev {
+		if ch == release.Dev {
 			k = suDevKey
 		}
-		sig, err := selfupdate.SignReleaseJSON(k, []byte(rj))
+		sig, err := release.SignReleaseJSON(k, []byte(rj))
 		if err != nil {
 			t.Fatal(err)
 		}

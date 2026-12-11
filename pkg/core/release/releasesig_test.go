@@ -1,4 +1,4 @@
-package selfupdate
+package release
 
 import (
 	"bytes"
@@ -18,7 +18,7 @@ import (
 
 var updateReleaseSigVectors = flag.Bool("update-release-sig-vectors", false, "rewrite testdata/vectors/release-sig/release-json-sig.json")
 
-const releaseSigVectorFile = "../../testdata/vectors/release-sig/release-json-sig.json"
+const releaseSigVectorFile = "../../../testdata/vectors/release-sig/release-json-sig.json"
 
 // releaseSigVectors is the vector file: TEST-ONLY seeds, one release.json and
 // cases (a release.json + release.json.sig + the family checking it).
@@ -51,7 +51,7 @@ const vectorReleaseJSON = `{
   "build": 1234,
   "commit": "0123456789abcdef0123456789abcdef01234567",
   "assets": [
-    {"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}
+    {"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "1111111111111111111111111111111111111111111111111111111111111111", "size": 1}
   ]
 }
 `

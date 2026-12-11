@@ -1,8 +1,9 @@
-// Package selfupdate implements `pqvolt self-update`: which GitHub release a
-// running pqvolt may move to, the release.json each release publishes
-// (.github/scripts/release-json.sh), the GitHub releases client, the
-// release.json signature check (keys.go, releasesig.go), the download with
-// sha256 verification and the in-place replacement of the running binary.
+// Package release is the release model shared by `pqvolt self-update`
+// (internal/selfupdate) and the apps (pkg/mobile): the build identity, the
+// release.json each release publishes (.github/scripts/release-json.sh; the
+// signer adds the signed APK), its hybrid signature release.json.sig with
+// the public keys compiled in (keys.go), and the update rule (Decide). Pure
+// Go, no network: the clients fetch the files and call Verify and Decide.
 //
 // Build once, promote (user ruling 2026-12-11, "Both in rc1"): a binary is
 // built once, on develop, and an rc or stable release re-publishes the same
@@ -12,14 +13,15 @@
 //
 // with N the commit count of the built commit (same commit = same N). What a
 // binary follows comes from outside the bytes:
-//   - family from its install name: pqvolt (and the nvolt alias) = release,
-//     pqvolt-dev = dev; families never mix;
+//   - family: the CLI's install name (pqvolt and the nvolt alias = release,
+//     pqvolt-dev = dev), the app's own identity; families never mix and each
+//     trusts only its own signing keys;
 //   - channel, release family only: a per-machine setting, stable (default)
 //     or rc (= release candidates and stables). The dev family follows dev.
 //
 // A binary updates only to a strictly higher (base, N) in a release of a
 // channel it follows: never a downgrade, and the same build is up to date.
-package selfupdate
+package release
 
 import (
 	"fmt"
@@ -117,6 +119,22 @@ func compareBase(a, b []int) int {
 		}
 	}
 	return 0
+}
+
+// CompareBase orders two bases ("1.0.25.3"; a leading v is accepted). A
+// base that does not parse sorts below every valid one.
+func CompareBase(a, b string) int {
+	x, errA := parseBase(strings.TrimPrefix(a, "v"))
+	y, errB := parseBase(strings.TrimPrefix(b, "v"))
+	switch {
+	case errA != nil && errB != nil:
+		return 0
+	case errA != nil:
+		return -1
+	case errB != nil:
+		return 1
+	}
+	return compareBase(x, y)
 }
 
 // Compare orders builds by base, then by N.

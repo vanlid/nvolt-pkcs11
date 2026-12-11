@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iluxav/nvolt/internal/selfupdate"
+	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/iluxav/nvolt/pkg/core/sign"
 )
 
 const rkReleaseJSON = `{"schema": 2, "release": "v1.0.25.3-rc1", "channel": "rc", "base": "1.0.25.3", "build": 7, "commit": "0123456789abcdef0123456789abcdef01234567",
- "assets": [{"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}]}
+ "assets": [{"name": "pqvolt-linux-amd64", "kind": "cli", "platform": "linux-amd64", "variant": "plain", "sha256": "1111111111111111111111111111111111111111111111111111111111111111", "size": 1}]}
 `
 
 func TestReleaseKeyGenerateSignVerify(t *testing.T) {
@@ -31,7 +31,7 @@ func TestReleaseKeyGenerateSignVerify(t *testing.T) {
 	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("key mode %v", fi.Mode().Perm())
 	}
-	k, err := selfupdate.LoadSigningKey(key)
+	k, err := release.LoadSigningKey(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestReleaseKeyGenerateSignVerify(t *testing.T) {
 	if strings.Contains(out.String(), seedLine) {
 		t.Fatal("generate printed the private key")
 	}
-	if !strings.Contains(out.String(), selfupdate.GoLiteral(k.Public())) {
+	if !strings.Contains(out.String(), release.GoLiteral(k.Public())) {
 		t.Fatalf("output lacks the public key line:\n%s", out.String())
 	}
 	// Never overwritten.
@@ -67,7 +67,7 @@ func TestReleaseKeyGenerateSignVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := selfupdate.VerifyReleaseJSON([]sign.PublicKey{k.Public()}, []byte(rkReleaseJSON), sig); err != nil {
+	if _, err := release.VerifyReleaseJSON([]sign.PublicKey{k.Public()}, []byte(rkReleaseJSON), sig); err != nil {
 		t.Fatal(err)
 	}
 	if err := releaseKeyVerify(&bytes.Buffer{}, "", key, rj); err != nil {
@@ -150,5 +150,51 @@ func TestReleaseKeyRegisteredHidden(t *testing.T) {
 	}
 	if !releaseKeyCmd.Hidden {
 		t.Fatal("release-key is not hidden")
+	}
+}
+
+// The signer's path: release-unsigned.json + the signed APK -> release.json
+// (same layout, APK listed with sha256 and size) -> signed.
+func TestReleaseKeySignFrom(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "release.key")
+	if err := releaseKeyGenerate(&bytes.Buffer{}, key); err != nil {
+		t.Fatal(err)
+	}
+	unsigned := filepath.Join(dir, "release-unsigned.json")
+	if err := os.WriteFile(unsigned, []byte(rkReleaseJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	apk := filepath.Join(dir, "pqvolt-android.apk")
+	if err := os.WriteFile(apk, []byte("signed apk bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "release.json")
+	if err := releaseJSONFrom(unsigned, []string{apk}, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := releaseKeySign(&bytes.Buffer{}, key, out); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(out)
+	m, err := release.ParseManifest(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := m.AppAsset("android", "signed")
+	if err != nil || a.Size != int64(len("signed apk bytes")) {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if err := releaseKeyVerify(&bytes.Buffer{}, "", key, out); err != nil {
+		t.Fatal(err)
+	}
+	// Only app files, and never twice.
+	bin := filepath.Join(dir, "pqvolt-linux-amd64")
+	_ = os.WriteFile(bin, []byte("x"), 0o644)
+	if err := releaseJSONFrom(unsigned, []string{bin}, filepath.Join(dir, "r2.json")); err == nil {
+		t.Fatal("added a CLI binary")
+	}
+	if err := releaseJSONFrom(unsigned, []string{apk, apk}, filepath.Join(dir, "r3.json")); err == nil {
+		t.Fatal("added the APK twice")
 	}
 }

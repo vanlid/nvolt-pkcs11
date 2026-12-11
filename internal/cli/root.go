@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 
 	"github.com/iluxav/nvolt/internal/keyprovider"
-	"github.com/iluxav/nvolt/internal/selfupdate"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/spf13/cobra"
 )
 
@@ -25,7 +25,7 @@ var (
 
 // displayVersion is the version string `pqvolt --version` prints.
 func displayVersion(base, n, c string) string {
-	if b, err := selfupdate.ParseBuild(base, n, c); err == nil {
+	if b, err := release.ParseBuild(base, n, c); err == nil {
 		return b.String()
 	}
 	return base

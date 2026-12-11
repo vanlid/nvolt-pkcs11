@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/iluxav/nvolt/internal/selfupdate"
+	"github.com/iluxav/nvolt/pkg/core/release"
 	"github.com/spf13/cobra"
 )
 
@@ -15,7 +16,7 @@ import (
 // isDevInstall reports whether a binary at exe is a dev install.
 func isDevInstall(exe string) bool {
 	f, err := selfupdate.FamilyOf(exe)
-	return err == nil && f == selfupdate.FamilyDev
+	return err == nil && f == release.FamilyDev
 }
 
 // runningDevInstall reports whether this process is a dev install.
