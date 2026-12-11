@@ -4,6 +4,7 @@ import UIKit
 @main
 struct NvoltApp: App {
     @State private var model: AppModel = Self.makeModel()
+    @State private var updates: UpdateModel = Self.makeUpdates()
     @Environment(\.scenePhase) private var scenePhase
 
     /// The UI tests (Debug builds) may ask for the fake client; Release
@@ -33,10 +34,21 @@ struct NvoltApp: App {
         return AppModel.live()
     }
 
+    /// Settings > Check for updates (rc3 item 1). UI tests (Debug): `-uiTestUpdate none|available|error`.
+    private static func makeUpdates() -> UpdateModel {
+        #if DEBUG
+        if let mode = UserDefaults.standard.string(forKey: "uiTestUpdate") {
+            return UpdateModel(checker: FakeUpdateChecker(mode: mode), channels: MemoryUpdateChannelStore(), isDev: false)
+        }
+        #endif
+        return UpdateModel.live()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
+                .environment(updates)
                 // Not in front (app switcher, background, Control Center):
                 // master keys zeroed, values dropped (Review Focus 3) ...
                 .onChange(of: scenePhase) { _, phase in

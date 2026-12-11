@@ -13,6 +13,12 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: 1.0.25.2
     CURRENT_PROJECT_VERSION: 1002503
+    # App updates (rc3 item 1): the build identity Go compares, the ONE place CI stamps
+    # (xcodebuild ... PQVOLT_BUILD_NUMBER=<N> PQVOLT_BUILD_COMMIT=<full sha>). Defaults = a local
+    # build (0, ""), which cannot check for updates. A dev variant sets PQVOLT_UPDATE_FAMILY: dev.
+    PQVOLT_BUILD_NUMBER: "0"
+    PQVOLT_BUILD_COMMIT: ""
+    PQVOLT_UPDATE_FAMILY: release
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: ""
@@ -38,6 +44,9 @@ targets:
         CFBundleDisplayName: pqvolt
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        PQVOLTBuildNumber: $(PQVOLT_BUILD_NUMBER)
+        PQVOLTBuildCommit: $(PQVOLT_BUILD_COMMIT)
+        PQVOLTUpdateFamily: $(PQVOLT_UPDATE_FAMILY)
         UILaunchScreen: {}
         # iPhone: portrait only (unchanged). iPad (native since rc2 item 23 B):
         # all four, which with the launch screen and no UIRequiresFullScreen

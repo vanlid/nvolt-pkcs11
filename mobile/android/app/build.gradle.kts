@@ -31,6 +31,16 @@ val releaseKeyAlias: String = System.getenv("ANDROID_KEY_ALIAS") ?: "nvolt"
 // assembleRelease without the keystore env still fails (see the check below).
 val unsignedRelease: Boolean = (findProperty("nvolt.unsigned") as String?)?.toBoolean() ?: false
 
+// Build identity for app updates (rc3 item 1): N = the commit count of the built commit (as the
+// CLI's release.yml stamps it) and the full commit. Defaults: a local build (0, ""), which cannot
+// check for updates. CI passes -Ppqvolt.buildNumber / -Ppqvolt.buildCommit.
+val pqvoltBuildNumber: String = ((findProperty("pqvolt.buildNumber") as String?) ?: "0").also {
+    require(Regex("^[0-9]+$").matches(it)) { "pqvolt.buildNumber must be decimal: $it" }
+}
+val pqvoltBuildCommit: String = ((findProperty("pqvolt.buildCommit") as String?) ?: "").also {
+    require(Regex("^([0-9a-f]{7,40})?$").matches(it)) { "pqvolt.buildCommit must be hex: $it" }
+}
+
 android {
     namespace = "dev.vanlid.pqvolt"
     compileSdk = 36
@@ -44,6 +54,12 @@ android {
         versionCode = 1002503
         versionName = "1.0.25.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // App updates (rc3 item 1): the family this app updates within (release = stable/rc; a dev
+        // variant sets "dev") and the build identity Go compares, fed by CI (the ONE place:
+        // -Ppqvolt.buildNumber=<N> -Ppqvolt.buildCommit=<full sha>; see pqvoltBuildNumber below).
+        buildConfigField("String", "UPDATE_FAMILY", "\"release\"")
+        buildConfigField("String", "PQVOLT_BUILD_NUMBER", "\"$pqvoltBuildNumber\"")
+        buildConfigField("String", "PQVOLT_BUILD_COMMIT", "\"$pqvoltBuildCommit\"")
     }
 
     signingConfigs {

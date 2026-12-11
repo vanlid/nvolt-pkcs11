@@ -77,7 +77,6 @@ deploy/signer/bin/signer.sh :: /data/nvolt :: the signer's config dir in its dat
 deploy/signer/Dockerfile :: /data/nvolt :: the signer's config dir in its data volume
 
 # --- Workflows: build tags, Gradle properties, temp paths (not shown to users) ---------
-.github/workflows/*.yml :: nvolt_dev :: Go build tag of the developer-only commands
 .github/workflows/*.yml :: nvoltcore\.aar :: gomobile output file name read by Gradle
 .github/workflows/ci.yml :: NvoltCore\.xcframework :: gomobile output name the Xcode project links (scripts/ios-build.sh, mobile/ios/project.yml)
 .github/workflows/*.yml :: -Pnvolt\.[a-z]+ :: Gradle properties of mobile/android (nvolt.aar, nvolt.unsigned)
@@ -121,3 +120,7 @@ internal/keyprovider/seal_fido2_ctap.go :: MakeCredential\(rpID, "nvolt" :: KEEP
 internal/testhome/testhome.go :: nvolt-testhome-guard- :: KEEP: test temp directory prefix, not user-facing
 internal/cli/self_update.go :: \(and the nvolt alias\) :: install.sh's nvolt alias follows releases like pqvolt
 internal/selfupdate/decide.go :: NameAlias   = "nvolt" :: the alias install name self-update recognises
+README.md :: `nvolt.exe` copy :: KEEP: the Windows alias file next to pqvolt.exe that self-update also refreshes
+SECURITY.md :: `pqvolt` and `nvolt` never do :: KEEP: names the alias install name that never trusts the dev key
+install.sh :: no nvolt alias :: KEEP: says that the dev install has no nvolt alias
+pkg/core/release/manifest.go :: nvolt-windows :: KEEP: asset name of the alias binary in release.json

@@ -74,6 +74,7 @@ fun SettingsScreen(state: AppState) {
         Text("About", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 24.dp))
         Text(ABOUT_TEXT, Modifier.padding(vertical = 4.dp))
         Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodySmall)
+        UpdateSection(state.updates)
         val uri = LocalUriHandler.current
         TextButton(onClick = { uri.openUri(REPO_URL) }) { Text(REPO_URL) }
         Text("Questions and issues: open an issue there.", style = MaterialTheme.typography.bodySmall)
