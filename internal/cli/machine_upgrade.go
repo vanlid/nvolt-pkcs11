@@ -497,6 +497,8 @@ func runMachineUpgradeOpts(sealerFlag string, force, homeOnly bool) error {
 				return fmt.Errorf("failed to pull %s: %w", v.repoPath, err)
 			}
 			v.projects = orgProjects(v.vaultPath)
+		} else if err := checkProjectHistory(v.vaultPath); err != nil {
+			return fmt.Errorf("%s: %w", v.vaultPath, err)
 		}
 		if vault.FileExists(v.machinesPaths().GetMachineInfoPath(mi.ID)) {
 			vaults = append(vaults, v)

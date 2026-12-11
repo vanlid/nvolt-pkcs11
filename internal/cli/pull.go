@@ -69,6 +69,12 @@ func runPull(environment string, projects []string, write bool) error {
 		ui.Success("Repository up to date")
 	}
 
+	for _, p := range projectsToLoad {
+		if err := checkProjectHistory(p.VaultPath); err != nil {
+			return err
+		}
+	}
+
 	// Signed vaults (and the downgrade check of unsigned ones) first.
 	signedCtxs, err := openSignedProjects(projectsToLoad)
 	if err != nil {

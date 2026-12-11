@@ -208,6 +208,9 @@ func runMachineAdd(machineName string, addSource machineAddSource) error {
 		}
 		ui.Success("Repository up to date")
 	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
+	}
 
 	// Signed vaults: machines registered by someone else have no pq or
 	// signing key, so they could never be members.
@@ -363,6 +366,9 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 			return fmt.Errorf("failed to pull latest changes: %w", err)
 		}
 		ui.Success("Repository up to date")
+	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
 	}
 
 	sc, err := openSigned(vaultPath, "")
@@ -680,6 +686,9 @@ func runMachineList() error {
 			ui.Warning("%s", fmt.Sprintf("Could not pull %s, showing the local copy (may be out of date): %v", repoPath, firstLine(err.Error())))
 		}
 	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		ui.Warning("%s", firstLine(err.Error()))
+	}
 
 	// List machines (machines are at root level)
 	paths := vault.GetVaultPaths(vaultPath, "")
@@ -771,6 +780,10 @@ func runMachineGrantWith(machineID, environment, project string, yes, readmit bo
 			}
 			project = detectedProject
 		}
+	}
+
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
 	}
 
 	// Get vault paths

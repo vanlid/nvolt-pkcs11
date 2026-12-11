@@ -55,6 +55,10 @@ func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 		ui.Success("Repository up to date")
 	}
 
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
+	}
+
 	// Get current machine info
 	machineInfo, err := vault.LoadMachineInfo()
 	if err != nil {

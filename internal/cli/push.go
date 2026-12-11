@@ -82,6 +82,10 @@ func runPush(envFile, environment, project string, keyValues []string, dryRun bo
 		}
 	}
 
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
+	}
+
 	// Get vault paths with unified logic (projectName is ignored in local mode)
 	paths := vault.GetVaultPaths(vaultPath, project)
 
