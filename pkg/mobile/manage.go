@@ -412,15 +412,15 @@ func (c *Client) removalPlanFor(sr *signedRepo, repoID, machineID, selfID string
 	case len(last) > 0:
 		plan.Reason = fmt.Sprintf("no other machine could open %s any more (its secrets would become unreadable): "+
 			"grant another machine first, or retire it with `pqvolt machine rm --force` on a computer", strings.Join(last, ", "))
+	case len(cannot) > 0:
+		// Q15 (user ruling 2026-12-11), same rule as the CLI: only a device
+		// that can open every environment the machine holds may remove it.
+		plan.Reason = fmt.Sprintf("this device has no access to %s, so it cannot remove this machine: "+
+			"remove it from a device or computer with access to every environment it is in", strings.Join(cannot, ", "))
 	default:
 		plan.CanRemove = true
 	}
 	plan.CanRotate = plan.CanRemove
-	if plan.CanRemove && len(cannot) > 0 {
-		plan.CanRotate = false
-		plan.RotateReason = fmt.Sprintf("this device has no access to %s, so it cannot rotate the key there; "+
-			"remove without rotating, or from a machine with access", strings.Join(cannot, ", "))
-	}
 	return plan, envs, root, nil
 }
 
@@ -432,8 +432,9 @@ func (c *Client) removalPlanFor(sr *signedRepo, repoID, machineID, selfID string
 // envs are the environments (every project of an org vault) where the machine
 // has a wrap. can_remove is false (reason says why) for this device's own
 // machine (selfID) and when the machine is the last one able to open an
-// environment (the apps have no `--force`). can_rotate is false
-// (rotate_reason) when this device has no access to one of the envs. managed
+// environment (the apps have no `--force`) or when this device has no access
+// to one of the envs (Q15, as the CLI). can_rotate equals can_remove;
+// rotate_reason stays empty (kept for the apps' JSON). managed
 // says whether a removal without rotation is recorded as rotation pending.
 // Needs no Unlock.
 func (c *Client) RemoveMachinePlan(repoID, machineID, selfID string) (string, error) {

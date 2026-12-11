@@ -326,7 +326,7 @@ pqvolt machine rm --no-rotate alice-laptop
 pqvolt machine rm --force last-ci   # retires environments only it can open</code>
                 </div>
                 <ul>
-                    <li>Refused: the current machine; the last machines that can open an environment (unless <code>--force</code>, which makes that environment's secrets unreadable); without <code>--no-rotate</code>, an environment this machine cannot open.</li>
+                    <li>Refused: the current machine; the last machines that can open an environment (unless <code>--force</code>, which makes that environment's secrets unreadable); with or without <code>--no-rotate</code>, a machine that holds an environment this machine cannot open (remove it from a machine with access to every environment it is in; the apps follow the same rule).</li>
                     <li><code>--no-rotate</code> records a "rotation pending" entry (<code>.rotation-pending.json</code>), shown by <code>pqvolt status</code> and cleared by <code>pqvolt rotate</code>.</li>
                 </ul>
             </section>

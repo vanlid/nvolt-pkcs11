@@ -122,8 +122,9 @@ written. Org vaults are committed and pushed once at the end; a failed push
 rolls the local changes back.
 
 Refused: removing the current machine, removing every machine that holds an
-environment's key (unless --force), and (without --no-rotate) an affected
-environment this machine has no access to (it cannot rotate it).
+environment's key (unless --force), and removing a machine that holds an
+environment this machine has no access to (with or without --no-rotate: run
+it from a machine with access to every environment it is in).
 
 --force removes the last machines that can open an environment anyway: that
 environment's secrets stay in the vault but nobody can decrypt them any more
@@ -453,9 +454,12 @@ func runMachineRmWith(names []string, noRotate, force bool) (err error) {
 		return fmt.Errorf("refusing: removing %s would leave no machine holding the key of %s (its secrets would become unreadable); grant another machine first, or pass --force to retire it (nothing changed)",
 			strings.Join(ids, ", "), strings.Join(orphaned, ", "))
 	}
-	if !noRotate && len(cannot) > 0 {
-		return fmt.Errorf("this machine cannot rotate %s (no access from here): run the removal from a machine with access, or use --no-rotate (nothing changed)",
-			strings.Join(cannot, ", "))
+	// Q15 (user ruling 2026-12-11): only a machine that can open every
+	// environment the removed machines hold may remove them, with or without
+	// rotation (a removal elsewhere would leave keys they know unrotated).
+	if len(cannot) > 0 {
+		return fmt.Errorf("this machine has no access to %s, so it cannot remove %s: run the removal from a machine with access to every environment it is in (nothing changed)",
+			strings.Join(cannot, ", "), strings.Join(ids, ", "))
 	}
 
 	ui.Section("Removing:")

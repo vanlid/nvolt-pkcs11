@@ -500,8 +500,9 @@ it creates a hybrid machine in one go. An existing identity is never replaced. A
 
 **`machine rm`** computes everything in memory first and writes nothing if a step fails; org vaults are committed and pushed
 once, and a failed push rolls back. It refuses to remove the current machine, the last machines that can open an
-environment (unless `--force`, which leaves that environment unreadable) and, without `--no-rotate`, an environment this
-machine cannot open. `--no-rotate` records a "rotation pending" entry that `pqvolt status` shows and `pqvolt rotate` clears.
+environment (unless `--force`, which leaves that environment unreadable) and, with or without `--no-rotate`, a machine
+that holds an environment this machine cannot open: run the removal from a machine with access to every environment the
+removed machine is in. The apps follow the same rule. `--no-rotate` records a "rotation pending" entry that `pqvolt status` shows and `pqvolt rotate` clears.
 
 ```bash
 pqvolt machine rm alice-laptop old-ci

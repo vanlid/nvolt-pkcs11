@@ -552,9 +552,10 @@ func TestRemoveMachineRefusals(t *testing.T) {
 	if p.CanRemove || !strings.Contains(p.Reason, "demo/lap") || strings.Contains(p.Reason, "demo/lx") {
 		t.Fatalf("last holder %+v", p)
 	}
-	// x1 is on demo/lx where the phone has no access: only without rotation
+	// x1 is on demo/lx where the phone has no access: refused (Q15), with or
+	// without rotation
 	p = removalPlanOf(t, e.phone, e.phID, "x1", pi.id)
-	if !p.CanRemove || p.CanRotate || !strings.Contains(p.RotateReason, "demo/lx") {
+	if p.CanRemove || p.CanRotate || !strings.Contains(p.Reason, "no access to demo/lx") {
 		t.Fatalf("x1 %+v", p)
 	}
 	dir := e.phone.repoDir(e.phID)
@@ -567,7 +568,8 @@ func TestRemoveMachineRefusals(t *testing.T) {
 		{pi.id, false, "own machine"},
 		{"laptop", false, "no other machine"},
 		{"laptop", true, "no other machine"},
-		{"x1", true, "cannot rotate"},
+		{"x1", true, "no access to demo/lx"},
+		{"x1", false, "no access to demo/lx"},
 		{"nobody", false, "not in this repo"},
 		{"../x", false, "invalid"},
 	} {
@@ -587,10 +589,6 @@ func TestRemoveMachineRefusals(t *testing.T) {
 		if after[p] != b {
 			t.Fatalf("changed %s", p)
 		}
-	}
-	// without rotation x1 goes
-	if err := e.phone.RemoveMachine(e.phID, "x1", pi.id, false, pi.ck, pi.s, pi.blob); err != nil {
-		t.Fatal(err)
 	}
 }
 
