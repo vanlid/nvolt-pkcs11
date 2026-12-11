@@ -193,6 +193,8 @@ class AppState(
     private val naming: Naming = GoNaming,
     private val main: CoroutineContext = Dispatchers.Main.immediate,
     private val io: CoroutineContext = Dispatchers.IO,
+    /** Settings > About > Check for updates (rc3 item 1). */
+    val updates: UpdateState = UpdateState.unavailable(main, io),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + main)
     private var client: VaultClient? = null
