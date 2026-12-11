@@ -857,6 +857,11 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" assembleDebug testDebugUnitTest
 
+      # D1: the dev family's own pins (package, label, version suffix); unsigned, no dev key in CI.
+      - name: dev variant identity tests
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon -Pnvolt.aar="$RUNNER_TEMP/nvoltcore.aar" -Pnvolt.unsigned=true testDevUnitTest --tests '*IdentityTest*'
+
       - name: Upload unit test reports
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

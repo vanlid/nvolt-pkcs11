@@ -8,9 +8,11 @@ import dev.vanlid.pqvolt.hw.StrongBoxClassicalKey
 import dev.vanlid.pqvolt.hw.StrongBoxSealer
 import dev.vanlid.pqvolt.hw.StrongBoxTokenStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -26,6 +28,8 @@ class IdentityTest {
 
     @Test
     fun packageAndLabelArePqvolt() {
+        assumeFalse("the dev variant has its own pin: DevIdentityTest", BuildConfig.DEV_FAMILY)
+        assertFalse(BuildConfig.VERSION_NAME.endsWith("-dev"))
         assertEquals("dev.vanlid.pqvolt", ctx.packageName)
         assertEquals("dev.vanlid.pqvolt", BuildConfig.APPLICATION_ID)
         assertEquals("pqvolt", ctx.getString(ctx.applicationInfo.labelRes))
