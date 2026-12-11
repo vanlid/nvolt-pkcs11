@@ -60,8 +60,11 @@ final class UpdateUITests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "0")
         let status = check()
         XCTAssertTrue(status.label.hasPrefix("Update available: v1.0.25.3-rc2 (reinstall with Sideloadly)."), status.label)
+        // The release link sits below the status text: on the iPad it can still be off screen or not yet
+        // laid out when the status has just appeared, so scroll to it and wait.
         let link = app.buttons["updateReleaseLink"].exists ? app.buttons["updateReleaseLink"] : app.links["updateReleaseLink"]
-        XCTAssertTrue(link.exists)
+        for _ in 0..<5 where !link.exists { app.swipeUp() }
+        XCTAssertTrue(link.waitForExistence(timeout: timeout))
     }
 
     func testCheckFailureIsShown() {
