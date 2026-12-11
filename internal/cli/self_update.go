@@ -79,6 +79,14 @@ when you run it: there is no background check.
 update is available, 1 on an error. It downloads only release.json and
 release.json.sig files.
 
+It replaces what the release installed next to the binary and nothing
+else: on macOS pqvolt-se (the Secure Enclave helper) when it is there; on
+Windows nvolt.exe (or pqvolt.exe, run as nvolt.exe) when it is a byte-for-
+byte copy of the binary, as install.sh makes it (another file of that name
+is left alone, with a note). The nvolt alias on Linux and macOS is a
+symlink and needs nothing. Every file is verified before any is replaced,
+and they are replaced together: if one fails, the others are put back.
+
 The install directory must be writable (e.g. /usr/local/bin needs sudo).
 Under sudo the channel setting is root's (a note says so). On
 Windows the running pqvolt.exe is renamed to pqvolt.exe.old (removed on the
@@ -240,11 +248,20 @@ func runSelfUpdate(ctx context.Context, out io.Writer, o selfUpdateOptions) (int
 		return selfUpdateExitAvailable, nil
 	}
 	selfupdate.CleanupOld(exe)
-	if err := selfupdate.Apply(ctx, o.source, plan, exe); err != nil {
+	res, err := selfupdate.Apply(ctx, o.source, plan, exe)
+	if err != nil {
 		if errors.Is(err, selfupdate.ErrNotWritable) {
 			return 1, err
 		}
 		return 1, fmt.Errorf("self-update: %w", err)
+	}
+	for _, p := range res.Replaced {
+		if p != exe {
+			fmt.Fprintf(out, "Also updated %s (same release, sha256 checked).\n", p)
+		}
+	}
+	for _, n := range res.Notes {
+		fmt.Fprintf(out, "Note: %s.\n", n)
 	}
 	fmt.Fprintf(out, "Updated pqvolt %s -> %s (%s; signature and sha256 checked).\n", cur, m.Build, exe)
 	return 0, nil

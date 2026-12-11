@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -184,60 +185,244 @@ func Executable() (string, error) {
 	return filepath.EvalSymlinks(p)
 }
 
+// SEHelperName is the macOS Secure Enclave helper install.sh puts next to
+// pqvolt (release asset pqvolt-se-darwin-<arch>, release.KindHelper).
+const SEHelperName = "pqvolt-se"
+
+// Result says what Apply replaced and what it left alone.
+type Result struct {
+	Replaced []string // the paths replaced, exe last
+	Notes    []string // files next to exe that were left as they were, and why
+}
+
 // Apply downloads plan's binary next to exe, checks its sha256 against the
 // signed release.json (Check) and replaces exe with it (Unix: one atomic
 // rename; Windows: the running exe is renamed aside to <exe>.old first).
-// Nothing is downloaded when exe's directory is not writable; on any failure
-// exe is left as it was and the temporary file removed.
-func Apply(ctx context.Context, src Source, plan *Plan, exe string) error {
+//
+// It also replaces what the release installed next to exe, and nothing
+// else (U16, rc1):
+//   - Windows: the other name of the pqvolt.exe / nvolt.exe pair, but only
+//     when it is byte-identical to exe (install.sh's copy); it gets the same
+//     new bytes. Any other file of that name is left alone (Result.Notes).
+//   - macOS: pqvolt-se, when a regular file of that name is there: the
+//     release's helper for exe's platform (release.json's sha256 and size,
+//     the same verification as exe). A symlink, or a release without a
+//     helper, leaves it alone (Result.Notes).
+//
+// All files are downloaded and verified before any is replaced, and they
+// are replaced all or nothing (replaceAll: exe last; a failure puts back the
+// ones already replaced). Nothing is downloaded when exe's directory is not
+// writable; on any failure every file is left as it was and the temporary
+// files removed.
+func Apply(ctx context.Context, src Source, plan *Plan, exe string) (*Result, error) {
+	return apply(ctx, src, plan, exe, runtime.GOOS)
+}
+
+// extra is one more file to replace: from the release (asset/url) or, with
+// copyOfExe, the new exe's bytes.
+type extra struct {
+	target    string
+	asset     release.Asset
+	url       string
+	copyOfExe bool
+}
+
+func apply(ctx context.Context, src Source, plan *Plan, exe, goos string) (*Result, error) {
 	if !plan.UpdateAvailable() {
-		return errors.New("no update to apply")
+		return nil, errors.New("no update to apply")
 	}
 	dir := filepath.Dir(exe)
 	if err := CheckWritable(dir); err != nil {
-		return err
+		return nil, err
 	}
 	// Lstat: exe must be the resolved binary (Executable), not a symlink,
 	// which the rename would replace instead of its target. The new file gets
 	// exactly the old one's permission bits.
-	fi, err := os.Lstat(exe)
+	mode, err := regularMode(exe)
 	if err != nil {
-		return fmt.Errorf("the binary to replace: %w", err)
+		return nil, fmt.Errorf("the binary to replace: %w", err)
 	}
-	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file; not replacing it", exe)
+	extras, notes, err := companions(plan, exe, goos)
+	if err != nil {
+		return nil, err
 	}
-	mode := fi.Mode().Perm()
 
-	tmp, err := os.CreateTemp(dir, ".pqvolt-update-*")
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNotWritable, err)
-	}
-	tmpName := tmp.Name()
-	done := false
+	var tmps []string
 	defer func() {
-		if !done {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
+		for _, t := range tmps {
+			_ = os.Remove(t) // gone already when it was renamed into place
 		}
 	}()
-	if err := DownloadVerified(ctx, src, plan, MaxBinarySize, tmp); err != nil {
+	// newTemp downloads/copies one file into a temporary file in dir, with mode.
+	newTemp := func(mode fs.FileMode, fill func(w io.Writer) error) (string, error) {
+		tmp, err := os.CreateTemp(dir, ".pqvolt-update-*")
+		if err != nil {
+			return "", fmt.Errorf("%w: %v", ErrNotWritable, err)
+		}
+		tmps = append(tmps, tmp.Name())
+		if err := fill(tmp); err != nil {
+			_ = tmp.Close()
+			return "", err
+		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			return "", err
+		}
+		if err := tmp.Close(); err != nil {
+			return "", err
+		}
+		return tmp.Name(), os.Chmod(tmp.Name(), mode)
+	}
+
+	exeNew, err := newTemp(mode, func(w io.Writer) error {
+		return DownloadVerified(ctx, src, plan, MaxBinarySize, w)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var items []swap
+	for _, x := range extras {
+		xmode, err := regularMode(x.target)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", x.target, err)
+		}
+		var p string
+		if x.copyOfExe {
+			p, err = newTemp(xmode, func(w io.Writer) error { return copyFile(w, exeNew) })
+		} else {
+			p, err = newTemp(xmode, func(w io.Writer) error {
+				return downloadAsset(ctx, src, x.asset, x.url, MaxBinarySize, w)
+			})
+		}
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, swap{p, x.target})
+	}
+	items = append(items, swap{exeNew, exe})
+	if err := replaceAll(items, goos); err != nil {
+		if len(items) == 1 {
+			return nil, fmt.Errorf("replacing %s: %w", exe, err)
+		}
+		return nil, err
+	}
+	res := &Result{Notes: notes}
+	for _, it := range items {
+		res.Replaced = append(res.Replaced, it.target)
+	}
+	return res, nil
+}
+
+// companions lists the files next to exe that the release installed and
+// Apply replaces with it (see Apply), and notes for the ones it leaves.
+func companions(plan *Plan, exe, goos string) ([]extra, []string, error) {
+	dir := filepath.Dir(exe)
+	var out []extra
+	var notes []string
+	switch goos {
+	case "windows":
+		other := windowsAliasOf(filepath.Base(exe))
+		if other == "" {
+			break
+		}
+		p := filepath.Join(dir, other)
+		fi, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", p, err)
+		}
+		if !fi.Mode().IsRegular() {
+			notes = append(notes, fmt.Sprintf("left %s as it is: not a regular file", p))
+			break
+		}
+		same, err := sameContent(exe, p)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !same {
+			notes = append(notes, fmt.Sprintf("left %s as it is: it is not a copy of %s (install.sh makes one; this is another file)", p, filepath.Base(exe)))
+			break
+		}
+		out = append(out, extra{target: p, copyOfExe: true})
+	case "darwin":
+		p := filepath.Join(dir, SEHelperName)
+		fi, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", p, err)
+		}
+		if !fi.Mode().IsRegular() {
+			notes = append(notes, fmt.Sprintf("left %s as it is: not a regular file (a symlink to your own build?), so not the one install.sh installed", p))
+			break
+		}
+		a, found, err := plan.Manifest.HelperAsset(plan.Asset.Platform)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !found {
+			notes = append(notes, fmt.Sprintf("left %s as it is: release %s has no Secure Enclave helper for %s", p, plan.Manifest.Release, plan.Asset.Platform))
+			break
+		}
+		ra, ok := plan.Release.Asset(a.Name)
+		if !ok {
+			return nil, nil, fmt.Errorf("release %s: release.json lists %s but the release has no such file; not updating", plan.Manifest.Release, a.Name)
+		}
+		out = append(out, extra{target: p, asset: a, url: ra.URL})
+	}
+	return out, notes, nil
+}
+
+// regularMode is p's permission bits; p must be a regular file (Lstat: not
+// a symlink).
+func regularMode(p string) (fs.FileMode, error) {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return 0, fmt.Errorf("%s is not a regular file; not replacing it", p)
+	}
+	return fi.Mode().Perm(), nil
+}
+
+// sameContent reports whether files a and b hold the same bytes.
+func sameContent(a, b string) (bool, error) {
+	ha, err := fileSHA256(a)
+	if err != nil {
+		return false, err
+	}
+	hb, err := fileSHA256(b)
+	if err != nil {
+		return false, err
+	}
+	return ha == hb, nil
+}
+
+func fileSHA256(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("reading %s: %w", p, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func copyFile(w io.Writer, p string) error {
+	f, err := os.Open(p)
+	if err != nil {
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpName, mode); err != nil {
-		return err
-	}
-	if err := replaceFile(tmpName, exe, runtime.GOOS); err != nil {
-		return fmt.Errorf("replacing %s: %w", exe, err)
-	}
-	done = true
-	return nil
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return err
 }
 
 // DownloadVerified streams plan's file into w and checks it against the
@@ -249,19 +434,25 @@ func DownloadVerified(ctx context.Context, src Source, plan *Plan, max int64, w 
 	if !plan.UpdateAvailable() {
 		return errors.New("no update to download")
 	}
-	if plan.Asset.Size <= 0 || plan.Asset.Size > max {
-		return fmt.Errorf("%s: size %d in release.json is out of range", plan.Asset.Name, plan.Asset.Size)
+	return downloadAsset(ctx, src, plan.Asset, plan.AssetURL, max, w)
+}
+
+// downloadAsset streams a (from a signed release.json) from url into w and
+// checks its size and sha256 (see DownloadVerified).
+func downloadAsset(ctx context.Context, src Source, a release.Asset, url string, max int64, w io.Writer) error {
+	if a.Size <= 0 || a.Size > max {
+		return fmt.Errorf("%s: size %d in release.json is out of range", a.Name, a.Size)
 	}
 	h := sha256.New()
 	cw := &countWriter{}
-	if err := src.Download(ctx, plan.AssetURL, plan.Asset.Size, io.MultiWriter(w, h, cw)); err != nil {
+	if err := src.Download(ctx, url, a.Size, io.MultiWriter(w, h, cw)); err != nil {
 		return err
 	}
-	if cw.n != plan.Asset.Size {
-		return fmt.Errorf("%s: %d bytes downloaded, release.json says %d; not installing it", plan.Asset.Name, cw.n, plan.Asset.Size)
+	if cw.n != a.Size {
+		return fmt.Errorf("%s: %d bytes downloaded, release.json says %d; not installing it", a.Name, cw.n, a.Size)
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != plan.Asset.SHA256 {
-		return fmt.Errorf("%s: sha256 %s does not match release.json (%s); not installing it", plan.Asset.Name, got, plan.Asset.SHA256)
+	if got := hex.EncodeToString(h.Sum(nil)); got != a.SHA256 {
+		return fmt.Errorf("%s: sha256 %s does not match release.json (%s); not installing it", a.Name, got, a.SHA256)
 	}
 	return nil
 }
