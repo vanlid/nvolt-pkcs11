@@ -35,7 +35,7 @@ your branches, commits and files are left as they are.`,
 // pulls them all, also from a project dir with its own .nvolt) and offers
 // each rewritten one.
 func runVaultAcceptRewrite(yes bool) error {
-	cands, err := candidateVaults()
+	cands, err := candidateVaultsUnchecked()
 	if err != nil {
 		return err
 	}

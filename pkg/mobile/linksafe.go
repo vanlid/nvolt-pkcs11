@@ -3,13 +3,13 @@ package mobile
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
 
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/linkcheck"
 )
 
 // Symbolic links in a cloned repo (review 25.4 C-H1, C-M1, C-L1). A repo is
@@ -28,40 +28,17 @@ func linkErr(rel string) error {
 }
 
 // checkNoLinks refuses a symbolic link anywhere under root (not .git/),
-// reporting its path relative to dir.
+// reporting its path relative to dir (the walk is shared with the CLI:
+// pkg/core/linkcheck).
 func checkNoLinks(dir, root string) error {
-	fi, err := os.Lstat(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	rel, err := linkcheck.FirstLink(dir, root, dir)
 	if err != nil {
 		return err
 	}
-	rel := func(p string) string {
-		r, err := filepath.Rel(dir, p)
-		if err != nil {
-			return p
-		}
-		return filepath.ToSlash(r)
+	if rel != "" {
+		return linkErr(rel)
 	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return linkErr(rel(root))
-	}
-	if !fi.IsDir() {
-		return nil
-	}
-	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == ".git" && filepath.Dir(p) == dir {
-			return filepath.SkipDir
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return linkErr(rel(p))
-		}
-		return nil
-	})
+	return nil
 }
 
 // checkVaultArea refuses links in the vault area of the clone at dir: the

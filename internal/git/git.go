@@ -36,6 +36,10 @@ func Pull(repoPath string) error {
 	if err != nil {
 		return err
 	}
+	// Refuse links before the work tree moves (review rc1 M9).
+	if err := CheckTreeNoLinks(repoPath, head); err != nil {
+		return err
+	}
 	cmd := gitCmd("-C", repoPath, "rebase", "-q", head)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

@@ -266,7 +266,24 @@ type rewrapJob struct {
 
 // candidateVaults lists the project vault in the cwd (if any) and every org
 // vault under ~/.nvolt/orgs/<org>/<repo> (a repo with machines/ at its root).
+// A vault that holds a symbolic link is refused (vault.CheckVaultLinks).
 func candidateVaults() ([]upgradeVault, error) {
+	out, err := candidateVaultsUnchecked()
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range out {
+		if err := vault.CheckVaultLinks(v.vaultPath); err != nil {
+			return nil, fmt.Errorf("%s: %w", v.vaultPath, err)
+		}
+	}
+	return out, nil
+}
+
+// candidateVaultsUnchecked is candidateVaults without the link check, for
+// `vault accept-rewrite` only: it reads no vault file, and its reset to the
+// (checked) remote tree is how a clone gets rid of a link.
+func candidateVaultsUnchecked() ([]upgradeVault, error) {
 	var out []upgradeVault
 	if local, ok := vault.FindLocalVault(); ok {
 		out = append(out, upgradeVault{vaultPath: local, projects: []string{""}})

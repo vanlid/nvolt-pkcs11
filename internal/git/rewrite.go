@@ -163,6 +163,10 @@ func AcceptRewrite(repoPath, expectRemote string) error {
 	if head != expectRemote {
 		return fmt.Errorf("the remote moved again since the status was shown; run the command again")
 	}
+	// Refuse links before the work tree moves (review rc1 M9).
+	if err := CheckTreeNoLinks(repoPath, expectRemote); err != nil {
+		return err
+	}
 	if err := ResetHard(repoPath, expectRemote); err != nil {
 		return err
 	}

@@ -927,8 +927,20 @@ func preflightGrant(paths *vault.Paths, environment, machineID string) error {
 	return vault.CoreVault(paths).CheckWrappable(m)
 }
 
-// findVaultPath tries to find the vault in local or global mode
+// findVaultPath tries to find the vault in local or global mode. A vault
+// that holds a symbolic link is refused (vault.CheckVaultLinks).
 func findVaultPath() (string, error) {
+	p, err := findVaultPathUnchecked()
+	if err != nil {
+		return "", err
+	}
+	if err := vault.CheckVaultLinks(p); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+func findVaultPathUnchecked() (string, error) {
 	// Try local mode first
 	if localPath, ok := vault.FindLocalVault(); ok {
 		return localPath, nil
@@ -972,6 +984,9 @@ func resolveProjects(projectNames []string) ([]ProjectResolvedInfo, error) {
 	localPath, hasLocal := vault.FindLocalVault()
 
 	if hasLocal {
+		if err := vault.CheckVaultLinks(localPath); err != nil {
+			return nil, err
+		}
 		// Local mode available - add it as base layer
 		result = append(result, ProjectResolvedInfo{
 			ProjectName: "",
@@ -1044,7 +1059,14 @@ func findOrgVaultPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return findGlobalVault(homePaths.Orgs)
+	p, err := findGlobalVault(homePaths.Orgs)
+	if err != nil {
+		return "", err
+	}
+	if err := vault.CheckVaultLinks(p); err != nil {
+		return "", err
+	}
+	return p, nil
 }
 
 // findGlobalVault searches for a vault in ~/.nvolt/orgs/
