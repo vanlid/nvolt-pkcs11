@@ -236,6 +236,7 @@ jobs:
           .github/scripts/test-release-files.sh
           .github/scripts/test-release-json.sh
           .github/scripts/test-signed-apk.sh
+          .github/scripts/test-promote-fetch.sh
           .github/scripts/test-rerun-not-acquired.sh
           .github/scripts/test-wolf-bump-pr.sh
           build/pkcs11/test-wolf-vulns.sh
