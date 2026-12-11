@@ -94,7 +94,7 @@ func TestParseRecordRejectsRenamed(t *testing.T) {
 	for _, bad := range []string{
 		strings.Replace(name, b.m.ID, c.m.ID, 1),
 		strings.Replace(name, "vouch-", "removal-", 1),
-		name[:len(name)-6] + "0.json",
+		name[:len(name)-6] + otherHexDigit(name[len(name)-6]) + ".json",
 	} {
 		_, err := ParseRecord(bad, data)
 		if err == nil || !errors.Is(err, ErrUnverified) || err.Error() != "signed vault: members/"+bad+": record name does not match its content" {
@@ -168,4 +168,12 @@ func TestAddSecondSignatureKeepsHash(t *testing.T) {
 	if _, err := AddSignature(data2, name, id, b.m.ID, b.key); err == nil {
 		t.Fatal("second signature by the same signer accepted")
 	}
+}
+
+// otherHexDigit is a hex digit other than c (the hash's last digit may be 0).
+func otherHexDigit(c byte) string {
+	if c == '0' {
+		return "1"
+	}
+	return "0"
 }

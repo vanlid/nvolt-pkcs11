@@ -23,7 +23,24 @@ func (f *resFix) addOrdered(rec func(ts time.Time) any, by *testMachine, other s
 		}
 		delete(f.files, n)
 	}
-	f.t.Fatal("could not build the record order")
+	f.t.Fatalf("could not build the record order (other %s = %s)", other, f.hash(other))
+	return ""
+}
+
+// addMid adds rec signed by `by` with created_at varied until its record
+// hash is in the middle of the range, so addOrdered can always place
+// another record below or above it.
+func (f *resFix) addMid(rec func(ts time.Time) any, by *testMachine) string {
+	f.t.Helper()
+	for i := 0; i < 400; i++ {
+		ts := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Second)
+		n := f.add(rec(ts), by)
+		if c := f.hash(n)[len("sha256:")]; c >= '4' && c <= 'b' {
+			return n
+		}
+		delete(f.files, n)
+	}
+	f.t.Fatal("could not build a mid-range record")
 	return ""
 }
 
@@ -66,7 +83,7 @@ func TestResolveSelfRemovalByRemovedKeyIgnored(t *testing.T) {
 		a, b, evil := newMachine(t, "a", "p256"), newMachine(t, "b", "p256"), newMachine(t, "evil", "p256")
 		f := newResFix(t, a)
 		f.add(&Vouch{Member: b.member()}, a)
-		r1 := f.add(&Removal{Member: b.member()}, a)
+		r1 := f.addMid(func(ts time.Time) any { return &Removal{Member: b.member(), CreatedAt: ts} }, a)
 		vn := f.addOrdered(func(ts time.Time) any { return &Vouch{Member: evil.member(), CreatedAt: ts} }, b, r1, below)
 		self := f.addOrdered(func(ts time.Time) any {
 			return &Removal{Member: b.member(), Keep: f.keep(vn), CreatedAt: ts}
@@ -93,7 +110,7 @@ func TestResolveRemovedKeyChainNeverMember(t *testing.T) {
 		a, b, evil := newMachine(t, "a", "p256"), newMachine(t, "b", "p256"), newMachine(t, "evil", "p256")
 		f := newResFix(t, a)
 		f.add(&Vouch{Member: b.member()}, a)
-		r1 := f.add(&Removal{Member: b.member()}, a)
+		r1 := f.addMid(func(ts time.Time) any { return &Removal{Member: b.member(), CreatedAt: ts} }, a)
 		f.addOrdered(func(ts time.Time) any { return &Vouch{Member: evil.member(), CreatedAt: ts} }, b, r1, below)
 		st := f.resolve()
 		wantStatus(t, st, map[*testMachine]Status{a: StatusMember, b: StatusRemoved, evil: StatusUnknown})
@@ -117,7 +134,7 @@ func TestResolveMutualRemovalBothCount(t *testing.T) {
 	for _, below := range []bool{true, false} {
 		a, b := newMachine(t, "a", "p256"), newMachine(t, "b", "p256")
 		f := newResFix(t, a, b)
-		r1 := f.add(&Removal{Member: b.member()}, a)
+		r1 := f.addMid(func(ts time.Time) any { return &Removal{Member: b.member(), CreatedAt: ts} }, a)
 		r2 := f.addOrdered(func(ts time.Time) any { return &Removal{Member: a.member(), CreatedAt: ts} }, b, r1, below)
 		for i := 0; i < 3; i++ {
 			st := f.resolve()
@@ -184,7 +201,7 @@ func TestResolveRemovedKeyAgainstRemoverAncestor(t *testing.T) {
 	f := newResFix(t, g)
 	f.add(&Vouch{Member: a.member()}, g)
 	f.add(&Vouch{Member: b.member()}, g)
-	r1 := f.add(&Removal{Member: b.member()}, a)
+	r1 := f.addMid(func(ts time.Time) any { return &Removal{Member: b.member(), CreatedAt: ts} }, a)
 	for _, below := range []bool{true, false} {
 		n := f.addOrdered(func(ts time.Time) any { return &Removal{Member: g.member(), CreatedAt: ts} }, b, r1, below)
 		wantNotMember(t, f.resolve(), b)
