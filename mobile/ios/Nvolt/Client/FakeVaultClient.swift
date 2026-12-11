@@ -545,12 +545,19 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
             reason = "no other machine could open \(last.joined(separator: ", ")) any more (its secrets would become "
                 + "unreadable): grant another machine first, or retire it with `pqvolt machine rm --force` on a computer"
         }
+        else if !cannot.isEmpty {
+            // Q15 (full access required): same text as Go's removalPlanFor.
+            reason = "this device has no access to \(cannot.joined(separator: ", ")), so it cannot remove this machine: "
+                + "remove it from a device or computer with access to every environment it is in"
+        }
         let canRemove = reason.isEmpty
-        let rotateReason = canRemove && !cannot.isEmpty
-            ? "this device has no access to \(cannot.joined(separator: ", ")), so it cannot rotate the key there; "
-                + "remove without rotating, or from a machine with access" : ""
         return RemovalPlan(machineID: machineID, hostname: m.hostname, envs: envList, canRemove: canRemove, reason: reason,
-                           canRotate: canRemove && rotateReason.isEmpty, rotateReason: rotateReason, managed: true)
+                           canRotate: canRemove, rotateReason: "", managed: true)
+    }
+
+    /// Test seam (Q15): an environment this device holds no wrap in, with `machines` as holders.
+    func seedForeignEnv(_ repoID: String, project: String, env: String, machines: [String]) {
+        mu.withLock { wraps[EnvKey(repo: repoID, project: project, env: env)] = Dictionary(uniqueKeysWithValues: machines.map { ($0, "v2") }) }
     }
 
     func removeMachinePlan(_ repoID: String, machineID: String, selfID: String) async throws -> RemovalPlan {
@@ -563,7 +570,6 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         try await locked {
             let plan = try planLocked(repoID, machineID: machineID, selfID: identity.machineID)
             guard plan.canRemove else { throw VaultError("remove machine: \(plan.reason)") }
-            if rotate && !plan.canRotate { throw VaultError("remove machine: \(plan.rotateReason)") }
             let keys = plan.envs.map { EnvKey(repo: repoID, project: $0.project, env: $0.env) }
             if rotate, unlockReason == nil, let k = keys.first(where: { !unlocked.contains($0) }) {
                 throw VaultError("remove machine: classical key and sealer are required to unlock \(k.project)/\(k.env)")

@@ -204,6 +204,24 @@ final class AppGapsTests: XCTestCase {
         XCTAssertEqual(fake.promptCount, before)
     }
 
+    /// Q15 "Full access required": a machine in an environment this device cannot open is not
+    /// removable, with or without rotation; nothing changes.
+    func testRemoveRefusedWithoutAccessToEveryEnv() async {
+        let model = makeModel()
+        fake.seedForeignEnv(repo, project: "web", env: "lx", machines: [mac, srv])
+        await model.startRemoveMachine(repo, machineID: mac)
+        let plan = model.removalPlan
+        XCTAssertEqual(plan?.canRemove, false)
+        XCTAssertEqual(plan?.canRotate, false)
+        XCTAssertEqual(plan?.rotateReason, "")
+        XCTAssertEqual(plan?.reason, "this device has no access to web/lx, so it cannot remove this machine: "
+            + "remove it from a device or computer with access to every environment it is in")
+        for rotate in [true, false] {
+            await model.confirmRemoveMachine(repo, rotate: rotate)
+        }
+        XCTAssertTrue(fake.removeCalls.isEmpty, "nothing is removed")
+    }
+
     func testRemoveOwnMachineIsRefusedInThePlan() async {
         let model = makeModel()
         await model.startRemoveMachine(repo, machineID: FakeVaultClient.seededMachineID)
@@ -236,11 +254,11 @@ final class AppGapsTests: XCTestCase {
     }
 
     func testRemovalPlanDecodesGoJSON() throws {
-        let json = #"{"machine_id":"x1","hostname":"h","envs":[{"project":"demo","env":"prod","label":"demo/prod","last_holder":false,"can_rotate":false}],"can_remove":true,"reason":"","can_rotate":false,"rotate_reason":"no access to demo/prod","managed":true}"#
+        let json = #"{"machine_id":"x1","hostname":"h","envs":[{"project":"demo","env":"prod","label":"demo/prod","last_holder":false,"can_rotate":false}],"can_remove":true,"reason":"","can_rotate":false,"rotate_reason":"","managed":true}"#
         let p = try JSONDecoder().decode(RemovalPlan.self, from: Data(json.utf8))
         XCTAssertEqual(p.envs.first?.label, "demo/prod")
         XCTAssertFalse(p.canRotate)
-        XCTAssertEqual(p.rotateReason, "no access to demo/prod")
+        XCTAssertEqual(p.rotateReason, "")
         XCTAssertTrue(p.managed)
     }
 

@@ -161,7 +161,7 @@ fun MachinesScreen(state: AppState, s: Screen.Machines) {
 
 @Composable
 private fun RemoveMachineDialog(state: AppState, s: Screen.Machines, plan: RemovalPlan, rotate: Boolean, setRotate: (Boolean) -> Unit) {
-    val rotating = rotate && plan.canRotate
+    val rotating = rotate
     AlertDialog(
         onDismissRequest = { state.cancelRemoveMachine() },
         title = { Text("Remove ${plan.machineId}?") },
@@ -175,14 +175,13 @@ private fun RemoveMachineDialog(state: AppState, s: Screen.Machines, plan: Remov
                     if (plan.envs.isNotEmpty()) {
                         Row(
                             Modifier.fillMaxWidth()
-                                .toggleable(value = rotating, enabled = plan.canRotate, role = Role.Switch, onValueChange = setRotate)
+                                .toggleable(value = rotating, role = Role.Switch, onValueChange = setRotate)
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("Rotate the keys (recommended)", Modifier.weight(1f))
-                            Switch(checked = rotating, onCheckedChange = null, enabled = plan.canRotate)
+                            Switch(checked = rotating, onCheckedChange = null)
                         }
-                        if (!plan.canRotate) Text(plan.rotateReason, style = MaterialTheme.typography.bodySmall)
                     }
                     Text(
                         removeText(plan, rotating),
