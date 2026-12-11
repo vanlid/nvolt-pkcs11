@@ -90,7 +90,7 @@ func TestPolicySignedOptIn(t *testing.T) {
 				t.Fatalf("VerifyAll: %+v", p)
 			}
 		}
-		if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "API_KEY=s3cret") {
+		if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "API_KEY='s3cret'") {
 			t.Fatalf("pull after opt-in: %v\n%s", err, out)
 		}
 	})

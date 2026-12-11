@@ -40,7 +40,7 @@ func TestGrantSignedVouchesNewMachine(t *testing.T) {
 		f.assertClean()
 		f.as(f.other)
 		out, err = f.pullOut("prod")
-		if err != nil || !strings.Contains(out, "API_KEY=s3cret") {
+		if err != nil || !strings.Contains(out, "API_KEY='s3cret'") {
 			t.Fatalf("other cannot pull: %v\n%s", err, out)
 		}
 	})

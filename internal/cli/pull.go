@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/git"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/dotenv"
 	"github.com/spf13/cobra"
 )
 
@@ -183,8 +183,19 @@ func runPull(environment string, projects []string, write bool) error {
 
 	ui.Success("%s", fmt.Sprintf("Decrypted %d secrets from environment '%s'", len(allSecrets), ui.Cyan(environment)))
 
-	// Format output
-	output := vault.FormatEnvOutput(allSecrets)
+	// Key names that are no .env key name (a hostile or old file name such
+	// as "X$(cmd)") are left out with a warning, never written (review rc1
+	// M7). Values are single-quoted by the shared formatter: safe to source.
+	for k := range allSecrets {
+		if !dotenv.ValidKey(k) {
+			ui.Warning("%s", fmt.Sprintf("Skipping secret %q: not a valid .env key name (letters, digits, '_', '.', '-')", k))
+			delete(allSecrets, k)
+		}
+	}
+	output, err := vault.FormatEnvOutput(allSecrets)
+	if err != nil {
+		return err
+	}
 
 	if write {
 		// Write to .env file
@@ -192,27 +203,15 @@ func runPull(environment string, projects []string, write bool) error {
 		if environment != "default" {
 			envFile = fmt.Sprintf(".env.%s", environment)
 		}
-
 		err := os.WriteFile(envFile, []byte(output), 0o600) // secrets: owner only (review 25.4 B-L4)
 		if err != nil {
 			return fmt.Errorf("failed to write .env file: %w", err)
 		}
-
 		ui.Success("%s", fmt.Sprintf("Written to %s", ui.Cyan(envFile)))
 	} else {
-		// Print to stdout
+		// Print to stdout, in the same format as --write.
 		ui.Section("Secrets:")
-
-		// Sort keys for consistent output
-		keys := make([]string, 0, len(allSecrets))
-		for k := range allSecrets {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		for _, key := range keys {
-			fmt.Printf("%s=%s\n", key, allSecrets[key])
-		}
+		fmt.Print(output)
 	}
 
 	return nil

@@ -85,7 +85,7 @@ func TestVerifyFixRepairsMergedSecret(t *testing.T) {
 		t.Fatalf("output:\n%s", out)
 	}
 	out, err = f.pullOut("prod")
-	if err != nil || !strings.Contains(out, "NEW=1") || !strings.Contains(out, "API_KEY=s3cret") {
+	if err != nil || !strings.Contains(out, "NEW='1'") || !strings.Contains(out, "API_KEY='s3cret'") {
 		t.Fatalf("pull after the repair: %v\n%s", err, out)
 	}
 	f.assertClean()

@@ -176,5 +176,5 @@ func (c *Client) ExportDotEnv(repoID, project, environment string) (string, erro
 	if len(out) == 0 {
 		return "", fmt.Errorf("no secrets in %s", environment)
 	}
-	return dotenv.Format(out), nil
+	return dotenv.Format(out)
 }

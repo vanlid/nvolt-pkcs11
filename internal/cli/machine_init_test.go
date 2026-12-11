@@ -157,7 +157,7 @@ func TestP256MachineCLIFlow(t *testing.T) {
 		t.Fatalf("own wrap version %d, want 2", v)
 	}
 	out, err := captureStdout(func() error { return runPull("default", nil, false) })
-	if err != nil || !strings.Contains(out, "A=1") {
+	if err != nil || !strings.Contains(out, "A='1'") {
 		t.Fatalf("pull: %v\n%s", err, out)
 	}
 	mk := selfKey(t, f, "default")
@@ -190,7 +190,7 @@ func TestP256MachineCLIFlow(t *testing.T) {
 		t.Fatal("rotated key not wrapped for the other machines")
 	}
 	out, err = captureStdout(func() error { return runPull("default", nil, false) })
-	if err != nil || !strings.Contains(out, "A=1") {
+	if err != nil || !strings.Contains(out, "A='1'") {
 		t.Fatalf("pull after rotate: %v\n%s", err, out)
 	}
 }
@@ -250,7 +250,7 @@ func TestPullV1DoesNotUnsealPQKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := captureStdout(func() error { return runPull("prod", nil, false) })
-	if err != nil || !strings.Contains(out, "FOO=bar-prod") {
+	if err != nil || !strings.Contains(out, "FOO='bar-prod'") {
 		t.Fatalf("v1 pull with an unavailable pq sealer: %v\n%s", err, out)
 	}
 }

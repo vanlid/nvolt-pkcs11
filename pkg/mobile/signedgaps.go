@@ -459,5 +459,5 @@ func (c *Client) exportDotEnvSigned(sr *signedRepo, repoID, project, env string)
 	if err := sr.commit(); err != nil {
 		return "", err
 	}
-	return dotenv.Format(out), nil
+	return dotenv.Format(out)
 }

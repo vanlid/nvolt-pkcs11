@@ -111,7 +111,7 @@ func TestSharedIdentityRotationAdoptedOnPull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pull on A: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "FOO=bar-prod") || !strings.Contains(out, "took it over") || !strings.Contains(out, "a newer post-quantum key") {
+	if !strings.Contains(out, "FOO='bar-prod'") || !strings.Contains(out, "took it over") || !strings.Contains(out, "a newer post-quantum key") {
 		t.Fatalf("pull output:\n%s", out)
 	}
 	mi, _ = vault.LoadMachineInfo()

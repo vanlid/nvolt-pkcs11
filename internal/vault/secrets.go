@@ -470,7 +470,8 @@ func spkiEqual(a, b string) bool {
 }
 
 // FormatEnvOutput formats secrets as .env format, sorted by key (the shared
-// writer, pkg/core/dotenv, also used by the apps' .env export).
-func FormatEnvOutput(secrets map[string]string) string {
+// writer, pkg/core/dotenv, also used by the apps' .env export): values
+// single-quoted, safe to source; a key that is no .env key name is refused.
+func FormatEnvOutput(secrets map[string]string) (string, error) {
 	return dotenv.Format(secrets)
 }

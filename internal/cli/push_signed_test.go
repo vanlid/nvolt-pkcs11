@@ -61,7 +61,7 @@ func TestPushSignedSecretVerifies(t *testing.T) {
 		}
 		f.assertClean()
 		out, err := f.pullOut("prod")
-		if err != nil || !strings.Contains(out, "NEW=1") || !strings.Contains(out, "API_KEY=s3cret") {
+		if err != nil || !strings.Contains(out, "NEW='1'") || !strings.Contains(out, "API_KEY='s3cret'") {
 			t.Fatalf("pull: %v\n%s", err, out)
 		}
 		if org {
@@ -87,7 +87,7 @@ func TestPushSignedNewEnv(t *testing.T) {
 		}
 		f.assertClean()
 		out, err := f.pullOut("staging")
-		if err != nil || !strings.Contains(out, "S=1") {
+		if err != nil || !strings.Contains(out, "S='1'") {
 			t.Fatalf("pull: %v\n%s", err, out)
 		}
 	})

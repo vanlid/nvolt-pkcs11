@@ -34,7 +34,7 @@ func TestRotateSignedHandover(t *testing.T) {
 		f.assertClean()
 		f.as(f.other)
 		out, err := f.pullOut("prod")
-		if err != nil || !strings.Contains(out, "API_KEY=s3cret") {
+		if err != nil || !strings.Contains(out, "API_KEY='s3cret'") {
 			t.Fatalf("other pull after rotate: %v\n%s", err, out)
 		}
 		if chain := f.trustStore().Envs[f.plp("prod")]; len(chain) != 2 {
@@ -143,7 +143,7 @@ func TestSyncRotateSigned(t *testing.T) {
 			}
 		}
 		f.as(f.other)
-		if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "A=1") {
+		if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "A='1'") {
 			t.Fatalf("other pull: %v\n%s", err, out)
 		}
 	})

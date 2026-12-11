@@ -80,10 +80,12 @@ func TestImportDotEnvMatchesCLIParser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != vault.FormatEnvOutput(cli) || out != dotenv.Format(got) {
+	cliOut, err1 := vault.FormatEnvOutput(cli)
+	appOut, err2 := dotenv.Format(got)
+	if err1 != nil || err2 != nil || out != cliOut || out != appOut {
 		t.Fatalf("export\n%s", out)
 	}
-	if !strings.HasPrefix(out, "API_KEY=v2\nDB_URL=postgres://u:p@h/db\nDUP=second\nEMPTY=\nHASH=\"a # stays\"\n") {
+	if !strings.HasPrefix(out, "API_KEY='v2'\nDB_URL='postgres://u:p@h/db'\nDUP='second'\nEMPTY=''\nHASH='a # stays'\n") {
 		t.Fatalf("export order/format\n%s", out)
 	}
 }
@@ -119,8 +121,8 @@ func TestDotEnvRefusalsWriteNothing(t *testing.T) {
 		{"# only a comment\n\n", "no KEY=VALUE"},
 		{"GOOD=1\nsupersecret\n", "line 2"},
 		{"=supersecret", "empty key at line 1"},
-		{"GOOD=1\n9BAD=supersecret", "key number 2"},
-		{"my secret=supersecret", "key number 1"},
+		{"GOOD=1\n9BAD=supersecret", "invalid key name at line 2"},
+		{"my secret=supersecret", "invalid key name at line 1"},
 	} {
 		_, perr := e.phone.PreviewDotEnv(e.phID, "demo", "default", tc.text)
 		ierr := e.phone.ImportDotEnv(e.phID, "demo", "default", tc.text)
