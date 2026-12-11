@@ -77,6 +77,7 @@ struct SettingsView: View {
                 Text("Reads the code from `pqvolt mobile link --repo <owner/repo> [--with-token]`. "
                     + "You confirm the repo, and whether a token is stored, before anything is saved.")
             }
+            AppLockSection()
             Section("About") {
                 Text(verbatim: About.attribution)
                     .accessibilityIdentifier("aboutAttribution")
@@ -99,5 +100,27 @@ struct SettingsView: View {
         let short = info["CFBundleShortVersionString"] as? String ?? "?"
         let build = info["CFBundleVersion"] as? String ?? "?"
         return "\(short) (\(build))"
+    }
+}
+
+/// Settings > Lock app with Face ID (rc1 A11): off by default; turning it on
+/// asks once first.
+struct AppLockSection: View {
+    @Environment(AppLock.self) private var appLock
+
+    var body: some View {
+        Section {
+            Toggle(AppLockText.toggle, isOn: Binding(get: { appLock.enabled },
+                                                     set: { on in Task { await appLock.setEnabled(on) } }))
+                .disabled(appLock.prompting)
+                .accessibilityIdentifier("appLockToggle")
+            if let msg = appLock.settingMessage {
+                Text(msg).foregroundStyle(.red).accessibilityIdentifier("appLockMessage")
+            }
+        } header: {
+            Text("App lock")
+        } footer: {
+            Text(AppLockText.footer)
+        }
     }
 }

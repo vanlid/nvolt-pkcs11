@@ -3,6 +3,7 @@ package dev.vanlid.pqvolt.hw
 import android.os.Handler
 import android.os.Looper
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -47,9 +48,20 @@ class Biometric(
         prompt(title, null) { Unit }
     }
 
+    /**
+     * The app lock (rc1 A11): the same prompt, with the system's own screen-lock (PIN/pattern/password)
+     * fallback, so a phone whose fingerprints are gone or locked out never locks the user out of the app. It
+     * guards no key: vault unlocks stay BIOMETRIC_STRONG with a CryptoObject. Blocks (never on the main
+     * thread); throws [BiometricFailure] on cancel or failure.
+     */
+    fun confirmDeviceOwner(title: String) {
+        prompt(title, null, deviceCredential = true) { Unit }
+    }
+
     private fun <T : Any> prompt(
         title: String,
         crypto: BiometricPrompt.CryptoObject?,
+        deviceCredential: Boolean = false,
         onSuccess: (BiometricPrompt.AuthenticationResult) -> T?,
     ): T {
         check(Looper.myLooper() != Looper.getMainLooper()) {
@@ -87,8 +99,15 @@ class Biometric(
                 }
                 val info = BiometricPrompt.PromptInfo.Builder()
                     .setTitle(title)
-                    .setAllowedAuthenticators(BIOMETRIC_STRONG)
-                    .setNegativeButtonText("Cancel")
+                    .apply {
+                        if (deviceCredential) {
+                            // No negative button with DEVICE_CREDENTIAL: the system shows "Use PIN" instead.
+                            setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
+                        } else {
+                            setAllowedAuthenticators(BIOMETRIC_STRONG)
+                            setNegativeButtonText("Cancel")
+                        }
+                    }
                     .build()
                 prompt.set(
                     BiometricPrompt(activity, activity.mainExecutor, callback).also {

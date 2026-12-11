@@ -3,6 +3,7 @@ package dev.vanlid.pqvolt
 import android.app.Application
 import androidx.annotation.VisibleForTesting
 import androidx.fragment.app.FragmentActivity
+import dev.vanlid.pqvolt.hw.Biometric
 import dev.vanlid.pqvolt.hw.PackageInstallerApkInstaller
 import dev.vanlid.pqvolt.hw.StrongBoxHostTokenStore
 import dev.vanlid.pqvolt.hw.StrongBoxTokenStore
@@ -47,6 +48,12 @@ class NvoltApplication : Application() {
                 installer = PackageInstallerApkInstaller(this),
                 channels = PrefsUpdateChannelStore(this),
                 isDev = AppIdentity.fromBuildConfig().isDev,
+                main = Dispatchers.Main.immediate,
+                io = Dispatchers.IO,
+            ),
+            appLock = AppLock(
+                store = PrefsAppLockStore(this),
+                auth = { title -> Biometric({ host?.get() }).confirmDeviceOwner(title) },
                 main = Dispatchers.Main.immediate,
                 io = Dispatchers.IO,
             ),

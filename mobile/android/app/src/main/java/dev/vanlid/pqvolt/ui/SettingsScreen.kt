@@ -20,6 +20,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.testTag
+import dev.vanlid.pqvolt.AppLock
+import dev.vanlid.pqvolt.AppLockText
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.BuildConfig
 import dev.vanlid.pqvolt.Screen
@@ -74,6 +78,8 @@ fun SettingsScreen(state: AppState) {
         )
         state.fingerprint?.let { Text("This phone's key: $it", Modifier.padding(top = 16.dp)) }
 
+        AppLockSetting(state.appLock)
+
         Text("About", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 24.dp))
         Text(ABOUT_TEXT, Modifier.padding(vertical = 4.dp))
         Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodySmall)
@@ -84,4 +90,23 @@ fun SettingsScreen(state: AppState) {
         Text("Questions and issues: open an issue there.", style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = { state.open(Screen.License) }) { Text("License") }
     }
+}
+
+const val APP_LOCK_TAG = "appLockSwitch"
+
+/** Settings > Lock app with fingerprint (rc1 A11): off by default; turning it on asks once first. */
+@Composable
+private fun AppLockSetting(lock: AppLock) {
+    Text("App lock", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 24.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(AppLockText.TOGGLE, Modifier.weight(1f))
+        Switch(
+            checked = lock.enabled,
+            onCheckedChange = { lock.setLockEnabled(it) },
+            enabled = !lock.prompting,
+            modifier = Modifier.testTag(APP_LOCK_TAG),
+        )
+    }
+    lock.settingMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Text(AppLockText.FOOTER, style = MaterialTheme.typography.bodySmall)
 }

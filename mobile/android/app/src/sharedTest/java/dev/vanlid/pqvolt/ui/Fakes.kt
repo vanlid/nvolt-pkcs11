@@ -1,5 +1,6 @@
 package dev.vanlid.pqvolt.ui
 
+import dev.vanlid.pqvolt.AppLock
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.UpdateState
 import dev.vanlid.pqvolt.vault.BlobStore
@@ -544,6 +545,8 @@ class Harness(
     val hostTokens: MemHostTokenStore = MemHostTokenStore(),
     /** Settings > Check for updates; null = the unavailable default (UpdateFakes.kt has the fakes). */
     updates: UpdateState? = null,
+    /** Settings > Lock app (rc1 A11); null = off (AppLock.disabled). */
+    appLock: AppLock? = null,
 ) {
     val tokensSeen = mutableListOf<String>()
     val state = AppState(
@@ -557,6 +560,7 @@ class Harness(
         main = Dispatchers.Unconfined,
         io = io,
         updates = updates ?: UpdateState.unavailable(Dispatchers.Unconfined, io),
+        appLock = appLock ?: AppLock.disabled(Dispatchers.Unconfined, io),
     ).also { it.start() }
 }
 
