@@ -27,7 +27,7 @@ func Clone(repoURL, targetPath string) error {
 	if err != nil {
 		return fmt.Errorf("git clone failed: %w\nOutput: %s", err, string(output))
 	}
-	return nil
+	return CheckNoLinks(targetPath)
 }
 
 // Pull fetches with the rewritten-history check (FetchChecked), rebases onto
@@ -41,6 +41,9 @@ func Pull(repoPath string) error {
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git pull failed: %w\nOutput: %s", err, string(output))
+	}
+	if err := CheckNoLinks(repoPath); err != nil {
+		return err
 	}
 	return MarkSeen(repoPath, head)
 }

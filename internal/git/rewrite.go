@@ -170,5 +170,8 @@ func AcceptRewrite(repoPath, expectRemote string) error {
 	if _, err := gitOut(repoPath, "clean", "-fdq"); err != nil {
 		return err
 	}
+	if err := CheckNoLinks(repoPath); err != nil {
+		return err
+	}
 	return MarkSeen(repoPath, expectRemote)
 }

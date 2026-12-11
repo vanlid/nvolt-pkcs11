@@ -196,5 +196,8 @@ func (c *Client) AcceptRewrite(repoID, expectRemote string) error {
 		return err
 	}
 	c.dropRepoKeys(r.ID)
+	if err := checkVaultArea(c.repoDir(r.ID)); err != nil {
+		return err
+	}
 	return setSeen(g, rem.Hash)
 }

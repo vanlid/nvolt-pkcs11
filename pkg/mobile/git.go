@@ -12,6 +12,7 @@ import (
 	git "github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 
@@ -30,7 +31,7 @@ func (c *Client) clone(repoURL, dir string) error {
 	if err != nil {
 		return fmt.Errorf("clone %s: %w", repoURL, gitErr(err, false, c.tokenLabel(repoURL)))
 	}
-	return nil
+	return checkVaultArea(dir)
 }
 
 // Sync fetches the remote and fast-forwards the clone. Local edits not yet
@@ -75,6 +76,10 @@ func (c *Client) DiscardLocal(repoID string) error {
 		return err
 	}
 	if err := g.wt.Clean(&git.CleanOptions{Dir: true}); err != nil {
+		return err
+	}
+	if err := checkVaultArea(c.repoDir(r.ID)); err != nil {
+		c.dropRepoKeys(r.ID)
 		return err
 	}
 	c.dropRepoKeys(r.ID)
@@ -196,12 +201,18 @@ func changedPaths(a, b *object.Commit) (all, existed map[string]bool, err error)
 
 // fileAt returns the content of p in commit c (ok=false if absent).
 func fileAt(c *object.Commit, p string) (data []byte, mode os.FileMode, ok bool, err error) {
+	if err := checkRepoPath(p); err != nil {
+		return nil, 0, false, err
+	}
 	f, err := c.File(p)
 	if errors.Is(err, object.ErrFileNotFound) {
 		return nil, 0, false, nil
 	}
 	if err != nil {
 		return nil, 0, false, err
+	}
+	if f.Mode == filemode.Symlink || f.Mode == filemode.Submodule {
+		return nil, 0, false, linkErr(p)
 	}
 	s, err := f.Contents()
 	if err != nil {
@@ -398,6 +409,9 @@ func (c *Client) syncPullGit(repoID string) (pulledOut []*object.Commit, err err
 	if err != nil {
 		return nil, err
 	}
+	if err := checkVaultArea(dir); err != nil {
+		return nil, err
+	}
 	rootBefore := projectRoot(dir) // before the remote's files are written
 	remC, err := c.checkedFetch(g)
 	if err != nil {
@@ -502,7 +516,10 @@ func (c *Client) syncPullGit(repoID string) (pulledOut []*object.Commit, err err
 		if local[p] {
 			continue // same content on both sides (checked above)
 		}
-		full := filepath.Join(dir, filepath.FromSlash(p))
+		full, err := safeRepoPath(dir, p)
+		if err != nil {
+			return nil, err
+		}
 		data, mode, ok, err := fileAt(remC, p)
 		if err != nil {
 			return nil, err
