@@ -331,8 +331,9 @@ func (s *Signed) signedHolders(env string, es *EnvState) (holders, unverified []
 	return holders, unverified, nil
 }
 
-// RewrapExisting wraps mk again for every machine with a verified wrap in env
-// and for by itself, after CheckTarget for all of them (all or nothing).
+// RewrapExisting wraps mk again for every member or pending member with a
+// verified wrap in env and for by itself, after CheckTarget for all of them
+// (all or nothing). Wraps of removed machines and non-members are left alone.
 func (s *Signed) RewrapExisting(env string, mk []byte, by Signer) ([]SignedWrite, error) {
 	if err := s.checkBy(by); err != nil {
 		return nil, err
@@ -341,9 +342,18 @@ func (s *Signed) RewrapExisting(env string, mk []byte, by Signer) ([]SignedWrite
 	if err != nil {
 		return nil, err
 	}
-	holders, _, err := s.signedHolders(env, es)
+	all, _, err := s.signedHolders(env, es)
 	if err != nil {
 		return nil, err
+	}
+	// Only members and pending members are wrapped for again: a removed
+	// machine's or a non-member's leftover wrap is left alone (as in
+	// rotation, review 25.4 A4); a rotation is what takes the key away.
+	var holders []string
+	for _, id := range all {
+		if st := s.State.StatusOf(id); st == members.StatusMember || st == members.StatusPending {
+			holders = append(holders, id)
+		}
 	}
 	targets, err := s.checkTargets(append(holders, by.MachineID))
 	if err != nil {

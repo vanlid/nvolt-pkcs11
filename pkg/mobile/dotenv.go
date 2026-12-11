@@ -160,6 +160,9 @@ func (c *Client) ExportDotEnv(repoID, project, environment string) (string, erro
 			continue
 		}
 		key := strings.TrimSuffix(e.Name(), secretSuffix)
+		if !keyName.MatchString(key) {
+			continue // a file name that is no key name cannot inject a line (review 25.4 C-N3)
+		}
 		enc, err := vault.LoadEncryptedSecret(paths(v), environment, key)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", key, err)

@@ -199,5 +199,8 @@ func (c *Client) AcceptRewrite(repoID, expectRemote string) error {
 	if err := checkVaultArea(c.repoDir(r.ID)); err != nil {
 		return err
 	}
-	return setSeen(g, rem.Hash)
+	if err := setSeen(g, rem.Hash); err != nil {
+		return err
+	}
+	return c.syncTrust(r.ID) // review 25.4 C-L4
 }

@@ -166,7 +166,9 @@ func AcceptRewrite(repoPath, expectRemote string) error {
 	if err := ResetHard(repoPath, expectRemote); err != nil {
 		return err
 	}
-	if _, err := gitOut(repoPath, "clean", "-fdq"); err != nil {
+	// keep an interrupted rotation's staged files: its recovery needs them
+	// (review 25.4 B-L6)
+	if _, err := gitOut(repoPath, "clean", "-fdq", "-e", "*.rotate-tmp"); err != nil {
 		return err
 	}
 	if err := CheckNoLinks(repoPath); err != nil {

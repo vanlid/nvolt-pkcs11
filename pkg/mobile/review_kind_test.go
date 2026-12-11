@@ -131,3 +131,11 @@ func TestRemoveMachineNoRotateNeedsDeviceKeys(t *testing.T) {
 		t.Fatalf("%d unseals, want 1", unseals.Load())
 	}
 }
+
+// Review 25.4 C-N5: format characters (bidi overrides, zero-width) are
+// dropped from a remote commit subject.
+func TestCommitSubjectDropsFormatChars(t *testing.T) {
+	if got := commitSubject("fix ‮gnp.exe​ done"); got != "fix gnp.exe done" {
+		t.Fatalf("%q", got)
+	}
+}

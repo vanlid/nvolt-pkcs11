@@ -187,7 +187,7 @@ func runPull(environment string, projects []string, write bool) error {
 			envFile = fmt.Sprintf(".env.%s", environment)
 		}
 
-		err := os.WriteFile(envFile, []byte(output), 0644)
+		err := os.WriteFile(envFile, []byte(output), 0o600) // secrets: owner only (review 25.4 B-L4)
 		if err != nil {
 			return fmt.Errorf("failed to write .env file: %w", err)
 		}

@@ -154,9 +154,13 @@ func linkVaultID(repo, flagID string) (string, error) {
 	}
 	pinned := ""
 	if tp, err := vault.TrustPath(trust.LocationKey(r, "", "")); err == nil {
-		if tr, err := trust.Load(tp); err == nil {
-			pinned = tr.Pinned()
+		tr, err := trust.Load(tp)
+		if err != nil {
+			// never send a link without the vault ID because the trust
+			// file did not load (review 25.4 B-nit)
+			return "", err
 		}
+		pinned = tr.Pinned()
 	}
 	flagID = strings.TrimSpace(flagID)
 	if flagID == "" {

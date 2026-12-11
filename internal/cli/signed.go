@@ -278,6 +278,11 @@ func openSignedWith(vaultPath, project, flagID string) (*signedCtx, error) {
 	if err != nil {
 		return nil, err
 	}
+	// --vault-id names the vault a script expects: also when this machine
+	// pinned one already (review 25.4 B-L2)
+	if want := strings.TrimSpace(flagID); want != "" && want != sv.VaultID {
+		return nil, members.VaultIDMismatch(want, sv.VaultID)
+	}
 	sc := &signedCtx{sv: sv, trustPath: tp, vaultPath: vaultPath, keys: newMachineKeys()}
 	if confirmed {
 		// After an opt-in by another machine this one is a pending member:

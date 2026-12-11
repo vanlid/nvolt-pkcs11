@@ -71,3 +71,16 @@ func TestPinSurvivesRemoteAdded(t *testing.T) {
 		t.Fatalf("downgrade after the location change: %v", err)
 	}
 }
+
+// Review 25.4 B-L2: --vault-id is compared also when this machine already
+// pinned the vault.
+func TestVaultIDFlagComparedWhenPinned(t *testing.T) {
+	f := newSignedFixture(t, false)
+	if _, err := openSignedWith(f.vaultPath(), "", f.vaultID); err != nil {
+		t.Fatal(err)
+	}
+	other := "pqv1-" + strings.Repeat("a", len(f.vaultID)-len("pqv1-"))
+	if _, err := openSignedWith(f.vaultPath(), "", other); !errors.Is(err, members.ErrVaultIDMismatch) {
+		t.Fatalf("other --vault-id on a pinned vault: %v", err)
+	}
+}

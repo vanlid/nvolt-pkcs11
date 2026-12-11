@@ -84,9 +84,12 @@ func (c *Client) DiscardLocal(repoID string) error {
 	}
 	c.dropRepoKeys(r.ID)
 	if rem != nil {
-		return setSeen(g, rem.Hash)
+		if err := setSeen(g, rem.Hash); err != nil {
+			return err
+		}
 	}
-	return nil
+	// what the new tree teaches the trust store (review 25.4 C-L4)
+	return c.syncTrust(r.ID)
 }
 
 // Push commits every local change (Put/Delete/Grant) with message and pushes
