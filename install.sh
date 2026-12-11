@@ -88,9 +88,11 @@ asset_name() {
     echo "$name"
 }
 
+# Downloads are https only (also after redirects) and fail closed: a curl or
+# wget error (404, TLS, a connection cut halfway) is a failed download.
 fetch() {
     if command -v curl > /dev/null 2>&1; then
-        curl -fsSL "$1" -o "$2"
+        curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$1" -o "$2"
     elif command -v wget > /dev/null 2>&1; then
         wget -q "$1" -O "$2"
     else
@@ -101,9 +103,19 @@ fetch() {
 # http_get URL FILE: download URL to FILE and print the HTTP status code
 # ("000" when the request itself failed). wget cannot report the code, so
 # any server error is reported as 404 there (it only enables the fallback).
+# A transfer that curl reports as failed (exit status other than 0, e.g. 18
+# for a body shorter than its Content-Length) is "000" whatever the status
+# line said, so a truncated download is never installed.
 http_get() {
     if command -v curl > /dev/null 2>&1; then
-        curl -sSL -o "$2" -w '%{http_code}' "$1" || true
+        local code rc
+        rc=0
+        code=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSL -o "$2" -w '%{http_code}' "$1") || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            echo "000"
+        else
+            echo "$code"
+        fi
     elif command -v wget > /dev/null 2>&1; then
         if wget -q "$1" -O "$2"; then
             echo "200"
@@ -145,14 +157,14 @@ download_binary() {
     error "Failed to download binary: no pqvolt or nvolt asset for ${1}-${2} in this release"
 }
 
-# Verify checksum (optional, if SHA256SUMS is available)
+# Verify the binary against the release's SHA256SUMS. Fails closed: no
+# SHA256SUMS, no line for the asset, no sha256 tool or a mismatch all stop the
+# install (a truncated download fails here too).
 verify_checksum() {
     local binary_file="$1"
 
-    fetch "${BASE_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS" 2>/dev/null || {
-        warn "Could not download checksums file, skipping verification"
-        return 0
-    }
+    fetch "${BASE_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS" 2>/dev/null ||
+        error "Could not download SHA256SUMS: the download cannot be verified, not installing"
 
     # Exact file-name match: a prefix match would also pick up the
     # -tpm-static / -no-pkcs11-static lines for the same os/arch.
@@ -169,7 +181,7 @@ verify_checksum() {
         info "Verifying checksum..."
         (cd "$TMP_DIR" && echo "$line" | shasum -a 256 -c - >&2) || error "Checksum verification failed"
     else
-        warn "sha256sum/shasum not found, skipping checksum verification"
+        error "sha256sum/shasum not found: cannot verify the download, not installing"
     fi
 }
 
@@ -201,8 +213,9 @@ install_binary() {
     else
         info "Installing to ${install_path}..."
     fi
-    as_installer mv "$src" "$install_path" || error "Failed to install binary"
-    as_installer chmod +x "$install_path" || error "Failed to make binary executable"
+    # install(1), not mv: with sudo the binary is then owned by root, not by
+    # the user who downloaded it (user-level malware could replace it).
+    as_installer install -m 0755 "$src" "$install_path" || error "Failed to install binary"
 
     # `nvolt` alias. Replaces an older nvolt binary at the same place.
     if [ "$MAKE_ALIAS" != 1 ]; then
