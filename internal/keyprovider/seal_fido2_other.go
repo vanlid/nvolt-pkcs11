@@ -37,3 +37,6 @@ func NewFIDO2Sealer(_ string) (seal.Sealer, error) { return nil, fido2Unavailabl
 func NewFIDO2SealerWithCredential(_ string, _ []byte) (seal.Sealer, error) {
 	return nil, fido2Unavailable()
 }
+
+// FIDO2PINAskedByWindows: never in this build (no fido2 sealer at all).
+func FIDO2PINAskedByWindows() bool { return false }

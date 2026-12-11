@@ -1,4 +1,4 @@
-//go:build darwin || (linux && pkcs11)
+//go:build darwin || (linux && pkcs11) || windows
 
 package keyprovider
 
@@ -7,13 +7,16 @@ package keyprovider
 // machine without libfido2 only loses the fido2 sealer. Linux needs the
 // pkcs11 build (the release pqvolt-linux-<arch> binaries): purego makes a
 // binary dynamically linked, and the no-pkcs11 static Linux build must stay
-// static. The device logic is in seal_fido2_ctap.go; this file only calls
-// libfido2.
+// static. On Windows it is the opt-in direct path (rc1 C4: NVOLT_FIDO2_DIRECT=1
+// and an elevated process, seal_fido2_winpolicy.go); webauthn.dll stays the
+// default there. The device logic is in seal_fido2_ctap.go; this file only
+// calls libfido2. The loader per OS is seal_fido2_dl_{unix,windows}.go.
 
 import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -98,20 +101,20 @@ func loadLibfido2() (*libfido2, error) {
 func openLibfido2(candidates []string) (*libfido2, error) {
 	var tried []string
 	for _, c := range candidates {
-		if strings.Contains(c, "/") {
+		if filepath.IsAbs(c) {
 			if _, err := os.Stat(c); err != nil {
 				tried = append(tried, c+": not found")
 				continue
 			}
 		}
-		h, err := purego.Dlopen(c, purego.RTLD_NOW|purego.RTLD_LOCAL)
+		h, err := libfido2Dlopen(c)
 		if err != nil {
 			tried = append(tried, fmt.Sprintf("%s: %v", c, err))
 			continue
 		}
 		l, err := bindLibfido2(h)
 		if err != nil {
-			_ = purego.Dlclose(h)
+			_ = libfido2Dlclose(h)
 			return nil, libfido2Missing(fmt.Sprintf("%s: %v", c, err))
 		}
 		l.path = c
@@ -129,7 +132,7 @@ func openLibfido2(candidates []string) (*libfido2, error) {
 // old for the sealer (or not libfido2).
 func bindLibfido2(h uintptr) (*libfido2, error) {
 	for _, name := range libfido2Required {
-		if _, err := purego.Dlsym(h, name); err != nil {
+		if _, err := libfido2Dlsym(h, name); err != nil {
 			return nil, fmt.Errorf("missing %s (libfido2 1.5 or later is needed)", name)
 		}
 	}
@@ -349,19 +352,19 @@ func (d *libfido2Dev) GetAssertion(rpID string, credID, cdh, hmacSalt, pin []byt
 	return append([]byte(nil), unsafe.Slice(ptr, n)...), nil
 }
 
-// fido2Available reports whether the fido2 sealer can work here: nil when
-// libfido2 loads; else the error says what to install.
-func fido2Available() error {
+// libfido2Available reports whether the libfido2 path can work here: nil
+// when libfido2 loads; else the error says what to install.
+func libfido2Available() error {
 	_, err := loadLibfido2()
 	return err
 }
 
-// fido2AutoReady is whether --sealer auto may pick fido2 here: libfido2
-// loads, stdin is a terminal (the FIDO2 PIN is asked there; a
+// libfido2AutoReady is whether --sealer auto may pick fido2 on the libfido2
+// path: libfido2 loads, stdin is a terminal (the FIDO2 PIN is asked there; a
 // non-interactive upgrade keeps falling back as before item 29), and exactly
 // one FIDO2 key with a PIN is connected. In a test binary the device probe is
 // never run (realFIDO2Guard would panic): fido2 is not chosen.
-func fido2AutoReady() error {
+func libfido2AutoReady() error {
 	l, err := loadLibfido2()
 	if err != nil {
 		return err
@@ -378,21 +381,13 @@ func fido2AutoReady() error {
 
 func notifyStderr(msg string) { fmt.Fprintln(os.Stderr, msg) }
 
-// NewFIDO2Sealer returns the "fido2" sealer for machineID: AES-256-GCM under
-// a key derived from a YubiKey FIDO2 hmac-secret (WebAuthn PRF) output via
-// libfido2, byte-compatible with the Windows (webauthn.dll) sealer. It
-// loads libfido2 but touches no security key; the first Seal creates
-// exactly one non-resident credential (RP ID nvolt.local, user = machineID).
-func NewFIDO2Sealer(machineID string) (seal.Sealer, error) {
-	return NewFIDO2SealerWithCredential(machineID, nil)
-}
-
-// NewFIDO2SealerWithCredential is NewFIDO2Sealer reusing an existing
-// credential ID (see the Windows version for when that is allowed: only to
-// re-seal a blob that just unsealed in the same run; `machine upgrade
-// --force` recovery uses NewFIDO2Sealer). A nil credID behaves as
-// NewFIDO2Sealer.
-func NewFIDO2SealerWithCredential(machineID string, credID []byte) (seal.Sealer, error) {
+// newLibfido2Sealer is the "fido2" sealer for machineID via libfido2:
+// AES-256-GCM under a key derived from a YubiKey FIDO2 hmac-secret (WebAuthn
+// PRF) output, byte-compatible with the webauthn.dll sealer. It loads
+// libfido2 but touches no security key; the first Seal creates exactly one
+// non-resident credential (RP ID nvolt.local, user = machineID). credID: see
+// NewFIDO2SealerWithCredential.
+func newLibfido2Sealer(machineID string, credID []byte) (seal.Sealer, error) {
 	l, err := loadLibfido2()
 	if err != nil {
 		return nil, err

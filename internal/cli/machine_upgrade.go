@@ -86,7 +86,10 @@ Sealers (--sealer):
   fido2     YubiKey FIDO2 hmac-secret (WebAuthn PRF): Windows WebAuthn, or
             libfido2 on macOS/Linux (brew install libfido2 / apt install
             libfido2-1); a seed sealed on one OS opens on the others.
-            On macOS/Linux with a YubiKey PIV key, the first FIDO2 PIN
+            Windows: WebAuthn also when elevated; direct libfido2 only
+            with NVOLT_FIDO2_DIRECT=1 AND an elevated process (set
+            LIBFIDO2_PATH to fido2.dll); the opt-in alone is refused.
+            With libfido2 and a YubiKey PIV key, the first FIDO2 PIN
             prompt asks once whether the FIDO2 PIN equals the PIV PIN
             (default no); see 'pqvolt machine set-fido2-pin'
 

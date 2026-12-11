@@ -388,10 +388,10 @@ func TestFIDO2CTAPErrorMapping(t *testing.T) {
 }
 
 func TestLibfido2Candidates(t *testing.T) {
-	// The list is only used on darwin and linux (seal_fido2_libfido2.go is
-	// built there only) and is joined and checked with the host's
-	// path/filepath, so on Windows it has backslashes and "/opt/x" is not
-	// absolute: nothing to check there.
+	// The darwin/linux lists are joined and checked with the host's
+	// path/filepath, so on Windows they have backslashes and "/opt/x" is not
+	// absolute: nothing to check there (the Windows list is
+	// TestLibfido2CandidatesWindows, on every OS).
 	if runtime.GOOS == "windows" {
 		t.Skip("libfido2 candidates are for darwin/linux and use the host's path/filepath")
 	}
@@ -737,6 +737,7 @@ func TestProbeOneKeyWithPIN(t *testing.T) {
 // test binary (no panic, fido2 not chosen) on any OS but Windows.
 func TestFIDO2AutoReadyInTests(t *testing.T) {
 	t.Setenv("NVOLT_TEST_REAL_FIDO2", "")
+	t.Setenv(fido2DirectEnv, "") // Windows: the default webauthn.dll path
 	err := fido2AutoReady()
 	if runtime.GOOS == "windows" {
 		if err != nil {

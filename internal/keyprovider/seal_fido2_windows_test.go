@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // TestWebAuthnStructLayout pins the Go mirrors of webauthn.h structs to the
@@ -356,5 +358,53 @@ func TestWebAuthnDeriveVerifyOneDialog(t *testing.T) {
 	}
 	if c.lookup([]byte{9}, []byte{7}) != nil || c.lookup([]byte{6}, []byte{8}) != nil {
 		t.Error("hit for another salt or credential")
+	}
+}
+
+// TestWindowsFIDO2PathWiring (rc1 C4): the Windows entry points follow
+// windowsFIDO2Path. No device is touched: the default path builds nothing,
+// and the direct path stops at loading libfido2 (LIBFIDO2_PATH unset) or at
+// the elevation refusal, depending on how the test runs.
+func TestWindowsFIDO2PathWiring(t *testing.T) {
+	t.Setenv("NVOLT_TEST_REAL_FIDO2", "")
+	t.Setenv(libfido2EnvPath, "")
+	t.Setenv(fido2DirectEnv, "")
+	if err := fido2Available(); err != nil {
+		t.Errorf("default path: fido2Available = %v", err)
+	}
+	if err := fido2AutoReady(); err != nil {
+		t.Errorf("default path: fido2AutoReady = %v", err)
+	}
+	if !FIDO2PINAskedByWindows() {
+		t.Error("default path: the FIDO2 PIN must be Windows' (webauthn.dll)")
+	}
+
+	t.Setenv(fido2DirectEnv, "yes")
+	if err := fido2Available(); err == nil || !strings.Contains(err.Error(), fido2DirectEnv) {
+		t.Errorf("bad value: fido2Available = %v", err)
+	}
+	if _, err := NewFIDO2Sealer("m-test"); err == nil || !strings.Contains(err.Error(), fido2DirectEnv) {
+		t.Errorf("bad value: NewFIDO2Sealer = %v", err)
+	}
+	if !FIDO2PINAskedByWindows() {
+		t.Error("bad value: a refused setting must not turn the shared PIN on")
+	}
+
+	t.Setenv(fido2DirectEnv, "1")
+	_, err := NewFIDO2Sealer("m-test")
+	if windows.GetCurrentProcessToken().IsElevated() {
+		if err == nil || !strings.Contains(err.Error(), libfido2EnvPath) {
+			t.Errorf("opt-in, elevated, no LIBFIDO2_PATH: %v", err)
+		}
+		if FIDO2PINAskedByWindows() {
+			t.Error("opt-in, elevated: pqvolt asks the FIDO2 PIN (libfido2)")
+		}
+	} else {
+		if err == nil || !strings.Contains(err.Error(), "not elevated") {
+			t.Errorf("opt-in, not elevated: %v", err)
+		}
+		if !FIDO2PINAskedByWindows() {
+			t.Error("opt-in, not elevated: refused, the PIN stays Windows'")
+		}
 	}
 }
