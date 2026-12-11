@@ -19,6 +19,8 @@
     {"name": "pqvolt-linux-arm64", "kind": "cli", "platform": "linux-arm64", "variant": "plain", "sha256": "58c1fc3c4f9551b842c1d5b279ed975e91026dd13ffab0b81ec1f76c911e48ee", "size": 18},
     {"name": "pqvolt-linux-arm64-no-pkcs11-static", "kind": "cli", "platform": "linux-arm64", "variant": "no-pkcs11-static", "sha256": "f54b20f29753e876868d096b288a341a78b644e9ce7b747814e7df7d665ad151", "size": 35},
     {"name": "pqvolt-linux-arm64-tpm-static", "kind": "cli", "platform": "linux-arm64", "variant": "tpm-static", "sha256": "4a05289235364f501dfe928dbfaaa6b1d05e83df84a6c20568225b09fa4ccc0e", "size": 29},
+    {"name": "pqvolt-se-darwin-amd64", "kind": "helper", "platform": "darwin-amd64", "variant": "se", "sha256": "04bcf9aabf95f152e5ff3defd50943f889420edbe2357b4657f5b50dc06a562c", "size": 22},
+    {"name": "pqvolt-se-darwin-arm64", "kind": "helper", "platform": "darwin-arm64", "variant": "se", "sha256": "6c62f4fcb32c1e5842c0ae1fba3d39812c6841aacf28a260d66e5348b5a3d076", "size": 22},
     {"name": "pqvolt-windows-amd64.exe", "kind": "cli", "platform": "windows-amd64", "variant": "plain", "sha256": "0f344fdaf9d8efa85ac4327e65c9626e173c98808fb8c413a2b172a6bcac00b9", "size": 24},
     {"name": "pqvolt-windows-arm64.exe", "kind": "cli", "platform": "windows-arm64", "variant": "plain", "sha256": "9f1def2e7c1b02e3f65e3300c22413eaa78e6be7cb58515dd8c4a3e658334dfc", "size": 24},
     {"name": "wolfpkcs11-NOTICE.txt", "kind": "file", "sha256": "d16e26fe2ef958fd31a735ee0f5529703f68d5328c8035a5581d4515fd4cd20f", "size": 21},

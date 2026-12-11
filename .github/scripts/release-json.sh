@@ -39,6 +39,7 @@
 #   pqvolt-linux-<arch>-tpm-static              cli        linux-<arch> tpm-static
 #   nvolt-windows-<arch>.exe                    cli-alias  windows-<arch> plain
 #   wolfpkcs11-tpm-<os>-<arch>[-debug].<ext>    module     <os>-<arch>  tpm | tpm-debug
+#   pqvolt-se-darwin-<arch>                     helper     darwin-<arch> se
 #   pqvolt-android-unsigned.apk                 app        android      unsigned
 #   pqvolt-android.apk                          app        android      signed
 #   pqvolt-ios.ipa                              app        ios          unsigned
@@ -93,6 +94,8 @@ while IFS= read -r line || [ -n "$line" ]; do
     kind=cli-alias platform=windows-${BASH_REMATCH[1]} variant=plain
   elif [[ $name =~ ^wolfpkcs11-tpm-(linux|windows)-(amd64|arm64)(-debug)?\.(so|dll)$ ]]; then
     kind=module platform=${BASH_REMATCH[1]}-${BASH_REMATCH[2]} variant=tpm${BASH_REMATCH[3]}
+  elif [[ $name =~ ^pqvolt-se-(darwin)-(amd64|arm64)$ ]]; then
+    kind=helper platform=${BASH_REMATCH[1]}-${BASH_REMATCH[2]} variant=se
   elif [ "$name" = pqvolt-android-unsigned.apk ]; then
     kind=app platform=android variant=unsigned
   elif [ "$name" = pqvolt-android.apk ]; then

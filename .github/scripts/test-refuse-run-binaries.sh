@@ -38,7 +38,7 @@ apps="pqvolt-android-unsigned.apk pqvolt-ios.ipa smoke-linux-amd64 smoke-darwin-
 run_case "app and smoke artifacts only: ok" 0 FAKE_NAMES="$apps"
 if grep -qx "repos/pqvolt/pqvolt/actions/runs/42/artifacts?per_page=100" "$tmp/gh.log"; then ok "lists this run's artifacts"; else bad "artifact listing path"; fi
 run_case "no artifacts at all: ok" 0 FAKE_NAMES=""
-for n in pqvolt-linux-arm64-tpm-static pqvolt-linux-amd64 pqvolt-windows-arm64.exe pqvolt-darwin-arm64 \
+for n in pqvolt-linux-arm64-tpm-static pqvolt-linux-amd64 pqvolt-windows-arm64.exe pqvolt-darwin-arm64 pqvolt-se-darwin-arm64 \
   nvolt-windows-amd64.exe wolfpkcs11-tpm-linux-amd64.so wolfpkcs11-tpm-windows-arm64-debug.dll; do
   run_case "a $n artifact fails the run" 1 FAKE_NAMES="$apps $n"
 done

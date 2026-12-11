@@ -5,6 +5,7 @@
 # next to scripts/check-release-assets.sh). Every runnable asset about to be
 # published from BINDIR (files found by name at any depth):
 #   pqvolt-{linux,windows,darwin}-<arch>[...]  (CLI binaries, every variant)
+#   pqvolt-se-darwin-<arch>                     (macOS Secure Enclave helper)
 #   wolfpkcs11-tpm-<target>[-debug].{so,dll}    (standalone TPM modules)
 # must have exactly one smoke record SMOKEDIR/**/<name>.smoke written by
 # scripts/smoke-release.sh on its native runner, with result=pass and the
@@ -33,7 +34,7 @@ sha256() {
 assets=()
 while IFS= read -r -d '' f; do
 	case "$(basename "$f")" in
-	pqvolt-linux-* | pqvolt-darwin-* | pqvolt-windows-*) assets+=("$f") ;;
+	pqvolt-linux-* | pqvolt-darwin-* | pqvolt-windows-* | pqvolt-se-darwin-*) assets+=("$f") ;;
 	wolfpkcs11-tpm-*.so | wolfpkcs11-tpm-*.dll) assets+=("$f") ;;
 	esac
 done < <(find "$bindir" -type f -print0 | sort -z)

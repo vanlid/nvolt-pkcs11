@@ -26,13 +26,18 @@ const (
 	VariantPlain          = "plain"            // pqvolt-<os>-<arch>[.exe]: -tags pkcs11 (+ tpm_embed)
 	VariantNoPKCS11Static = "no-pkcs11-static" // pqvolt-linux-<arch>-no-pkcs11-static: no tags
 	VariantTPMStatic      = "tpm-static"       // pqvolt-linux-<arch>-tpm-static: -tags tpm_static
+	VariantSE             = "se"               // pqvolt-se-darwin-<arch> (KindHelper)
 )
 
 // Asset kinds in release.json.
 const (
-	KindCLI       = "cli"
-	KindCLIAlias  = "cli-alias"
-	KindModule    = "module"
+	KindCLI      = "cli"
+	KindCLIAlias = "cli-alias"
+	KindModule   = "module"
+	// KindHelper: the macOS Secure Enclave helper pqvolt-se-darwin-<arch>
+	// (tools/pqvolt-se), installed as pqvolt-se next to pqvolt. Variant
+	// VariantSE.
+	KindHelper    = "helper"
 	KindApp       = "app"
 	KindInstaller = "installer"
 	KindFile      = "file"
@@ -241,6 +246,24 @@ func (m *Manifest) CLIAsset(platform, variant string) (Asset, error) {
 	return Asset{}, fmt.Errorf("release %s lists more than one %s build for %s", m.Release, variant, platform)
 }
 
+// HelperAsset is the Secure Enclave helper for platform (darwin-<arch>):
+// found = false when the release lists none; two matches are an error.
+func (m *Manifest) HelperAsset(platform string) (a Asset, found bool, err error) {
+	var all []Asset
+	for _, x := range m.Assets {
+		if x.Kind == KindHelper && x.Platform == platform && x.Variant == VariantSE {
+			all = append(all, x)
+		}
+	}
+	switch len(all) {
+	case 0:
+		return Asset{}, false, nil
+	case 1:
+		return all[0], true, nil
+	}
+	return Asset{}, false, fmt.Errorf("release %s lists more than one Secure Enclave helper for %s", m.Release, platform)
+}
+
 // AppAsset is the app file for platform (android, ios) and variant
 // (signed, unsigned); two matches are an error.
 func (m *Manifest) AppAsset(platform, variant string) (Asset, error) {
@@ -264,6 +287,7 @@ var (
 	cliStaticRE = regexp.MustCompile(`^pqvolt-(linux)-(amd64|arm64)-(no-pkcs11-static|tpm-static)$`)
 	cliAliasRE  = regexp.MustCompile(`^nvolt-windows-(amd64|arm64)\.exe$`)
 	moduleRE    = regexp.MustCompile(`^wolfpkcs11-tpm-(linux|windows)-(amd64|arm64)(-debug)?\.(so|dll)$`)
+	helperRE    = regexp.MustCompile(`^pqvolt-se-(darwin)-(amd64|arm64)$`)
 )
 
 // ClassifyAsset is the kind, platform and variant of a release file by its
@@ -280,6 +304,9 @@ func ClassifyAsset(name string) (kind, platform, variant string) {
 	}
 	if m := moduleRE.FindStringSubmatch(name); m != nil {
 		return KindModule, m[1] + "-" + m[2], "tpm" + m[3]
+	}
+	if m := helperRE.FindStringSubmatch(name); m != nil {
+		return KindHelper, m[1] + "-" + m[2], VariantSE
 	}
 	switch name {
 	case "pqvolt-android-unsigned.apk":

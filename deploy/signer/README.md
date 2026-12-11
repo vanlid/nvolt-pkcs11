@@ -71,8 +71,8 @@ into pqvolt (`pkg/core/release/keys.go`).
      workflow for it (rc1 review H1): the commit must be on `develop`
      (`gh api repos/<repo>/compare/develop...<commit>` is `behind` or
      `identical`; a commit only on another branch, `dist` included, has no
-     develop build and is refused), and every `cli`, `cli-alias` and `module`
-     file the release lists is downloaded, must have the listed sha256 and
+     develop build and is refused), and every `cli`, `cli-alias`, `helper`
+     (`pqvolt-se-darwin-<arch>`) and `module` file the release lists is downloaded, must have the listed sha256 and
      size, and must be attested by the release workflow at
      `refs/heads/develop` at that commit (GitHub-hosted, exact-match check on
      gh's JSON). Any failure: REFUSED, nothing signed;

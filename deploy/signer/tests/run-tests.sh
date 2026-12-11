@@ -196,6 +196,7 @@ kind_of() {
   case $1 in
     pqvolt-linux-amd64) echo '"kind": "cli", "platform": "linux-amd64", "variant": "plain"' ;;
     wolfpkcs11-tpm-linux-amd64.so) echo '"kind": "module", "platform": "linux-amd64", "variant": "tpm"' ;;
+    pqvolt-se-darwin-arm64) echo '"kind": "helper", "platform": "darwin-arm64", "variant": "se"' ;;
     pqvolt-android-unsigned.apk) echo '"kind": "app", "platform": "android", "variant": "unsigned"' ;;
     *) echo '"kind": "file"' ;;
   esac
@@ -303,6 +304,24 @@ run_once || true
 check "no CLI binary listed at all: refused" refused_json v1.0.81
 promo v1.0.82; sed -i "s/\"commit\": \"$COMMIT\"/\"commit\": \"5b1e9b1\"/" "$(assets v1.0.82)/release-unsigned.json"; run_once || true
 check "short commit: refused" refused_json v1.0.82
+# U16: the macOS Secure Enclave helper is a develop build too.
+promo_se() {
+  reset; mkdir -p "$(dirname "$RKEY")"; pqvolt release-key generate --out "$RKEY" >/dev/null
+  mk_release "$1"; no_apk "$1"
+  printf 'se-helper-content\n' >"$(assets "$1")/pqvolt-se-darwin-arm64"
+  (cd "$(assets "$1")" && sha256sum pqvolt-linux-amd64 pqvolt-se-darwin-arm64 >SHA256SUMS)
+  mk_json "$1" "${1#v}"
+}
+promo_se v1.0.83; run_once || bad "signer exited non-zero"
+check "Secure Enclave helper of the develop build: signed" bash -c 'pqvolt release-key verify --key "$0" "$1/release.json" >/dev/null && jq -e "any(.assets[]; .name == \"pqvolt-se-darwin-arm64\" and .kind == \"helper\")" "$1/release.json" >/dev/null' "$RKEY" "$(assets v1.0.83)"
+check "  ... and its attestation was checked" grep -q "2 binaries/modules are the develop build" "$T/out.log"
+promo_se v1.0.84; touch "$MOCK_GH_DIR/attest.fail.pqvolt-se-darwin-arm64"; run_once || true
+check "unattested Secure Enclave helper: refused" refused_json v1.0.84
+promo_se v1.0.85; echo refs/tags/v1.0.85 >"$MOCK_GH_DIR/attest.ref.pqvolt-se-darwin-arm64"; run_once || true
+check "Secure Enclave helper built by the tag run: refused" refused_json v1.0.85
+promo_se v1.0.86; sed -i 's/{"name": "pqvolt-se-darwin-arm64", "kind": "helper", "platform": "darwin-arm64", "variant": "se"/{"name": "pqvolt-se-darwin-arm64", "kind": "file"/' "$(assets v1.0.86)/release-unsigned.json"
+run_once || true
+check "helper listed as kind file (dodging the check): pqvolt refuses to sign" bash -c 'test ! -e "$0/release.json" && grep -q "REFUSED v1.0.86" "$1"' "$(assets v1.0.86)" "$MOCK_CURL_LOG"
 
 echo "4. attestation verification failure"
 reset; mk_release v1.0.26; echo fail >"$MOCK_GH_DIR/attest.mode"

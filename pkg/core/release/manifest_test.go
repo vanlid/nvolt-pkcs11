@@ -192,3 +192,42 @@ func TestAddSignedAPK(t *testing.T) {
 		}
 	}
 }
+
+// The Secure Enclave helper (U16): pqvolt-se-darwin-<arch> is a helper of
+// darwin-<arch>, never a CLI binary; a release without one has none.
+func TestHelperAsset(t *testing.T) {
+	for name, want := range map[string][3]string{
+		"pqvolt-se-darwin-arm64":     {KindHelper, "darwin-arm64", VariantSE},
+		"pqvolt-se-darwin-amd64":     {KindHelper, "darwin-amd64", VariantSE},
+		"pqvolt-se-linux-amd64":      {KindFile, "", ""},
+		"pqvolt-se-darwin-arm64.exe": {KindFile, "", ""},
+		"pqvolt-se":                  {KindFile, "", ""},
+	} {
+		if k, p, v := ClassifyAsset(name); [3]string{k, p, v} != want {
+			t.Errorf("ClassifyAsset(%s) = %s %s %s, want %v", name, k, p, v, want)
+		}
+	}
+	m, err := ParseManifest(goldenManifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ok, err := m.HelperAsset("darwin-arm64")
+	if err != nil || !ok || a.Name != "pqvolt-se-darwin-arm64" || len(a.SHA256) != 64 {
+		t.Fatalf("HelperAsset(darwin-arm64) = %+v %v %v", a, ok, err)
+	}
+	if _, err := m.CLIAsset("darwin-arm64", VariantSE); err == nil {
+		t.Error("CLIAsset picked the helper")
+	}
+	if _, ok, err := m.HelperAsset("linux-amd64"); ok || err != nil {
+		t.Errorf("HelperAsset(linux-amd64) = %v %v, want none", ok, err)
+	}
+	// Listed as anything but a helper: refused when parsing.
+	g := string(goldenManifest(t))
+	bad := strings.Replace(g, `"name": "pqvolt-se-darwin-arm64", "kind": "helper"`, `"name": "pqvolt-se-darwin-arm64", "kind": "file"`, 1)
+	if bad == g {
+		t.Fatal("golden has no helper line")
+	}
+	if _, err := ParseManifest([]byte(bad)); err == nil {
+		t.Error("accepted pqvolt-se-darwin-arm64 listed as a plain file")
+	}
+}
