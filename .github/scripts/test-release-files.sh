@@ -43,6 +43,7 @@ check "install.sh is this tree's" cmp -s install.sh "$tmp/up1/install.sh"
 # shellcheck source=build/pkcs11/versions.env
 source build/pkcs11/versions.env
 check "NOTICE names the pinned wolfSSL" grep -q "wolfSSL     ${WOLFSSL_TAG} " "$tmp/up1/wolfpkcs11-NOTICE.txt"
+check "NOTICE names the pinned wolfSSL commit" grep -q "${WOLFSSL_COMMIT}" "$tmp/up1/wolfpkcs11-NOTICE.txt"
 
 names=$(awk '{print $2}' "$tmp/up1/SHA256SUMS")
 want=$(cd "$tmp/up1" && for f in *; do [ "$f" = SHA256SUMS ] || echo "$f"; done | LC_ALL=C sort)

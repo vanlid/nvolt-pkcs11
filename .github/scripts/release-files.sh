@@ -68,10 +68,10 @@ The standalone wolfpkcs11-tpm-<os>-<arch>.{so,dll} modules published here are
 self-contained PKCS#11 providers with wolfSSL and wolfTPM statically
 linked into wolfPKCS11 (TPM 2.0 backed; Windows uses the native TBS API).
 
-Components and pinned versions:
-  wolfSSL     ${WOLFSSL_TAG}      https://github.com/wolfSSL/wolfssl
-  wolfTPM     ${WOLFTPM_TAG}      https://github.com/wolfSSL/wolfTPM
-  wolfPKCS11  ${WOLFPKCS11_TAG}   https://github.com/wolfSSL/wolfPKCS11
+Components and pinned versions (tag and commit):
+  wolfSSL     ${WOLFSSL_TAG}      https://github.com/wolfSSL/wolfssl      ${WOLFSSL_COMMIT}
+  wolfTPM     ${WOLFTPM_TAG}      https://github.com/wolfSSL/wolfTPM      ${WOLFTPM_COMMIT}
+  wolfPKCS11  ${WOLFPKCS11_TAG}   https://github.com/wolfSSL/wolfPKCS11   ${WOLFPKCS11_COMMIT}
 
 License: GPLv2 (GNU General Public License, version 2). Each component is
 distributed under the terms of the GPLv2; see each upstream repository for
@@ -79,7 +79,7 @@ the full license text and COPYING file. (wolfSSL additionally offers
 commercial licensing.)
 
 Corresponding source / build recipe: these modules are reproducible from
-the pinned tags above with build/pkcs11/build-module.sh in the
+the pinned tags and commits above with build/pkcs11/build-module.sh in the
 pqvolt repository (pqvolt/pqvolt), which fetches each component at its tag and links
 them into the module.
 EOF

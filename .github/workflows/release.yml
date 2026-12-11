@@ -51,7 +51,12 @@ env:
   # llvm-mingw release used to cross-build the windows-arm64 embedded PKCS#11
   # module (clang-based mingw toolchain; ships its own aarch64-w64-mingw32-gcc
   # wrapper). Bump deliberately — this is the least-tested cross target.
+  # Pinned by sha256 too (M3 of the rc1 review): the asset
+  # llvm-mingw-<version>-ucrt-ubuntu-22.04-x86_64.tar.xz must have this digest
+  # (GitHub's asset digest, checked against a download 2026-12-11). A bump
+  # changes both lines.
   LLVM_MINGW_VERSION: "20260616"
+  LLVM_MINGW_SHA256: "534b92e067b22a6b4441f48ae9240a3341b17825d04d577eab0cf85c44b4deda"
 
 jobs:
   # Compute the build identity ONCE. Outputs:
@@ -309,8 +314,10 @@ jobs:
         run: |
           set -euo pipefail
           asset="llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64.tar.xz"
-          curl -fsSL -o /tmp/llvm-mingw.tar.xz \
+          curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/llvm-mingw.tar.xz \
             "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/${asset}"
+          # Fail closed: nothing is unpacked unless the download is the pinned file.
+          echo "${LLVM_MINGW_SHA256}  /tmp/llvm-mingw.tar.xz" | sha256sum -c -
           sudo tar -xJf /tmp/llvm-mingw.tar.xz -C /opt
           echo "/opt/llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64/bin" >> "$GITHUB_PATH"
 

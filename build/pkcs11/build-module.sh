@@ -27,15 +27,22 @@ set -euo pipefail
 # These are the fallback defaults used if build/pkcs11/versions.env is
 # missing; when present, versions.env is sourced below and its values win.
 # A version bump is then a one-line change to versions.env instead of here.
+# Each tag is pinned by its commit too (M2 of the rc1 review): a clone whose
+# HEAD is not that commit stops the build (clone-pinned.sh).
 WOLFSSL_TAG=v5.9.4-stable
+WOLFSSL_COMMIT=3c5eead44904df64e6a5a1f4ebdce377d35a849a
 WOLFTPM_TAG=v4.2.0
+WOLFTPM_COMMIT=c3c0621333f6bf8795eace065b3903d54289adc8
 WOLFPKCS11_TAG=v2.2.0-stable
+WOLFPKCS11_COMMIT=dbf5bd478d08c6bb783e4b9f93820087a91b6aab
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 if [[ -f "$SCRIPT_DIR/versions.env" ]]; then
   # shellcheck source=build/pkcs11/versions.env
   source "$SCRIPT_DIR/versions.env"
 fi
+# shellcheck source=build/pkcs11/clone-pinned.sh
+source "$SCRIPT_DIR/clone-pinned.sh"
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 OUTPUT_PATH=${1:-${OUTPUT_PATH:-"$REPO_ROOT/internal/pkcs11/dist/module.bin"}}
@@ -395,7 +402,7 @@ EOF
   }
 
   log "wolfSSL $WOLFSSL_TAG (static, cmake cross -> $TRIPLE)"
-  git clone --depth 1 --branch "$WOLFSSL_TAG" https://github.com/wolfSSL/wolfssl.git "$WORK/wolfssl"
+  clone_pinned wolfSSL https://github.com/wolfSSL/wolfssl.git "$WOLFSSL_TAG" "$WOLFSSL_COMMIT" "$WORK/wolfssl"
   # -DHAVE_GETPID=OFF pre-seeds the cache entry that wolfSSL >= 5.9.4's
   # check_symbol_exists(getpid "unistd.h") would set (mingw's unistd.h declares
   # it). With it ON, options.h gets HAVE_GETPID and random.c calls getpid() for
@@ -414,7 +421,7 @@ EOF
   cmake --install "$WORK/wolfssl/build" >&2
 
   log "wolfTPM $WOLFTPM_TAG (static, WINAPI/TBS interface)"
-  git clone --depth 1 --branch "$WOLFTPM_TAG" https://github.com/wolfSSL/wolfTPM.git "$WORK/wolfTPM"
+  clone_pinned wolfTPM https://github.com/wolfSSL/wolfTPM.git "$WOLFTPM_TAG" "$WOLFTPM_COMMIT" "$WORK/wolfTPM"
   patch_wolftpm_hmac_nonces   # spec HMAC with a separate encrypt session (rc2 sealer blocker)
   cmake_build "$WORK/wolfTPM" -DBUILD_SHARED_LIBS=OFF \
     -DWOLFTPM_EXAMPLES=OFF -DWOLFTPM_INTERFACE=WINAPI -DWOLFTPM_SINGLE_THREADED=yes \
@@ -429,7 +436,7 @@ EOF
   cp "$WORK/wolfTPM/hal/"*.h "$PREFIX/include/hal/"
 
   log "wolfPKCS11 $WOLFPKCS11_TAG (shared DLL; wolfSSL+wolfTPM baked in, TBS-backed)"
-  git clone --depth 1 --branch "$WOLFPKCS11_TAG" https://github.com/wolfSSL/wolfPKCS11.git "$WORK/wolfPKCS11"
+  clone_pinned wolfPKCS11 https://github.com/wolfSSL/wolfPKCS11.git "$WOLFPKCS11_TAG" "$WOLFPKCS11_COMMIT" "$WORK/wolfPKCS11"
   patch_tpm_caps_banner   # gate the TPM caps-banner printf behind NVOLT_TPM_CAPS
   patch_require_pbkdf2    # build fails unless PBKDF2 (item 24 A) reaches HashPIN
   patch_tpm_sealed_key    # TPM-sealed token key (item 24 B), enabled by SEALED_DEFS
@@ -494,7 +501,7 @@ EOF
 fi
 
 log "wolfSSL $WOLFSSL_TAG (single-threaded static; --enable-singlethreaded keeps the static link tests free of pthread symbols)"
-git clone --depth 1 --branch "$WOLFSSL_TAG" https://github.com/wolfSSL/wolfssl.git "$WORK/wolfssl"
+clone_pinned wolfSSL https://github.com/wolfSSL/wolfssl.git "$WOLFSSL_TAG" "$WOLFSSL_COMMIT" "$WORK/wolfssl"
 cd "$WORK/wolfssl"
 ./autogen.sh
 # wolfSSL portability fixes for the hardest cross / musl targets. These go on
@@ -531,7 +538,7 @@ make -j"$JOBS" CFLAGS="$WOLF_CFLAGS"
 make install
 
 log "wolfTPM $WOLFTPM_TAG (interface: $TPM_INTERFACE)"
-git clone --depth 1 --branch "$WOLFTPM_TAG" https://github.com/wolfSSL/wolfTPM.git "$WORK/wolfTPM"
+clone_pinned wolfTPM https://github.com/wolfSSL/wolfTPM.git "$WOLFTPM_TAG" "$WOLFTPM_COMMIT" "$WORK/wolfTPM"
 patch_wolftpm_hmac_nonces   # spec HMAC with a separate encrypt session (rc2 sealer blocker)
 cd "$WORK/wolfTPM"
 ./autogen.sh
@@ -541,7 +548,7 @@ make -j"$JOBS"
 make install
 
 log "wolfPKCS11 $WOLFPKCS11_TAG (shared module; wolfSSL+wolfTPM baked in as static archives)"
-git clone --depth 1 --branch "$WOLFPKCS11_TAG" https://github.com/wolfSSL/wolfPKCS11.git "$WORK/wolfPKCS11"
+clone_pinned wolfPKCS11 https://github.com/wolfSSL/wolfPKCS11.git "$WOLFPKCS11_TAG" "$WOLFPKCS11_COMMIT" "$WORK/wolfPKCS11"
 patch_tpm_caps_banner   # gate the TPM caps-banner printf behind NVOLT_TPM_CAPS
 patch_require_pbkdf2    # build fails unless PBKDF2 (item 24 A) reaches HashPIN
 patch_tpm_sealed_key    # TPM-sealed token key (item 24 B), enabled by SEALED_DEFS
