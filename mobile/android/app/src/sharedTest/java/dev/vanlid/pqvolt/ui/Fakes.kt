@@ -72,8 +72,12 @@ class FakeVaultClient : VaultClient {
     var ownVaultCode: String? = PHONE_CODE
     var ownMachineError: String? = null
 
+    /** AddRepo fails with this Go error text (after recording the call). */
+    var addRepoError: String? = null
+
     override fun addRepo(url: String, vaultId: String?): String {
         calls += if (vaultId == null) "addRepo:$url" else "addRepo:$url:vault=$vaultId"
+        addRepoError?.let { throw Exception(it) }
         val template = signedTemplates[url]
         if (vaultId != null) {
             if (template == null) throw Exception("signed vault: the QR code names a signed vault but this repository is not signed: not added")

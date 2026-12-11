@@ -117,6 +117,11 @@ interface VaultClient {
         /** The vault ID is not pinned yet: the trust dialog decides. */
         val NOT_TRUSTED = listOf("not trusted yet", "confirm the vault ID first")
 
+        /** A git host's token (not GitHub's) is missing, wrong or cannot see the repo (Go's "token for <host>"). */
+        fun isHostToken(text: String) = text.contains("token for ") && !text.contains("GitHub token")
+        /** The hint shown below those errors (the same on iOS). */
+        const val HOST_TOKEN_HINT = "Check this host's token: remove it in Settings, then add the repo again to enter a new one."
+
         fun isSignedVault(text: String) = text.contains(SIGNED_VAULT)
         fun isNotTrusted(text: String) = NOT_TRUSTED.any { text.contains(it) }
 
