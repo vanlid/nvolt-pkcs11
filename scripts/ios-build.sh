@@ -11,7 +11,9 @@
 #   scripts/ios-build.sh ipa       project + Release build for iphoneos, unsigned
 #                                  (CODE_SIGNING_ALLOWED=NO) -> Payload/pqvolt.app zipped
 #                                  to $IPA_OUT (default ~/dev/work/out/pqvolt-ios.ipa);
-#                                  Sideloadly signs and installs it
+#                                  Sideloadly signs and installs it. IOS_CONFIG=Dev builds
+#                                  the dev family instead (dev.vanlid.pqvolt.dev, "pqvolt dev",
+#                                  AppIcon-Dev; default out pqvolt-dev-ios.ipa)
 #   scripts/ios-build.sh sim-udid  print the UDID of the simulator `test` would use
 #                                  (SIM_NAME/SIM_UDID; creates it like `test` does).
 #                                  CI boots it early (in the background) and hands
@@ -44,6 +46,7 @@
 #                       the products of this commit (the vanlid-mac warm layer sets
 #                       it on an exact key match: .github/scripts/mac-layer.sh use)
 #   IPA_OUT             where `ipa` writes the .ipa
+#   IOS_CONFIG          `ipa` build configuration: Release (default) or Dev
 #   FIXTURE_DIR         vault fixture for testSoftwareFakeJoinUnlockReveal and
 #                       RealCoreUITests (internal/tools/iosfixture; recreated on
 #                       every test run)
@@ -282,19 +285,25 @@ cmd_device_build() {
 
 cmd_ipa() {
 	cmd_project
-	local out="${IPA_OUT:-$HOME/dev/work/out/pqvolt-ios.ipa}"
+	local config="${IOS_CONFIG:-Release}" def="$HOME/dev/work/out/pqvolt-ios.ipa"
+	case "$config" in
+	Release) ;;
+	Dev) def="$HOME/dev/work/out/pqvolt-dev-ios.ipa" ;;
+	*) echo "IOS_CONFIG must be Release or Dev" >&2; exit 2 ;;
+	esac
+	local out="${IPA_OUT:-$def}"
 	# Absolute: the zip runs inside the staging dir.
 	case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
-	log "xcodebuild Release for iphoneos (unsigned)"
+	log "xcodebuild $config for iphoneos (unsigned)"
 	xcodebuild build \
 		-project "$IOS/Nvolt.xcodeproj" \
 		-scheme "$SCHEME" \
-		-configuration Release \
+		-configuration "$config" \
 		-sdk iphoneos \
 		-destination "generic/platform=iOS" \
 		-derivedDataPath "$DERIVED" \
 		CODE_SIGNING_ALLOWED=NO
-	local app="$DERIVED/Build/Products/Release-iphoneos/$APP_NAME.app"
+	local app="$DERIVED/Build/Products/$config-iphoneos/$APP_NAME.app"
 	[ -d "$app" ] || { echo "no $app" >&2; exit 1; }
 	local stage
 	stage="$(mktemp -d "${TMPDIR:-/tmp}/nvolt-ipa.XXXXXX")"
