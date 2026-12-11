@@ -216,10 +216,10 @@ func (s *Signed) StaleSecrets(env string) ([]StaleSecret, error) {
 }
 
 // CheckOldWrap verifies a wrap file's content taken from history (spec 9):
-// it must name machineID, carry a member signature that verifies under a key
-// its signer has had (current or removed: old content is not in any keep
-// list) and an env_sig by the environment key of its key_id (the current key
-// or one of the keyinfo history). It returns that key ID.
+// it must name machineID, carry a member signature by a current member's
+// current key (never a removed machine's, Q9) and an env_sig by the
+// environment key of its key_id (the current key or one of the keyinfo
+// history). It returns that key ID.
 func (s *Signed) CheckOldWrap(env, machineID string, data []byte) (keyID string, err error) {
 	w, err := s.checkOldWrap(env, machineID, data)
 	if err != nil {
@@ -247,16 +247,19 @@ func (s *Signed) checkOldWrap(env, machineID string, data []byte) (*model.Wrappe
 	if w.MachineID != machineID {
 		return nil, members.Unverified("signed vault: %s: machine_id does not match the file name", lp)
 	}
+	// Only a current member's current key counts: a removed machine's (or a
+	// replaced key's) signature never repairs anything, since git gives no
+	// trusted time order (user ruling 2026-12-11, Q9). Re-grant or rotate.
 	signer := members.SigSigner(data)
-	ok := false
-	for _, k := range s.State.AllKeys(signer) {
-		if _, err := signedfile.Verify(data, signedfile.RoleMember, s.VaultID, lp, k); err == nil {
-			ok = true
-			break
-		}
+	if s.State.StatusOf(signer) == members.StatusRemoved {
+		return nil, members.Unverified("signed vault: %s: signed by %s, which was removed: re-grant the machine or rotate the environment instead", lp, signer)
 	}
+	k, ok := s.State.KeyOf(signer)
 	if !ok {
 		return nil, members.Unverified("signed vault: %s: signer %s is not a member", lp, signer)
+	}
+	if _, err := signedfile.Verify(data, signedfile.RoleMember, s.VaultID, lp, k); err != nil {
+		return nil, members.Unverified("signed vault: %s: not signed with %s's current key: re-grant the machine or rotate the environment instead", lp, signer)
 	}
 	pub, known := es.keyFor(w.KeyID)
 	if !known {

@@ -184,3 +184,32 @@ func TestRotatedAfterRemoval(t *testing.T) {
 		t.Fatal(bad, err)
 	}
 }
+
+// Q9 (user ruling 2026-12-11): vault verify --fix never takes an old wrap on
+// the word of a machine that has since been removed; re-grant or rotate.
+func TestCheckOldWrapIgnoresRemovedSigner(t *testing.T) {
+	f := newSignedFixture(t, "org")
+	ws, err := f.open().RewrapExisting("prod", f.mk, f.b.signer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range ws {
+		apply(t, w)
+	}
+	byB := f.read(f.lp("wrapped_keys/prod/" + f.a.m.ID + ".json"))
+	if members.SigSigner(byB) != f.b.m.ID {
+		t.Fatalf("wrap signed by %s, want %s", members.SigSigner(byB), f.b.m.ID)
+	}
+	if _, err := f.open().CheckOldWrap("prod", f.a.m.ID, byB); err != nil {
+		t.Fatalf("member's wrap refused: %v", err)
+	}
+	rm, err := f.open().PrepareRemoval(f.b.m.ID, f.a.signer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, rm)
+	_, err = f.open().CheckOldWrap("prod", f.a.m.ID, byB)
+	if err == nil || !strings.Contains(err.Error(), "removed") {
+		t.Fatalf("removed signer's wrap: got %v", err)
+	}
+}
