@@ -936,29 +936,28 @@ class FlowsTest {
     }
 
     @Test
-    fun hostTokenErrorsPointAtTheHostToken() {
-        val host = dev.vanlid.pqvolt.AppState.classify(
-            Exception("clone https://gitlab.com/a/b: token for gitlab.com missing or invalid: authentication required"), null, "m")
-        assertTrue(host.text.contains("Check this host's token: remove it in Settings, then add the repo again to enter a new one."))
-        // GitLab answers 404 to a token that cannot see a private repo
-        val notFound = dev.vanlid.pqvolt.AppState.classify(
-            Exception("clone https://gitlab.com/a/b: repository not found or the token for gitlab.com cannot see it: repository not found"), null, "m")
-        assertTrue(notFound.text.contains("this host's token"))
-        val gh = dev.vanlid.pqvolt.AppState.classify(Exception("fetch: GitHub token missing or invalid: authentication required"), null, "m")
-        assertFalse(gh.text.contains("this host's token"))
-    }
-
-    @Test
-    fun failedAddWithANewHostTokenSaysHowToReplaceIt() {
+    fun failedAddWithANewHostTokenDropsItAndSaysSo() {
         val h = Harness()
         h.client.addRepoError = "clone https://gitlab.com/acme/vault.git: token for gitlab.com missing or invalid: authentication required"
         show(h)
         typeRepo("https://GitLab.com/acme/vault.git")
         rule.onNodeWithText("Host token").performTextInput("glpat-WRONG")
         click("Save token and add")
-        seen("remove it in Settings, then add the repo again", substring = true)
+        seen("The token for gitlab.com was not kept.", substring = true)
+        absent("remove it in Settings", substring = true)
         absent("glpat-WRONG", substring = true)
-        assertEquals("the token stays stored (Settings lists it)", "glpat-WRONG", h.hostTokens.tokens.getValue("gitlab.com").token)
+        assertTrue("the new token is dropped", h.hostTokens.tokens.isEmpty())
+        assertEquals("gitlab.com||", h.client.hostTokenCalls.last())
+    }
+
+    @Test
+    fun failedAddKeepsATokenThatExistedBeforeTheAdd() {
+        val h = Harness(hostTokens = MemHostTokenStore(dev.vanlid.pqvolt.vault.HostToken("gitlab.com", "oauth2", "glpat-OLD")))
+        h.client.addRepoError = "clone https://gitlab.com/acme/vault.git: token for gitlab.com missing or invalid: authentication required"
+        show(h)
+        typeRepo("https://GitLab.com/acme/vault.git")
+        assertEquals("glpat-OLD", h.hostTokens.tokens.getValue("gitlab.com").token)
+        absent("was not kept", substring = true)
     }
 
     @Test
