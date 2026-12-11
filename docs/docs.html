@@ -402,7 +402,7 @@ pqvolt vault policy --min-scheme hybrid</code>
 pqvolt rotate -e production
 pqvolt rotate -p myapp --all-envs</code>
                 </div>
-                <p><code>sync</code> re-wraps the keys for all machines in an environment; <code>--rotate</code> rotates the master key, <code>--auto-grant</code> grants all machines without asking.</p>
+                <p><code>sync</code> re-wraps the keys for all machines in an environment; <code>--rotate</code> rotates the master key, <code>--auto-grant</code> grants all machines without asking (in a signed vault only members; a new environment for a pending member or a non-member needs <code>machine grant</code>).</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>pqvolt sync -e production
@@ -618,6 +618,7 @@ pqvolt vault policy --min-scheme v1</code>
                     <li>With <strong><code>pin_mode none</code></strong>, a hardware key is bound to the machine, but anyone using the unlocked machine can use it.</li>
                     <li><strong>Git history keeps old wraps</strong>: secrets that existed before a key change stay readable to whoever could read them before. Only <code>pqvolt rotate</code> protects future values.</li>
                     <li>The <strong>TPM lockout</strong> counter is TPM-wide: many wrong pqvolt PINs can also delay other TPM users such as Windows Hello.</li>
+                    <li>A <strong>signed vault</strong> is trusted as found on a machine's first contact: a removal record deleted before a new machine's first clone is unknown to that machine. Check the member list first contact shows against a machine you trust, and add devices from a member's QR code or with <code>--vault-id</code>.</li>
                 </ul>
                 <p>Report vulnerabilities privately through <a href="https://github.com/pqvolt/pqvolt/security/advisories/new">GitHub's private vulnerability reporting</a>.</p>
             </section>

@@ -311,7 +311,8 @@ that may write it, so such edits are refused.
   keeps the removed machine's earlier signatures valid (listed by path and hash) and refuses anything it signs later;
   re-admitting it needs `pqvolt machine grant <id> --readmit` (asks). `machine add` (registering someone else's public
   key) is refused: that machine has no ML-KEM or signing key; run `pqvolt join` on it. `sync --auto-grant` grants
-  members and pending members only, never a machine that is not a member (that needs `machine grant`, which asks).
+  members only; a pending member keeps the environments it already holds, but a new one (and a machine that is not a
+  member) needs `machine grant`, which asks for its machine code and vouches first.
 - **Switching an existing vault.** `pqvolt vault policy --signed` (one way; asks, `--yes` for scripts) needs an ML-KEM
   key on every machine and access to every environment on this one, else nothing changes. It creates the genesis with
   this machine as member and every other machine as a pending member (it can read and receive wraps, and signs only
@@ -331,9 +332,12 @@ that may write it, so such edits are refused.
   core follows the same rules: it pins the vault ID from the QR code of `pqvolt mobile link` (or after showing it and the
   member list), opens the phone's signing key in the same unlock as the master key (no extra Face ID or fingerprint
   prompt), never vouches unless asked, and confirms a switch made elsewhere (the apps cannot switch a vault themselves);
-  see [Mobile apps](#mobile-apps). Known limits: a
-  machine that never saw a removal record that was deleted before its first clone cannot know it; deleting a file is not
-  detected (git history keeps it).
+  see [Mobile apps](#mobile-apps).
+- **Known limits.** A machine trusts what it finds on its first contact. Someone with write access who deletes a
+  removal record before a new machine's first clone brings the removed machine back as a member for that new machine
+  (machines that saw the removal keep refusing it). So check the member list that first contact shows (or
+  `pqvolt vault show`) against a machine you already trust before you confirm, and add new devices from an existing
+  member's QR code (`pqvolt mobile link`) or with `--vault-id`. Deleting a file is not detected (git history keeps it).
 
 ### Sealers (where the ML-KEM secret lives)
 
