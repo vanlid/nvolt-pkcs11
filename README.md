@@ -350,6 +350,8 @@ that may write it, so such edits are refused.
 | `fido2` | YubiKey FIDO2 hmac-secret (WebAuthn PRF): Windows WebAuthn, or libfido2 on macOS/Linux | needs the YubiKey and its FIDO2 PIN; macOS: `brew install libfido2`, Linux: `apt install libfido2-1` (also installs the udev rules) and the `pqvolt-linux-<arch>` binary (not `-no-pkcs11-static`). A seed sealed on one OS opens on the others |
 | `software` | AES-256-GCM keyed from the machine's key file | software-key and SSH-key-file machines only |
 
+On Windows, `fido2` uses WebAuthn (webauthn.dll) by default, also in an elevated shell. Direct libfido2 is only used with `NVOLT_FIDO2_DIRECT=1` in an elevated (administrator) process, and then only from an absolute `LIBFIDO2_PATH` (fido2.dll or its folder); without both, pqvolt refuses and names them.
+
 `--sealer auto` (default) picks keychain for a Secure Enclave key, tpm for a wolfPKCS11/TPM module, fido2 for OpenSC
 (YubiKey), else software. A token that cannot hold AES-GCM keys (PIV/OpenPGP cards) gets fido2 (Windows, or macOS/Linux
 with libfido2, in a terminal, with exactly one FIDO2 key that has a PIN; otherwise the one-line note says why, e.g.
