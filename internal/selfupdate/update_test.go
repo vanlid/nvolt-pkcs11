@@ -524,3 +524,40 @@ func assertOnly(t *testing.T, dir string, names ...string) {
 		t.Fatalf("%s holds %v, want %v", dir, got, names)
 	}
 }
+
+// Pick (the apps) replaces the CLI-binary choice; the rules stay the same.
+func TestCheckPick(t *testing.T) {
+	src := history(t)
+	u := newUpdater(t, src, "1.0.25.1", 5, release.FamilyRelease, release.RC, release.VariantPlain)
+	u.Pick = func(m *release.Manifest) (release.Asset, error) {
+		if m.Release == "v1.0.25.3-rc1" {
+			return release.Asset{}, errors.New("no app in rc1")
+		}
+		return m.CLIAsset("linux-amd64", release.VariantTPMStatic)
+	}
+	p, err := u.Check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Release.Tag != "v1.0.25.2-p11" || p.Asset.Variant != release.VariantTPMStatic || len(p.Skipped) != 1 || !strings.Contains(p.Skipped[0], "no app in rc1") {
+		t.Fatalf("plan = %+v", p)
+	}
+}
+
+func TestDownloadVerified(t *testing.T) {
+	src := history(t)
+	p, err := newUpdater(t, src, "1.0.25.1", 5, release.FamilyRelease, release.Stable, release.VariantPlain).Check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := DownloadVerified(context.Background(), src, p, MaxBinarySize, &buf); err != nil || buf.String() != "plain build 10" {
+		t.Fatalf("%v %q", err, buf.String())
+	}
+	if err := DownloadVerified(context.Background(), src, p, p.Asset.Size-1, &buf); err == nil {
+		t.Fatal("size above max accepted")
+	}
+	if err := DownloadVerified(context.Background(), src, &Plan{}, MaxBinarySize, &buf); err == nil {
+		t.Fatal("empty plan accepted")
+	}
+}

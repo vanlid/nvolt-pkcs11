@@ -30,6 +30,10 @@ type Updater struct {
 	Setting  release.Channel // stable or rc (release family)
 	Platform string          // <goos>-<goarch>
 	Variant  string          // plain, no-pkcs11-static, tpm-static
+	// Pick, when set, chooses the file to pull from a verified release.json
+	// instead of the CLI binary of Platform and Variant (the apps:
+	// release.Manifest.AppAsset).
+	Pick func(m *release.Manifest) (release.Asset, error)
 }
 
 // Plan is the answer to "what would self-update pull".
@@ -99,7 +103,11 @@ func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 	}
 	for _, m := range release.Candidates(u.Current, u.Family, u.Setting, verified) {
 		r := byManifest[m]
-		a, err := m.CLIAsset(u.Platform, u.Variant)
+		pick := u.Pick
+		if pick == nil {
+			pick = func(m *release.Manifest) (release.Asset, error) { return m.CLIAsset(u.Platform, u.Variant) }
+		}
+		a, err := pick(m)
 		if err != nil {
 			plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: %s", r.Tag, err))
 			continue
@@ -198,19 +206,8 @@ func Apply(ctx context.Context, src Source, plan *Plan, exe string) error {
 			_ = os.Remove(tmpName)
 		}
 	}()
-	if plan.Asset.Size <= 0 || plan.Asset.Size > MaxBinarySize {
-		return fmt.Errorf("%s: size %d in release.json is out of range", plan.Asset.Name, plan.Asset.Size)
-	}
-	h := sha256.New()
-	cw := &countWriter{}
-	if err := src.Download(ctx, plan.AssetURL, plan.Asset.Size, io.MultiWriter(tmp, h, cw)); err != nil {
+	if err := DownloadVerified(ctx, src, plan, MaxBinarySize, tmp); err != nil {
 		return err
-	}
-	if cw.n != plan.Asset.Size {
-		return fmt.Errorf("%s: %d bytes downloaded, release.json says %d; not installing it", plan.Asset.Name, cw.n, plan.Asset.Size)
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != plan.Asset.SHA256 {
-		return fmt.Errorf("%s: sha256 %s does not match release.json (%s); not installing it", plan.Asset.Name, got, plan.Asset.SHA256)
 	}
 	if err := tmp.Sync(); err != nil {
 		return err
@@ -225,6 +222,32 @@ func Apply(ctx context.Context, src Source, plan *Plan, exe string) error {
 		return fmt.Errorf("replacing %s: %w", exe, err)
 	}
 	done = true
+	return nil
+}
+
+// DownloadVerified streams plan's file into w and checks it against the
+// signed release.json (Check): the size there must be in (0, max], the
+// download may not be larger, and its byte count and sha256 must be exactly
+// the listed ones. On an error w holds unchecked bytes: the caller discards
+// them.
+func DownloadVerified(ctx context.Context, src Source, plan *Plan, max int64, w io.Writer) error {
+	if !plan.UpdateAvailable() {
+		return errors.New("no update to download")
+	}
+	if plan.Asset.Size <= 0 || plan.Asset.Size > max {
+		return fmt.Errorf("%s: size %d in release.json is out of range", plan.Asset.Name, plan.Asset.Size)
+	}
+	h := sha256.New()
+	cw := &countWriter{}
+	if err := src.Download(ctx, plan.AssetURL, plan.Asset.Size, io.MultiWriter(w, h, cw)); err != nil {
+		return err
+	}
+	if cw.n != plan.Asset.Size {
+		return fmt.Errorf("%s: %d bytes downloaded, release.json says %d; not installing it", plan.Asset.Name, cw.n, plan.Asset.Size)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != plan.Asset.SHA256 {
+		return fmt.Errorf("%s: sha256 %s does not match release.json (%s); not installing it", plan.Asset.Name, got, plan.Asset.SHA256)
+	}
 	return nil
 }
 
