@@ -96,6 +96,22 @@ final class AccessSyncTests: XCTestCase {
         XCTAssertEqual(a.classicalAlg, "", "older cores send no classical_alg")
     }
 
+    /// A10: listings and OwnMachine carry protection tags; older cores none.
+    func testProtectionTagsDecode() throws {
+        let m = try JSONDecoder().decode([MachineInfo].self, from: Data(
+            #"[{"id":"p","hostname":"h","key_type":"p256","has_pq":true,"tags":["hw","pq:keychain"]},{"id":"o","hostname":"h"}]"#.utf8))
+        XCTAssertEqual(m[0].tags, ["hw", "pq:keychain"])
+        XCTAssertEqual(m[1].tags, [])
+        XCTAssertEqual(formatTags(m[0].tags), "[hw, pq:keychain]")
+        XCTAssertEqual(formatTags(m[1].tags), "")
+        let a = try XCTUnwrap(JSONDecoder().decode([AccessInfo].self, from: Data(
+            #"[{"id":"a","hostname":"h","key_type":"rsa","tags":["tpm","pq:tpm"]}]"#.utf8)).first)
+        XCTAssertEqual(a.tags, ["tpm", "pq:tpm"])
+        let own = try JSONDecoder().decode(OwnMachine.self, from: Data(
+            #"{"id":"x","code":"C","link":"l","tags":["hw","pq:keychain"]}"#.utf8))
+        XCTAssertEqual(own.tags, ["hw", "pq:keychain"])
+    }
+
     /// rc2: ListAccess sends `classical_alg` (keytype.SchemeFor) and
     /// wrap_scheme "classical"; the label names both.
     func testAccessLabelShowsClassicalScheme() throws {

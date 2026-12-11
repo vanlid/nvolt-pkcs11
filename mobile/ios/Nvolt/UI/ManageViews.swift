@@ -180,7 +180,9 @@ struct MachinesView: View {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(m.id).font(.body.monospaced())
-                            Text("\(m.hostname) · \(m.keyType)\(m.hasPQ ? " + ML-KEM" : "")").font(.caption)
+                            Text("\(m.hostname) · \(m.keyType)\(m.hasPQ ? " + ML-KEM" : "")"
+                                 + (m.tags.isEmpty ? "" : " · \(formatTags(m.tags))")).font(.caption)
+                                .accessibilityIdentifier("machineRow-\(m.id)")
                             Text(m.code.isEmpty ? "no machine code" : "code \(m.code)")
                                 .font(.caption.monospaced()).foregroundStyle(.secondary)
                         }

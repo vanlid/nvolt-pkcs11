@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.Screen
+import dev.vanlid.pqvolt.formatTags
 
 const val MACHINE_QR_TAG = "machineQr"
 
@@ -50,6 +51,7 @@ fun MachineQrScreen(state: AppState, s: Screen.MachineQr) {
         Text("Machine: ${own.id}", style = MaterialTheme.typography.bodyMedium)
         Text("Machine code:", Modifier.padding(top = 8.dp))
         Text(own.code, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+        if (own.tags.isNotEmpty()) Text("Protection: ${formatTags(own.tags)}", style = MaterialTheme.typography.bodyMedium)
         Text(
             "To grant this phone, another device scans this QR (pqvolt app: Grant screen > Approve by scan), " +
                 "or compares the code by eye (`pqvolt machine grant` prints it and asks). It covers this phone's " +

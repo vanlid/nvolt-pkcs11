@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,17 +24,18 @@ import (
 )
 
 type accessRow struct {
-	ID           string `json:"id"`
-	Hostname     string `json:"hostname"`
-	KeyType      string `json:"key_type"`
-	HasPQ        bool   `json:"has_pq"`
-	HasAccess    bool   `json:"has_access"`
-	WrapScheme   string `json:"wrap_scheme"`
-	ClassicalAlg string `json:"classical_alg"`
-	CanGrant     bool   `json:"can_grant"`
-	CanRewrap    bool   `json:"can_rewrap"`
-	Reason       string `json:"reason"`
-	Code         string `json:"code"`
+	ID           string   `json:"id"`
+	Hostname     string   `json:"hostname"`
+	KeyType      string   `json:"key_type"`
+	HasPQ        bool     `json:"has_pq"`
+	HasAccess    bool     `json:"has_access"`
+	WrapScheme   string   `json:"wrap_scheme"`
+	ClassicalAlg string   `json:"classical_alg"`
+	CanGrant     bool     `json:"can_grant"`
+	CanRewrap    bool     `json:"can_rewrap"`
+	Reason       string   `json:"reason"`
+	Code         string   `json:"code"`
+	Tags         []string `json:"tags"`
 }
 
 func listAccess(t *testing.T, c *Client, id string) []accessRow {
@@ -166,7 +168,8 @@ func TestListAccess(t *testing.T) {
 			t.Errorf("%s: code %q", id, byID[id].Code)
 		}
 		w.Code = byID[id].Code
-		if byID[id] != w {
+		w.Tags = byID[id].Tags // TestMachineTags checks the values
+		if !reflect.DeepEqual(byID[id], w) {
 			t.Errorf("%s:\n got %+v\nwant %+v", id, byID[id], w)
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/keytags"
 	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
@@ -543,9 +544,13 @@ type machineJSON struct {
 	Status string `json:"status,omitempty"`
 	// Problem is why its machine file does not verify (status unverified).
 	Problem string `json:"problem,omitempty"`
+	// Tags are the protection tags from the record (keytags.RecordTags, as
+	// the CLI's machine list): e.g. ["hw","pq:strongbox"] for an Android
+	// phone, ["hw","pq:keychain"] for an iPhone, ["sw","pq:sw"].
+	Tags []string `json:"tags"`
 }
 
-// ListMachines returns JSON [{"id","hostname","key_type","has_pq","code"}]
+// ListMachines returns JSON [{"id","hostname","key_type","has_pq","code","tags"}]
 // of the repo's machines (the hybrid marker is not a machine). code is the
 // machine code the device itself shows (OwnMachine, `pqvolt machine show`),
 // "" when the record's keys do not decode. In a signed vault every machine
@@ -589,7 +594,7 @@ func newMachineJSON(m *types.MachineInfo, signed bool) machineJSON {
 		kt = "rsa"
 	}
 	code, _ := vaultops.ApprovalCode(m, signed)
-	return machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil, Code: code}
+	return machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil, Code: code, Tags: keytags.RecordTags(m)}
 }
 
 // Join registers this device as machineID, used unchanged (build it with

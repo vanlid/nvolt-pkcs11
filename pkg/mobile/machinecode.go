@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/keytags"
 	"github.com/iluxav/nvolt/pkg/core/link"
 	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -78,11 +79,15 @@ type ownMachineJSON struct {
 	// state but "ok". A member must not vouch unless signing is "ok".
 	Signing string `json:"signing,omitempty"`
 	Warning string `json:"warning,omitempty"`
+	// Tags are this device's protection tags from its own sealer (never
+	// from the record): ["hw","pq:strongbox"] (Android), ["hw","pq:keychain"]
+	// (iPhone/iPad).
+	Tags []string `json:"tags"`
 }
 
 // OwnMachine returns this device's machine QR for repoID as JSON
 //
-//	{"id","code","link","in_vault","vault_code"}
+//	{"id","code","link","in_vault","vault_code","tags"}
 //
 // code is computed from the device's OWN keys: ck's public key and the ML-KEM
 // key derived from the sealed seed (unsealing it with s, which may show the
@@ -127,7 +132,8 @@ func (c *Client) OwnMachine(repoID, machineID string, ck ClassicalKey, s Sealer,
 	if err != nil {
 		return "", err
 	}
-	out := ownMachineJSON{ID: machineID, Code: code}
+	out := ownMachineJSON{ID: machineID, Code: code,
+		Tags: keytags.RecordTags(&types.MachineInfo{PQ: &types.PQInfo{Sealer: s.Name()}})}
 	signed := vaultops.IsSigned(v)
 	ms, err := v.ListMachines()
 	if err != nil {

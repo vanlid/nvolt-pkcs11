@@ -147,6 +147,8 @@ class FakeVaultClient : VaultClient {
     override fun grant(repoId: String, project: String, environment: String, machineId: String) {
         requireUnlocked(repoId, project, environment); calls += "grant:$machineId"
     }
+    /** OwnMachine's protection tags (Go: from this phone's own sealer). */
+    var ownTags = """["hw","pq:strongbox"]"""
     override fun ownMachine(repoId: String, machineId: String, device: Device, sealedBlob: ByteArray): String {
         calls += "ownMachine:$machineId"
         ownMachineError?.let { throw Exception(it) }
@@ -155,7 +157,7 @@ class FakeVaultClient : VaultClient {
             ""","signing_fp":"$ownSigningFp","vault_signing_fp":"$ownVaultSigningFp","signing":"$ownSigning",""" +
                 """"warning":${org.json.JSONObject.quote(ownWarning)}"""
         } else ""
-        return """{"id":"$machineId","code":"$ownCode","link":"$link","in_vault":${ownVaultCode != null},"vault_code":"${ownVaultCode.orEmpty()}"$signing}"""
+        return """{"id":"$machineId","code":"$ownCode","link":"$link","in_vault":${ownVaultCode != null},"vault_code":"${ownVaultCode.orEmpty()}","tags":$ownTags$signing}"""
     }
     override fun syncWithSummary(repoId: String): String {
         calls += "sync"

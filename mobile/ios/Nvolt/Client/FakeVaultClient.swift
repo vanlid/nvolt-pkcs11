@@ -476,7 +476,8 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
                               link: "nvolt://machine?id=\(id)&fp=\(Self.ownCode)", inVault: listed,
                               vaultCode: listed ? recordCodes[identity.machineID] ?? "" : "",
                               signingFP: signedFP, vaultSigningFP: isSigned && listed ? Self.ownSigningFP : "",
-                              signing: isSigned ? ownSigning.state : "", warning: isSigned ? ownSigning.warning : "")
+                              signing: isSigned ? ownSigning.state : "", warning: isSigned ? ownSigning.warning : "",
+                              tags: ["hw", "pq:keychain"])
         }
     }
 

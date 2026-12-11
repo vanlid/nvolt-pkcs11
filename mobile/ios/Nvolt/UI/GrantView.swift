@@ -243,6 +243,7 @@ private struct MachineLabel: View {
     /// would use. Machines with access show it in their access label instead.
     private var caption: String {
         var s = "\(m.hostname) · \(m.keyType)\(m.hasPQ ? " + ML-KEM" : "")"
+        if !m.tags.isEmpty { s += " \(formatTags(m.tags))" }
         if !m.hasAccess && !m.schemeLabel.isEmpty { s += " · \(m.schemeLabel)" }
         return s
     }

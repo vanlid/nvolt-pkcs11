@@ -9,16 +9,18 @@ import (
 
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
 	"github.com/iluxav/nvolt/pkg/core/link"
+	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
 type ownJSON struct {
-	ID        string `json:"id"`
-	Code      string `json:"code"`
-	Link      string `json:"link"`
-	InVault   bool   `json:"in_vault"`
-	VaultCode string `json:"vault_code"`
+	ID        string   `json:"id"`
+	Code      string   `json:"code"`
+	Link      string   `json:"link"`
+	InVault   bool     `json:"in_vault"`
+	VaultCode string   `json:"vault_code"`
+	Tags      []string `json:"tags"`
 }
 
 func ownMachine(t *testing.T, c *Client, repoID string, i *identity) ownJSON {
@@ -204,5 +206,69 @@ func TestNormalizeMachineCodeAndParseErrors(t *testing.T) {
 	}
 	if s, err := BuildMachineLink("m-a", "px2wymbwcdfxkmh8ybf0"); err != nil || s != "nvolt://machine?id=m-a&fp=PX2W-YMBW-CDFX-KMH8-YBF0" {
 		t.Fatalf("BuildMachineLink = %q %v", s, err)
+	}
+}
+
+// namedSealer is a software sealer under another name (the phones' names).
+type namedSealer struct {
+	Sealer
+	name string
+}
+
+func (n namedSealer) Name() string { return n.name }
+
+func tagsOf(t *testing.T, list string, id string) []string {
+	t.Helper()
+	var ms []machineJSON
+	if err := json.Unmarshal([]byte(list), &ms); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if m.ID == id {
+			return m.Tags
+		}
+	}
+	t.Fatalf("%s not in %s", id, list)
+	return nil
+}
+
+// A10: protection tags in the listings (from the records, as the CLI's
+// machine list) and on "This device's code" (from the device's own sealer).
+func TestMachineTags(t *testing.T) {
+	e := setupOrg(t, false)
+	list, err := e.phone.ListMachines(e.phID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the test phone joined with the software sealer
+	if got := tagsOf(t, list, e.phoneI.id); strings.Join(got, ",") != "sw,pq:sw" {
+		t.Errorf("phone tags %v", got)
+	}
+	if got := tagsOf(t, list, "laptop"); len(got) == 0 || got[0] != "sw" {
+		t.Errorf("laptop tags %v", got)
+	}
+	for _, r := range listAccess(t, e.phone, e.phID) {
+		if len(r.Tags) == 0 {
+			t.Errorf("access row %s without tags", r.ID)
+		}
+	}
+	o := ownMachine(t, e.phone, e.phID, e.phoneI)
+	if strings.Join(o.Tags, ",") != "sw,pq:sw" {
+		t.Errorf("own tags %v", o.Tags)
+	}
+	for name, want := range map[string]string{"strongbox": "hw,pq:strongbox", "keychain": "hw,pq:keychain"} {
+		i := *e.phoneI
+		i.s = namedSealer{e.phoneI.s, name}
+		// the sealed blob's header names the sealer: seal again under the new name
+		seed, err := seal.UnsealSeed(e.phoneI.s, e.phoneI.blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i.blob, err = seal.SealSeed(i.s, seed); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(ownMachine(t, e.phone, e.phID, &i).Tags, ","); got != want {
+			t.Errorf("%s: own tags %s, want %s", name, got, want)
+		}
 	}
 }

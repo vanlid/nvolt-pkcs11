@@ -602,12 +602,12 @@ pqvolt vault policy --min-scheme v1</code>
                         <tr><td><code>sw</code></td><td>software key: a file key (<code>private_key.pem</code>, an SSH key file) or a software token</td></tr>
                         <tr><td><code>tpm</code></td><td>TPM-bound key, PIN checked by the TPM</td></tr>
                         <tr><td><code>tpm, sw-pin</code></td><td>TPM-bound key, PIN checked in software (a p11/rc1 store not yet migrated)</td></tr>
-                        <tr><td><code>hw</code></td><td>PIN in hardware: YubiKey/PIV, Secure Enclave, an HSM slot</td></tr>
+                        <tr><td><code>hw</code></td><td>PIN in hardware: YubiKey/PIV, Secure Enclave (Mac, iPhone/iPad), Android StrongBox, an HSM slot</td></tr>
                         <tr><td><code>p11</code></td><td>another machine's PKCS#11 token whose kind its vault record does not tell</td></tr>
-                        <tr><td><code>pq:&lt;sealer&gt;</code></td><td>hybrid machine (ML-KEM key), seed sealed by <code>sw</code>, <code>keychain</code>, <code>tpm</code> or <code>fido2</code>; no <code>pq</code> tag: classical only</td></tr>
+                        <tr><td><code>pq:&lt;sealer&gt;</code></td><td>hybrid machine (ML-KEM key), seed sealed by <code>sw</code>, <code>keychain</code>, <code>tpm</code>, <code>fido2</code> or <code>strongbox</code> (Android); no <code>pq</code> tag: classical only</td></tr>
                     </tbody>
                 </table>
-                <p>This machine's tags in <code>status</code> come from its token. Other machines' tags come from their vault record (the module name), so there <code>tpm</code> only says "TPM-bound": where the PIN is checked shows on that machine's own <code>status</code>.</p>
+                <p>This machine's tags in <code>status</code> come from its token. Other machines' tags come from their vault record (the module name), so there <code>tpm</code> only says "TPM-bound": where the PIN is checked shows on that machine's own <code>status</code>. The apps show the same tags on their Machines and Access rows and under "This device's code": a phone reads <code>[hw, pq:keychain]</code> (iPhone, iPad) or <code>[hw, pq:strongbox]</code> (Android).</p>
             </section>
 
             <section id="known-limits">

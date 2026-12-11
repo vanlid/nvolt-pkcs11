@@ -260,6 +260,8 @@ data class OwnMachine(
      */
     val signing: String = "",
     val warning: String = "",
+    /** This phone's protection tags from its own sealer (A10): hw, pq:strongbox; empty from an older core. */
+    val tags: List<String> = emptyList(),
 ) {
     val recordMatches: Boolean get() = inVault && vaultCode == code
     /** A signed vault (Go reports a signing state only there). */
@@ -276,6 +278,7 @@ data class OwnMachine(
             OwnMachine(
                 o.getString("id"), o.getString("code"), o.getString("link"), o.optBoolean("in_vault"), o.optString("vault_code"),
                 o.optString("signing_fp"), o.optString("vault_signing_fp"), o.optString("signing"), o.optString("warning"),
+                o.optJSONArray("tags")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
             )
         }
     }

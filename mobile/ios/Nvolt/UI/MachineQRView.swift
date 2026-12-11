@@ -45,6 +45,10 @@ struct MachineQRView: View {
                         .font(.title2.monospaced().bold())
                         .textSelection(.enabled)
                         .accessibilityIdentifier("ownMachineCode")
+                    if !own.tags.isEmpty {
+                        Text("Protection: \(formatTags(own.tags))").font(.callout)
+                            .accessibilityIdentifier("ownProtectionTags")
+                    }
                 }
                 if !own.signingFP.isEmpty {
                     Section {

@@ -66,7 +66,16 @@ data class MachineInfo(
     val hasPq: Boolean,
     val status: String = "",
     val problem: String = "",
+    /** Protection tags from the record (A10, as the CLI's machine list): e.g. hw, pq:strongbox; empty from an older core. */
+    val tags: List<String> = emptyList(),
 )
+
+/** Tags as the CLI prints them: "[hw, pq:strongbox]" ("" for none). */
+fun formatTags(tags: List<String>): String = if (tags.isEmpty()) "" else tags.joinToString(", ", "[", "]")
+
+/** Go's optional "tags" array (empty when absent). */
+internal fun org.json.JSONObject.tags(): List<String> =
+    optJSONArray("tags")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
 
 /** One ListAccess entry: [scheme] "v1" | "v2" | ""; [reason] why not grantable (or "has access"). */
 data class AccessInfo(
@@ -85,6 +94,8 @@ data class AccessInfo(
     val code: String = "",
     /** Signed vaults (25.4): member, pending, not-member, removed, unverified; "" otherwise. A grant of a not-member vouches (asked first). */
     val memberStatus: String = "",
+    /** Protection tags from the record (A10); empty from an older core. */
+    val tags: List<String> = emptyList(),
 ) {
     /** wrap_scheme as shown: v1, hybrid v2, classical-v1 (or ""). */
     val wrapLabel: String
@@ -1536,7 +1547,7 @@ class AppState(
                     AccessInfo(
                         getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_access"),
                         optString("wrap_scheme"), optBoolean("can_grant"), optBoolean("can_rewrap"), optString("reason"),
-                        optString("classical_alg"), optBoolean("has_pq"), optString("code"), optString("member_status"),
+                        optString("classical_alg"), optBoolean("has_pq"), optString("code"), optString("member_status"), tags(),
                     )
                 }
             }
@@ -1548,7 +1559,7 @@ class AppState(
                 a.getJSONObject(it).run {
                     MachineInfo(
                         getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_pq"),
-                        optString("status"), optString("problem"),
+                        optString("status"), optString("problem"), tags(),
                     )
                 }
             }

@@ -1119,6 +1119,38 @@ class FlowsTest {
         absent("does not match this phone's keys", substring = true)
     }
 
+    // --- A10: protection tags -----------------------------------------------------------------
+
+    @Test
+    fun protectionTagsOnMachinesAccessAndThisPhonesCode() {
+        val h = joined()
+        h.client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true,"tags":["hw","pq:strongbox"]},""" +
+            """{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":true,"tags":["tpm","pq:tpm"]}]"""
+        h.client.access = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":true,"has_access":false,""" +
+            """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":"","code":"$LAPTOP_CODE",""" +
+            """"tags":["tpm","pq:tpm"]}]"""
+        show(h)
+        click("acme_vault")
+        click("This phone's code")
+        rule.onNodeWithText("Protection: [hw, pq:strongbox]").performScrollTo().assertIsDisplayed()
+        rule.runOnIdle { h.state.back() }
+        click("Machines")
+        seen("[tpm, pq:tpm]", substring = true)
+        seen("[hw, pq:strongbox]", substring = true)
+        rule.runOnIdle { h.state.back() }
+        click("web"); click("prod")
+        click("Grant access")
+        seen("[tpm, pq:tpm]", substring = true)
+    }
+
+    @Test
+    fun noTagsFromAnOlderCoreShowNothing() {
+        val m = dev.vanlid.pqvolt.AppState.parseMachines("""[{"id":"a","hostname":"h","key_type":"rsa","has_pq":false}]""")
+        assertEquals(emptyList<String>(), m[0].tags)
+        assertEquals("", dev.vanlid.pqvolt.formatTags(m[0].tags))
+        assertEquals("[hw, pq:strongbox]", dev.vanlid.pqvolt.formatTags(listOf("hw", "pq:strongbox")))
+    }
+
     @Test
     fun ownMachineQrWarnsOnTamperedRecord() {
         val h = joined()
@@ -1510,7 +1542,7 @@ class FlowsTest {
         seen("could not be checked", substring = true)
         seen("vault ID mismatch", substring = true)
         h.client.vaultStatusError = null
-        h.state.back()
+        rule.runOnIdle { h.state.back() }
         h.state.open(Screen.RepoQr("acme_vault"))
         rule.waitForIdle()
         assertEquals("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fvault", h.state.qrLink)

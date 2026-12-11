@@ -14,12 +14,15 @@ package keyprovider
 //	hw         PIN in hardware: YubiKey/PIV, Secure Enclave, HSM slot
 //	p11        a PKCS#11 token whose kind its vault record does not tell
 //	pq:<s>     hybrid machine (ML-KEM key), seed sealed by <s>: sw, keychain,
-//	           tpm, fido2 (no pq tag: classical-only machine)
+//	           tpm, fido2, strongbox (no pq tag: classical-only machine)
+//
+// The record-only part (other machines, the apps) is pkg/core/keytags.
 
 import (
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/pkcs11"
+	"github.com/iluxav/nvolt/pkg/core/keytags"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -35,12 +38,12 @@ var protectionTags = map[ProtectionLevel][]string{
 const (
 	// TagTPM is a TPM key seen only through a vault record: where the PIN
 	// is checked is known only on that machine.
-	TagTPM = "tpm"
+	TagTPM = keytags.TPM
 	// TagPKCS11 is a PKCS#11 token whose kind the vault record does not
 	// tell (only the token's CKF_HW_SLOT does).
-	TagPKCS11 = "p11"
+	TagPKCS11 = keytags.PKCS11
 	// TagPQ marks a hybrid machine; PQTag adds the sealer.
-	TagPQ = "pq"
+	TagPQ = keytags.PQ
 )
 
 // ProtectionTags returns the short tags of level (nil for an unknown level).
@@ -52,76 +55,21 @@ func ProtectionTags(level ProtectionLevel) []string {
 	return append([]string(nil), t...)
 }
 
-// sealerTags shortens a pq sealer name for PQTag.
-var sealerTags = map[string]string{
-	SealerSoftware: "sw",
-	SealerKeychain: "keychain",
-	SealerTPM:      "tpm",
-	SealerFIDO2:    "fido2",
-}
-
-// PQTag is "pq:<sealer>" for a machine with an ML-KEM key (a pq block, or
-// key_source.pq_sealer, which is set only once a machine has one; "pq" when
-// the sealer is not known), "" for a classical-only machine.
-func PQTag(mi *types.MachineInfo) string {
-	if mi == nil {
-		return ""
-	}
-	sealer := ""
-	if mi.PQ != nil {
-		sealer = mi.PQ.Sealer
-	}
-	if sealer == "" && mi.KeySource != nil {
-		sealer = mi.KeySource.PQSealer
-	}
-	if mi.PQ == nil && sealer == "" {
-		return ""
-	}
-	if s, ok := sealerTags[sealer]; ok {
-		return TagPQ + ":" + s
-	}
-	return TagPQ
-}
+// PQTag is "pq:<sealer>" for a machine with an ML-KEM key, "" for a
+// classical-only machine (keytags.PQTag).
+func PQTag(mi *types.MachineInfo) string { return keytags.PQTag(mi) }
 
 // RecordProtectionTags returns the classical key's tags from a machine's key
-// source alone, without its token (another machine's vault record): file
-// keys and software tokens "sw", Secure Enclave and PIV "hw", a TPM "tpm"
-// (where its PIN is checked only that machine can tell), any other PKCS#11
-// token "p11".
-func RecordProtectionTags(ks *types.KeySource) []string {
-	if ks == nil {
-		return ProtectionTags(ProtectionSoftware)
-	}
-	switch ks.Source {
-	case types.KeySourceSecureEnclave:
-		return ProtectionTags(ProtectionHardwarePIN)
-	case sourcePKCS11:
-	default:
-		return ProtectionTags(ProtectionSoftware)
-	}
-	token, _, _ := ParsePKCS11URI(ks.URI)
-	switch HardwareForModule(ks.Module, token) {
-	case HardwareTPM:
-		return []string{TagTPM}
-	case HardwarePIV:
-		return ProtectionTags(ProtectionHardwarePIN)
-	}
-	if softwareModule(ks.Module) {
-		return ProtectionTags(ProtectionSoftware)
-	}
-	return []string{TagPKCS11}
-}
+// source alone, without its token (keytags.KeySourceTags).
+func RecordProtectionTags(ks *types.KeySource) []string { return keytags.KeySourceTags(ks) }
 
 // MachineTags is a machine's full tag list: level's tags when the token was
-// read (this machine), else the tags from its record, then the pq tag.
+// read (this machine), else the tags from its record (keytags.RecordTags,
+// which also knows the apps' records), then the pq tag.
 func MachineTags(mi *types.MachineInfo, level ProtectionLevel) []string {
 	tags := ProtectionTags(level)
 	if tags == nil {
-		var ks *types.KeySource
-		if mi != nil {
-			ks = mi.KeySource
-		}
-		tags = RecordProtectionTags(ks)
+		tags = keytags.ClassicalTags(mi)
 	}
 	if pq := PQTag(mi); pq != "" {
 		tags = append(tags, pq)

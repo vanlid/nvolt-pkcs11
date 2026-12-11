@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
 import dev.vanlid.pqvolt.Screen
 import dev.vanlid.pqvolt.vault.RemovalPlan
+import dev.vanlid.pqvolt.formatTags
 
 // 25.3 app gaps compared with the CLI: New project / New environment, Remove
 // machine, Import .env (Copy as .env and Rotate key are on the Keys screen).
@@ -144,7 +145,11 @@ fun MachinesScreen(state: AppState, s: Screen.Machines) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(m.id, style = MaterialTheme.typography.bodyLarge)
-                        Text("${m.hostname} · ${m.keyType}${if (m.hasPq) " + ML-KEM" else ""}", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${m.hostname} · ${m.keyType}${if (m.hasPq) " + ML-KEM" else ""}" +
+                                formatTags(m.tags).let { if (it.isEmpty()) "" else " · $it" },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                     if (m.id == state.machineId) {
                         Text("this phone", style = MaterialTheme.typography.bodySmall)

@@ -296,11 +296,12 @@ func TestListingsUnsignedUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	type oldMachine struct {
-		ID       string `json:"id"`
-		Hostname string `json:"hostname"`
-		KeyType  string `json:"key_type"`
-		HasPQ    bool   `json:"has_pq"`
-		Code     string `json:"code"`
+		ID       string   `json:"id"`
+		Hostname string   `json:"hostname"`
+		KeyType  string   `json:"key_type"`
+		HasPQ    bool     `json:"has_pq"`
+		Code     string   `json:"code"`
+		Tags     []string `json:"tags"` // A10 (rc1)
 	}
 	code := func(id string) string {
 		t.Helper()
@@ -324,7 +325,8 @@ func TestListingsUnsignedUnchanged(t *testing.T) {
 		t.Fatalf("no machine %s", id)
 		return ""
 	}
-	want, _ := json.Marshal([]oldMachine{{"laptop", "laptop", "rsa", true, code("laptop")}, {e.phoneI.id, "Pixel", "p256", true, code(e.phoneI.id)}})
+	want, _ := json.Marshal([]oldMachine{{"laptop", "laptop", "rsa", true, code("laptop"), []string{"sw", "pq:sw"}},
+		{e.phoneI.id, "Pixel", "p256", true, code(e.phoneI.id), []string{"sw", "pq:sw"}}})
 	if s != string(want) {
 		t.Fatalf("ListMachines\n got %s\nwant %s", s, want)
 	}
@@ -338,7 +340,7 @@ func TestListingsUnsignedUnchanged(t *testing.T) {
 	var rows []map[string]any
 	json.Unmarshal([]byte(a), &rows)
 	for _, r := range rows {
-		if len(r) != 11 { // 1.0.25.3: 10 + the machine code
+		if len(r) != 12 { // 1.0.25.3: 10 + the machine code + tags (A10)
 			t.Fatalf("ListAccess fields %v", r)
 		}
 	}

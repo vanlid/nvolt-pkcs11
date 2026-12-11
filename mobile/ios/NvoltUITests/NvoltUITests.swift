@@ -572,6 +572,8 @@ final class NvoltUITests: XCTestCase {
         XCTAssertEqual(code.label, "S3TT-JA99-0ZVC-ZBZF-X15A")
         XCTAssertTrue(app.descendants(matching: .any)["machineQRCode"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["ownMachineWarning"].exists)
+        // A10: this device's protection tags (fake: Secure Enclave + Keychain sealer)
+        XCTAssertEqual(app.staticTexts["ownProtectionTags"].label, "Protection: [hw, pq:keychain]")
     }
 
     // MARK: 25.3 app gaps (new project / environment, rotate, remove machine, .env)
