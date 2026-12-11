@@ -129,7 +129,8 @@ func pushSigned(sc *signedCtx, project, env string, secrets map[string]string, d
 	if global {
 		ui.Step("Committing and pushing changes to repository")
 		msg := fmt.Sprintf("Update secrets for project '%s' environment '%s'", project, env)
-		if err := git.CommitAndPush(repoPath, msg, signedCommitPaths(repoPath, project, vault.MachinesDir)...); err != nil {
+		verify := func() error { return verifyWritten(sc, append(append([]vaultops.SignedWrite(nil), created...), ws...)) }
+		if err := git.CommitAndPushVerified(repoPath, msg, verify, signedCommitPaths(repoPath, project, vault.MachinesDir)...); err != nil {
 			return fmt.Errorf("failed to commit and push changes: %w", err)
 		}
 		ui.Success("Changes committed and pushed")

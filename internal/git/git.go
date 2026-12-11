@@ -334,6 +334,19 @@ var ErrRebaseConflict = errors.New("another machine changed the same vault files
 // is nothing to reset to, so a failed first push leaves the commit for the
 // next run (`join` pushes unpushed commits, see HasUnpushedCommits).
 func CommitAndPush(repoPath, message string, paths ...string) (err error) {
+	return CommitAndPushVerified(repoPath, message, nil, paths...)
+}
+
+// ErrRemoteChanged: what this command wrote no longer holds after the pull
+// that precedes its push (CommitAndPushVerified's verify failed).
+var ErrRemoteChanged = errors.New("the remote changed under this command")
+
+// CommitAndPushVerified is CommitAndPush; verify (when not nil) runs after
+// every pull that precedes a push, on the rebased work tree. When it fails,
+// nothing is pushed and the commit is rolled back (review 25.4 B-M1: a
+// signed write must not land under a key another machine rotated away
+// meanwhile).
+func CommitAndPushVerified(repoPath, message string, verify func() error, paths ...string) (err error) {
 	preHead, herr := HeadCommit(repoPath)
 	if herr != nil {
 		preHead = "" // unborn branch
@@ -360,7 +373,7 @@ func CommitAndPush(repoPath, message string, paths ...string) (err error) {
 	}
 
 	for attempt := 1; ; attempt++ {
-		output, perr := pullAndPush(repoPath, attempt)
+		output, perr := pullAndPush(repoPath, attempt, verify)
 		if perr == nil {
 			return nil
 		}
@@ -377,7 +390,7 @@ func CommitAndPush(repoPath, message string, paths ...string) (err error) {
 // pullAndPush rebases the local commits onto the remote branch (if it has
 // any) and pushes. output is the push's output when the push itself failed
 // ("" for any other failure).
-func pullAndPush(repoPath string, attempt int) (output string, err error) {
+func pullAndPush(repoPath string, attempt int, verify func() error) (output string, err error) {
 	// Check if there are remote branches (skip pull for empty repos)
 	hasRemote, err := HasRemoteBranches(repoPath)
 	if err != nil {
@@ -390,6 +403,11 @@ func pullAndPush(repoPath string, attempt int) (output string, err error) {
 				return "", fmt.Errorf("failed to pull before push: %w: %v", ErrRebaseConflict, err)
 			}
 			return "", fmt.Errorf("failed to pull before push: %w", err)
+		}
+	}
+	if verify != nil {
+		if err := verify(); err != nil {
+			return "", fmt.Errorf("%w: %v: nothing was pushed, run the command again", ErrRemoteChanged, err)
 		}
 	}
 	if testHookBeforePush != nil {

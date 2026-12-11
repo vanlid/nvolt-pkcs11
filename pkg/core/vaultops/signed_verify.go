@@ -93,6 +93,29 @@ func (s *Signed) VerifyAll() ([]Problem, error) {
 	return out, nil
 }
 
+// CheckWritten checks a file this machine wrote, again after a pull brought
+// other machines' commits under it (review 25.4 B-M1): it must verify, and a
+// secret or wrap must hold its environment's current key (another machine
+// may have rotated meanwhile, e.g. to revoke a machine that holds the old
+// key).
+func (s *Signed) CheckWritten(abs string) error {
+	if err := s.VerifyFile(abs); err != nil {
+		return err
+	}
+	lp, err := s.LogicalPath(abs)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return err
+	}
+	if p, stale := s.staleProblem(lp, data); stale {
+		return members.Errorf([]error{ErrStaleKey, ErrUnverified}, "%s", p.Reason)
+	}
+	return nil
+}
+
 // staleProblem reports a verified secret or wrap whose key ID is not its
 // environment's current key.
 func (s *Signed) staleProblem(lp string, data []byte) (Problem, bool) {

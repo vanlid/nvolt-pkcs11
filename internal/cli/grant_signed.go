@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
@@ -23,10 +24,11 @@ type signedTx struct {
 	cp       *git.Checkpoint
 	repoPath string
 	written  []vaultops.SignedWrite
+	sc       *signedCtx
 }
 
 func beginSigned(sc *signedCtx) (*signedTx, error) {
-	tx := &signedTx{}
+	tx := &signedTx{sc: sc}
 	if vault.IsGlobalMode(sc.vaultPath) {
 		tx.repoPath = vault.GetRepoPathFromVault(sc.vaultPath)
 		cp, err := git.NewCheckpoint(tx.repoPath)
@@ -71,11 +73,59 @@ func (tx *signedTx) commitPush(msg string, paths ...string) error {
 		return nil
 	}
 	ui.Step("Committing and pushing changes to repository")
-	if err := git.CommitAndPush(tx.repoPath, msg, signedCommitPaths(tx.repoPath, paths...)...); err != nil {
+	verify := func() error { return verifyWritten(tx.sc, tx.written) }
+	if err := git.CommitAndPushVerified(tx.repoPath, msg, verify, signedCommitPaths(tx.repoPath, paths...)...); err != nil {
 		return fmt.Errorf("failed to commit and push changes (local changes rolled back): %w", err)
 	}
 	ui.Success("Changes committed and pushed")
 	return nil
+}
+
+// verifyWritten re-reads the vault after the pull before a push and checks
+// every file this command wrote (Signed.CheckWritten): a concurrent
+// rotation by another machine makes the push fail instead of landing a
+// secret or wrap under the rotated-away key (review 25.4 B-M1).
+func verifyWritten(sc *signedCtx, ws []vaultops.SignedWrite) error {
+	if sc == nil || len(ws) == 0 {
+		return nil
+	}
+	if err := sc.reopen(); err != nil {
+		return err
+	}
+	for _, w := range ws {
+		if w.Remove || !vault.FileExists(w.Path) {
+			continue
+		}
+		sv := sc.sv
+		if p := projectOfWrite(sc, w.Path); p != "" && p != sv.Project {
+			o, err := sc.forProject(p)
+			if err != nil {
+				return err
+			}
+			sv = o.sv
+		}
+		if err := sv.CheckWritten(w.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// projectOfWrite is the org project directory a written file belongs to
+// ("" for root files and project vaults).
+func projectOfWrite(sc *signedCtx, abs string) string {
+	if !vault.IsGlobalMode(sc.vaultPath) {
+		return ""
+	}
+	rel, err := filepath.Rel(vault.GetRepoPathFromVault(sc.vaultPath), abs)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 3 || parts[0] == vault.MachinesDir || parts[0] == members.Dir {
+		return ""
+	}
+	return parts[0]
 }
 
 // verifiedMachineFile reads and verifies a machine's self-signed file.
