@@ -153,6 +153,9 @@
                     <code>curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh</code>
                 </div>
 
+                <h3>Updating</h3>
+                <p><code>pqvolt self-update --check</code> shows what would be pulled (exit 0 = up to date, 10 = update available); <code>pqvolt self-update</code> pulls it and replaces the binary. It reads the GitHub releases and each release's <code>release.json</code> (version, channel, sha256 of every file), takes the build of the same platform and variant and checks its sha256. Channels: stable gets newer stable releases (<code>--channel rc</code> includes release candidates), rc gets newer release candidates or the matching stable, dev gets newer dev builds only; never across families, never a downgrade. Only when you run it, no background checks. The install directory must be writable (<code>sudo</code> for <code>/usr/local/bin</code>). Releases before 1.0.25.3 have no <code>release.json</code>: install those with <code>install.sh</code>.</p>
+
                 <h3>Which binary</h3>
                 <ul>
                     <li><code>pqvolt-&lt;os&gt;-&lt;arch&gt;</code> (Windows: <code>.exe</code>, also published as <code>nvolt-windows-&lt;arch&gt;.exe</code>): the default build, with PKCS#11 and, on Linux and Windows, the built-in TPM module.</li>

@@ -633,7 +633,9 @@ jobs:
   # named by file name. The windows nvolt-*.exe aliases are byte-identical
   # copies, so they verify with the pqvolt-* attestation (by digest). The
   # signer later adds pqvolt-android.apk to SHA256SUMS; attest-signed-apk
-  # attests that final SHA256SUMS too.
+  # attests that final SHA256SUMS too. release.json (25.3, rc3 item 1; made
+  # from SHA256SUMS by .github/scripts/release-json.sh, not listed in it) is
+  # attested on its own and checked by digest in github-release the same way.
   # Runs before github-release so an asset is never public before its
   # attestation exists (the signer lists releases and refuses unattested APKs).
   # The signer checks:
@@ -652,6 +654,7 @@ jobs:
       attestations: write
     outputs:
       sums_sha256: ${{ steps.files.outputs.sums_sha256 }}
+      release_json_sha256: ${{ steps.files.outputs.release_json_sha256 }}
     steps:
       # For install.sh, versions.env and release-files.sh (same commit as the build).
       - name: Checkout code
@@ -671,13 +674,21 @@ jobs:
           pattern: wolfpkcs11-*
           path: ./binaries
 
-      - name: Build the release file set + SHA256SUMS
+      # release.json (25.3, rc3 item 1): what self-update pulls, made from
+      # SHA256SUMS by .github/scripts/release-json.sh (deterministic, so
+      # github-release builds the same bytes and checks the digest).
+      - name: Build the release file set + SHA256SUMS + release.json
         id: files
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           .github/scripts/release-files.sh ./binaries ./upload
+          .github/scripts/release-json.sh ./upload "$VERSION" "$GITHUB_SHA"
           echo "sums_sha256=$(sha256sum upload/SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "release_json_sha256=$(sha256sum upload/release.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           cat upload/SHA256SUMS
+          cat upload/release.json
 
       # Same globs as the attest steps below; a step is skipped when none of
       # its subjects built (the action fails on an empty subject list).
@@ -729,6 +740,12 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: upload/SHA256SUMS
+
+      # Always present. `pqvolt self-update` and the apps read it.
+      - name: Attest release.json
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: upload/release.json
 
       - name: Verify command for the signer
         env:
@@ -882,15 +899,23 @@ jobs:
       # .github/scripts/release-files.sh: the files + SHA256SUMS, exactly as the
       # attest job built them. SHA256SUMS must be the attested one (same digest);
       # anything else means the two jobs saw different files: refuse.
-      - name: Collect binaries + checksums
+      - name: Collect binaries + checksums + release.json
         env:
           ATTESTED_SUMS: ${{ needs.attest.outputs.sums_sha256 }}
+          ATTESTED_RELEASE_JSON: ${{ needs.attest.outputs.release_json_sha256 }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           .github/scripts/release-files.sh ./binaries ./upload
           got=$(sha256sum upload/SHA256SUMS | cut -d' ' -f1)
           if [[ "$got" != "$ATTESTED_SUMS" ]]; then
             echo "::error::SHA256SUMS ($got) is not the attested one ('$ATTESTED_SUMS'); refusing to publish"
+            exit 1
+          fi
+          .github/scripts/release-json.sh ./upload "$VERSION" "$GITHUB_SHA"
+          got=$(sha256sum upload/release.json | cut -d' ' -f1)
+          if [[ "$got" != "$ATTESTED_RELEASE_JSON" ]]; then
+            echo "::error::release.json ($got) is not the attested one ('$ATTESTED_RELEASE_JSON'); refusing to publish"
             exit 1
           fi
 
