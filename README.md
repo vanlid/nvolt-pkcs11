@@ -175,10 +175,10 @@ git clone https://github.com/pqvolt/pqvolt.git
 cd pqvolt
 
 # PKCS#11 for external tokens/modules (YubiKey/OpenSC, tpm2-pkcs11, SoftHSM); cgo-free:
-go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt
+go install -tags "pkcs11 nethttpomithttp2" ./cmd/pqvolt ./cmd/nvolt
 
 # Software keys only, fully static (matches pqvolt-linux-*-no-pkcs11-static):
-CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt
+CGO_ENABLED=0 go install -tags nethttpomithttp2 ./cmd/pqvolt ./cmd/nvolt
 
 # PKCS#11 + the bundled wolfPKCS11 TPM module (Linux/Windows):
 make install-embedded
@@ -192,6 +192,8 @@ make pqvolt-se
 
 `./cmd/nvolt` builds the same program under the alias name. A build **without** `-tags pkcs11` has a `pkcs11` command
 that only says "this pqvolt was not built with PKCS#11 support"; `init/join/machine init --pkcs11` need the tag too.
+`nethttpomithttp2` (every release build has it) leaves HTTP/2 out of Go's HTTP client: a smaller binary, and pqvolt's
+few downloads (self-update, git over HTTPS) work over HTTP/1.1.
 
 ## Quick Start
 

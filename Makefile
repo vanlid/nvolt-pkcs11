@@ -1,8 +1,10 @@
 .PHONY: build test lint fmt clean install module build-embedded install-embedded build-pkcs11 build-tpm pqvolt-se nvolt-se nvolt-alias
 
-# Build the binary (pqvolt; `nvolt` is kept as an alias, see nvolt-alias)
+# Build the binary (pqvolt; `nvolt` is kept as an alias, see nvolt-alias).
+# Every CLI build carries nethttpomithttp2 (user ruling 4, 2026-12-11: net/http
+# without HTTP/2; self-update downloads over HTTP/1.1), like release.yml.
 build:
-	go build -o bin/pqvolt ./cmd/pqvolt
+	go build -tags nethttpomithttp2 -o bin/pqvolt ./cmd/pqvolt
 	@ln -sf pqvolt bin/nvolt
 
 # bin/nvolt -> pqvolt symlink, so scripts and docs that call `nvolt` keep working.
@@ -26,7 +28,7 @@ module:
 
 # Build pqvolt with the wolfPKCS11 module embedded (requires `make module` first).
 build-embedded:
-	go build -tags "pkcs11 tpm_embed" -o bin/pqvolt ./cmd/pqvolt
+	go build -tags "pkcs11 tpm_embed nethttpomithttp2" -o bin/pqvolt ./cmd/pqvolt
 	@ln -sf pqvolt bin/nvolt
 
 # Install pqvolt (and the nvolt alias) WITH the embedded TPM module to GOBIN, in one command: build the
@@ -34,14 +36,14 @@ build-embedded:
 # `go install` the embedded variant — the `@latest` form can't work because
 # module.bin is a gitignored build artifact the module proxy never sees.
 install-embedded: module
-	go install -tags "pkcs11 tpm_embed" ./cmd/pqvolt ./cmd/nvolt
+	go install -tags "pkcs11 tpm_embed nethttpomithttp2" ./cmd/pqvolt ./cmd/nvolt
 
 # Build pqvolt with dynamic PKCS#11 support (-tags pkcs11): purego dlopen/
 # LoadLibrary, cgo-free. Reaches external tokens (OpenSC/YubiKey) on Linux,
 # Windows and macOS. Add tpm_embed (after `make module`) to also bundle
 # the bundled TPM module: go build -tags "pkcs11 tpm_embed" ...
 build-pkcs11:
-	go build -tags pkcs11 -o bin/pqvolt ./cmd/pqvolt
+	go build -tags "pkcs11 nethttpomithttp2" -o bin/pqvolt ./cmd/pqvolt
 	@ln -sf pqvolt bin/nvolt
 
 # Build the fully-static pqvolt-tpm-static binary (cgo, musl libc, TPM only,
@@ -49,7 +51,7 @@ build-pkcs11:
 #   STATIC_ARCHIVES=internal/pkcs11/dist/static TPM_INTERFACE=devtpm build/pkcs11/build-module.sh /dev/null
 # then a musl C compiler as CC (e.g. CC=musl-gcc make build-tpm).
 build-tpm:
-	CGO_ENABLED=1 go build -tags "tpm_static netgo osusergo" \
+	CGO_ENABLED=1 go build -tags "tpm_static netgo osusergo nethttpomithttp2" \
 		-ldflags '-linkmode external -extldflags "-static"' \
 		-o bin/pqvolt-tpm-static ./cmd/pqvolt
 

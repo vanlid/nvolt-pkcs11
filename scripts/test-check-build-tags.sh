@@ -24,7 +24,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 1. clean tree passes
 "$script" --all >out.txt 2>&1 || { cat out.txt; fail "clean tree must pass"; }
-grep -q 'ok   go vet linux tags=\[none\]' out.txt || fail "no per-set line"
+grep -q 'ok   go vet linux tags=\[nethttpomithttp2\]' out.txt || fail "no per-set line"
 
 # 2. --staged with no Go files staged returns 0 immediately and prints nothing
 echo hi >notes.txt
@@ -42,9 +42,9 @@ import "strings"
 M
 git add dev.go
 if "$script" --staged >out.txt 2>&1; then cat out.txt; fail "unused import must fail"; fi
-grep -q 'FAIL go vet linux tags=\[pkcs11 tpm_embed\]' out.txt || { cat out.txt; fail "failure must name the tag set"; }
-grep -q 'ok   go vet linux tags=\[none\]' out.txt || fail "untagged set should still pass"
-grep -q 'ok   go vet linux tags=\[pkcs11\]' out.txt || fail "pkcs11 set should still pass"
+grep -q 'FAIL go vet linux tags=\[pkcs11 tpm_embed nethttpomithttp2\]' out.txt || { cat out.txt; fail "failure must name the tag set"; }
+grep -q 'ok   go vet linux tags=\[nethttpomithttp2\]' out.txt || fail "untagged set should still pass"
+grep -q 'ok   go vet linux tags=\[pkcs11 nethttpomithttp2\]' out.txt || fail "pkcs11 set should still pass"
 grep -q 'imported and not used' out.txt || fail "compiler message missing"
 
 # 4. gofmt failure is reported
