@@ -22,6 +22,7 @@ import (
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -251,6 +252,54 @@ func (c *Client) ListRepos() (string, error) {
 		out = append(out, repoJSON{ID: r.ID, URL: r.URL, Kind: detectKind(c.repoDir(r.ID))})
 	}
 	return jsonString(out)
+}
+
+// RemoveRepo forgets repoID on this device: its unlocked keys, its trust
+// store (both layouts and older location spellings: adding the repo again is
+// a first contact that asks for the vault ID again), its signing-seed copies,
+// the clone and the repos.json entry, in that order (the entry goes last, so
+// a failure halfway can be retried). Nothing is pushed: this device's
+// machine record stays in the vault (`pqvolt machine rm` on a computer). The
+// app removes this device's identity for the repo (Keychain/Keystore keys,
+// sealed blob) itself. Links in the clone are removed, never followed.
+func (c *Client) RemoveRepo(repoID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, err := c.findRepo(repoID)
+	if err != nil {
+		return err
+	}
+	c.dropRepoKeys(r.ID)
+	dir := c.repoDir(r.ID)
+	for _, k := range []string{kindOrg, kindProject} {
+		sub := ""
+		if k == kindProject {
+			sub = vault.NvoltDir
+		}
+		locs := append([]string{c.trustLocationFor(r, k)}, trust.LegacyLocationKeys(r.URL, sub, dir)...)
+		for _, loc := range locs {
+			if err := os.Remove(c.trustPath(loc)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove repo %s: %w", r.ID, err)
+			}
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(c.dataDir, sigDirName, r.ID)); err != nil {
+		return fmt.Errorf("remove repo %s: %w", r.ID, err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove repo %s: %w", r.ID, err)
+	}
+	rs, err := c.loadRepos()
+	if err != nil {
+		return err
+	}
+	kept := rs[:0]
+	for _, e := range rs {
+		if e.ID != r.ID {
+			kept = append(kept, e)
+		}
+	}
+	return c.saveRepos(kept)
 }
 
 func jsonString(v any) (string, error) {

@@ -1397,6 +1397,33 @@ class AppState(
     }
 
     /** "Forget trust for this vault" (confirmed): Go forgets the pinned ID; the next use asks again. */
+    /**
+     * Remove repo (V15, confirmed): Go forgets the repo on this phone; then this phone's identity for it goes too
+     * (machine ID, sealed blob, and the sealing key unless another repo uses the same machine ID). The device key
+     * stays (every repo uses it). Nothing is pushed: the machine record stays in the vault.
+     */
+    fun removeRepo(repoId: String) = launchOp(repoId) {
+        val c = requireClient()
+        val mid = withContext(io) { ids.load(repoId) }
+        withContext(io) { c.removeRepo(repoId) }
+        val others = repos.map { it.id }.filter { it != repoId }
+        withContext(io) {
+            blobs.remove(repoId)
+            ids.remove(repoId)
+            if (mid != null && others.none { ids.load(it) == mid }) device.deleteSealer(mid)
+        }
+        leave()
+        stack.clear()
+        stack.add(Screen.Repos)
+        machineId = null
+        loadRepos()
+        message = UiMessage(
+            "Removed $repoId from this phone." +
+                (mid?.let { " Its machine record stays in the vault: on a computer run pqvolt machine rm $it" } ?: ""),
+            UiMessage.Kind.INFO,
+        )
+    }
+
     fun forgetTrust(repoId: String) {
         pendingTrust = null
         launchOp(repoId) {

@@ -172,6 +172,66 @@ class GapsFlowsTest {
         absent("Rotation pending", substring = true)
     }
 
+    // --- V15: remove repo -------------------------------------------------------------
+
+    /** Two repos, this phone joined acme_vault (its sealing key exists). Repos are listed at start: set them first. */
+    private fun twoRepos(): Harness {
+        val c = FakeVaultClient()
+        c.repos = """[{"id":"acme_vault","url":"https://github.com/acme/vault","kind":"org"},""" +
+            """{"id":"acme_other","url":"https://github.com/acme/other","kind":"org"}]"""
+        val h = joined(Harness(client = c))
+        (h.device as FakeDevice).sealers += MACHINE
+        return h
+    }
+
+    @Test
+    fun removeRepoAsksFirstThenForgetsTheRepoAndThisPhonesKeys() {
+        val h = twoRepos()
+        show(h)
+        click("acme_vault")
+        click("Remove repo")
+        seen("Remove acme_vault from this phone?")
+        seen("pqvolt machine rm $MACHINE", substring = true)
+        click("Cancel")
+        assertTrue(h.client.calls.none { it.startsWith("removeRepo") })
+        assertEquals(MACHINE, h.ids.ids["acme_vault"])
+        click("Remove repo")
+        click("Remove")
+        assertEquals(listOf("removeRepo:acme_vault"), h.client.calls.filter { it.startsWith("removeRepo") })
+        assertFalse("machine ID forgotten", "acme_vault" in h.ids.ids)
+        assertFalse("sealed blob forgotten", "acme_vault" in h.blobs.blobs)
+        assertFalse("sealing key deleted", MACHINE in (h.device as FakeDevice).sealers)
+        assertEquals(Screen.Repos, h.state.screen)
+        seen("Removed acme_vault from this phone", substring = true)
+        assertEquals(listOf("acme_other"), h.state.repos.map { it.id })
+        absent("acme_vault")
+    }
+
+    @Test
+    fun removeRepoKeepsASealingKeyAnotherRepoUses() {
+        val h = twoRepos()
+        h.ids.ids["acme_other"] = MACHINE // the same machine name in both repos
+        show(h)
+        click("acme_vault")
+        click("Remove repo")
+        click("Remove")
+        assertFalse("acme_vault" in h.ids.ids)
+        assertTrue("acme_other still needs it", MACHINE in (h.device as FakeDevice).sealers)
+    }
+
+    @Test
+    fun failedRemoveRepoKeepsThisPhonesKeys() {
+        val h = twoRepos()
+        h.client.removeRepoError = "remove repo acme_vault: permission denied"
+        show(h)
+        click("acme_vault")
+        click("Remove repo")
+        click("Remove")
+        seen("permission denied", substring = true)
+        assertEquals(MACHINE, h.ids.ids["acme_vault"])
+        assertTrue(MACHINE in (h.device as FakeDevice).sealers)
+    }
+
     // --- remove machine --------------------------------------------------------------
 
     private fun openMachines(h: Harness): Harness {

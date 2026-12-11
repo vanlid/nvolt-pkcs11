@@ -25,6 +25,8 @@ interface Device {
     fun hasSealer(machineId: String): Boolean
     fun classicalKey(): ClassicalKey
     fun sealer(machineId: String): Sealer
+    /** Deletes [machineId]'s sealing key (Remove repo, V15); a missing key is fine. Never the device key. */
+    fun deleteSealer(machineId: String)
     /**
      * A fresh fingerprint confirmation (the unlock's own BiometricPrompt);
      * throws BiometricFailure on cancel or failure. Blocks: call off the main
@@ -46,5 +48,6 @@ class StrongBoxDevice(private val context: Context, private val host: () -> Frag
     override fun hasSealer(machineId: String): Boolean = StrongBoxSealer.exists(machineId)
     override fun classicalKey(): ClassicalKey = key
     override fun sealer(machineId: String): Sealer = StrongBoxSealer.getOrCreate(machineId, Biometric(host))
+    override fun deleteSealer(machineId: String) = StrongBoxSealer.delete(machineId)
     override fun confirmUser(title: String) = Biometric(host).confirm(title)
 }

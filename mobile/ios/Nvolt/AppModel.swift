@@ -829,6 +829,36 @@ final class AppModel {
         }
     }
 
+    /// Remove repo (V15, confirmed): Go forgets the repo on this device, then
+    /// this device's identity for it goes too (Secure Enclave key and
+    /// Keychain item, unless another repo uses the same machine ID). Nothing
+    /// is pushed: the machine record stays in the vault.
+    func removeRepo(_ repo: String) async {
+        await perform(repo) {
+            let identity = self.identities[repo]
+            try await self.client.removeRepo(repo)
+            try self.identityStore.remove(repo)
+            self.identities[repo] = nil
+            if let identity, !self.identities.values.contains(where: { $0.machineID == identity.machineID }) {
+                try await self.client.forgetIdentity(machineID: identity.machineID)
+            }
+            self.unlocked = self.unlocked.filter { $0.repo != repo }
+            self.keys = self.keys.filter { $0.key.repo != repo }
+            self.envs = self.envs.filter { !$0.key.hasPrefix(repo + "\u{0}") }
+            self.projects[repo] = nil
+            self.machines[repo] = nil
+            self.vaultStatuses[repo] = nil
+            self.vaultStatusErrors[repo] = nil
+            self.unpushed[repo] = nil
+            self.justJoined[repo] = nil
+            self.path = []
+            self.repos = try await self.client.listRepos()
+            self.message = UIMessage(text: "Removed \(repo) from this \(self.device.noun)."
+                + (identity.map { " Its machine record stays in the vault: on a computer run pqvolt machine rm \($0.machineID)" } ?? ""),
+                kind: .info)
+        }
+    }
+
     /// The device key is gone (or the machine was removed): forget this
     /// iPhone's identity for `repo` and go to the Join screen.
     func rejoin(_ repo: String) async {
@@ -1620,6 +1650,7 @@ private struct UnavailableClient: VaultClient {
     func vaultStatus(_ repoID: String) async throws -> VaultStatus { try fail() }
     func trustVault(_ repoID: String, vaultID: String, machineID: String) async throws { try fail() }
     func forgetTrust(_ repoID: String) async throws { try fail() }
+    func removeRepo(_ repoID: String) async throws { try fail() }
     func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus] { try fail() }
     func grantInfo(_ repoID: String, machineID: String) async throws -> GrantInfo { try fail() }
     func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,

@@ -92,6 +92,11 @@ interface VaultClient {
     fun trustVault(repoId: String, vaultId: String, machineId: String)
     /** Forgets the pinned vault ID (a vault deliberately re-created at the same remote). */
     fun forgetTrust(repoId: String)
+    /**
+     * Remove repo (V15): Go forgets the repo on this phone (clone, trust store, signing-seed copy, unlocked keys,
+     * entry). Nothing is pushed. The caller removes this phone's identity for it (machine ID, blob, sealing key).
+     */
+    fun removeRepo(repoId: String)
     /** Go ListKeysStatus JSON; parse with [KeyStatus.parseList]. No Unlock. */
     fun listKeysStatus(repoId: String, project: String, environment: String): String
     /** Go GrantInfo JSON; parse with [GrantInfo.parse]. No Unlock. */
@@ -132,9 +137,8 @@ interface VaultClient {
         val REPO_BROKEN = listOf("symbolic link in the repository", "vault layout changed")
         fun isRepoBroken(text: String) = REPO_BROKEN.any { text.contains(it) }
         /** The hint shown below those errors (the same on iOS). */
-        const val REPO_BROKEN_HINT = "This device's copy of the repo cannot be used as it is: remove the repo and add it again " +
-            "(fix the repository on a computer first, unless the change was intended). The app cannot remove a single repo " +
-            "yet: uninstalling it removes every repo and this device's keys."
+        const val REPO_BROKEN_HINT = "This device's copy of the repo cannot be used as it is: remove the repo (Remove repo " +
+            "on its screen) and add it again (fix the repository on a computer first, unless the change was intended)."
     }
 }
 
@@ -378,6 +382,7 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     override fun vaultStatus(repoId: String): String = c.vaultStatus(repoId)
     override fun trustVault(repoId: String, vaultId: String, machineId: String) = c.trustVault(repoId, vaultId, machineId)
     override fun forgetTrust(repoId: String) = c.forgetTrust(repoId)
+    override fun removeRepo(repoId: String) = c.removeRepo(repoId)
     override fun listKeysStatus(repoId: String, project: String, environment: String): String =
         c.listKeysStatus(repoId, project, environment)
     override fun grantInfo(repoId: String, machineId: String): String = c.grantInfo(repoId, machineId)

@@ -662,6 +662,10 @@ protocol VaultClient: Sendable {
     func trustVault(_ repoID: String, vaultID: String, machineID: String) async throws
     /// Forgets the pinned vault ID (a vault deliberately re-created at the same remote).
     func forgetTrust(_ repoID: String) async throws
+    /// Remove repo (V15): Go forgets the repo on this device (clone, trust
+    /// store, signing-seed copy, unlocked keys, entry). Nothing is pushed.
+    /// The caller removes this device's identity for it.
+    func removeRepo(_ repoID: String) async throws
     /// The key names with their verification status (no unlock).
     func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus]
     /// What the vouch confirmation shows for `machineID` (no unlock).
@@ -717,9 +721,8 @@ enum VaultErrorText {
     static let repoBroken = ["symbolic link in the repository", "vault layout changed"]
     static func isRepoBroken(_ text: String) -> Bool { repoBroken.contains { text.contains($0) } }
     /// The hint shown below those errors (the same on Android).
-    static let repoBrokenHint = "This device's copy of the repo cannot be used as it is: remove the repo and add it again "
-        + "(fix the repository on a computer first, unless the change was intended). The app cannot remove a single repo "
-        + "yet: uninstalling it removes every repo and this device's keys."
+    static let repoBrokenHint = "This device's copy of the repo cannot be used as it is: remove the repo (Remove repo "
+        + "on its screen) and add it again (fix the repository on a computer first, unless the change was intended)."
     static func isNotTrusted(_ text: String) -> Bool { notTrusted.contains { text.contains($0) } }
 }
 

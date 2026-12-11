@@ -170,12 +170,12 @@ final class VaultTrustTests: XCTestCase {
             XCTAssertTrue(m.text.hasPrefix(text), m.text)
             XCTAssertTrue(m.text.hasSuffix(VaultErrorText.repoBrokenHint), m.text)
         }
-        XCTAssertTrue(VaultErrorText.repoBrokenHint.contains("remove the repo and add it again"))
+        XCTAssertTrue(VaultErrorText.repoBrokenHint.contains("remove the repo (Remove repo on its screen) and add it again"))
         let model = makeModel()
         fake.setSyncError("vanlid_nvolt-test-vault", link)
         await model.sync("vanlid_nvolt-test-vault")
         XCTAssertEqual(model.message?.kind, .error)
-        XCTAssertTrue(model.message?.text.contains("remove the repo and add it again") ?? false)
+        XCTAssertTrue(model.message?.text.contains("remove the repo (Remove repo on its screen) and add it again") ?? false)
     }
 
     func testShowQRCarriesPinnedVaultID() async throws {
