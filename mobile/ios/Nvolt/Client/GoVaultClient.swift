@@ -335,6 +335,10 @@ final class GoVaultClient: VaultClient, @unchecked Sendable {
         try await run { c in try c.forgetTrust(repoID) }
     }
 
+    func removeRepo(_ repoID: String) async throws {
+        try await run { c in try c.removeRepo(repoID) }
+    }
+
     func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus] {
         try await run { c in
             try Self.decode([KeyStatus].self, Self.string {

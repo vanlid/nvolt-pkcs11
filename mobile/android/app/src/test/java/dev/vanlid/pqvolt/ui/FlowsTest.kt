@@ -301,7 +301,7 @@ class FlowsTest {
         rule.onNodeWithText("License").performScrollTo()
         seen("pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io.")
         seen("https://github.com/pqvolt/pqvolt", substring = true)
-        seen("Version 1.0.25.2", substring = true)
+        seen("Version 1.0.25.3", substring = true)
         absent("fork of nvolt", substring = true)
         click("License")
         seen("Commons Clause", substring = true)
@@ -936,6 +936,32 @@ class FlowsTest {
     }
 
     @Test
+    fun hostTokenErrorsPointAtTheHostToken() {
+        val host = dev.vanlid.pqvolt.AppState.classify(
+            Exception("clone https://gitlab.com/a/b: token for gitlab.com missing or invalid: authentication required"), null, "m")
+        assertTrue(host.text.contains("Check this host's token: remove it in Settings, then add the repo again to enter a new one."))
+        // GitLab answers 404 to a token that cannot see a private repo
+        val notFound = dev.vanlid.pqvolt.AppState.classify(
+            Exception("clone https://gitlab.com/a/b: repository not found or the token for gitlab.com cannot see it: repository not found"), null, "m")
+        assertTrue(notFound.text.contains("this host's token"))
+        val gh = dev.vanlid.pqvolt.AppState.classify(Exception("fetch: GitHub token missing or invalid: authentication required"), null, "m")
+        assertFalse(gh.text.contains("this host's token"))
+    }
+
+    @Test
+    fun failedAddWithANewHostTokenSaysHowToReplaceIt() {
+        val h = Harness()
+        h.client.addRepoError = "clone https://gitlab.com/acme/vault.git: token for gitlab.com missing or invalid: authentication required"
+        show(h)
+        typeRepo("https://GitLab.com/acme/vault.git")
+        rule.onNodeWithText("Host token").performTextInput("glpat-WRONG")
+        click("Save token and add")
+        seen("remove it in Settings, then add the repo again", substring = true)
+        absent("glpat-WRONG", substring = true)
+        assertEquals("the token stays stored (Settings lists it)", "glpat-WRONG", h.hostTokens.tokens.getValue("gitlab.com").token)
+    }
+
+    @Test
     fun badRepoUrlShowsGoErrorAndChangesNothing() {
         val h = show(Harness())
         typeRepo(BAD_REPO_URL)
@@ -1091,6 +1117,38 @@ class FlowsTest {
         rule.onNodeWithTag(MACHINE_QR_TAG).assertIsDisplayed()
         assertTrue("ownMachine:$MACHINE" in h.client.calls)
         absent("does not match this phone's keys", substring = true)
+    }
+
+    // --- A10: protection tags -----------------------------------------------------------------
+
+    @Test
+    fun protectionTagsOnMachinesAccessAndThisPhonesCode() {
+        val h = joined()
+        h.client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true,"tags":["hw","pq:strongbox"]},""" +
+            """{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":true,"tags":["tpm","pq:tpm"]}]"""
+        h.client.access = """[{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":true,"has_access":false,""" +
+            """"classical_alg":"rsa-oaep-sha256","wrap_scheme":"","can_grant":true,"can_rewrap":false,"reason":"","code":"$LAPTOP_CODE",""" +
+            """"tags":["tpm","pq:tpm"]}]"""
+        show(h)
+        click("acme_vault")
+        click("This phone's code")
+        rule.onNodeWithText("Protection: [hw, pq:strongbox]").performScrollTo().assertIsDisplayed()
+        rule.runOnIdle { h.state.back() }
+        click("Machines")
+        seen("[tpm, pq:tpm]", substring = true)
+        seen("[hw, pq:strongbox]", substring = true)
+        rule.runOnIdle { h.state.back() }
+        click("web"); click("prod")
+        click("Grant access")
+        seen("[tpm, pq:tpm]", substring = true)
+    }
+
+    @Test
+    fun noTagsFromAnOlderCoreShowNothing() {
+        val m = dev.vanlid.pqvolt.AppState.parseMachines("""[{"id":"a","hostname":"h","key_type":"rsa","has_pq":false}]""")
+        assertEquals(emptyList<String>(), m[0].tags)
+        assertEquals("", dev.vanlid.pqvolt.formatTags(m[0].tags))
+        assertEquals("[hw, pq:strongbox]", dev.vanlid.pqvolt.formatTags(listOf("hw", "pq:strongbox")))
     }
 
     @Test
@@ -1484,7 +1542,7 @@ class FlowsTest {
         seen("could not be checked", substring = true)
         seen("vault ID mismatch", substring = true)
         h.client.vaultStatusError = null
-        h.state.back()
+        rule.runOnIdle { h.state.back() }
         h.state.open(Screen.RepoQr("acme_vault"))
         rule.waitForIdle()
         assertEquals("nvolt://add?repo=https%3A%2F%2Fgithub.com%2Facme%2Fvault", h.state.qrLink)

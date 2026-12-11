@@ -8,6 +8,7 @@ struct RepoView: View {
     @State private var confirmRejoin = false
     @State private var newProject = false
     @State private var confirmForget = false
+    @State private var confirmRemove = false
 
     var body: some View {
         List {
@@ -59,6 +60,13 @@ struct RepoView: View {
                     .accessibilityIdentifier("newProjectButton")
                 }
             }
+            Section {
+                Button("Remove repo", role: .destructive) { confirmRemove = true }
+                    .disabled(model.isBusy)
+                    .accessibilityIdentifier("removeRepoButton")
+            } footer: {
+                Text("Forgets the repo on this \(model.device.noun) only; nothing is pushed.")
+            }
         }
         .navigationTitle(repo)
         .navigationBarTitleDisplayMode(.inline)
@@ -74,6 +82,12 @@ struct RepoView: View {
         .task { await model.openRepo(repo) }
         .sheet(isPresented: $newProject) {
             NewEnvironmentSheet(repo: repo, project: nil).environment(model)
+        }
+        .confirmationDialog(RemoveRepoText.confirmation(repo, noun: model.device.noun,
+                                                        machineID: model.identities[repo]?.machineID),
+                            isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { Task { await model.removeRepo(repo) } }
+                .accessibilityIdentifier("removeRepoConfirmButton")
         }
     }
 
@@ -141,5 +155,16 @@ struct RepoView: View {
                     Button("Delete key and re-join", role: .destructive) { Task { await model.rejoin(repo) } }
                 }
         }
+    }
+}
+
+/// Remove repo's confirmation (V15): what goes and what stays.
+enum RemoveRepoText {
+    static func confirmation(_ repo: String, noun: String, machineID: String?) -> String {
+        "Remove \(repo) from this \(noun)? This \(noun) forgets the repo: its copy, the vault ID it confirmed, and "
+            + "this \(noun)'s keys for it. Changes not pushed yet are lost. Nothing is pushed."
+            + (machineID.map { " This \(noun)'s machine record (\($0)) stays in the vault: remove it on a computer with "
+                + "pqvolt machine rm \($0)." } ?? "")
+            + " Adding the repo again starts over: confirm the vault, Join, and get granted again."
     }
 }

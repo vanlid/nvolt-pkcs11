@@ -24,15 +24,18 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
     /// "" in unsigned vaults.
     let status: String
     let problem: String
+    /// Protection tags from the record (A10, as the CLI's machine list):
+    /// e.g. ["hw", "pq:keychain"]; empty from an older core.
+    let tags: [String]
 
     enum CodingKeys: String, CodingKey {
-        case id, hostname, code, status, problem
+        case id, hostname, code, status, problem, tags
         case keyType = "key_type"
         case hasPQ = "has_pq"
     }
 
     init(id: String, hostname: String, keyType: String, hasPQ: Bool, code: String = "", status: String = "",
-         problem: String = "") {
+         problem: String = "", tags: [String] = []) {
         self.id = id
         self.hostname = hostname
         self.keyType = keyType
@@ -40,6 +43,7 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
         self.code = code
         self.status = status
         self.problem = problem
+        self.tags = tags
     }
 
     init(from decoder: Decoder) throws {
@@ -52,7 +56,13 @@ struct MachineInfo: Codable, Hashable, Sendable, Identifiable {
         // Added in 25.4 (signed vaults): absent from older cores and unsigned vaults.
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
         problem = try c.decodeIfPresent(String.self, forKey: .problem) ?? ""
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
+}
+
+/// Protection tags as the CLI prints them: "[hw, pq:keychain]" ("" for none).
+func formatTags(_ tags: [String]) -> String {
+    tags.isEmpty ? "" : "[" + tags.joined(separator: ", ") + "]"
 }
 
 /// One machine's access to an environment (pkg/mobile ListAccess): Go
@@ -81,9 +91,11 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
     /// "not-member", "removed", "unverified"); "" in unsigned vaults. A grant
     /// of a "not-member" vouches for it (asked first).
     let memberStatus: String
+    /// Protection tags from the record (A10); empty from an older core.
+    let tags: [String]
 
     enum CodingKeys: String, CodingKey {
-        case id, hostname, reason, code
+        case id, hostname, reason, code, tags
         case memberStatus = "member_status"
         case keyType = "key_type"
         case hasPQ = "has_pq"
@@ -96,7 +108,7 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
 
     init(id: String, hostname: String, keyType: String, hasPQ: Bool, hasAccess: Bool, wrapScheme: String,
          classicalAlg: String = "", canGrant: Bool, canRewrap: Bool, reason: String, code: String = "",
-         memberStatus: String = "") {
+         memberStatus: String = "", tags: [String] = []) {
         self.id = id
         self.hostname = hostname
         self.keyType = keyType
@@ -109,6 +121,7 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
         self.reason = reason
         self.code = code
         self.memberStatus = memberStatus
+        self.tags = tags
     }
 
     init(from decoder: Decoder) throws {
@@ -127,6 +140,7 @@ struct AccessInfo: Codable, Hashable, Sendable, Identifiable {
         reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
         // Added in 25.3: absent from older cores.
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
 
     /// The wrap scheme in words: "v1", "hybrid v2", "classical-v1"; "" for none.
@@ -175,9 +189,12 @@ struct OwnMachine: Decodable, Equatable, Sendable {
     /// for this device. `warning` is Go's explanation ("" for "ok").
     let signing: String
     let warning: String
+    /// This device's protection tags from its own sealer (A10):
+    /// ["hw", "pq:keychain"]; empty from an older core.
+    let tags: [String]
 
     enum CodingKeys: String, CodingKey {
-        case id, code, link, signing, warning
+        case id, code, link, signing, warning, tags
         case inVault = "in_vault"
         case vaultCode = "vault_code"
         case signingFP = "signing_fp"
@@ -185,7 +202,7 @@ struct OwnMachine: Decodable, Equatable, Sendable {
     }
 
     init(id: String, code: String, link: String, inVault: Bool, vaultCode: String, signingFP: String = "",
-         vaultSigningFP: String = "", signing: String = "", warning: String = "") {
+         vaultSigningFP: String = "", signing: String = "", warning: String = "", tags: [String] = []) {
         self.id = id
         self.code = code
         self.link = link
@@ -195,6 +212,7 @@ struct OwnMachine: Decodable, Equatable, Sendable {
         self.vaultSigningFP = vaultSigningFP
         self.signing = signing
         self.warning = warning
+        self.tags = tags
     }
 
     init(from decoder: Decoder) throws {
@@ -208,6 +226,7 @@ struct OwnMachine: Decodable, Equatable, Sendable {
         vaultSigningFP = try c.decodeIfPresent(String.self, forKey: .vaultSigningFP) ?? ""
         signing = try c.decodeIfPresent(String.self, forKey: .signing) ?? ""
         warning = try c.decodeIfPresent(String.self, forKey: .warning) ?? ""
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
 
     var recordMatches: Bool { inVault && vaultCode == code }
@@ -643,6 +662,10 @@ protocol VaultClient: Sendable {
     func trustVault(_ repoID: String, vaultID: String, machineID: String) async throws
     /// Forgets the pinned vault ID (a vault deliberately re-created at the same remote).
     func forgetTrust(_ repoID: String) async throws
+    /// Remove repo (V15): Go forgets the repo on this device (clone, trust
+    /// store, signing-seed copy, unlocked keys, entry). Nothing is pushed.
+    /// The caller removes this device's identity for it.
+    func removeRepo(_ repoID: String) async throws
     /// The key names with their verification status (no unlock).
     func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus]
     /// What the vouch confirmation shows for `machineID` (no unlock).
@@ -698,9 +721,8 @@ enum VaultErrorText {
     static let repoBroken = ["symbolic link in the repository", "vault layout changed"]
     static func isRepoBroken(_ text: String) -> Bool { repoBroken.contains { text.contains($0) } }
     /// The hint shown below those errors (the same on Android).
-    static let repoBrokenHint = "This device's copy of the repo cannot be used as it is: remove the repo and add it again "
-        + "(fix the repository on a computer first, unless the change was intended). The app cannot remove a single repo "
-        + "yet: uninstalling it removes every repo and this device's keys."
+    static let repoBrokenHint = "This device's copy of the repo cannot be used as it is: remove the repo (Remove repo "
+        + "on its screen) and add it again (fix the repository on a computer first, unless the change was intended)."
     static func isNotTrusted(_ text: String) -> Bool { notTrusted.contains { text.contains($0) } }
 }
 

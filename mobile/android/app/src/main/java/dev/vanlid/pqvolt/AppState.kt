@@ -66,7 +66,16 @@ data class MachineInfo(
     val hasPq: Boolean,
     val status: String = "",
     val problem: String = "",
+    /** Protection tags from the record (A10, as the CLI's machine list): e.g. hw, pq:strongbox; empty from an older core. */
+    val tags: List<String> = emptyList(),
 )
+
+/** Tags as the CLI prints them: "[hw, pq:strongbox]" ("" for none). */
+fun formatTags(tags: List<String>): String = if (tags.isEmpty()) "" else tags.joinToString(", ", "[", "]")
+
+/** Go's optional "tags" array (empty when absent). */
+internal fun org.json.JSONObject.tags(): List<String> =
+    optJSONArray("tags")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
 
 /** One ListAccess entry: [scheme] "v1" | "v2" | ""; [reason] why not grantable (or "has access"). */
 data class AccessInfo(
@@ -85,6 +94,8 @@ data class AccessInfo(
     val code: String = "",
     /** Signed vaults (25.4): member, pending, not-member, removed, unverified; "" otherwise. A grant of a not-member vouches (asked first). */
     val memberStatus: String = "",
+    /** Protection tags from the record (A10); empty from an older core. */
+    val tags: List<String> = emptyList(),
 ) {
     /** wrap_scheme as shown: v1, hybrid v2, classical-v1 (or ""). */
     val wrapLabel: String
@@ -1388,6 +1399,33 @@ class AppState(
     }
 
     /** "Forget trust for this vault" (confirmed): Go forgets the pinned ID; the next use asks again. */
+    /**
+     * Remove repo (V15, confirmed): Go forgets the repo on this phone; then this phone's identity for it goes too
+     * (machine ID, sealed blob, and the sealing key unless another repo uses the same machine ID). The device key
+     * stays (every repo uses it). Nothing is pushed: the machine record stays in the vault.
+     */
+    fun removeRepo(repoId: String) = launchOp(repoId) {
+        val c = requireClient()
+        val mid = withContext(io) { ids.load(repoId) }
+        withContext(io) { c.removeRepo(repoId) }
+        val others = repos.map { it.id }.filter { it != repoId }
+        withContext(io) {
+            blobs.remove(repoId)
+            ids.remove(repoId)
+            if (mid != null && others.none { ids.load(it) == mid }) device.deleteSealer(mid)
+        }
+        leave()
+        stack.clear()
+        stack.add(Screen.Repos)
+        machineId = null
+        loadRepos()
+        message = UiMessage(
+            "Removed $repoId from this phone." +
+                (mid?.let { " Its machine record stays in the vault: on a computer run pqvolt machine rm $it" } ?: ""),
+            UiMessage.Kind.INFO,
+        )
+    }
+
     fun forgetTrust(repoId: String) {
         pendingTrust = null
         launchOp(repoId) {
@@ -1506,6 +1544,8 @@ class AppState(
             return when {
                 text.contains("biometric:") ->
                     UiMessage("Fingerprint: " + text.substringAfter("biometric:").trim() + ". Nothing was unlocked.", UiMessage.Kind.BIOMETRIC)
+                // A failed add keeps the host token it saved: say how to replace it (as iOS).
+                VaultClient.isHostToken(text) -> UiMessage("$text\n\n${VaultClient.HOST_TOKEN_HINT}", UiMessage.Kind.ERROR, repoId)
                 // Review 25.4: a link in the clone or a changed layout of a pinned vault.
                 VaultClient.isRepoBroken(text) -> UiMessage("$text\n\n${VaultClient.REPO_BROKEN_HINT}", UiMessage.Kind.ERROR, repoId)
                 // Signed vaults, before the conflict check: never Discard local changes.
@@ -1536,7 +1576,7 @@ class AppState(
                     AccessInfo(
                         getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_access"),
                         optString("wrap_scheme"), optBoolean("can_grant"), optBoolean("can_rewrap"), optString("reason"),
-                        optString("classical_alg"), optBoolean("has_pq"), optString("code"), optString("member_status"),
+                        optString("classical_alg"), optBoolean("has_pq"), optString("code"), optString("member_status"), tags(),
                     )
                 }
             }
@@ -1548,7 +1588,7 @@ class AppState(
                 a.getJSONObject(it).run {
                     MachineInfo(
                         getString("id"), optString("hostname"), optString("key_type"), optBoolean("has_pq"),
-                        optString("status"), optString("problem"),
+                        optString("status"), optString("problem"), tags(),
                     )
                 }
             }

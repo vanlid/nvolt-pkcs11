@@ -146,6 +146,39 @@ final class LifecycleTests: XCTestCase {
         }
     }
 
+    /// N8 (review 25.4): the `.inactive` caused by our own Face ID prompt
+    /// keeps typed drafts (no privacy-epoch bump); it still re-locks other
+    /// environments. Any other `.inactive` (app switcher) still drops drafts.
+    func testOwnFaceIDPromptKeepsDrafts() async {
+        let fake = FakeVaultClient()
+        let model = makeModel(fake)
+        await model.unlock(envA)
+        let gate = Gate()
+        fake.unlockGate = { await BiometricPrompt.showing { await gate.pass() } }
+        let unlockB = Task { await model.unlock(envB) }
+        await gate.waitEntered()            // our prompt is up
+        XCTAssertTrue(BiometricPrompt.isShowing)
+        let epoch = model.privacyEpoch
+        model.scenePhaseChanged(.inactive)
+        XCTAssertEqual(model.privacyEpoch, epoch, "drafts survive our own prompt")
+        XCTAssertFalse(model.isUnlocked(envA), "other environments are still locked again")
+        await gate.open()
+        await unlockB.value
+        XCTAssertFalse(BiometricPrompt.isShowing)
+        XCTAssertTrue(model.isUnlocked(envB))
+        model.scenePhaseChanged(.active)
+        model.scenePhaseChanged(.inactive)  // app switcher: no prompt up
+        XCTAssertEqual(model.privacyEpoch, epoch + 1)
+    }
+
+    /// Going to the background while our prompt is up still drops drafts.
+    func testBackgroundDuringOwnPromptDropsDrafts() async {
+        let model = makeModel(FakeVaultClient())
+        let epoch = model.privacyEpoch
+        await BiometricPrompt.showing { @MainActor in model.scenePhaseChanged(.background) }
+        XCTAssertEqual(model.privacyEpoch, epoch + 1)
+    }
+
     // MARK: - Token read at launch while the device is locked
 
     /// iOS may launch (prewarm) the app before the device is unlocked: the

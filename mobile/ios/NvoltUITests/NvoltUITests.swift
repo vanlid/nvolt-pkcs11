@@ -572,6 +572,24 @@ final class NvoltUITests: XCTestCase {
         XCTAssertEqual(code.label, "S3TT-JA99-0ZVC-ZBZF-X15A")
         XCTAssertTrue(app.descendants(matching: .any)["machineQRCode"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["ownMachineWarning"].exists)
+        // A10: this device's protection tags (fake: Secure Enclave + Keychain sealer)
+        XCTAssertEqual(app.staticTexts["ownProtectionTags"].label, "Protection: [hw, pq:keychain]")
+    }
+
+    /// V15: Remove repo asks first, then the repo is gone from the list.
+    func testRemoveRepo() {
+        launch()
+        tap(app.buttons["repo-vanlid_nvolt-test-vault"])
+        let remove = app.buttons["removeRepoButton"]
+        XCTAssertTrue(app.staticTexts["joinedAs"].waitForExistence(timeout: timeout))
+        app.swipeUp() // the last row: off the home-indicator edge
+        scrollTo(remove)
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: remove)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: timeout), .completed, "Remove repo stays disabled")
+        tap(remove)
+        tap(app.buttons["removeRepoConfirmButton"].firstMatch)
+        XCTAssertTrue(app.buttons["repo-vanlid_new-vault"].waitForExistence(timeout: timeout))
+        XCTAssertFalse(app.buttons["repo-vanlid_nvolt-test-vault"].exists)
     }
 
     // MARK: 25.3 app gaps (new project / environment, rotate, remove machine, .env)

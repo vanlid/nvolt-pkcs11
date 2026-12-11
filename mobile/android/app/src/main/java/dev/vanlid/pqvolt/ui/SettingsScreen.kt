@@ -26,6 +26,9 @@ import dev.vanlid.pqvolt.Screen
 
 const val ABOUT_TEXT = "pqvolt by vanlid, based on nvolt by iluxav (nvolt.io). Not affiliated with or endorsed by nvolt.io."
 const val REPO_URL = "https://github.com/pqvolt/pqvolt"
+/** D1: About in the dev family. */
+const val DEV_ABOUT_TEXT = "Development build (dev.vanlid.pqvolt.dev): a separate app next to pqvolt, signed with the dev key, " +
+    "built from develop. Its keys and data are its own."
 
 /** GitHub fine-grained token (contents read/write on the vault repos), stored StrongBox-encrypted. */
 @Composable
@@ -75,6 +78,7 @@ fun SettingsScreen(state: AppState) {
         Text(ABOUT_TEXT, Modifier.padding(vertical = 4.dp))
         Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodySmall)
         UpdateSection(state.updates)
+        if (LocalDevFamily.current) Text(DEV_ABOUT_TEXT, style = MaterialTheme.typography.bodySmall)
         val uri = LocalUriHandler.current
         TextButton(onClick = { uri.openUri(REPO_URL) }) { Text(REPO_URL) }
         Text("Questions and issues: open an issue there.", style = MaterialTheme.typography.bodySmall)

@@ -34,6 +34,7 @@ import (
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/pkcs11"
+	"github.com/iluxav/nvolt/pkg/core/keytags"
 	"github.com/iluxav/nvolt/pkg/core/keytype"
 )
 
@@ -124,19 +125,10 @@ func CapabilitySummary() string {
 // wolfPKCS11/TPM-named module, or a token labelled "wolfPKCS11", is the TPM; OpenSC or ykcs11 with a PIV token
 // is PIV; everything else (SoftHSM, HSMs, OpenPGP cards) is a generic token.
 func HardwareForModule(module, tokenLabel string) Hardware {
-	mod := strings.ToLower(module)
-	base := strings.ToLower(filepath.Base(strings.ReplaceAll(module, `\`, "/")))
-	switch {
-	case mod == "embedded" || mod == "builtin" || strings.Contains(base, "wolf") || strings.Contains(base, "tpm"):
+	switch keytags.ModuleKind(module, tokenLabel) {
+	case keytags.ModuleTPM:
 		return HardwareTPM
-	case strings.EqualFold(strings.TrimSpace(tokenLabel), "wolfPKCS11"):
-		// wolfPKCS11's TPM slot label: a module loaded under another file
-		// name (e.g. a copied module.bin) is still the TPM. pqvolt only ships
-		// wolfPKCS11 built for the TPM.
-		return HardwareTPM
-	case strings.Contains(base, "ykcs11"):
-		return HardwarePIV
-	case strings.Contains(base, "opensc") && strings.Contains(strings.ToUpper(tokenLabel), "PIV"):
+	case keytags.ModulePIV:
 		return HardwarePIV
 	}
 	return HardwareToken

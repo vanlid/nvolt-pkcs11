@@ -73,8 +73,12 @@ class FakeVaultClient : VaultClient {
     var ownVaultCode: String? = PHONE_CODE
     var ownMachineError: String? = null
 
+    /** AddRepo fails with this Go error text (after recording the call). */
+    var addRepoError: String? = null
+
     override fun addRepo(url: String, vaultId: String?): String {
         calls += if (vaultId == null) "addRepo:$url" else "addRepo:$url:vault=$vaultId"
+        addRepoError?.let { throw Exception(it) }
         val template = signedTemplates[url]
         if (vaultId != null) {
             if (template == null) throw Exception("signed vault: the QR code names a signed vault but this repository is not signed: not added")
@@ -144,6 +148,8 @@ class FakeVaultClient : VaultClient {
     override fun grant(repoId: String, project: String, environment: String, machineId: String) {
         requireUnlocked(repoId, project, environment); calls += "grant:$machineId"
     }
+    /** OwnMachine's protection tags (Go: from this phone's own sealer). */
+    var ownTags = """["hw","pq:strongbox"]"""
     override fun ownMachine(repoId: String, machineId: String, device: Device, sealedBlob: ByteArray): String {
         calls += "ownMachine:$machineId"
         ownMachineError?.let { throw Exception(it) }
@@ -152,7 +158,7 @@ class FakeVaultClient : VaultClient {
             ""","signing_fp":"$ownSigningFp","vault_signing_fp":"$ownVaultSigningFp","signing":"$ownSigning",""" +
                 """"warning":${org.json.JSONObject.quote(ownWarning)}"""
         } else ""
-        return """{"id":"$machineId","code":"$ownCode","link":"$link","in_vault":${ownVaultCode != null},"vault_code":"${ownVaultCode.orEmpty()}"$signing}"""
+        return """{"id":"$machineId","code":"$ownCode","link":"$link","in_vault":${ownVaultCode != null},"vault_code":"${ownVaultCode.orEmpty()}","tags":$ownTags$signing}"""
     }
     override fun syncWithSummary(repoId: String): String {
         calls += "sync"
@@ -354,6 +360,18 @@ class FakeVaultClient : VaultClient {
         trustCalls += Triple(repoId, vaultId, machineId)
     }
 
+    var removeRepoError: String? = null
+    override fun removeRepo(repoId: String) {
+        calls += "removeRepo:$repoId"
+        removeRepoError?.let { throw Exception(it) }
+        val list = org.json.JSONArray(repos)
+        val kept = org.json.JSONArray()
+        for (i in 0 until list.length()) if (list.getJSONObject(i).getString("id") != repoId) kept.put(list.getJSONObject(i))
+        repos = kept.toString()
+        signedRepos.remove(repoId)
+        unlocked.removeAll { it.startsWith("$repoId/") }
+    }
+
     override fun forgetTrust(repoId: String) {
         calls += "forgetTrust"
         signedRepos[repoId]?.let { signedRepos[repoId] = it.copy(pinned = false) }
@@ -469,6 +487,7 @@ class FakeDevice(private val error: Exception? = null) : Device {
     override fun hasSealer(machineId: String) = machineId in sealers
     override fun classicalKey(): ClassicalKey = throw UnsupportedOperationException("fake")
     override fun sealer(machineId: String): Sealer = throw UnsupportedOperationException("fake")
+    override fun deleteSealer(machineId: String) { sealers -= machineId }
 
     /** confirmUser calls (titles); [confirmError] makes them fail (cancel/failure). */
     val confirms = mutableListOf<String>()
@@ -483,6 +502,7 @@ class MemMachineIdStore : MachineIdStore {
     val ids = mutableMapOf<String, String>()
     override fun load(repoId: String) = ids[repoId]
     override fun save(repoId: String, machineId: String) { ids[repoId] = machineId }
+    override fun remove(repoId: String) { ids.remove(repoId) }
 }
 
 class MemBlobStore(var failSave: Boolean = false) : BlobStore {
@@ -492,6 +512,7 @@ class MemBlobStore(var failSave: Boolean = false) : BlobStore {
         if (failSave) throw java.io.IOException("disk full")
         blobs[repoId] = blob
     }
+    override fun remove(repoId: String) { blobs.remove(repoId) }
 }
 
 class MemTokenStore(var token: String? = "github_pat_x") : TokenStore {

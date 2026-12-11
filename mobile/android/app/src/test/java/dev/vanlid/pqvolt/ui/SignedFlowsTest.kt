@@ -491,7 +491,7 @@ class SignedFlowsTest {
         h.client.syncError = link
         h.state.sync("acme_vault")
         assertEquals(UiMessage.Kind.ERROR, h.state.message?.kind)
-        assertTrue(h.state.message!!.text.contains("remove the repo and add it again"))
+        assertTrue(h.state.message!!.text.contains("remove the repo (Remove repo on its screen) and add it again"))
     }
 
     @Test

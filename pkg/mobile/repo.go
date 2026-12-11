@@ -17,10 +17,12 @@ import (
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/keytags"
 	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
 	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/types"
 )
@@ -250,6 +252,54 @@ func (c *Client) ListRepos() (string, error) {
 		out = append(out, repoJSON{ID: r.ID, URL: r.URL, Kind: detectKind(c.repoDir(r.ID))})
 	}
 	return jsonString(out)
+}
+
+// RemoveRepo forgets repoID on this device: its unlocked keys, its trust
+// store (both layouts and older location spellings: adding the repo again is
+// a first contact that asks for the vault ID again), its signing-seed copies,
+// the clone and the repos.json entry, in that order (the entry goes last, so
+// a failure halfway can be retried). Nothing is pushed: this device's
+// machine record stays in the vault (`pqvolt machine rm` on a computer). The
+// app removes this device's identity for the repo (Keychain/Keystore keys,
+// sealed blob) itself. Links in the clone are removed, never followed.
+func (c *Client) RemoveRepo(repoID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, err := c.findRepo(repoID)
+	if err != nil {
+		return err
+	}
+	c.dropRepoKeys(r.ID)
+	dir := c.repoDir(r.ID)
+	for _, k := range []string{kindOrg, kindProject} {
+		sub := ""
+		if k == kindProject {
+			sub = vault.NvoltDir
+		}
+		locs := append([]string{c.trustLocationFor(r, k)}, trust.LegacyLocationKeys(r.URL, sub, dir)...)
+		for _, loc := range locs {
+			if err := os.Remove(c.trustPath(loc)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove repo %s: %w", r.ID, err)
+			}
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(c.dataDir, sigDirName, r.ID)); err != nil {
+		return fmt.Errorf("remove repo %s: %w", r.ID, err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove repo %s: %w", r.ID, err)
+	}
+	rs, err := c.loadRepos()
+	if err != nil {
+		return err
+	}
+	kept := rs[:0]
+	for _, e := range rs {
+		if e.ID != r.ID {
+			kept = append(kept, e)
+		}
+	}
+	return c.saveRepos(kept)
 }
 
 func jsonString(v any) (string, error) {
@@ -543,9 +593,13 @@ type machineJSON struct {
 	Status string `json:"status,omitempty"`
 	// Problem is why its machine file does not verify (status unverified).
 	Problem string `json:"problem,omitempty"`
+	// Tags are the protection tags from the record (keytags.RecordTags, as
+	// the CLI's machine list): e.g. ["hw","pq:strongbox"] for an Android
+	// phone, ["hw","pq:keychain"] for an iPhone, ["sw","pq:sw"].
+	Tags []string `json:"tags"`
 }
 
-// ListMachines returns JSON [{"id","hostname","key_type","has_pq","code"}]
+// ListMachines returns JSON [{"id","hostname","key_type","has_pq","code","tags"}]
 // of the repo's machines (the hybrid marker is not a machine). code is the
 // machine code the device itself shows (OwnMachine, `pqvolt machine show`),
 // "" when the record's keys do not decode. In a signed vault every machine
@@ -589,7 +643,7 @@ func newMachineJSON(m *types.MachineInfo, signed bool) machineJSON {
 		kt = "rsa"
 	}
 	code, _ := vaultops.ApprovalCode(m, signed)
-	return machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil, Code: code}
+	return machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil, Code: code, Tags: keytags.RecordTags(m)}
 }
 
 // Join registers this device as machineID, used unchanged (build it with

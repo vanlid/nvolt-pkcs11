@@ -39,6 +39,7 @@ import dev.vanlid.pqvolt.Screen
 import dev.vanlid.pqvolt.VouchRequest
 import dev.vanlid.pqvolt.VouchText
 import androidx.compose.ui.platform.testTag
+import dev.vanlid.pqvolt.formatTags
 
 /**
  * Access to one environment (Go ListAccess, grantable first). Machines Grant
@@ -173,7 +174,8 @@ private fun AccessRow(
                 else -> m.reason.ifEmpty { "cannot be granted" }
             }
             val alg = if (m.hasAccess || m.classicalAlg.isEmpty()) "" else " · ${m.classicalAlg}"
-            Text("${m.hostname} · ${m.keyType}$alg · $status", style = MaterialTheme.typography.bodySmall, color = color)
+            val tags = formatTags(m.tags).let { if (it.isEmpty()) "" else " $it" }
+            Text("${m.hostname} · ${m.keyType}$tags$alg · $status", style = MaterialTheme.typography.bodySmall, color = color)
             Text(
                 if (m.code.isNotEmpty()) "code ${m.code}" else "no machine code (its keys do not decode)",
                 style = MaterialTheme.typography.bodySmall,

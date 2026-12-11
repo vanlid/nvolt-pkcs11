@@ -1,5 +1,6 @@
 package dev.vanlid.pqvolt.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -20,11 +22,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.vanlid.pqvolt.AppState
+import dev.vanlid.pqvolt.BuildConfig
 import dev.vanlid.pqvolt.UiMessage
+
+/** D1: the dev family (dev.vanlid.pqvolt.dev) marks every title bar with DEV; tests provide either value. */
+val LocalDevFamily = staticCompositionLocalOf { BuildConfig.DEV_FAMILY }
+const val DEV_MARKER_TAG = "devMarker"
 
 @Composable
 fun Header(state: AppState, title: String, subtitle: String? = null, subtitleContent: (@Composable () -> Unit)? = null) {
@@ -32,7 +42,10 @@ fun Header(state: AppState, title: String, subtitle: String? = null, subtitleCon
     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         if (state.stack.size > 1) TextButton(onClick = { state.back() }) { Text("Back") }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f, fill = false))
+                if (LocalDevFamily.current) DevMarker()
+            }
             if (subtitleContent != null) subtitleContent() else if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall)
             if (repo != null) unpushedHint(state.unpushedCount(repo))?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -180,4 +193,19 @@ fun MessageBanner(msg: UiMessage, state: AppState) {
             }
         }
     }
+}
+
+/** The dev family's title-bar marker (D1). */
+@Composable
+private fun DevMarker() {
+    Text(
+        "DEV",
+        Modifier.padding(start = 8.dp)
+            .background(Color(0xFFFFB020), RoundedCornerShape(4.dp))
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .testTag(DEV_MARKER_TAG),
+        color = Color(0xFF16233F),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+    )
 }

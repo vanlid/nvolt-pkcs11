@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/pkcs11"
+	"github.com/iluxav/nvolt/pkg/core/keytags"
 )
 
 // ProtectionLevel is the user-facing protection level of a token.
@@ -78,15 +79,7 @@ func ModuleProtectionFor(hw Hardware, module, tokenModel string) ModuleProtectio
 }
 
 // softwareModule reports a module that is a software token by name.
-func softwareModule(module string) bool {
-	base := strings.ToLower(filepath.Base(strings.ReplaceAll(module, `\`, "/")))
-	for _, n := range []string{"softhsm", "kryoptic", "softokn"} {
-		if strings.Contains(base, n) {
-			return true
-		}
-	}
-	return false
-}
+func softwareModule(module string) bool { return keytags.SoftwareModule(module) }
 
 // TokenProtectionInput is everything ClassifyTokenProtection looks at.
 type TokenProtectionInput struct {

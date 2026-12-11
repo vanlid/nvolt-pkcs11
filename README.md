@@ -407,12 +407,14 @@ A file key (`~/.nvolt/private_key.pem`) is protected by file permissions and dis
 | `sw` | software key: a file key (`private_key.pem`, an SSH key file) or a software token (`software token`) |
 | `tpm` | TPM-bound key, PIN checked by the TPM (`TPM-bound, PIN checked by TPM`) |
 | `tpm, sw-pin` | TPM-bound key, PIN checked in software (`TPM-bound key, PIN in software`) |
-| `hw` | PIN in hardware: YubiKey/PIV, Secure Enclave, an HSM slot (`PIN in hardware`) |
+| `hw` | PIN in hardware: YubiKey/PIV, Secure Enclave (Mac, iPhone/iPad), Android StrongBox, an HSM slot (`PIN in hardware`) |
 | `p11` | another machine's PKCS#11 token whose kind its vault record does not tell |
-| `pq:<sealer>` | hybrid machine (ML-KEM key), seed sealed by `sw`, `keychain`, `tpm` or `fido2`; no `pq` tag: classical only |
+| `pq:<sealer>` | hybrid machine (ML-KEM key), seed sealed by `sw`, `keychain`, `tpm`, `fido2` or `strongbox` (Android); no `pq` tag: classical only |
 
 This machine's tags in `status` come from its token. Other machines' tags come from their vault record (the module name),
-so there `tpm` only says "TPM-bound": where the PIN is checked shows on that machine's own `status`.
+so there `tpm` only says "TPM-bound": where the PIN is checked shows on that machine's own `status`. The apps show the
+same tags on their Machines and Access rows and under "This device's code": a phone reads `[hw, pq:keychain]` (iPhone,
+iPad) or `[hw, pq:strongbox]` (Android).
 
 **PIN modes** (`--pkcs11-pin-mode`): `prompt` (default, hidden input), `env` (`NVOLT_PKCS11_PIN`), `none`. With `none`, a
 TPM key is still bound to the machine, but anyone using the unlocked machine can use it; pqvolt prints one line saying so.

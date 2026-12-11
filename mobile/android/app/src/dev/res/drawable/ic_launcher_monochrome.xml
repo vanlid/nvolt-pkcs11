@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- D1 dev family: the release monochrome layer plus a DEV badge. Release layer generated from mobile/design/pqvolt-icon.svg (v2, monochrome layer); keep in sync with it. The bolt outline is omitted here (single colour; see ledger). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M39,42 H69 V62 H39 Z M39,42 L69,62 M69,42 L39,62" android:strokeColor="#FF000000" android:strokeWidth="2.0" android:strokeLineJoin="round" />
+    <path android:pathData="M36,42 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M66,42 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M36,62 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0 M66,62 a3.0,3.0 0 1,0 6,0 a3.0,3.0 0 1,0 -6,0" android:fillColor="#FF000000" />
+    <path android:pathData="M54,25 L77,33 V52 C77,67 67,77.5 54,83.5 C41,77.5 31,67 31,52 V33 Z" android:strokeColor="#FF000000" android:strokeWidth="4" android:strokeLineJoin="round" />
+    <path android:pathData="M59,31 L43,57 H53 L47.75,78 L65,49 H55 L61,31 Z" android:fillColor="#FF000000" />
+    <!-- D1 DEV badge: plate outline and the letters D E V, one colour. -->
+    <path android:pathData="M39.5,68 H68.5 Q70.5,68 70.5,70 V79 Q70.5,81 68.5,81 H39.5 Q37.5,81 37.5,79 V70 Q37.5,68 39.5,68 Z" android:strokeColor="#FF000000" android:strokeWidth="1.2" />
+    <path android:pathData="M41.5,71 V78 H44 Q47.5,78 47.5,74.5 Q47.5,71 44,71 Z M51.5,71 V78 M51.5,71 H57 M51.5,74.5 H56 M51.5,78 H57 M60.5,71 L63.5,78 L66.5,71" android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

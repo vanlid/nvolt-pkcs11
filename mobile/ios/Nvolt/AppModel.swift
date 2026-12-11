@@ -234,6 +234,7 @@ final class AppModel {
     private(set) var unpushed: [String: Int] = [:]
     static let unpushedUnknown = -1
     /// Bumped whenever the app leaves the foreground: screens drop typed drafts.
+    /// Not bumped for the `.inactive` of our own Face ID prompt (N8).
     private(set) var privacyEpoch = 0
     /// Bumped when the app goes to the background. An unlock or reveal that
     /// spans a bump is dropped. Not bumped for `.inactive`: the Face ID
@@ -825,6 +826,36 @@ final class AppModel {
             self.identities[repo] = identity
             self.justJoined[repo] = identity.machineID
             self.machines[repo] = try? await self.client.listMachines(repo)
+        }
+    }
+
+    /// Remove repo (V15, confirmed): Go forgets the repo on this device, then
+    /// this device's identity for it goes too (Secure Enclave key and
+    /// Keychain item, unless another repo uses the same machine ID). Nothing
+    /// is pushed: the machine record stays in the vault.
+    func removeRepo(_ repo: String) async {
+        await perform(repo) {
+            let identity = self.identities[repo]
+            try await self.client.removeRepo(repo)
+            try self.identityStore.remove(repo)
+            self.identities[repo] = nil
+            if let identity, !self.identities.values.contains(where: { $0.machineID == identity.machineID }) {
+                try await self.client.forgetIdentity(machineID: identity.machineID)
+            }
+            self.unlocked = self.unlocked.filter { $0.repo != repo }
+            self.keys = self.keys.filter { $0.key.repo != repo }
+            self.envs = self.envs.filter { !$0.key.hasPrefix(repo + "\u{0}") }
+            self.projects[repo] = nil
+            self.machines[repo] = nil
+            self.vaultStatuses[repo] = nil
+            self.vaultStatusErrors[repo] = nil
+            self.unpushed[repo] = nil
+            self.justJoined[repo] = nil
+            self.path = []
+            self.repos = try await self.client.listRepos()
+            self.message = UIMessage(text: "Removed \(repo) from this \(self.device.noun)."
+                + (identity.map { " Its machine record stays in the vault: on a computer run pqvolt machine rm \($0.machineID)" } ?? ""),
+                kind: .info)
         }
     }
 
@@ -1510,7 +1541,8 @@ final class AppModel {
     /// The Face ID prompt also makes the app inactive: that lock runs before
     /// the authenticated unlock starts, so it does not undo it, but it does
     /// re-lock every OTHER unlocked environment (by design: `.inactive` is
-    /// also the app switcher; LifecycleTests pins this, rc2 item 27 G).
+    /// also the app switcher; LifecycleTests pins this, rc2 item 27 G). It
+    /// keeps typed drafts, though (`BiometricPrompt.isShowing`, N8).
     func scenePhaseChanged(_ phase: ScenePhase) {
         if phase == .active { reloadTokenIfMissing() }
         let action = Self.lifecycleAction(for: phase)
@@ -1523,7 +1555,9 @@ final class AppModel {
         lock()
         // A token QR never survives leaving the foreground.
         qrIncludeToken = false
-        privacyEpoch += 1
+        // Our own Face ID prompt (`.inactive` while it is up) keeps typed
+        // drafts: the user did not leave the app (review 25.4 N8).
+        if action.dropInFlight || !BiometricPrompt.isShowing { privacyEpoch += 1 }
     }
 
     /// What a scene phase does to the keys (the decision `scenePhaseChanged`
@@ -1616,6 +1650,7 @@ private struct UnavailableClient: VaultClient {
     func vaultStatus(_ repoID: String) async throws -> VaultStatus { try fail() }
     func trustVault(_ repoID: String, vaultID: String, machineID: String) async throws { try fail() }
     func forgetTrust(_ repoID: String) async throws { try fail() }
+    func removeRepo(_ repoID: String) async throws { try fail() }
     func listKeysStatus(_ repoID: String, project: String, environment: String) async throws -> [KeyStatus] { try fail() }
     func grantInfo(_ repoID: String, machineID: String) async throws -> GrantInfo { try fail() }
     func grantSigned(_ repoID: String, project: String, environment: String, machineID: String,

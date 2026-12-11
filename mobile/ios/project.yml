@@ -3,6 +3,13 @@
 # (never hand-edit or commit the generated Nvolt.xcodeproj).
 # build/NvoltCore.xcframework comes from `gomobile bind ./pkg/mobile`.
 name: Nvolt
+# Dev (D2): the dev family (bundle ID dev.vanlid.pqvolt.dev, "pqvolt dev", AppIcon-Dev),
+# built like Release: `IOS_CONFIG=Dev scripts/ios-build.sh ipa`. Installs next to pqvolt
+# (own Keychain items: they are per bundle ID). Signing is unchanged (unsigned IPA).
+configs:
+  Debug: debug
+  Release: release
+  Dev: release
 options:
   bundleIdPrefix: dev.vanlid
   deploymentTarget:
@@ -11,8 +18,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: 1.0.25.2
-    CURRENT_PROJECT_VERSION: 1002503
+    MARKETING_VERSION: 1.0.25.3
+    CURRENT_PROJECT_VERSION: 1002504
     # App updates (rc3 item 1): the build identity Go compares, the ONE place CI stamps
     # (xcodebuild ... PQVOLT_BUILD_NUMBER=<N> PQVOLT_BUILD_COMMIT=<full sha>). Defaults = a local
     # build (0, ""), which cannot check for updates. A dev variant sets PQVOLT_UPDATE_FAMILY: dev.
@@ -41,7 +48,7 @@ targets:
     info:
       path: Nvolt/Info.plist
       properties:
-        CFBundleDisplayName: pqvolt
+        CFBundleDisplayName: $(APP_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         PQVOLTBuildNumber: $(PQVOLT_BUILD_NUMBER)
@@ -72,6 +79,7 @@ targets:
         # Resources/Assets.xcassets: single 1024x1024 universal icon from
         # mobile/design/pqvolt-icon.svg (mobile/design/render-ios-icon.sh).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        APP_DISPLAY_NAME: pqvolt
         # iPhone and native iPad (rc2 item 23 B; before, the iPad ran the
         # iPhone app in compatibility mode). Set here, not at project level.
         # The bundle ID is unchanged: an installed copy is upgraded in place.
@@ -80,6 +88,14 @@ targets:
         # so the hosted test bundle (BUNDLE_LOADER) can resolve them.
         OTHER_LDFLAGS: ["$(inherited)", "-ObjC"]
         DEAD_CODE_STRIPPING: NO
+      configs:
+        # D2: the dev family (AppIcon-Dev from mobile/design/pqvolt-icon-dev.svg:
+        # mobile/design/render-ios-icon.sh dev).
+        Dev:
+          PRODUCT_BUNDLE_IDENTIFIER: dev.vanlid.pqvolt.dev
+          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon-Dev
+          APP_DISPLAY_NAME: pqvolt dev
+          PQVOLT_UPDATE_FAMILY: dev
   NvoltTests:
     type: bundle.unit-test
     platform: iOS

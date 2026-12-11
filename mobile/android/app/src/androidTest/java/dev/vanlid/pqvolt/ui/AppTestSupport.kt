@@ -96,6 +96,7 @@ class SoftwareDevice(scalar: ByteArray, private val der: ByteArray) : Device {
     override val name = "Emulator"
     override fun publicDer(): ByteArray = der
     override fun hasSealer(machineId: String) = true
+    override fun deleteSealer(machineId: String) = Unit
 
     override fun classicalKey(): ClassicalKey = object : ClassicalKey {
         override fun keyType(): String = "p256"

@@ -476,7 +476,8 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
                               link: "nvolt://machine?id=\(id)&fp=\(Self.ownCode)", inVault: listed,
                               vaultCode: listed ? recordCodes[identity.machineID] ?? "" : "",
                               signingFP: signedFP, vaultSigningFP: isSigned && listed ? Self.ownSigningFP : "",
-                              signing: isSigned ? ownSigning.state : "", warning: isSigned ? ownSigning.warning : "")
+                              signing: isSigned ? ownSigning.state : "", warning: isSigned ? ownSigning.warning : "",
+                              tags: ["hw", "pq:keychain"])
         }
     }
 
@@ -646,7 +647,31 @@ final class FakeVaultClient: VaultClient, @unchecked Sendable {
         }
     }
 
-    func forgetIdentity(machineID: String) async throws { try await locked {} }
+    private var forgotten: [String] = []
+    /// Tests: machine IDs whose identity (SE key + Keychain item) was deleted.
+    var forgottenIdentities: [String] { mu.withLock { forgotten } }
+    func forgetIdentity(machineID: String) async throws { try await locked { forgotten.append(machineID) } }
+
+    private var removed: [String] = []
+    private var removeError: String?
+    /// Tests: RemoveRepo calls so far.
+    var removedRepos: [String] { mu.withLock { removed } }
+    /// Tests: RemoveRepo fails with this message (nothing removed).
+    var removeRepoError: String? {
+        get { mu.withLock { removeError } }
+        set { mu.withLock { removeError = newValue } }
+    }
+
+    func removeRepo(_ repoID: String) async throws {
+        try await locked {
+            removed.append(repoID)
+            if let removeError { throw VaultError(removeError) }
+            guard repos.contains(where: { $0.id == repoID }) else { throw VaultError("unknown repo \"\(repoID)\"") }
+            repos.removeAll { $0.id == repoID }
+            signed[repoID] = nil
+            unlocked = unlocked.filter { $0.repo != repoID }
+        }
+    }
 
     func lock() {
         mu.withLock { unlocked.removeAll() }

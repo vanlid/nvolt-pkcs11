@@ -92,6 +92,11 @@ interface VaultClient {
     fun trustVault(repoId: String, vaultId: String, machineId: String)
     /** Forgets the pinned vault ID (a vault deliberately re-created at the same remote). */
     fun forgetTrust(repoId: String)
+    /**
+     * Remove repo (V15): Go forgets the repo on this phone (clone, trust store, signing-seed copy, unlocked keys,
+     * entry). Nothing is pushed. The caller removes this phone's identity for it (machine ID, blob, sealing key).
+     */
+    fun removeRepo(repoId: String)
     /** Go ListKeysStatus JSON; parse with [KeyStatus.parseList]. No Unlock. */
     fun listKeysStatus(repoId: String, project: String, environment: String): String
     /** Go GrantInfo JSON; parse with [GrantInfo.parse]. No Unlock. */
@@ -117,6 +122,11 @@ interface VaultClient {
         /** The vault ID is not pinned yet: the trust dialog decides. */
         val NOT_TRUSTED = listOf("not trusted yet", "confirm the vault ID first")
 
+        /** A git host's token (not GitHub's) is missing, wrong or cannot see the repo (Go's "token for <host>"). */
+        fun isHostToken(text: String) = text.contains("token for ") && !text.contains("GitHub token")
+        /** The hint shown below those errors (the same on iOS). */
+        const val HOST_TOKEN_HINT = "Check this host's token: remove it in Settings, then add the repo again to enter a new one."
+
         fun isSignedVault(text: String) = text.contains(SIGNED_VAULT)
         fun isNotTrusted(text: String) = NOT_TRUSTED.any { text.contains(it) }
 
@@ -127,9 +137,8 @@ interface VaultClient {
         val REPO_BROKEN = listOf("symbolic link in the repository", "vault layout changed")
         fun isRepoBroken(text: String) = REPO_BROKEN.any { text.contains(it) }
         /** The hint shown below those errors (the same on iOS). */
-        const val REPO_BROKEN_HINT = "This device's copy of the repo cannot be used as it is: remove the repo and add it again " +
-            "(fix the repository on a computer first, unless the change was intended). The app cannot remove a single repo " +
-            "yet: uninstalling it removes every repo and this device's keys."
+        const val REPO_BROKEN_HINT = "This device's copy of the repo cannot be used as it is: remove the repo (Remove repo " +
+            "on its screen) and add it again (fix the repository on a computer first, unless the change was intended)."
     }
 }
 
@@ -255,6 +264,8 @@ data class OwnMachine(
      */
     val signing: String = "",
     val warning: String = "",
+    /** This phone's protection tags from its own sealer (A10): hw, pq:strongbox; empty from an older core. */
+    val tags: List<String> = emptyList(),
 ) {
     val recordMatches: Boolean get() = inVault && vaultCode == code
     /** A signed vault (Go reports a signing state only there). */
@@ -271,6 +282,7 @@ data class OwnMachine(
             OwnMachine(
                 o.getString("id"), o.getString("code"), o.getString("link"), o.optBoolean("in_vault"), o.optString("vault_code"),
                 o.optString("signing_fp"), o.optString("vault_signing_fp"), o.optString("signing"), o.optString("warning"),
+                o.optJSONArray("tags")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
             )
         }
     }
@@ -370,6 +382,7 @@ class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
     override fun vaultStatus(repoId: String): String = c.vaultStatus(repoId)
     override fun trustVault(repoId: String, vaultId: String, machineId: String) = c.trustVault(repoId, vaultId, machineId)
     override fun forgetTrust(repoId: String) = c.forgetTrust(repoId)
+    override fun removeRepo(repoId: String) = c.removeRepo(repoId)
     override fun listKeysStatus(repoId: String, project: String, environment: String): String =
         c.listKeysStatus(repoId, project, environment)
     override fun grantInfo(repoId: String, machineId: String): String = c.grantInfo(repoId, machineId)
