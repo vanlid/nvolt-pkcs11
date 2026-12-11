@@ -209,7 +209,7 @@ func bareVaultWithMachine(t *testing.T, m *types.MachineInfo) string {
 	bare := filepath.Join(tmp, "vault.git")
 	work := filepath.Join(tmp, "work")
 	gitCfg := filepath.Join(tmp, "gitconfig")
-	cfg := fmt.Sprintf("[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n\tautoDetach = false\n[receive]\n\tautogc = false\n"+
+	cfg := fmt.Sprintf("[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n\tautoDetach = false\n[receive]\n\tautogc = false\n[maintenance]\n\tauto = false\n\tautoDetach = false\n"+
 		"[url %q]\n\tinsteadOf = git@github.com:acme/vault.git\n", bare)
 	if err := os.WriteFile(gitCfg, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)

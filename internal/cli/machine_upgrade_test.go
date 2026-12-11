@@ -403,7 +403,7 @@ func newOrgUpgradeFixture(t *testing.T) (*upgradeFixture, string) {
 		t.Skip("git not available")
 	}
 	gitCfg := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(gitCfg, []byte("[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n\tautoDetach = false\n[receive]\n\tautogc = false\n"), 0o644); err != nil {
+	if err := os.WriteFile(gitCfg, []byte("[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n\tautoDetach = false\n[receive]\n\tautogc = false\n[maintenance]\n\tauto = false\n\tautoDetach = false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", gitCfg)

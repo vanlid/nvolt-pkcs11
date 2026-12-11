@@ -61,6 +61,8 @@ func TestSyncRefusesSymlinkEscape(t *testing.T) {
 	}
 	run("add", "-A")
 	run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "dir")
+	// no detached auto-maintenance in the bare repo (see rewriteRemote)
+	run("--git-dir", strings.TrimPrefix(url, "file://"), "config", "receive.autogc", "false")
 	run("push", "-q", "origin", "HEAD")
 	if err := c.Sync(id); !errors.Is(err, errLink) {
 		t.Fatalf("sync through a link: %v", err)

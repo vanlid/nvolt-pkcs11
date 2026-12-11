@@ -12,14 +12,9 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 )
 
-// cliGit runs the git CLI. Auto-gc is off (also for the local receive-pack
-// of a push, which gets -c through GIT_CONFIG_PARAMETERS): a detached
-// `gc --auto` still writing in the bare repo made t.TempDir's cleanup fail
-// with "directory not empty" on CI.
 func cliGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	full := append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
-		"-c", "gc.auto=0", "-c", "receive.autogc=false", "-c", "gc.autoDetach=false"}, args...)
+	full := append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)
 	out, err := exec.Command("git", full...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -37,6 +32,12 @@ func rewriteRemote(t *testing.T, url string, mutate ...[]string) {
 	for _, m := range mutate {
 		cliGit(t, work, m...)
 	}
+	// The receiving side of a local push runs `git maintenance run --auto
+	// --detach` in the bare repo; a detached run still writing there made
+	// t.TempDir's cleanup fail with "directory not empty" on CI (git 2.56).
+	// Only the bare repo's own config reaches receive-pack (-c and
+	// GIT_CONFIG_* on the pushing side do not).
+	cliGit(t, bare, "config", "receive.autogc", "false")
 	cliGit(t, work, "push", "-q", "--force", "origin", "HEAD")
 }
 
