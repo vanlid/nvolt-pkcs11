@@ -119,7 +119,7 @@ func TestProjectVaultRewriteRefusedUntilAccepted(t *testing.T) {
 	gitRun(t, repo, "push", "-u", "origin", "main")
 	gitRun(t, repo, "fetch", "origin") // origin/main; no origin/HEAD (fallback)
 
-	if out, err := captureStdout(func() error { return runPull("prod", nil, false) }); err != nil || !strings.Contains(out, "FOO='bar-prod'") {
+	if out, err := captureStdout(func() error { return runPull("prod", nil, false) }); err != nil || !strings.Contains(out, "FOO=bar-prod") {
 		t.Fatalf("pull: %v\n%s", err, out)
 	}
 
@@ -144,7 +144,7 @@ func TestProjectVaultRewriteRefusedUntilAccepted(t *testing.T) {
 	if gitRun(t, repo, "rev-parse", "HEAD") != head {
 		t.Fatal("accept-rewrite moved HEAD")
 	}
-	if out, err := captureStdout(func() error { return runPull("prod", nil, false) }); err != nil || !strings.Contains(out, "FOO='bar-prod'") {
+	if out, err := captureStdout(func() error { return runPull("prod", nil, false) }); err != nil || !strings.Contains(out, "FOO=bar-prod") {
 		t.Fatalf("pull after accept: %v\n%s", err, out)
 	}
 }

@@ -31,7 +31,7 @@ func TestUpgradeSignedKeepsSigningKey(t *testing.T) {
 			t.Fatalf("vault machine file: %+v %v", vm, err)
 		}
 		f.assertClean()
-		if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "A='1'") {
+		if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "A=1") {
 			t.Fatalf("laptop pull with its new key: %v\n%s", err, out)
 		}
 		// the other machine accepts the new pq key (signed by the same key)
@@ -47,7 +47,7 @@ func TestUpgradeSignedKeepsSigningKey(t *testing.T) {
 		}
 		f.as(f.laptop)
 		f.gitPull()
-		if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "A='1'") {
+		if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "A=1") {
 			t.Fatalf("laptop after other's rotation: %v\n%s", err, out)
 		}
 	})

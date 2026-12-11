@@ -37,7 +37,7 @@ func TestRebindSoftwareKeepsPQSealer(t *testing.T) {
 		t.Fatalf("key_source after rebind: %+v", mi.KeySource)
 	}
 	out, err := captureStdout(func() error { return runPull("prod", nil, false) })
-	if err != nil || !strings.Contains(out, "FOO='bar-prod'") {
+	if err != nil || !strings.Contains(out, "FOO=bar-prod") {
 		t.Fatalf("v2 pull after rebind: %v\n%s", err, out)
 	}
 	_ = f

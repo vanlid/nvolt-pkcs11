@@ -72,7 +72,7 @@ func TestMachineRmSignedWritesRemoval(t *testing.T) {
 			t.Fatal("machine file not deleted")
 		}
 		out, err = f.pullOut("prod")
-		if err != nil || !strings.Contains(out, "OTHERS='early'") {
+		if err != nil || !strings.Contains(out, "OTHERS=early") {
 			t.Fatalf("earlier secret of the removed machine: %v\n%s", err, out)
 		}
 		// the removed machine's later write is refused

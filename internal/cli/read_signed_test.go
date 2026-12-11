@@ -21,7 +21,7 @@ func TestPullSignedVerifies(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pull: %v\n%s", err, out)
 		}
-		if !strings.Contains(out, "API_KEY='s3cret'\n") || !strings.Contains(out, "DB='pg://x'\n") {
+		if !strings.Contains(out, "API_KEY=s3cret\n") || !strings.Contains(out, "DB=pg://x\n") {
 			t.Fatalf("pull output:\n%s", out)
 		}
 		// the trust store learnt the environment's key
@@ -107,7 +107,7 @@ func TestVaultShowSigned(t *testing.T) {
 func TestPullUnsignedUnchanged(t *testing.T) {
 	newLocalUpgradeFixture(t)
 	out, err := captureStdout(func() error { return runPull("prod", nil, false) })
-	if err != nil || !strings.Contains(out, "FOO='bar-prod'") {
+	if err != nil || !strings.Contains(out, "FOO=bar-prod") {
 		t.Fatalf("pull: %v\n%s", err, out)
 	}
 	hp, _ := vault.GetHomePaths()
@@ -131,7 +131,7 @@ func TestPullSignedComposesProjects(t *testing.T) {
 	_ = os.Remove(f.trustFile())
 	f.pin()
 	out, err := captureStdout(func() error { return runPull("prod", []string{"app", "web"}, false) })
-	if err != nil || !strings.Contains(out, "A='1'") || !strings.Contains(out, "W='2'") {
+	if err != nil || !strings.Contains(out, "A=1") || !strings.Contains(out, "W=2") {
 		t.Fatalf("pull: %v\n%s", err, out)
 	}
 	tr := f.trustStore()

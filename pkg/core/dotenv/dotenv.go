@@ -19,9 +19,9 @@
 //   - errors name the line number only (never the line: it may hold a value);
 //   - a key given twice keeps the later value.
 //
-// Format single-quotes every value, so the output is safe to `source` in a
-// POSIX shell ($, backticks and newlines stay literal) and Parse reads back
-// exactly the same keys and values (review rc1 M7).
+// Format single-quotes every value that is not plain, so the output is safe
+// to `source` in a POSIX shell ($, backticks and newlines stay literal) and
+// Parse reads back exactly the same keys and values (review rc1 M7).
 package dotenv
 
 import (
@@ -187,10 +187,10 @@ func ParseMap(r io.Reader) (map[string]string, error) {
 	return m, nil
 }
 
-// Format writes secrets as .env text, one KEY='VALUE' entry per key, sorted
-// by key. Every value is single-quoted, and each ' in it is written as
-// close quote, backslash-quote, open quote (POSIX shell quoting: safe to
-// source, nothing expands), so a value with newlines
+// Format writes secrets as .env text, one KEY=VALUE entry per key, sorted
+// by key. A value with any byte outside plainValue is single-quoted, and
+// each ' in it is written as close quote, backslash-quote, open quote (POSIX
+// shell quoting: safe to source, nothing expands), so a value with newlines
 // spans lines and Parse reads it back as one value. A key that does not
 // match KeyPattern is refused (the error names it quoted with %q).
 func Format(secrets map[string]string) (string, error) {
@@ -205,9 +205,23 @@ func Format(secrets map[string]string) (string, error) {
 	var b strings.Builder
 	for _, k := range keys {
 		b.WriteString(k)
-		b.WriteString("='")
-		b.WriteString(strings.ReplaceAll(secrets[k], "'", `'\''`))
-		b.WriteString("'\n")
+		b.WriteByte('=')
+		b.WriteString(quote(secrets[k]))
+		b.WriteByte('\n')
 	}
 	return b.String(), nil
+}
+
+// plainValue is the byte set a value may use unquoted: nothing a POSIX shell
+// expands or splits in an assignment, and nothing Parse would change.
+const plainValue = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:@%+,=-"
+
+// quote returns v as is when it is empty or only plainValue bytes (so plain
+// values stay readable by tools that do not strip quotes, such as
+// `docker run --env-file`), else single-quoted.
+func quote(v string) string {
+	if strings.Trim(v, plainValue) == "" {
+		return v
+	}
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }

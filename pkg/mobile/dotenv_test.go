@@ -85,7 +85,7 @@ func TestImportDotEnvMatchesCLIParser(t *testing.T) {
 	if err1 != nil || err2 != nil || out != cliOut || out != appOut {
 		t.Fatalf("export\n%s", out)
 	}
-	if !strings.HasPrefix(out, "API_KEY='v2'\nDB_URL='postgres://u:p@h/db'\nDUP='second'\nEMPTY=''\nHASH='a # stays'\n") {
+	if !strings.HasPrefix(out, "API_KEY=v2\nDB_URL=postgres://u:p@h/db\nDUP=second\nEMPTY=\nHASH='a # stays'\n") {
 		t.Fatalf("export order/format\n%s", out)
 	}
 }

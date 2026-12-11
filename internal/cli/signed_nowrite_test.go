@@ -60,7 +60,7 @@ func TestNoUnsignedWriteInSignedVault(t *testing.T) {
 			}
 		}
 		out, err := f.pullOut("prod")
-		if err != nil || !strings.Contains(out, "C='3'") {
+		if err != nil || !strings.Contains(out, "C=3") {
 			t.Fatalf("final pull: %v\n%s", err, out)
 		}
 	})

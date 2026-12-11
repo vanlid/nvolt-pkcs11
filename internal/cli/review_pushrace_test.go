@@ -52,7 +52,7 @@ func TestPushRacingRotationRefused(t *testing.T) {
 	if out, err := f.push("prod", "NEW=fine"); err != nil {
 		t.Fatalf("push again: %v\n%s", err, out)
 	}
-	if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "NEW='fine'") {
+	if out, err := f.pullOut("prod"); err != nil || !strings.Contains(out, "NEW=fine") {
 		t.Fatalf("pull: %v\n%s", err, out)
 	}
 }

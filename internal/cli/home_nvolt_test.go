@@ -43,7 +43,7 @@ func TestHomeConfigDirIsNotLocalVault(t *testing.T) {
 			t.Fatalf("config home taken as the local vault: %s", p)
 		}
 		out, err := pullApp(t, "app")
-		if err != nil || !strings.Contains(out, "FOO='bar-prod'") {
+		if err != nil || !strings.Contains(out, "FOO=bar-prod") {
 			t.Fatalf("pull -p app from $HOME: %v\n%s", err, out)
 		}
 		if strings.Contains(out, "(local)") {
@@ -76,7 +76,7 @@ func TestHomeConfigDirIsNotLocalVault(t *testing.T) {
 			t.Fatalf("~/.nvolt taken as the local vault: %s", p)
 		}
 		out, err := pullApp(t, "app")
-		if err != nil || !strings.Contains(out, "FOO='bar-prod'") || strings.Contains(out, "(local)") {
+		if err != nil || !strings.Contains(out, "FOO=bar-prod") || strings.Contains(out, "(local)") {
 			t.Fatalf("pull -p app from $HOME: %v\n%s", err, out)
 		}
 	})
@@ -133,7 +133,7 @@ func TestLocalVaultLayerWithNamedProject(t *testing.T) {
 	// -p app: the named project comes from the org vault; the local
 	// layer's failure is a warning, not an abort.
 	out, err = pullApp(t, "app")
-	if err != nil || !strings.Contains(out, "FOO='bar-prod'") {
+	if err != nil || !strings.Contains(out, "FOO=bar-prod") {
 		t.Fatalf("pull -p app with a failing local layer: %v\n%s", err, out)
 	}
 	if !strings.Contains(out, "Skipping the local vault") {

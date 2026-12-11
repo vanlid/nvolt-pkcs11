@@ -33,7 +33,7 @@ func TestPullRefusesV1WrapUnderHybridPolicyUntilUpgrade(t *testing.T) {
 		t.Fatalf("upgrade: %v\n%s", err, out)
 	}
 	out, err = captureStdout(func() error { return runPull("prod", nil, false) })
-	if err != nil || !strings.Contains(out, "FOO='bar-prod'") {
+	if err != nil || !strings.Contains(out, "FOO=bar-prod") {
 		t.Fatalf("pull after upgrade: %v\n%s", err, out)
 	}
 }

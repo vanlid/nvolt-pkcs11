@@ -90,11 +90,12 @@ func TestFormat(t *testing.T) {
 		"D":     "",
 		"E":     `back\slash`,
 		"F_1.x": "it's",
+		"G":     "postgres://u:p@h:5/db?x=1",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "A='has space'\nB='plain'\nC='quote\"inside'\nD=''\nE='back\\slash'\nF_1.x='it'\\''s'\n"
+	want := "A='has space'\nB=plain\nC='quote\"inside'\nD=\nE='back\\slash'\nF_1.x='it'\\''s'\nG='postgres://u:p@h:5/db?x=1'\n"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
@@ -122,7 +123,7 @@ func TestRoundTrip(t *testing.T) {
 		"F": "it's", "G": `"dq"`, "H": `back\slash\'`, "I": "'", "J": "''",
 		"K": "line1\nINJECTED=evil", "L": "trailing \n\n", "M": "$(touch pwned) `id` ${HOME}",
 		"N": "  padded  ", "O": "\nleading newline", "P": "cr\r\nlf", "Q": "# not a comment",
-		"R": "'\nB2='x", "S": "x'\\''y",
+		"R": "'\nB2='x", "S": "x'\\''y", "T": "~/x", "U": "plain-1.2:3@h/x%+,", "V": "=lead", "W": "a*b?c[d]",
 	}
 	text, err := Format(in)
 	if err != nil {
@@ -152,6 +153,8 @@ func TestFormatSafeToSource(t *testing.T) {
 		"C": "x'; touch " + marker + "; '",
 		"D": "line1\ntouch " + marker,
 		"E": "${HOME}\\$",
+		"F": "~root",
+		"G": "plain-1.2:3@h/x%+,=",
 	}
 	text, err := Format(in)
 	if err != nil {
@@ -161,7 +164,7 @@ func TestFormatSafeToSource(t *testing.T) {
 	if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(sh, "-c", `. "$1" && printf '%s\0' "$A" "$B" "$C" "$D" "$E"`, "sh", f).Output()
+	out, err := exec.Command(sh, "-c", `. "$1" && printf '%s\0' "$A" "$B" "$C" "$D" "$E" "$F" "$G"`, "sh", f).Output()
 	if err != nil {
 		t.Fatalf("source: %v", err)
 	}
@@ -169,7 +172,7 @@ func TestFormatSafeToSource(t *testing.T) {
 		t.Fatal("sourcing the .env ran a command")
 	}
 	got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
-	want := []string{in["A"], in["B"], in["C"], in["D"], in["E"]}
+	want := []string{in["A"], in["B"], in["C"], in["D"], in["E"], in["F"], in["G"]}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("shell saw %q, want %q", got, want)
 	}
