@@ -68,7 +68,11 @@ if [ "$rc" = 0 ]; then
 	grep -Eq '^\{"public_key_der_b64":"[A-Za-z0-9+/\\=]+"\}$' "$work/out" || fail "create printed no public key"
 	[ -s "$work/blob" ] || fail "create wrote no blob"
 	mode=$(stat -c %a "$work/blob" 2>/dev/null || stat -f %Lp "$work/blob" 2>/dev/null)
-	[ "$mode" = 600 ] || fail "blob mode is $mode, not 600"
+	# Git-bash on Windows has no POSIX modes (the script's tests run there too; the helper itself is macOS only).
+	case "$(uname -s)" in
+	MINGW* | MSYS* | CYGWIN*) ;;
+	*) [ "$mode" = 600 ] || fail "blob mode is $mode, not 600" ;;
+	esac
 	rm -f "$work/blob"
 	echo "SMOKE-LOAD: secure-enclave"
 elif [ "$rc" = 1 ] && [ "$(cat "$work/out")" = '{"error":"Secure Enclave is not available on this Mac"}' ]; then
