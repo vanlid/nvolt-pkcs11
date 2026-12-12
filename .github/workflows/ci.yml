@@ -205,6 +205,7 @@ jobs:
           MAC_RUNNER: ${{ vars.MAC_RUNNER }}
           MAC_RUNNER_SEEN: ${{ vars.MAC_RUNNER_SEEN }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          ACTOR: ${{ github.actor }}
           REPO: ${{ github.repository }}
         run: .github/scripts/ci-only.sh
 
