@@ -185,7 +185,11 @@ expect_out '^SMOKE-LOAD: no-secure-enclave$' "se: reports no-secure-enclave"
 expect 1 "se: another create error fails" "$sse" "$(sefake se-other)"
 expect 1 "se: a crash fails" "$sse" "$(sefake se-crash)"
 expect 1 "se: a wrong version fails" "$sse" "$(sefake se-badversion)"
-expect 1 "se: a blob not 0600 fails" "$sse" "$(sefake se-loose)"
+# Git-bash on Windows has no POSIX modes: the 0600 check is skipped there (the helper is macOS only).
+case "$(uname -s)" in
+MINGW* | MSYS* | CYGWIN*) ;;
+*) expect 1 "se: a blob not 0600 fails" "$sse" "$(sefake se-loose)" ;;
+esac
 SMOKE_TIMEOUT=1 expect 1 "se: a hang fails" "$sse" "$(sefake se-hang)"
 expect 2 "se: usage" "$sse"
 
