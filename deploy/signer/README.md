@@ -56,10 +56,17 @@ signature (Ed25519 + ML-DSA-65, both must verify) over the exact bytes of the
 release's `release.json`, by the **release key**, whose public half is compiled
 into pqvolt (`pkg/core/release/keys.go`).
 
-- **Where the key lives:** `RELEASE_KEY` in `signer.conf`,
-  `/data/release-key/release.key` in the data volume `pqvolt-signer-data`, mode
-  0600, owned by the signer user. It is generated there (user step 10) and never
-  leaves it: not in GitHub, not in the repo, not in a vault, never printed.
+- **Where the key lives:** in the vault (user ruling 2026-12-11: all signing
+  keys in `vanlid/secrets`): project `pqvolt-release-signing`, environment
+  `default`, variable `RELEASE_SIGNING_KEY` (the key file, base64), granted to
+  the five machines (the signer, the PC's TPM and WSL key, the YubiKey, the
+  Mac). `RELEASE_KEY_PROJECT` in `signer.conf`. The signer reads it only while
+  it signs: `bin/release-sign.sh` runs inside `pqvolt run -p
+  pqvolt-release-signing`, writes the key to a 0600 file on the `/work` tmpfs
+  for the two pqvolt calls and deletes it. Never in GitHub, the repo or a log.
+  (Before 2026-12-12 the key was only in the data volume,
+  `/data/release-key/release.key`; that copy is kept until the vault path is
+  verified and then deleted by hand, user step 10.)
 - **When it signs:** in the same pass as the APK, after it. A tag's run of
   `release.yml` publishes `release-unsigned.json` (attested by the tag run, not
   in `SHA256SUMS`). For each release that has `release-unsigned.json` the signer:
@@ -78,7 +85,7 @@ into pqvolt (`pkg/core/release/keys.go`).
      gh's JSON). Any failure: REFUSED, nothing signed;
   2. adds the signed `pqvolt-android.apk` of step 1 (name, sha256, size; none
      when the release has no APK) and signs the result:
-     `pqvolt release-key sign --key $RELEASE_KEY --release <tag> --from release-unsigned.json
+     `pqvolt release-key sign --key <key file> --release <tag> --from release-unsigned.json
      --add pqvolt-android.apk release.json` (pqvolt signs only a valid
      `release.json` and writes it in `release-json.sh`'s exact layout), in a
      process without the GitHub token or the ntfy secrets;
@@ -378,18 +385,19 @@ one-off container with the same volume. It does not start the service.
    (it only causes a check, about a minute apart at most); the log shows
    `trigger: message ...` and `check (1 trigger message(s))`.
 
-10. **Release key** (once; before the first 1.0.25.3 release is tagged, because
-    the public key must be compiled into the binaries the tag promotes):
-    ```
-    docker compose run --rm signer pqvolt release-key generate --out /data/release-key/release.key
-    ```
-    It prints the public key as one Go line (`{Ed25519: "...", MLDSA65: "..."}, //
-    SHA256:...`). Paste that line into the release slot of
-    `pkg/core/release/keys.go` (`releaseKeys`), commit it, and let it reach
-    `develop` before the tag. `pqvolt release-key public --key
-    /data/release-key/release.key` prints it again. Back up the key only to
-    offline media you control; losing it means users reinstall with install.sh
-    (see SECURITY.md, rotation).
+10. **Release key** (the key exists; this is how it was moved, and how to rotate):
+    the key lives in the vault (see "Where the key lives"). To store a new one
+    (rotation): generate it on a trusted machine into a temp file,
+    `pqvolt release-key generate --out FILE`, put it in the vault WITHOUT
+    printing it (`printf 'RELEASE_SIGNING_KEY=%s\n' "$(base64 <FILE | tr -d '\n')"
+    >env; pqvolt push -p pqvolt-release-signing -f env`), grant the five
+    machines (`pqvolt machine grant <id> -p pqvolt-release-signing`), delete the
+    temp files, and paste the public key (`pqvolt release-key public --key FILE`
+    before deleting, one Go line) into `releaseKeys` of `pkg/core/release/keys.go`
+    next to the old one, so that a rotation release signed by the old key
+    reaches every install (see SECURITY.md, rotation). Deleting the old copy in
+    the data volume: `docker compose exec signer rm -rf /data/release-key`
+    (only after a release was signed from the vault).
 
 ### Operating it
 
