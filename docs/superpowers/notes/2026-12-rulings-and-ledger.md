@@ -2453,7 +2453,7 @@ Meaning: no deny/allow lists. A vault value always wins. Print a stderr warning 
 
 ### rc2 build list from these rulings (Mac, 2026-12-12)
 - M6: `pqvolt run`: no deny/allow lists; the vault value always wins; a stderr warning when a vault value replaces an inherited variable; `--allow-env NAME` (repeatable) silences it for that name. Tests: warning printed, silenced, value wins, no warning when not inherited.
-- App lock: biometrics-only (iOS `.deviceOwnerAuthenticationWithBiometrics`, Android BIOMETRIC_STRONG with a Cancel button); a setting to turn the app lock off. WSL call: "default stays ON, as today". Mac note: rc1 shipped the lock default OFF (earlier ruling A11, "app lock default off", addendum 2026-12-11); the two differ, so the default needs the user's word before rc2 changes it.
+- App lock: biometrics-only (iOS `.deviceOwnerAuthenticationWithBiometrics`, Android BIOMETRIC_STRONG with a Cancel button); a setting to turn the app lock off. User (verbatim, 2026-12-12): "keep A11 off": the lock stays OFF by default (A11, as rc1 shipped). The WSL note "default stays ON, as today" was wrong and is replaced by this ruling.
 - Apps: empty repo support (init + first push); per-repo vaults get a branch picker (default branch preselected the first time, last used branch remembered per repo); org vault repos use the default branch.
 - pqvolt-se stays unsigned: release notes/README say to install via install.sh or self-update; a browser download needs `xattr -d com.apple.quarantine`.
 - Remove repo forgets the pin: as built (V15), nothing to do.
@@ -2462,3 +2462,7 @@ Meaning: no deny/allow lists. A vault value always wins. Print a stderr warning 
 - Dev key (M4): the signer signs dev releases from the vault, `DEV_RELEASE_SIGNING_KEY` leaves GitHub after the first dev release was signed by the signer (branch ci/25.3-signer-vault-keys, see the key entries above).
 - Dependabot to hosted runners: `ci-only.sh` treats actor `dependabot[bot]` like a fork PR (never the Mac or PC runner); `ci.yml` passes `github.actor`; test `only-dependabot-hosted`.
 - Develop protection (PR + green CI): applied after the key rotation is done (see below for status).
+
+### Later the same day (user, 2026-12-12, via the WSL session)
+User (verbatim): "keep A11 off, and go on the develop merge". 1) App lock default stays OFF (A11). 2) Go on the develop merge for the key rotation, then continue the rotation steps and apply the develop protection after it.
+- Lesson (WSL): last night the U16 test ran a quarantined pqvolt-se and the Gatekeeper popup sat on the Mac screen until the user saw it. For Gatekeeper checks use `spctl --assess`, never execute a quarantined binary.
