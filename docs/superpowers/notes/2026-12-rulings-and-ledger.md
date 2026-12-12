@@ -2429,3 +2429,36 @@ User (verbatim): "lets do 1 and 2". 1 = rotate the release key now, before rc2, 
 - Done (Mac): new release key generated into the vault, project `pqvolt-release-signing` env `v2` (variable RELEASE_SIGNING_KEY, base64), granted to the five machines, decrypted by Mac and signer with equal hashes; no copy on disk. The old key is still in env `default` and in /data/release-key until the bridge release is signed. `releaseKeys` holds ONLY the new public key. Dev: new key in `pqvolt-dev-signing`, `devKeys` holds only it.
 - Mac's call: the next release (the first carrying the new public key) is signed ONCE with the old key (signer.conf RELEASE_KEY_ENV=default) so rc1 installs accept it; the release itself trusts only the new key. Then: RELEASE_KEY_ENV=v2, rebuild/restart the signer, check the next signing, delete env `default` and /data/release-key. Cost if wrong: rc1 installs would otherwise need a one-time reinstall.
 - Dev installs: one-time reinstall with install.sh (PQVOLT_TAG=dev). GitHub secret DEV_RELEASE_SIGNING_KEY can be deleted after the signer signed a dev release.
+
+## User rulings 2026-12-12 (from the WSL session, copied by the Mac)
+### M6 `pqvolt run` env override
+User, verbatim: "I feel like we have to trust the people with write access to the repo, and any overrride a attack can just set anyway, so I think just keep it simple if someone sets something its set by the vault, maybe we can print a stderr warning with a allow-env if you dont want the warning. But keeping lists it approved env I dont thinks we need. Does a normal .env have the same issues since that it what a vault is"
+Meaning: no deny/allow lists. A vault value always wins. Print a stderr warning when a vault value replaces an inherited variable; `--allow-env NAME` silences the warning for that name. Vault writers are trusted like repo writers (same as a .env file).
+
+### GitHub settings
+- Tag ruleset on v*: user chose "Leave as is". No ruleset.
+- Protect develop: user, verbatim: "Protect, PR + green CI sound nice if the free github account supports it, otherwise do what we can". (pqvolt/pqvolt is PUBLIC on the free org plan, so branch protection/rulesets with required checks are available.)
+- Mac runner: "Dependabot to hosted runners (Recommended)". Not chosen: ephemeral Mac runner.
+- Dev key in CI (M4): "Signer signs dev too (Recommended)": remove DEV_RELEASE_SIGNING_KEY from GitHub; the signer signs dev releases from the vault like release. No GitHub Environment needed.
+
+### Apps
+- App lock fallback: user, verbatim: "if you need bio to access secrets, why allow just a pin for the app they wouldnt be able to use it?" Checked: vault keys are biometrics-only (iOS SE key biometryCurrentSet, Android BIOMETRIC_STRONG timeout 0), so a PIN-only user cannot use the app anyway. Meaning: app lock becomes biometrics-only (iOS .deviceOwnerAuthenticationWithBiometrics, Android BIOMETRIC_STRONG with a Cancel button), same as the vault keys.
+- Two prompts after open: user chose "Make app lock optional": a setting to turn the app lock off (WSL call: default stays ON, as today).
+- Remove repo: "Forget pin on Remove (Recommended)" (as built, V15).
+- Empty repo: user, verbatim: "yes for rc2, do we allow branch picking in the apps since they handle the whole git flow?" -> apps support empty repos in rc2 (init + first push). Branch question: see below.
+- Branch picking, user verbatim: "I guess the normal case for org repos is default branch, but for per repo vaults, I think we need a branch picker and we just save the last branch used for each repo and the default as the deafult". Meaning: org vault repos use the default branch; per-repo vaults get a branch picker, the default branch preselected first time, the last used branch remembered per repo.
+
+### macOS
+- pqvolt-se Developer ID: "Leave unsigned, document it": release notes/README say to install via install.sh or self-update; a browser download needs `xattr -d com.apple.quarantine`.
+
+### rc2 build list from these rulings (Mac, 2026-12-12)
+- M6: `pqvolt run`: no deny/allow lists; the vault value always wins; a stderr warning when a vault value replaces an inherited variable; `--allow-env NAME` (repeatable) silences it for that name. Tests: warning printed, silenced, value wins, no warning when not inherited.
+- App lock: biometrics-only (iOS `.deviceOwnerAuthenticationWithBiometrics`, Android BIOMETRIC_STRONG with a Cancel button); a setting to turn the app lock off. WSL call: "default stays ON, as today". Mac note: rc1 shipped the lock default OFF (earlier ruling A11, "app lock default off", addendum 2026-12-11); the two differ, so the default needs the user's word before rc2 changes it.
+- Apps: empty repo support (init + first push); per-repo vaults get a branch picker (default branch preselected the first time, last used branch remembered per repo); org vault repos use the default branch.
+- pqvolt-se stays unsigned: release notes/README say to install via install.sh or self-update; a browser download needs `xattr -d com.apple.quarantine`.
+- Remove repo forgets the pin: as built (V15), nothing to do.
+
+### Done by the Mac for these rulings
+- Dev key (M4): the signer signs dev releases from the vault, `DEV_RELEASE_SIGNING_KEY` leaves GitHub after the first dev release was signed by the signer (branch ci/25.3-signer-vault-keys, see the key entries above).
+- Dependabot to hosted runners: `ci-only.sh` treats actor `dependabot[bot]` like a fork PR (never the Mac or PC runner); `ci.yml` passes `github.actor`; test `only-dependabot-hosted`.
+- Develop protection (PR + green CI): applied after the key rotation is done (see below for status).
