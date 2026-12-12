@@ -12,6 +12,7 @@ shift
 while [ $# -gt 0 ]; do
   case $1 in
     -q) shift ;;
+    -e) shift 2 ;;
     -p) if [ "$2" = pqvolt-release-signing ]; then
           # the release key vault project: the key file of the test (RKEY), base64
           [ -f "${MOCK_RELEASE_KEY_FILE:-/nonexistent}" ] || { echo "Error: no access to project $2 (mock)" >&2; exit 1; }
