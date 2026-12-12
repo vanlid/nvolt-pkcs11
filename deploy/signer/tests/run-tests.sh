@@ -72,6 +72,7 @@ reset() {
       -e 's|^NTFY_SERVER=.*|NTFY_SERVER=https://ntfy.test|' \
       /etc/signer/signer.conf >"$SIGNER_CONF"
   RKEY=$T/release-key/release.key; export MOCK_RELEASE_KEY_FILE=$RKEY
+  DKEY=$T/dev-key/dev.key; export MOCK_DEV_KEY_FILE=$DKEY
   printf 'GH_TOKEN=%s\nNTFY_TOPIC=%s\nPQVOLT_SIGNER_TOPIC=%s\n' "$TOKEN" "$TOPIC" "$TRIGGER" >"$MOCK_VAULT/pqvolt-signer.env"
   printf 'ANDROID_KEYSTORE_B64=%s\nANDROID_KEYSTORE_PASSWORD=testpass\n' "$(base64 -w0 "$KS")" \
     >"$MOCK_VAULT/nvolt-android-signing.env"
@@ -180,7 +181,7 @@ mk_json() {
   local a; a=$(assets "$1")
   {
     printf '{"schema": 2, "release": "%s", "channel": "%s", "base": "%s", "build": 77, "commit": "%s", "assets": [' \
-      "$1" "$(case $1 in *-rc*) echo rc ;; *) echo stable ;; esac)" "$2" "$COMMIT"
+      "$1" "$(case $1 in dev) echo dev ;; *-rc*) echo rc ;; *) echo stable ;; esac)" "$2" "$COMMIT"
     local first=1 sum name
     while read -r sum name; do
       [ -n "$first" ] || printf ','
@@ -323,6 +324,95 @@ promo_se v1.0.86; sed -i 's/{"name": "pqvolt-se-darwin-arm64", "kind": "helper",
 run_once || true
 check "helper listed as kind file (dodging the check): pqvolt refuses to sign" bash -c 'test ! -e "$0/release.json" && grep -q "REFUSED v1.0.86" "$1"' "$(assets v1.0.86)" "$MOCK_CURL_LOG"
 
+echo "3g. the rolling dev release: signed with the dev key from the vault, same invariants plus develop-only"
+# dev_rel [prerelease=true]: a fresh dev release (no APK) with release-unsigned.json, a release key and a dev key
+dev_rel() {
+  reset; mkdir -p "$(dirname "$RKEY")" "$(dirname "$DKEY")"
+  pqvolt release-key generate --out "$RKEY" >/dev/null
+  pqvolt release-key generate --out "$DKEY" >"$T/devkeygen.log"
+  DEVSEED=$(sed -n 2p "$DKEY")
+  mk_release dev "${1:-true}"; no_apk dev; mk_json dev 1.0.25.3
+  echo 7 >"$MOCK_GH_DIR/releases/dev/id"
+}
+refused_dev() { # nothing signed, a refusal alert for dev, nothing sent to release-key sign
+  local a; a=$(assets dev)
+  test ! -e "$a/release.json" && test ! -e "$a/release.json.sig" && grep -q "REFUSED dev" "$MOCK_CURL_LOG" &&
+    ! grep -q "release-key sign" "$MOCK_VAULT/calls.log"
+}
+dev_rel; run_once || bad "signer exited non-zero"
+a=$(assets dev)
+check "dev: release.json and release.json.sig uploaded" test -s "$a/release.json" -a -s "$a/release.json.sig"
+check "dev: signature verifies with the dev key" pqvolt release-key verify --key "$DKEY" "$a/release.json"
+check "dev: ... and NOT with the release key" bash -c '! pqvolt release-key verify --key "$0" "$1/release.json" >/dev/null 2>&1' "$RKEY" "$a"
+check "dev: signature uploaded before release.json" test "$(grep -E 'UPLOAD dev release\.json' "$MOCK_GH_DIR/uploads.log" | cut -d' ' -f3 | tr '\n' ' ')" = "release.json.sig release.json "
+check "dev: only the two json files uploaded (no APK, no SHA256SUMS)" test "$(cut -d' ' -f3 "$MOCK_GH_DIR/uploads.log" | LC_ALL=C sort | tr '\n' ' ')" = "release.json release.json.sig "
+check "dev: release.json keeps release-unsigned.json's assets, release dev" bash -c 'test "$(jq -c .assets "$0/release.json")" = "$(jq -c .assets "$0/release-unsigned.json")" && test "$(jq -r .release "$0/release.json")" = dev' "$a"
+check "dev: release-unsigned.json attested at refs/heads/develop (not a tag ref) at its commit" grep -q -- "attestation verify .*release-unsigned.json .*--source-ref refs/heads/develop --source-digest $COMMIT --deny-self-hosted-runners" "$MOCK_GH_DIR/calls.log"
+check "dev: no tag-ref attestation asked" bash -c '! grep -q "source-ref refs/tags/" "$0"' "$MOCK_GH_DIR/calls.log"
+check "dev: the binary attested at develop at that commit" grep -q -- "attestation verify .*/pqvolt-linux-amd64 .*--source-ref refs/heads/develop --source-digest $COMMIT" "$MOCK_GH_DIR/calls.log"
+check "dev: its commit checked against develop" grep -qx -- "api repos/test-org/test-repo/compare/develop...$COMMIT" "$MOCK_GH_DIR/calls.log"
+check "dev: vault: the dev project, never the release project" bash -c 'grep -q -- "run -q -p pqvolt-dev-signing -- /opt/signer/bin/release-sign.sh DEV_SIGNING_KEY dev " "$0" && ! grep -q "pqvolt-release-signing" "$0"' "$MOCK_VAULT/calls.log"
+check "dev: sign told the expected release dev" grep -q -- "release-key sign --key .* --release dev --from " "$MOCK_VAULT/calls.log"
+check "dev: ntfy 'dev release.json signed' with the dev key" grep -q "pqvolt dev release.json signed.*(prerelease): release.json sha256 .* signed with the dev key" "$MOCK_CURL_LOG"
+check "dev: the dev key never in logs/ntfy/calls" bash -c '! grep -qF "$0" "$1" "$2" "$3" "$4"' "$DEVSEED" "$T/out.log" "$MOCK_CURL_LOG" "$MOCK_VAULT/calls.log" "$MOCK_GH_DIR/calls.log"
+check "dev: token/topic never in logs" no_secrets_in_log
+check "dev: tmp key and work dirs removed" no_leftovers
+check "dev: release id recorded with the signed content" test "$(cat "$STATE_DIR/dev-signed/7")" = "$(sha256sum "$a/release-unsigned.json" | cut -d' ' -f1)"
+u=$(uploads); n=$(wc -l <"$MOCK_CURL_LOG")
+run_once || bad "second run exited non-zero"
+check "dev: idempotent: nothing uploaded, no notification" bash -c 'test "$(wc -l <"$0")" = "$1" && test "$(wc -l <"$2")" = "$3"' "$MOCK_GH_DIR/uploads.log" "$u" "$MOCK_CURL_LOG" "$n"
+rm "$a/release.json.sig"; cp "$a/release.json" "$T/rj.before"
+run_once || bad "repair run exited non-zero"
+check "dev: lost signature re-made, same bytes, no 'replaced' alert" bash -c 'pqvolt release-key verify --key "$0" "$1/release.json" >/dev/null && cmp -s "$1/release.json" "$2" && test "$(grep -c "release.json replaced" "$3" || true)" = 0' "$DKEY" "$a" "$T/rj.before" "$MOCK_CURL_LOG"
+# A new develop push re-creates the release (new id, new build): signed again, normally.
+rm -f "$a/release.json" "$a/release.json.sig"; sed -i 's/"build": 77/"build": 78/' "$a/release-unsigned.json"; echo 8 >"$MOCK_GH_DIR/releases/dev/id"
+run_once || bad "re-created run exited non-zero"
+check "dev: re-created release (new id, new content) signed again" bash -c 'pqvolt release-key verify --key "$0" "$1/release.json" >/dev/null && jq -e ".build == 78" "$1/release.json" >/dev/null' "$DKEY" "$a"
+check "dev: only the newest release id kept in the state" test "$(ls "$STATE_DIR/dev-signed")" = 8
+# The SAME release (same id) later holds other content: never signed twice for different content.
+rm -f "$a/release.json" "$a/release.json.sig"; sed -i 's/"build": 78/"build": 79/' "$a/release-unsigned.json"
+run_once || true
+check "dev: same release id, other content: refused and alerted, nothing signed" bash -c 'test ! -e "$0/release.json" && grep -q "REFUSED dev" "$1" && grep -q "signed dev release changed" "$1"' "$a" "$MOCK_CURL_LOG"
+
+dev_rel false; run_once || true
+check "dev: not a prerelease: refused" refused_dev
+dev_rel; echo fail >"$MOCK_GH_DIR/attest.mode"; run_once || true
+check "dev: unattested release-unsigned.json: refused" refused_dev
+dev_rel; echo refs/tags/dev >"$MOCK_GH_DIR/attest.ref.release-unsigned.json"; run_once || true
+check "dev: release-unsigned.json attested for a tag ref only, not develop: refused" refused_dev
+dev_rel; echo 0123456789012345678901234567890123456789 >"$MOCK_GH_DIR/attest.commit"; run_once || true
+check "dev: attested at another commit than it names: refused" refused_dev
+dev_rel; echo diverged >"$MOCK_GH_DIR/compare.status"; run_once || true
+check "dev: commit not on develop (off-develop): refused" refused_dev
+dev_rel; echo ahead >"$MOCK_GH_DIR/compare.status"; run_once || true
+check "dev: commit ahead of develop: refused" refused_dev
+dev_rel; echo identical >"$MOCK_GH_DIR/compare.status"; run_once || bad "signer exited non-zero"
+check "dev: commit = develop's head: signed" pqvolt release-key verify --key "$DKEY" "$(assets dev)/release.json"
+dev_rel; echo behind >"$MOCK_GH_DIR/compare.status"; run_once || bad "signer exited non-zero"
+check "dev: commit an ancestor of develop's head (ruling): signed" pqvolt release-key verify --key "$DKEY" "$(assets dev)/release.json"
+dev_rel; echo refs/tags/dev >"$MOCK_GH_DIR/attest.ref.pqvolt-linux-amd64"; run_once || true
+check "dev: binary not attested at develop: refused" refused_dev
+dev_rel; touch "$MOCK_GH_DIR/attest.fail.pqvolt-linux-amd64"; run_once || true
+check "dev: unattested binary: refused" refused_dev
+dev_rel; printf 'swapped\n' >"$(assets dev)/pqvolt-linux-amd64"; run_once || true
+check "dev: binary differs from release-unsigned.json: refused" refused_dev
+dev_rel; sed -i 's/"channel": "dev"/"channel": "rc"/' "$(assets dev)/release-unsigned.json"; run_once || true
+check "dev: release-unsigned.json not channel dev: refused" refused_dev
+dev_rel; sed -i 's/"release": "dev"/"release": "v1.0.99"/' "$(assets dev)/release-unsigned.json"; run_once || true
+check "dev: release-unsigned.json of another release: refused" refused_dev
+dev_rel; rm "$DKEY"; run_once || true
+check "dev: dev key project missing: error alert, nothing signed" bash -c 'test ! -e "$0/release.json" && grep -q "dev key unavailable (vault project pqvolt-dev-signing" "$1" && ! grep -q "release-key sign" "$2"' "$(assets dev)" "$MOCK_CURL_LOG" "$MOCK_VAULT/calls.log"
+check "dev: ... and the release key was not used instead" bash -c '! grep -q "pqvolt-release-signing" "$0"' "$MOCK_VAULT/calls.log"
+dev_rel; rm "$RKEY"; run_once || bad "signer exited non-zero"
+check "dev: the release key is not needed for dev" pqvolt release-key verify --key "$DKEY" "$(assets dev)/release.json"
+# a tag never uses the dev key
+reset; mkdir -p "$(dirname "$RKEY")" "$(dirname "$DKEY")"; pqvolt release-key generate --out "$RKEY" >/dev/null; pqvolt release-key generate --out "$DKEY" >/dev/null
+mk_release v1.0.90; no_apk v1.0.90; mk_json v1.0.90 1.0.90; run_once || bad "signer exited non-zero"
+check "tag: signed with the release key, the dev project untouched" bash -c 'pqvolt release-key verify --key "$0" "$1/release.json" >/dev/null && ! grep -q "pqvolt-dev-signing" "$2"' "$RKEY" "$(assets v1.0.90)" "$MOCK_VAULT/calls.log"
+# other names are not dev
+reset; mk_release devx true; run_once || true
+check "a release named devx (neither v* nor dev) is ignored" bash -c '! grep -q "releases/tags/devx" "$0"' "$MOCK_GH_DIR/calls.log"
+
 echo "4. attestation verification failure"
 reset; mk_release v1.0.26; echo fail >"$MOCK_GH_DIR/attest.mode"
 run_once || bad "signer exited non-zero"
@@ -382,7 +472,7 @@ run_once || true
 check "recovers on the next pass" test -f "$(assets v1.0.33)/$SIGNED"
 check "token never in logs" no_secrets_in_log
 
-echo "11. drafts and non-v tags ignored"
+echo "11. drafts, and tags that are neither v* nor the dev release, ignored (an unsigned dev prerelease without release-unsigned.json: nothing to do)"
 reset; mk_release v1.0.34 false true; mk_release dev
 run_once || bad "signer exited non-zero"
 check "nothing signed, no alerts" bash -c 'test "$(wc -l <"$0")" = 0 && test ! -s "$1"' "$MOCK_GH_DIR/uploads.log" "$MOCK_CURL_LOG"
@@ -485,6 +575,19 @@ check "nothing from the message executed" test ! -e "$T/pwned"
 check "junk line ignored" grep -q "unreadable line ignored" "$T/listen.log"
 check "other topic ignored" grep -q "message for another topic ignored" "$T/listen.log"
 check "since stays on the last real message" since_is M00002
+stop_listener
+
+echo "15b. the dev trigger text 'release dev ready' wakes the signer, which signs the dev release"
+reset; listen_conf
+start_listener
+check "start check done (no dev release yet)" wait_for 60 logc_ge "pass done" 1
+check "subscribed" wait_for 30 grep -q "trigger stream: connected" "$T/listen.log"
+mkdir -p "$(dirname "$RKEY")" "$(dirname "$DKEY")"; pqvolt release-key generate --out "$DKEY" >/dev/null
+mk_release dev true; rm "$(assets dev)/$UNSIGNED"; (cd "$(assets dev)" && sha256sum pqvolt-linux-amd64 >SHA256SUMS); mk_json dev 1.0.25.3
+check "nothing signed before the trigger" test ! -e "$(assets dev)/release.json"
+publish "release dev ready"
+check "dev trigger: release.json signed with the dev key" wait_for 60 test -s "$(assets dev)/release.json"
+check "  ... and it verifies with the dev key" pqvolt release-key verify --key "$DKEY" "$(assets dev)/release.json"
 stop_listener
 
 echo "16. flood: triggers coalesce (one check per TRIGGER_MIN_GAP), never concurrent"
@@ -609,7 +712,9 @@ check "invalid topic: warning, no request" bash -c 'test "$0" = 0 && grep -q "no
 rc=0; run_ci "$TRIGGER" "" http://plain.example v1.0.64 || rc=$?
 check "non-https server: warning, no request" bash -c 'test "$0" = 0 && grep -q "must be an https:// URL" "$1" && test ! -s "$2"' "$rc" "$T/ci.out" "$MOCK_CURL_ARGV"
 job=$(awk '/^  signer-trigger:/ {f = 1} f && /^  [a-z-]+:$/ && !/signer-trigger/ {f = 0} f' "$RELEASE_WORKFLOW")
-check "job: after github-release, tags only, push only, no permissions" bash -c 'grep -q "needs: \[version, github-release\]" <<<"$0" && grep -q "permissions: {}" <<<"$0" && grep -q "github.event_name == '"'"'push'"'"'" <<<"$0" && grep -q "startsWith(github.ref, '"'"'refs/tags/v'"'"')" <<<"$0" && grep -q "needs.github-release.result == '"'"'success'"'"'" <<<"$0"' "$job"
+check "job: after github-release, tags (push) and the develop dev release only, no permissions" bash -c 'grep -q "needs: \[version, github-release\]" <<<"$0" && grep -q "permissions: {}" <<<"$0" && grep -q "github.event_name == '"'"'push'"'"'" <<<"$0" && grep -q "startsWith(github.ref, '"'"'refs/tags/v'"'"')" <<<"$0" && grep -q "github.ref == '"'"'refs/heads/develop'"'"'" <<<"$0" && grep -q "needs.github-release.result == '"'"'success'"'"'" <<<"$0"' "$job"
+rc=0; run_ci "$TRIGGER" "" https://ntfy.test dev || rc=$?
+check "dev: 'release dev ready' posted, accepted by the step" bash -c 'test "$0" = 0 && grep -q "^https://ntfy.test/$1			release dev ready	" "$2"' "$rc" "$TRIGGER" "$T/trigger-posts.log"
 check "job: secret only via env" bash -c '! grep -q "secrets\." <<<"$(grep -v "^          [A-Z_]*: \${{ secrets\.[A-Z_]* }}\$" <<<"$0")"' "$job"
 
 echo
