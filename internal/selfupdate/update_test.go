@@ -419,7 +419,7 @@ func TestApplyReplacesTheBinary(t *testing.T) {
 			t.Fatalf("mode = %v", fi.Mode())
 		}
 	}
-	assertOnly(t, dir, "pqvolt")
+	assertOnlyOld(t, dir, runtime.GOOS == "windows", "pqvolt")
 }
 
 func TestApplyRefusesABadDigest(t *testing.T) {
@@ -508,14 +508,20 @@ func TestApplyKeepsPermissionsAndNeedsTheOldBinary(t *testing.T) {
 
 func assertOnly(t *testing.T, dir string, names ...string) {
 	t.Helper()
+	assertOnlyOld(t, dir, false, names...)
+}
+
+// assertOnlyOld is assertOnly; with ignoreOld the `.old` files Windows leaves after renaming the running
+// binary aside (the next update removes them) are not counted.
+func assertOnlyOld(t *testing.T, dir string, ignoreOld bool, names ...string) {
+	t.Helper()
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
 	for _, e := range ents {
-		// Windows renames the running binary aside (`.old`); the next update removes it.
-		if runtime.GOOS == "windows" && strings.HasSuffix(e.Name(), ".old") {
+		if ignoreOld && strings.HasSuffix(e.Name(), ".old") {
 			continue
 		}
 		got = append(got, e.Name())
