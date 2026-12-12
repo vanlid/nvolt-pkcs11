@@ -143,7 +143,7 @@ to a strictly higher build: never a downgrade, never across families, and an rc 
 
 What it checks: each release's `release.json` (the build, and every file with its sha256 and size) must carry
 `release.json.sig`, a hybrid signature (Ed25519 + ML-DSA-65, both must verify) by **pqvolt's release key**, which lives
-on the maintainer's signing machine, not on GitHub; `pqvolt-dev` trusts only the separate dev key that signs dev builds.
+on the maintainer's signing machine, not on GitHub; `pqvolt-dev` trusts only the separate dev key that signs dev builds. (The dev key changed in 25.3: a `pqvolt-dev` installed before that trusts only the old key and needs a one-time reinstall with `install.sh`; a new dev build is usable by `self-update` only once the signer has signed its `release.json`, about a minute after the push.)
 The public keys are compiled into the binary. The signature is checked before `release.json` is read; then that it
 belongs to that release, then the downloaded binary's size and sha256. Releases are read newest first: a bad signature
 on the newest one stops the update (nothing older is tried); an older release with a bad signature, below one that

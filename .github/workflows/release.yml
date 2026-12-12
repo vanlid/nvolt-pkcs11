@@ -14,6 +14,12 @@ on:
   #   and re-publishes those identical bytes with a release.json for the tag.
   #   Only the apps are built per tag. The signer (deploy/signer) then signs
   #   release.json with the release key (release.json.sig).
+  #   The dev release works the same way (user ruling 2026-12-11: no signing
+  #   key in GitHub secrets): this run publishes only the attested
+  #   release-unsigned.json, and the signer signs it with the dev key (vault)
+  #   and adds release.json + release.json.sig. Until then (minutes after the
+  #   push: the "Trigger the APK signer" job wakes it) `pqvolt-dev self-update`
+  #   finds no signed release.json and refuses (fail closed).
   #   Tag a commit whose develop run succeeded (a docs-only push builds nothing,
   #   and a run that has not finished yet is not found: re-run the tag's run).
   # - workflow_dispatch: on develop the same as a push; on another branch it
@@ -876,9 +882,9 @@ jobs:
           echo "release_json_sha256=$(sha256sum upload/release.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           cat upload/SHA256SUMS
           cat upload/release.json
-          # Tags: published as release-unsigned.json; the signer makes the
-          # signed release.json from it (adds the signed APK).
-          if [ "$VERSION" != dev ]; then mv upload/release.json upload/release-unsigned.json; fi
+          # Tags and dev: published as release-unsigned.json; the signer makes
+          # the signed release.json from it (tags: adds the signed APK).
+          mv upload/release.json upload/release-unsigned.json
 
       # Same globs as the attest steps below; a step is skipped when none of
       # its subjects built (the action fails on an empty subject list).
@@ -936,11 +942,13 @@ jobs:
         with:
           subject-path: upload/SHA256SUMS
 
-      # Always present. Dev: release.json (signed in github-release with the
-      # dev key). Tags: release-unsigned.json, which the signer turns into the
-      # signed release.json + release.json.sig (with the signed APK listed).
-      # Clients read release.json only, and trust it by its signature.
-      - name: Attest release.json (tags release-unsigned.json)
+      # Always present: release-unsigned.json, which the signer (on the Mac,
+      # keys in the vault) turns into the signed release.json +
+      # release.json.sig: tags with the release key (and the signed APK
+      # listed), dev with the dev key. Clients read release.json only, and
+      # trust it by its signature. Dev: attested at refs/heads/develop, which
+      # is what the signer requires for it.
+      - name: Attest release-unsigned.json
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: upload/release*.json
@@ -955,7 +963,7 @@ jobs:
             echo "# CLI binaries and TPM modules: built once by the develop run at $GITHUB_SHA"
             echo "gh attestation verify pqvolt-linux-amd64 --repo $ATTEST_REPO \\"
             echo "  --signer-workflow $ATTEST_REPO/.github/workflows/release.yml --source-ref refs/heads/develop --source-digest $GITHUB_SHA"
-            echo "# app files, SHA256SUMS, release.json: this run"
+            echo "# app files, SHA256SUMS, release-unsigned.json: this run"
             echo "gh attestation verify pqvolt-android-unsigned.apk --repo $ATTEST_REPO \\"
             echo "  --signer-workflow $ATTEST_REPO/.github/workflows/release.yml --source-ref $GITHUB_REF"
             echo '```'
@@ -1043,9 +1051,9 @@ jobs:
     # downloaded apart from the assets and never published.
     # Build once, promote: a tag publishes the develop build of its commit
     # (fetched and verified again here, .github/scripts/promote-fetch.sh); the
-    # dev release is signed here with the dev key (secret
-    # DEV_RELEASE_SIGNING_KEY, trusted only by pqvolt-dev) and published from
-    # develop only. A tag's release.json.sig comes from the signer.
+    # dev release is published from develop only. No signing key lives in
+    # GitHub: release.json.sig of a tag (release key) and of the dev release
+    # (dev key) both come from the signer.
     if: ${{ always() && needs.version.result == 'success' && (needs.version.outputs.promote == 'true' || github.ref == 'refs/heads/develop') }}
     runs-on: ubuntu-latest
     permissions:
@@ -1161,48 +1169,9 @@ jobs:
             echo "::error::release.json ($got) is not the attested one ('$ATTESTED_RELEASE_JSON'); refusing to publish"
             exit 1
           fi
-          # Tags: clients read release.json only with its release-key
-          # signature; the signer builds both from release-unsigned.json.
-          if [ "$VERSION" != dev ]; then mv upload/release.json upload/release-unsigned.json; fi
-
-      # Dev release only: release.json.sig with the dev key, by a pqvolt built
-      # here from this checkout (M2 of the rc1 review: the key is never handed
-      # to a run artifact, which another job of the run could have replaced);
-      # then the same binary checks it with the dev key compiled into it, so a
-      # secret that is not the compiled-in dev key fails here. No secret =
-      # nothing published. No Go cache: nothing restored from a cache runs
-      # next to the key.
-      - name: Set up Go (dev release signing)
-        if: needs.version.outputs.version == 'dev'
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
-
-      # Its own step, so the build (and go mod download, checked against
-      # go.sum) never runs with the key in its environment.
-      - name: Build pqvolt for dev release signing
-        if: needs.version.outputs.version == 'dev'
-        run: CGO_ENABLED=0 go build -trimpath -tags nethttpomithttp2 -o "$RUNNER_TEMP/pqvolt" ./cmd/pqvolt
-
-      - name: Sign release.json with the dev key (dev release)
-        if: needs.version.outputs.version == 'dev'
-        env:
-          DEV_RELEASE_SIGNING_KEY: ${{ secrets.DEV_RELEASE_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${DEV_RELEASE_SIGNING_KEY:-}" ]; then
-            echo "::error::secret DEV_RELEASE_SIGNING_KEY is not set; the dev release must be signed (pqvolt-dev refuses an unsigned release.json); not publishing"
-            exit 1
-          fi
-          pq="$RUNNER_TEMP/pqvolt" # built from this checkout (step above)
-          key="$RUNNER_TEMP/dev-release.key"
-          (umask 077 && printf '%s\n' "$DEV_RELEASE_SIGNING_KEY" >"$key")
-          rc=0
-          "$pq" release-key sign --key "$key" --release dev upload/release.json || rc=$?
-          rm -f "$key"
-          [ "$rc" = 0 ] || exit "$rc"
-          "$pq" release-key verify --family dev upload/release.json
+          # Clients read release.json only with its signature; the signer
+          # builds both from release-unsigned.json (tags and dev).
+          mv upload/release.json upload/release-unsigned.json
 
       - name: Publish to GitHub Releases
         env:
@@ -1227,6 +1196,8 @@ jobs:
             # develop: a single rolling "dev" pre-release. The TAG stays "dev"
             # (stable URL, re-pointed at the built commit each run); the TITLE
             # is the build, as `pqvolt --version` prints it.
+            # Published without release.json: the signer adds it, signed with the
+            # dev key, after it verified release-unsigned.json (see the header).
             gh release delete dev --yes --cleanup-tag 2>/dev/null || true
             gh release create dev ./upload/* \
               --target "$GITHUB_SHA" \
@@ -1235,8 +1206,9 @@ jobs:
               --notes "Rolling development build \`${VERSION_STRING}\` (commit \`${GITHUB_SHA}\`), not a stable release. The \`dev\` tag always points at the newest dev build. Install it as \`pqvolt-dev\`: \`curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh\`."
           fi
 
-  # Wakes the pqvolt-signer on the Mac (deploy/signer) once a v* release is
-  # public, by posting "release <tag> ready" to its ntfy TRIGGER topic (never
+  # Wakes the pqvolt-signer on the Mac (deploy/signer) once a v* release or the
+  # rolling dev release (a develop push) is public, by posting "release <tag>
+  # ready" ("release dev ready") to its ntfy TRIGGER topic (never
   # the phone's notification topic). The post is only a hint: the signer lists
   # releases through the GitHub API and verifies the attestation itself, and a
   # lost post is caught by its daily check. So this job never fails the release:
@@ -1244,11 +1216,13 @@ jobs:
   # Topic name: secret PQVOLT_SIGNER_TOPIC. Server: repo variable
   # PQVOLT_NTFY_SERVER (default https://ntfy.sh; must equal NTFY_SERVER in
   # deploy/signer/signer.conf). Optional secret PQVOLT_NTFY_TOKEN for an ntfy
-  # server with access control. Tags only, never the workflow_dispatch dev build.
+  # server with access control. Tags, and the dev release of develop (push or
+  # dispatch on develop): the dev release is signed by the signer too, and is
+  # not usable by pqvolt-dev self-update until it is.
   signer-trigger:
     name: Trigger the APK signer
     needs: [version, github-release]
-    if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.version.outputs.is_dev == 'false' && needs.github-release.result == 'success' }}
+    if: ${{ always() && needs.github-release.result == 'success' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.version.outputs.is_dev == 'false') || (github.ref == 'refs/heads/develop' && needs.version.outputs.is_dev == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -1281,7 +1255,7 @@ jobs:
             echo "::warning title=pqvolt-signer::PQVOLT_NTFY_SERVER must be an https:// URL; signer not triggered"
             exit 0
           fi
-          if [[ ! $TAG =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+          if [[ ! $TAG =~ ^(v[0-9][0-9A-Za-z.+-]*|dev)$ ]]; then
             echo "::warning title=pqvolt-signer::unexpected tag; signer not triggered"
             exit 0
           fi

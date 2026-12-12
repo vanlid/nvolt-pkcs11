@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Mock gh for the signer tests. State: $MOCK_GH_DIR/releases/<tag>/{meta.json,assets/}.
 # Every call is appended to $MOCK_GH_DIR/calls.log (argv only).
+# Release id: $MOCK_GH_DIR/releases/<tag>/id (default 1).
 # Knobs: $MOCK_GH_DIR/attest.mode = ok | fail | wrongref | wrongdigest | wrongwf ;
 #        attest.commit = the commit every file is attested at (default $MOCK_COMMIT);
 #        attest.ref.<file> = the only ref <file> is attested for (e.g. a CLI the tag run built);
@@ -14,7 +15,7 @@ printf '%s\n' "$*" >>"$D/calls.log"
 rel_json() { # tag
   local t=$1 r="$D/releases/$1"
   jq --arg t "$t" --argjson assets "$(cd "$r/assets" && for f in *; do [ -e "$f" ] && jq -n --arg n "$f" '{name:$n}'; done | jq -s .)" \
-     '. + {tag_name:$t, assets:$assets}' "$r/meta.json"
+     --argjson id "$(cat "$r/id" 2>/dev/null || echo 1)" '. + {tag_name:$t, id:$id, assets:$assets}' "$r/meta.json"
 }
 MOCK_COMMIT=5b1e9b1c0ffee0000000000000000000000000aa
 case "$1 $2" in

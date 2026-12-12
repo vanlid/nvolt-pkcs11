@@ -102,8 +102,7 @@ into pqvolt (`pkg/core/release/keys.go`).
   an attestation (the attested input stays published next to it).
 - A release with `release-unsigned.json` but no `release.json.sig` is picked up
   by every pass; a missing key is an error alert (retried), nothing is signed.
-- The **dev** release is not signed here: CI signs it with the separate dev key
-  (secret `DEV_RELEASE_SIGNING_KEY`), which only `pqvolt-dev` trusts.
+- The **dev** release is signed here too (see "The rolling dev release" below).
 - **Needs** a pqvolt with `release-key` (1.0.25.3 or a dev build of it) in the
   image: `PQVOLT_URL`/`PQVOLT_SHA256` in `versions.env`.
 - **Trust:** the same as for the APK (see the threat notes): the signer signs
@@ -114,6 +113,44 @@ into pqvolt (`pkg/core/release/keys.go`).
   commit for every binary and module (step 1b). It would still sign the apps
   and release.json of such a tag, so an unexpected "signed" push is an
   incident.
+
+### The rolling dev release (25.3)
+
+User ruling (2026-12-11): all signing keys live in `vanlid/secrets`, no signing key in GitHub secrets, the
+signer signs dev builds too (its poll, like the APK). `pqvolt-dev` trusts only the dev key, `pqvolt` only the
+release key.
+
+- **Key:** vault project `pqvolt-dev-signing` (`DEV_KEY_PROJECT` in `signer.conf`), environment `default`,
+  variable `DEV_SIGNING_KEY` (the key file, base64), granted to the five machines including the signer. The
+  public half is `devKeys` in `pkg/core/release/keys.go`. `bin/release-sign.sh` is the same helper as for
+  the release key, told which variable to read; the dev key is only ever read for the release with tag `dev`.
+- **Flow:** a push to `develop` makes `release.yml` re-create the rolling `dev` prerelease (tag `dev`) with the
+  binaries and an attested `release-unsigned.json` (attested by that develop run, `refs/heads/develop`), and
+  no `release.json`. The job "Trigger the APK signer" posts "release dev ready" to the trigger topic (the
+  signer accepts any trigger text: it only starts a check). The signer's pass (same loop as the tags) does,
+  for the `dev` release: it must be a prerelease; `release-unsigned.json` is attested at `refs/heads/develop`
+  at the commit it names, channel `dev`, release `dev`; that commit is on develop (`behind` or `identical`);
+  every cli/cli-alias/helper/module it lists has the listed sha256/size and is attested at
+  `refs/heads/develop` at that commit; then it signs with the dev key, verifies, uploads
+  `release.json.sig` first, then `release.json`. No APK (the dev app is not built yet).
+- **Ruling: develop's head or an ancestor.** A rolling release stays published while develop moves on
+  (docs-only pushes build nothing, the next build takes minutes), so requiring the head would leave dev
+  unsigned in those windows. An ancestor is still a develop commit with attested files.
+- **Deterministic, never twice for different content:** a pass rebuilds the same bytes and uploads nothing when
+  the published pair matches. The state remembers, per GitHub release id, the sha256 of the
+  `release-unsigned.json` it signed (`/data/state/dev-signed/`, only the newest id). A new develop push
+  re-creates the release (new id) and is simply signed again; the same release showing other content later is
+  REFUSED and alerted, nothing is signed.
+- **Delay:** the signer signs within about a minute of the trigger (`TRIGGER_MIN_GAP`), at the latest at the
+  next daily check. Until it has, `pqvolt-dev self-update --check` finds no signed `release.json` for the
+  new dev release and refuses (fail closed); nothing breaks.
+- **Missing dev key or vault project:** error alert ("dev key unavailable"), nothing signed, retried after
+  `CHECK_RETRY`.
+- **User steps (once):** (1) the vault project `pqvolt-dev-signing` exists and is granted to the signer
+  (done 2026-12-12); (2) rebuild the signer image first, then merge the CI change (so no dev release is left
+  unsigned for long); (3) delete the GitHub secret `DEV_RELEASE_SIGNING_KEY` (the old dev key is no longer
+  trusted); (4) existing `pqvolt-dev` installs trust only the old dev key and need a one-time reinstall with
+  `install.sh`.
 
 ## Security model
 
