@@ -351,7 +351,7 @@ check "dev: release-unsigned.json attested at refs/heads/develop (not a tag ref)
 check "dev: no tag-ref attestation asked" bash -c '! grep -q "source-ref refs/tags/" "$0"' "$MOCK_GH_DIR/calls.log"
 check "dev: the binary attested at develop at that commit" grep -q -- "attestation verify .*/pqvolt-linux-amd64 .*--source-ref refs/heads/develop --source-digest $COMMIT" "$MOCK_GH_DIR/calls.log"
 check "dev: its commit checked against develop" grep -qx -- "api repos/test-org/test-repo/compare/develop...$COMMIT" "$MOCK_GH_DIR/calls.log"
-check "dev: vault: the dev project, never the release project" bash -c 'grep -q -- "run -q -p pqvolt-dev-signing -- /opt/signer/bin/release-sign.sh DEV_SIGNING_KEY dev " "$0" && ! grep -q "pqvolt-release-signing" "$0"' "$MOCK_VAULT/calls.log"
+check "dev: vault: the dev project, never the release project" bash -c 'grep -q -- "run -q -p pqvolt-dev-signing -e default -- /opt/signer/bin/release-sign.sh DEV_SIGNING_KEY dev " "$0" && ! grep -q "pqvolt-release-signing" "$0"' "$MOCK_VAULT/calls.log"
 check "dev: sign told the expected release dev" grep -q -- "release-key sign --key .* --release dev --from " "$MOCK_VAULT/calls.log"
 check "dev: ntfy 'dev release.json signed' with the dev key" grep -q "pqvolt dev release.json signed.*(prerelease): release.json sha256 .* signed with the dev key" "$MOCK_CURL_LOG"
 check "dev: the dev key never in logs/ntfy/calls" bash -c '! grep -qF "$0" "$1" "$2" "$3" "$4"' "$DEVSEED" "$T/out.log" "$MOCK_CURL_LOG" "$MOCK_VAULT/calls.log" "$MOCK_GH_DIR/calls.log"
