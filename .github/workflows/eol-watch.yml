@@ -1,0 +1,42 @@
+name: eol-watch
+
+# Weekly: flags end-of-life / missed-patch toolchain pins (Go, Gradle, Kotlin, CI Ubuntu
+# image via endoflife.date) and lagging latest-only components (AGP, AndroidX, Compose BOM,
+# direct Go modules). One issue per finding (label `security` for EOL/patch, `maintenance`
+# for lag); an existing open issue is updated, a resolved one is closed, a clean run is quiet.
+# Rules and thresholds: .github/scripts/eol-watch.sh header + docs/superpowers/notes/
+# 2026-12-rulings-and-ledger.md. Pins are read from the repo files at run time.
+# Injection-safety: no untrusted value reaches a `run:` via ${{ }} (see track-releases.yml).
+
+on:
+  schedule:
+    # Tuesdays 06:21 UTC, off the hour.
+    - cron: "21 6 * * 2"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  eol-watch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write   # open/update/close the findings issues
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.4"
+
+      - name: Unit test the checker
+        run: .github/scripts/test-eol-watch.sh
+
+      - name: Check pins and update issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          out=$(mktemp -d)
+          .github/scripts/eol-watch.sh apply "$out"

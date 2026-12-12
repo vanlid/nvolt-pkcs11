@@ -1,0 +1,155 @@
+# Go toolchain + the CI Go caches (rc2 CI speed). Use right after
+# actions/checkout; end the job with
+#     - if: ${{ !cancelled() }}
+#       uses: ./.github/actions/go-cache-save
+#
+# 1. actions/setup-go with its own cache OFF (it keys one entry per go.sum and
+#    never updates it: the GOCACHE in it was whichever job saved first, and the
+#    test cache never carried over).
+# 2. Module cache (GOMODCACHE): one entry per OS/arch/go.sum, shared by every
+#    job (immutable content, saved once by the first job that misses).
+# 3. Build + test cache (GOCACHE): one entry PER JOB (input `id`), keyed by the
+#    Go sources, restored from the newest entry of the same job (restore-keys),
+#    so unchanged packages compile from cache and their tests report (cached).
+#    Go's cache is content addressed: a restored entry can only save work,
+#    never change a result. Tests run with -count=1 (swtpm, tpm2-pkcs11)
+#    bypass the test cache by design. `key-extra` partitions the cache further
+#    (the SoftHSM2 version for -tags pkcs11 runs: a new SoftHSM2 starts from an
+#    empty test cache, so its tests really run against it); the runner image
+#    (ImageOS) and Go version are always part of it.
+# 4. .github/scripts/git-mtime.sh: content-derived file mtimes; without them
+#    every test that reads a repo file (testdata) re-runs on every checkout.
+#
+# 5. vanlid-mac warm VM layer (.github/scripts/mac-layer.sh): when the runner
+#    VM was booted from a layer (env VANLID_LAYER, from the runner's .env) whose
+#    Go is the wanted version, Go is on PATH and GOMODCACHE/GOCACHE are already
+#    warm in the VM: setup-go and the cache restore/save are skipped
+#    (CI_GO_LAYER=true for the job; nothing else to restore). GitHub-hosted
+#    runners never have VANLID_LAYER.
+#
+# The save step (go-cache-save) runs on success AND failure (not on cancel):
+# compile work of a failing run is kept; a failed test's result is never cached
+# by Go. It skips an exact key hit and a module cache that was already found.
+name: Go setup with build/test cache
+description: setup-go plus per-job GOCACHE and shared GOMODCACHE caches, content-derived mtimes
+inputs:
+  id:
+    description: Cache identity of this job (one GOCACHE entry per id), e.g. test-software-rest ("/" becomes "-of-")
+    required: true
+  key-extra:
+    description: Extra part of the GOCACHE namespace (e.g. a tool version the tests run against)
+    required: false
+    default: ""
+  go-version:
+    description: Go version (default the workflow's env GO_VERSION, so ci.yml pins it once)
+    required: false
+    default: ""
+  gocache:
+    description: Restore/save GOCACHE (false = module cache only)
+    required: false
+    default: "true"
+outputs:
+  gocache-hit:
+    description: true when GOCACHE was restored from an exact key
+    value: ${{ steps.gocache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Go version
+      id: ver
+      shell: bash
+      env:
+        IN: ${{ inputs.go-version }}
+      run: |
+        v=${IN:-${GO_VERSION:-}}   # the workflow's env GO_VERSION (process env)
+        [ -n "$v" ] || { echo "::error::go-setup: no go-version input and no env GO_VERSION" >&2; exit 1; }
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        # vanlid-mac warm layer (5. above); VANLID_LAYER is unset elsewhere.
+        if [ -n "${VANLID_LAYER:-}" ] && [ -f "$VANLID_LAYER/layer.env" ] &&
+          [ "$(go env GOVERSION 2>/dev/null)" = "go$v" ]; then
+          echo "layer=true" >> "$GITHUB_OUTPUT"
+          echo "CI_GO_LAYER=true" >> "$GITHUB_ENV"
+          echo "warm VM layer: $(go env GOVERSION), $(sed -n 's/^LAYER_SHA=//p' "$VANLID_LAYER/layer.env"); no Go cache restore/save"
+        fi
+
+    - if: steps.ver.outputs.layer != 'true'
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      with:
+        go-version: ${{ steps.ver.outputs.version }}
+        cache: false
+
+    # Keys are built in the shell: ImageOS (runner image family, e.g. ubuntu24)
+    # is a runner environment variable, not in the env context. All values come
+    # in through env:, never into the script text.
+    - name: Go cache keys
+      id: keys
+      if: steps.ver.outputs.layer != 'true'
+      shell: bash
+      env:
+        ID: ${{ inputs.id }}
+        EXTRA: ${{ inputs.key-extra }}
+        GO_SUM: ${{ hashFiles('**/go.sum') }}
+        SRC: ${{ hashFiles('**/*.go', '**/go.mod', '**/go.sum', '**/testdata/**') }}
+      run: |
+        ID=${ID//\//-of-}   # a shard "1/4" -> "1-of-4"
+        case "$ID$EXTRA" in *[!A-Za-z0-9._+-]*) echo "::error::go-setup: id/key-extra must be [A-Za-z0-9._+-]" >&2; exit 1 ;; esac
+        ver=$(go env GOVERSION)
+        os="${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-unknown}"
+        ns="gocache-v1-$ID-$os-$ver${EXTRA:+-$EXTRA}"
+        {
+          echo "gocache=$(go env GOCACHE)"
+          echo "gomodcache=$(go env GOMODCACHE)"
+          echo "gomod-key=gomod-v1-$os-$ver-$GO_SUM"
+          echo "gocache-key=$ns-$GO_SUM-$SRC"
+          echo "gocache-prefix-sum=$ns-$GO_SUM-"
+          echo "gocache-prefix=$ns-"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore Go module cache
+      id: gomod
+      if: steps.ver.outputs.layer != 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.keys.outputs.gomodcache }}
+        key: ${{ steps.keys.outputs.gomod-key }}
+
+    - name: Restore Go build/test cache
+      id: gocache
+      if: inputs.gocache == 'true' && steps.ver.outputs.layer != 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.keys.outputs.gocache }}
+        key: ${{ steps.keys.outputs.gocache-key }}
+        restore-keys: |
+          ${{ steps.keys.outputs.gocache-prefix-sum }}
+          ${{ steps.keys.outputs.gocache-prefix }}
+
+    # Hands the save step (go-cache-save) what to save.
+    - name: Go cache state for the save step
+      if: steps.ver.outputs.layer != 'true'
+      shell: bash
+      env:
+        GOMOD_PATH: ${{ steps.keys.outputs.gomodcache }}
+        GOMOD_KEY: ${{ steps.keys.outputs.gomod-key }}
+        GOMOD_HIT: ${{ steps.gomod.outputs.cache-hit }}
+        GOCACHE_ON: ${{ inputs.gocache }}
+        GOCACHE_PATH: ${{ steps.keys.outputs.gocache }}
+        GOCACHE_KEY: ${{ steps.keys.outputs.gocache-key }}
+        GOCACHE_HIT: ${{ steps.gocache.outputs.cache-hit }}
+      run: |
+        save_mod=true save_build=true
+        [ "$GOMOD_HIT" = true ] && save_mod=false
+        { [ "$GOCACHE_ON" = true ] && [ "$GOCACHE_HIT" != true ]; } || save_build=false
+        {
+          echo "CI_GOMOD_SAVE=$save_mod"
+          echo "CI_GOMOD_PATH=$GOMOD_PATH"
+          echo "CI_GOMOD_KEY=$GOMOD_KEY"
+          echo "CI_GOCACHE_SAVE=$save_build"
+          echo "CI_GOCACHE_PATH=$GOCACHE_PATH"
+          echo "CI_GOCACHE_KEY=$GOCACHE_KEY"
+        } >> "$GITHUB_ENV"
+        echo "go caches: module cache hit=${GOMOD_HIT:-false}; build/test cache ${GOCACHE_ON} exact hit=${GOCACHE_HIT:-false} key=$GOCACHE_KEY"
+
+    - name: Content-derived mtimes (Go test cache across runs)
+      shell: bash
+      run: .github/scripts/git-mtime.sh

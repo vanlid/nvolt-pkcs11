@@ -44,6 +44,19 @@ const (
 // calling test.
 func Provision(t testing.TB) string {
 	t.Helper()
+	return provision(t, true)
+}
+
+// ProvisionBlank is Provision without the fixture keys: an initialized,
+// empty token (label TokenLabel, PIN PIN), for `pkcs11 generate`, which
+// only creates keys on an empty token.
+func ProvisionBlank(t testing.TB) string {
+	t.Helper()
+	return provision(t, false)
+}
+
+func provision(t testing.TB, withKeys bool) string {
+	t.Helper()
 
 	module := os.Getenv("NVOLT_TEST_PKCS11_MODULE")
 	if module == "" {
@@ -80,6 +93,9 @@ func Provision(t testing.TB) string {
 	}
 
 	run("softhsm2-util", "--init-token", "--free", "--label", TokenLabel, "--pin", PIN, "--so-pin", SOPIN)
+	if !withKeys {
+		return module
+	}
 	run("pkcs11-tool", "--module", module, "--token-label", TokenLabel, "--login", "--pin", PIN,
 		"--keypairgen", "--key-type", "rsa:2048", "--label", KeyLabel, "--id", KeyID)
 	run("pkcs11-tool", "--module", module, "--token-label", TokenLabel, "--login", "--pin", PIN,

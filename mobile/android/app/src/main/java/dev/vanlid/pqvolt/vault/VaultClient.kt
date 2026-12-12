@@ -1,0 +1,83 @@
+package dev.vanlid.pqvolt.vault
+
+import mobile.Client
+import mobile.Mobile
+
+/**
+ * The UI's view of the gomobile [Client] (pkg/mobile), so screens can be
+ * tested with a fake. Every call may block (network, git, the biometric prompt
+ * inside [unlock]/[join]): call them off the main thread only. Errors are
+ * exceptions whose message is the Go error text (never a secret value).
+ */
+interface VaultClient {
+    fun addRepo(url: String): String
+    fun listRepos(): String
+    fun listProjects(repoId: String): String
+    fun listEnvs(repoId: String, project: String): String
+    fun listKeys(repoId: String, project: String, environment: String): String
+    fun reveal(repoId: String, project: String, environment: String, key: String): String
+    fun put(repoId: String, project: String, environment: String, key: String, value: String)
+    fun delete(repoId: String, project: String, environment: String, key: String)
+    fun listMachines(repoId: String): String
+    fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray
+    fun unlock(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray)
+    fun grant(repoId: String, project: String, environment: String, machineId: String)
+    /** Sync (unchanged semantics and errors) returning pkg/mobile's summary JSON; render it with [Naming.syncMessage]. */
+    fun syncWithSummary(repoId: String): String
+    /** Per machine: access to project/environment, wrap scheme, can_grant/can_rewrap/reason (Go order). No Unlock needed. */
+    fun listAccess(repoId: String, project: String, environment: String): String
+    /** Replaces machineId's v1 wrap with a hybrid v2 wrap locally (needs Unlock); Push publishes it. */
+    fun rewrap(repoId: String, project: String, environment: String, machineId: String)
+    /**
+     * Removes the machines' access to one environment locally (needs Unlock). rotate=true rotates its key once
+     * (and clears rotation-pending); rotate=false records rotation-pending. Push publishes it.
+     */
+    fun revoke(repoId: String, project: String, environment: String, machineIdsJson: String, rotate: Boolean)
+    /** {"pending":bool,"removed":[{"machine_id","removed_at","removed_by"}]}; needs no Unlock. */
+    fun rotationPending(repoId: String, project: String, environment: String): String
+    fun push(repoId: String, message: String)
+    fun discardLocal(repoId: String)
+    fun lock()
+
+    companion object {
+        /** Substring of pkg/mobile's errLocked: the environment needs Unlock first. */
+        const val LOCKED = "environment is locked"
+        /** Every pkg/mobile sync/push conflict error contains this. */
+        const val CONFLICT = "sync conflict"
+    }
+}
+
+/** [VaultClient] over the real gomobile Client. */
+class GoVaultClient(dataDir: String, githubToken: String) : VaultClient {
+    private val c: Client = Mobile.newClient(dataDir, githubToken)
+
+    override fun addRepo(url: String): String = c.addRepo(url)
+    override fun listRepos(): String = c.listRepos()
+    override fun listProjects(repoId: String): String = c.listProjects(repoId)
+    override fun listEnvs(repoId: String, project: String): String = c.listEnvs(repoId, project)
+    override fun listKeys(repoId: String, project: String, environment: String): String = c.listKeys(repoId, project, environment)
+    override fun reveal(repoId: String, project: String, environment: String, key: String): String =
+        c.reveal(repoId, project, environment, key)
+    override fun put(repoId: String, project: String, environment: String, key: String, value: String) =
+        c.put(repoId, project, environment, key, value)
+    override fun delete(repoId: String, project: String, environment: String, key: String) =
+        c.delete(repoId, project, environment, key)
+    override fun listMachines(repoId: String): String = c.listMachines(repoId)
+    override fun join(repoId: String, machineId: String, hostname: String, device: Device): ByteArray =
+        c.join(repoId, machineId, hostname, device.classicalKey(), device.sealer(machineId))
+    override fun unlock(repoId: String, project: String, environment: String, machineId: String, device: Device, sealedBlob: ByteArray) =
+        c.unlock(repoId, project, environment, machineId, device.classicalKey(), device.sealer(machineId), sealedBlob)
+    override fun grant(repoId: String, project: String, environment: String, machineId: String) =
+        c.grant(repoId, project, environment, machineId)
+    override fun syncWithSummary(repoId: String): String = c.syncWithSummary(repoId)
+    override fun listAccess(repoId: String, project: String, environment: String): String = c.listAccess(repoId, project, environment)
+    override fun rewrap(repoId: String, project: String, environment: String, machineId: String) =
+        c.rewrap(repoId, project, environment, machineId)
+    override fun revoke(repoId: String, project: String, environment: String, machineIdsJson: String, rotate: Boolean) =
+        c.revoke(repoId, project, environment, machineIdsJson, rotate)
+    override fun rotationPending(repoId: String, project: String, environment: String): String =
+        c.rotationPending(repoId, project, environment)
+    override fun push(repoId: String, message: String) = c.push(repoId, message)
+    override fun discardLocal(repoId: String) = c.discardLocal(repoId)
+    override fun lock() = c.lock()
+}

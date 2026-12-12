@@ -71,9 +71,24 @@ body {
     gap: var(--spacing-md);
 }
 
+.logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+}
+
 .logo img {
     height: 40px;
     width: auto;
+}
+
+/* The icon has no name in it (nvolt's logo did), so the name goes next to it. */
+.logo-text {
+    color: var(--text-primary);
+    font-weight: 800;
+    font-size: 1.4rem;
+    letter-spacing: -0.02em;
 }
 
 .nav-links {
@@ -312,6 +327,13 @@ body {
     padding: 0;
     white-space: pre;
     overflow: hidden;
+    /* One block as wide as its longest row, centered, rows left-aligned:
+       per-line centering (the inline style on the parent <code>) shifted the
+       3-char-shorter rows by 1.5 chars. */
+    width: fit-content;
+    margin-left: auto;
+    margin-right: auto;
+    text-align: left;
 }
 
 .terminal-line {
@@ -369,7 +391,11 @@ section {
 }
 
 .quick-install-card {
-    max-width: 600px;
+    /* As wide as the one-line command (never wrapped); on a narrow screen
+       the command scrolls sideways instead. */
+    width: fit-content;
+    max-width: 100%;
+    gap: 12px;
     margin: 40px auto 0 auto;
     padding: 12px;
     background-color: var(--dark-bg);
@@ -380,6 +406,12 @@ section {
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
+}
+
+.quick-install-card code {
+    white-space: nowrap;
+    overflow-x: auto;
+    min-width: 0;
 }
 
 .problem-card:hover {
@@ -477,6 +509,26 @@ section {
 
 .code-block code {
     white-space: pre;
+}
+
+/* Get Started: command left, Copy button right (as the hero's quick-install
+   card), instead of an absolutely placed .copy-btn in the corner. */
+.code-block.code-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    overflow-x: visible;
+    font-size: 0.9rem; /* the install command fits the 800px section on one line */
+}
+
+.code-block.code-line code {
+    overflow-x: auto;
+    min-width: 0;
+}
+
+.code-block.code-line .btn {
+    flex-shrink: 0;
 }
 
 /* Features */
@@ -739,7 +791,9 @@ section {
     padding: 0.5rem 1rem;
     background-color: var(--primary-yellow);
     color: var(--primary-black);
-    border: none;
+    /* Transparent, not none: high-contrast (forced colors) mode drops the
+       yellow fill but draws this border, so it still looks like a button. */
+    border: 1px solid transparent;
     border-radius: 6px;
     cursor: pointer;
     font-weight: 600;

@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/types"
 	"github.com/spf13/cobra"
 )
 
@@ -14,10 +15,10 @@ import (
 // without a PKCS#11 loader (the default fully-static binary). When this machine
 // already has an identity, it offers both ways out — `rebind` to a software key
 // (doable with this binary) or a build with PKCS#11 support. Before any identity
-// exists (e.g. `nvolt pkcs11 list`, `init --pkcs11`) the rebind advice would be
+// exists (e.g. `pqvolt pkcs11 list`, `init --pkcs11`) the rebind advice would be
 // meaningless, so it is dropped.
 func errNoPKCS11() error {
-	const base = "this nvolt was not built with PKCS#11 support"
+	const base = "this pqvolt was not built with PKCS#11 support"
 	if homePaths, err := vault.GetHomePaths(); err == nil && vault.FileExists(homePaths.MachineInfo) {
 		return errors.New(base + "; use rebind to switch config to using a software key or use a build with PKCS#11 support")
 	}
@@ -32,11 +33,12 @@ func resolveEnrollTarget(_, _ string, _ *rsa.PublicKey) (module, uri string, err
 	return "", "", errNoPKCS11()
 }
 
-// enrollPKCS11Machine is the default build's stub for the real pkcs11.go
-// function: machine_setup.go's ensurePKCS11MachineInitialized calls it to
-// enroll an on-card key as this machine's identity.
-func enrollPKCS11Machine(_, _, _ string) error {
-	return errNoPKCS11()
+// stagePKCS11Machine is the default build's stub for the real pkcs11.go
+// function: machine_setup.go's ensurePKCS11MachineInitialized and
+// enrollPKCS11Machine call it to read an on-card key as this machine's
+// identity.
+func stagePKCS11Machine(_, _, _ string) (*pendingMachine, error) {
+	return nil, errNoPKCS11()
 }
 
 // ReadTokenPublicKey is the default build's stub for the real pkcs11.go
@@ -46,7 +48,7 @@ func ReadTokenPublicKey(_, _ string) (*rsa.PublicKey, error) {
 	return nil, errNoPKCS11()
 }
 
-// pkcs11Cmd is the default build's stub for the real `nvolt pkcs11` command
+// pkcs11Cmd is the default build's stub for the real `pqvolt pkcs11` command
 // tree (list/generate/import) defined in pkcs11.go under the pkcs11 tag. It is
 // registered so the software-only binary still lists `pkcs11` in --help, flagged
 // as unavailable in this build — mirroring how the --pkcs11 flags on
@@ -67,3 +69,10 @@ var pkcs11Cmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(pkcs11Cmd)
 }
+
+// machineKeyProtection is the default build's stub: without PKCS#11 support
+// the token cannot be read, so `status` shows no protection line.
+func machineKeyProtection(*types.KeySource) string { return "" }
+
+// pinNoneNotice is the default build's stub: no PKCS#11 key sources here.
+func pinNoneNotice(*types.KeySource) string { return "" }

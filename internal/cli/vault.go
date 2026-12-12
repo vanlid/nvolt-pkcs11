@@ -2,9 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"time"
 
-	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
@@ -155,9 +155,22 @@ func runVaultVerify() error {
 		return err
 	}
 
-	// TODO: In global mode with multiple projects, this should verify all projects
-	// For now, we use empty project name which works for local mode
+	// Machines live at the vault root. Org vaults keep secrets and wraps per
+	// project (<project>/secrets, <project>/wrapped_keys), so every project
+	// is verified (rc2 item 25 F: only the root was, which in an org vault
+	// checked nothing and reported success).
 	paths := vault.GetVaultPaths(vaultPath, "")
+	projects := []string{""}
+	if vault.IsGlobalMode(vaultPath) {
+		projects = orgProjects(vaultPath)
+	}
+	projectPaths := func(project string) *vault.Paths { return vault.GetVaultPaths(vaultPath, project) }
+	label := func(project, env string) string {
+		if project == "" {
+			return env
+		}
+		return project + "/" + env
+	}
 
 	ui.Section("Verifying Vault Integrity")
 	fmt.Println()
@@ -167,8 +180,20 @@ func runVaultVerify() error {
 
 	// Check vault structure
 	ui.Step("Checking vault structure")
-	if err := vault.ValidateVaultStructure(vaultPath); err != nil {
-		errors = append(errors, fmt.Sprintf("Vault structure invalid: %v", err))
+	structErr := error(nil)
+	if vault.IsGlobalMode(vaultPath) {
+		// Org layout: machines/ at the root, secrets/ and wrapped_keys/ per
+		// project (none at the root).
+		if st, err := os.Stat(paths.Machines); err != nil || !st.IsDir() {
+			structErr = fmt.Errorf("required directory missing: %s", paths.Machines)
+		} else if len(projects) == 0 {
+			warnings = append(warnings, "No projects found in this org vault (no <project>/wrapped_keys)")
+		}
+	} else {
+		structErr = vault.ValidateVaultStructure(vaultPath)
+	}
+	if structErr != nil {
+		errors = append(errors, fmt.Sprintf("Vault structure invalid: %v", structErr))
 	} else {
 		ui.Success("Vault structure is valid")
 	}
@@ -202,20 +227,34 @@ func runVaultVerify() error {
 		ui.Success("%s", fmt.Sprintf("Current machine: %s", ui.Cyan(currentMachine.ID)))
 
 		// List environments to check access
-		envDirs, err := vault.ListDirs(paths.Secrets)
-		if err == nil && len(envDirs) > 0 {
+		type projEnv struct{ project, env string }
+		var envs []projEnv
+		for _, project := range projects {
+			envDirs, err := vault.ListDirs(projectPaths(project).Secrets)
+			if err != nil {
+				continue
+			}
+			for _, d := range envDirs {
+				envs = append(envs, projEnv{project, vault.GetDirName(d)})
+			}
+		}
+		if len(envs) > 0 {
 			ui.Info("Checking access to environments...")
 			// Load this machine's decrypter once for all environment checks.
 			// A failure here (e.g. no key / token unavailable) is a warning,
 			// not fatal: the rest of the vault report should still render.
-			dec, closeDec, derr := keyprovider.LoadDecrypter()
+			ck, closeDec, derr := loadClassicalKey()
 			if derr != nil {
 				warnings = append(warnings, fmt.Sprintf("Cannot load machine key to check environment access: %v", derr))
 			} else {
 				defer func() { _ = closeDec() }()
-				for _, envDir := range envDirs {
-					envName := vault.GetDirName(envDir)
-					_, err := vault.UnwrapMasterKey(paths, envName, dec)
+				pq, perr := loadPQKey()
+				if perr != nil {
+					warnings = append(warnings, fmt.Sprintf("Cannot load machine pq key: %v", perr))
+				}
+				for _, pe := range envs {
+					envName := label(pe.project, pe.env)
+					_, err := vault.UnwrapMasterKey(projectPaths(pe.project), pe.env, ck, pq)
 					if err != nil {
 						warnings = append(warnings, fmt.Sprintf("Current machine cannot unwrap master key for '%s': %v", envName, err))
 					} else {
@@ -234,12 +273,16 @@ func runVaultVerify() error {
 	} else {
 		ui.Success("%s", fmt.Sprintf("Found %d machine(s)", len(machines)))
 
-		// Get list of environments
-		envDirs, err := vault.ListDirs(paths.Secrets)
-		environments := []string{}
-		if err == nil {
+		// Get list of environments (every project)
+		type projEnv struct{ project, env string }
+		var environments []projEnv
+		for _, project := range projects {
+			envDirs, err := vault.ListDirs(projectPaths(project).Secrets)
+			if err != nil {
+				continue
+			}
 			for _, envDir := range envDirs {
-				environments = append(environments, vault.GetDirName(envDir))
+				environments = append(environments, projEnv{project, vault.GetDirName(envDir)})
 			}
 		}
 
@@ -247,8 +290,8 @@ func runVaultVerify() error {
 		if len(environments) > 0 {
 			for _, m := range machines {
 				hasAnyKey := false
-				for _, env := range environments {
-					wrappedKeyPath := paths.GetWrappedKeyPath(env, m.ID)
+				for _, pe := range environments {
+					wrappedKeyPath := projectPaths(pe.project).GetWrappedKeyPath(pe.env, m.ID)
 					if vault.FileExists(wrappedKeyPath) {
 						hasAnyKey = true
 						break
@@ -264,23 +307,23 @@ func runVaultVerify() error {
 	// Check wrapped keys for orphans
 	ui.Step("Checking wrapped keys")
 
-	// Get list of environments
-	envDirs, err := vault.ListDirs(paths.Secrets)
-	if err != nil {
-		errors = append(errors, fmt.Sprintf("Cannot list environments: %v", err))
-	} else {
-		totalWrappedKeys := 0
-
-		// Check for orphaned wrapped keys
-		machineIDs := make(map[string]bool)
-		for _, m := range machines {
-			machineIDs[m.ID] = true
+	totalWrappedKeys := 0
+	machineIDs := make(map[string]bool)
+	for _, m := range machines {
+		machineIDs[m.ID] = true
+	}
+	for _, project := range projects {
+		pp := projectPaths(project)
+		envDirs, err := vault.ListDirs(pp.Secrets)
+		if err != nil {
+			errors = append(errors, fmt.Sprintf("Cannot list environments of %s: %v", label(project, "(project)"), err))
+			continue
 		}
 
 		// Iterate through each environment's wrapped keys
 		for _, envDir := range envDirs {
 			envName := vault.GetDirName(envDir)
-			wrappedKeysEnvPath := paths.GetWrappedKeysEnvPath(envName)
+			wrappedKeysEnvPath := pp.GetWrappedKeysEnvPath(envName)
 
 			wrappedKeyFiles, err := vault.ListFiles(wrappedKeysEnvPath)
 			if err != nil {
@@ -299,21 +342,23 @@ func runVaultVerify() error {
 				}
 
 				if !machineIDs[machineID] {
-					warnings = append(warnings, fmt.Sprintf("Orphaned wrapped key found: %s/%s", envName, filename))
+					warnings = append(warnings, fmt.Sprintf("Orphaned wrapped key found: %s/%s", label(project, envName), filename))
 				}
 			}
 		}
-
-		ui.Success("%s", fmt.Sprintf("Found %d wrapped key(s) across all environments", totalWrappedKeys))
 	}
+	ui.Success("%s", fmt.Sprintf("Found %d wrapped key(s) across all environments", totalWrappedKeys))
 
 	// Check secrets
 	ui.Step("Checking secrets")
-	envDirs, err = vault.ListDirs(paths.Secrets)
-	if err != nil {
-		errors = append(errors, fmt.Sprintf("Cannot list environments: %v", err))
-	} else {
-		totalSecrets := 0
+	totalSecrets, totalEnvs := 0, 0
+	for _, project := range projects {
+		envDirs, err := vault.ListDirs(projectPaths(project).Secrets)
+		if err != nil {
+			errors = append(errors, fmt.Sprintf("Cannot list environments of %s: %v", label(project, "(project)"), err))
+			continue
+		}
+		totalEnvs += len(envDirs)
 		for _, envDir := range envDirs {
 			secretFiles, err := vault.ListFiles(envDir)
 			if err != nil {
@@ -322,8 +367,8 @@ func runVaultVerify() error {
 			}
 			totalSecrets += len(secretFiles)
 		}
-		ui.Success("%s", fmt.Sprintf("Found %d secret(s) across %d environment(s)", totalSecrets, len(envDirs)))
 	}
+	ui.Success("%s", fmt.Sprintf("Found %d secret(s) across %d environment(s)", totalSecrets, totalEnvs))
 
 	// Print summary
 	ui.Section("Summary")

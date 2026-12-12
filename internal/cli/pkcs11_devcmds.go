@@ -5,7 +5,6 @@ package cli
 import (
 	"encoding/hex"
 	"fmt"
-	"strings"
 
 	"github.com/iluxav/nvolt/internal/pinentry"
 	"github.com/iluxav/nvolt/internal/pkcs11"
@@ -13,15 +12,15 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// This file adds two DEV-BUILD-ONLY (build tag nvolt_dev) `nvolt pkcs11`
+// This file adds two DEV-BUILD-ONLY (build tag nvolt_dev) `pqvolt pkcs11`
 // subcommands — `delete` and `relabel` — for destructive token maintenance while
 // iterating on nvolt itself. They are deliberately absent from released binaries:
 // without the nvolt_dev tag this file is not compiled, so cobra simply reports
 // "unknown command". It additionally requires a real PKCS#11 loader
 // (pkcs11 || tpm_static) because it drives pkcs11.Open/Session directly; the
 // Session.DeleteKeyByID / RelabelKeyByID methods it calls live in the loader
-// file (session.go) and ship in every such build — only this CLI surface is
-// gated.
+// files (session.go / session_cgo.go) and ship in every such build — only this
+// CLI surface is gated.
 
 var (
 	pkcs11DelModule  string
@@ -44,8 +43,8 @@ CKA_ID on a token, via C_DestroyObject. Logs in first (private objects need the
 PIN). Dev-build-only maintenance command.
 
 Example:
-  nvolt pkcs11 delete --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --id 03`,
+  pqvolt pkcs11 delete --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
+    --token my-token --id 03`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := pkcs11.ResolveModulePath(pkcs11DelModule)
 		if err != nil {
@@ -63,8 +62,8 @@ RSA key with the given CKA_ID on a token, via C_SetAttributeValue. Logs in first
 Dev-build-only maintenance command.
 
 Example:
-  nvolt pkcs11 relabel --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
-    --token nvolt-test --id 03 --label renamed-key`,
+  pqvolt pkcs11 relabel --pkcs11-module /usr/lib/softhsm/libsofthsm2.so \
+    --token my-token --id 03 --label renamed-key`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		module, err := pkcs11.ResolveModulePath(pkcs11RelModule)
 		if err != nil {
@@ -99,7 +98,7 @@ func runPKCS11Delete(module, token, idHex, pinMode string) error {
 	// ui.Success double-formats (Sprintf then Info re-parses), so escape "%" in
 	// the user-controlled token; idHex is hex-only and n an int, both safe.
 	ui.Success("Destroyed %d object(s) with id %s on token %s",
-		n, idHex, strings.ReplaceAll(token, "%", "%%"))
+		n, idHex, token)
 	return nil
 }
 
@@ -129,7 +128,7 @@ func runPKCS11Relabel(module, token, idHex, label, pinMode string) error {
 	}
 	// ui.Success double-formats: escape "%" in the user-controlled token/label.
 	ui.Success("Relabeled %d object(s) with id %s to %s on token %s",
-		n, idHex, strings.ReplaceAll(label, "%", "%%"), strings.ReplaceAll(token, "%", "%%"))
+		n, idHex, label, token)
 	return nil
 }
 
@@ -168,7 +167,7 @@ func openLoginRWSession(module, token, pinMode string) (*pkcs11.Session, func(),
 		_ = m.Close()
 		return nil, nil, fmt.Errorf("failed to open session on token %q: %w", token, err)
 	}
-	if pin != "" {
+	{ // empty PIN: logs in only on the sealed module's empty-PIN token
 		if err := sess.Login(pin); err != nil {
 			_ = sess.Close()
 			_ = m.Close()

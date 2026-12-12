@@ -1,0 +1,231 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Repo root (mobile/android -> ../..): pkg/mobile sources and the
+// golden vectors live there.
+val repoRoot: File = rootDir.resolve("../..").canonicalFile
+
+// The gomobile .aar is built outside git and never committed. From the repo root:
+//   gomobile bind -target android -androidapi 33 -o ~/dev/work/out/nvoltcore.aar ./pkg/mobile
+val nvoltAar: File = file(
+    (findProperty("nvolt.aar") as String?)
+        ?: "${System.getProperty("user.home")}/dev/work/out/nvoltcore.aar",
+)
+
+// Release signing: ONLY the key from nvolt project `nvolt-android-signing`
+// (cert SHA-256 C5:B2:C9:63:…:2B:9F:F6:5A). Build releases with scripts/android-release.sh,
+// which decodes the keystore to a temp file and passes it via environment variables
+// (passwords never on a command line). Without them a release build fails; it never
+// creates a key of its own, because a different key forces an uninstall (= re-join) on update.
+val releaseKeystorePath: String? = System.getenv("NVOLT_KEYSTORE_FILE")
+val releaseStorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String = System.getenv("ANDROID_KEY_ALIAS") ?: "nvolt"
+
+// CI release builds (rc2 item 23 A): `-Pnvolt.unsigned=true` builds the release
+// variant with NO signing config, so AGP writes app-release-unsigned.apk and the
+// keystore env is ignored even if set. The signer (deploy/signer) zipaligns and
+// signs that file later with the nvolt-android-signing key. Opt-in only: a plain
+// assembleRelease without the keystore env still fails (see the check below).
+val unsignedRelease: Boolean = (findProperty("nvolt.unsigned") as String?)?.toBoolean() ?: false
+
+android {
+    namespace = "dev.vanlid.pqvolt"
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
+    ndkVersion = "28.2.13676358" // lets AGP strip native libs
+
+    defaultConfig {
+        applicationId = "dev.vanlid.pqvolt"
+        minSdk = 33
+        targetSdk = 36
+        versionCode = 1002503
+        versionName = "1.0.25.2"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (releaseKeystorePath != null) storeFile = file(releaseKeystorePath)
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseStorePassword
+        }
+    }
+
+    buildTypes {
+        release {
+            // R8 off: the gomobile JNI classes (go.*, mobile.*) are looked up
+            // by name from native code and would need keep rules.
+            isMinifyEnabled = false
+            signingConfig = if (unsignedRelease) null else signingConfigs.getByName("release")
+            // The Pixel is arm64; debug keeps every ABI (emulators).
+            ndk { abiFilters += "arm64-v8a" }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true // Settings > About shows the version
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
+    sourceSets {
+        // Settings > About > License: the repo's LICENSE, copied at build time (copyLicenseAsset).
+        getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/license-assets"))
+        // The whole testdata/vectors directory, bundled as JVM test resources (VectorsTest runs every *.json in it).
+        getByName("test").resources.srcDir(repoRoot.resolve("testdata/vectors"))
+        // Fakes shared by the Robolectric tests and the instrumented tests (rc2 item 27 G).
+        getByName("test").java.srcDir("src/sharedTest/java")
+        getByName("androidTest").java.srcDir("src/sharedTest/java")
+        // The iosfixture vault (zipped) for RealCoreTest: androidFixtureZip below.
+        getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/fixture-assets"))
+    }
+}
+
+kotlin {
+    jvmToolchain(21)
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(files(nvoltAar))
+
+    implementation(platform("androidx.compose:compose-bom:2025.09.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.fragment:fragment-ktx:1.8.9")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // Scan QR: CameraX + ZXing core, decoded on the device. Never Google Play services,
+    // ML Kit or any play-services-* artifact (checked below).
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.zxing:core:3.5.3")
+
+    testImplementation("junit:junit:4.13.2")
+    // Plain-JVM tests of GoNaming (android.jar's org.json is a stub there).
+    testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.09.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+}
+
+// No Google Play services / ML Kit / Firebase anywhere in the app (QR decoding is ZXing core).
+configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
+    incoming.afterResolve {
+        val banned = resolutionResult.allComponents.mapNotNull { it.moduleVersion }
+            .filter { it.group.startsWith("com.google.android.gms") || it.group.startsWith("com.google.mlkit") || it.group.startsWith("com.google.firebase") }
+        if (banned.isNotEmpty()) throw GradleException("banned dependency in $name: ${banned.joinToString()}")
+    }
+}
+
+// Host build of the gomobile JNI glue so JVM unit tests can call Client.
+val hostJniDir = layout.buildDirectory.dir("hostjni")
+val hostJni by tasks.registering(Exec::class) {
+    description = "Builds libgojni for the host JVM from ./pkg/mobile"
+    inputs.files(
+        fileTree(repoRoot.resolve("pkg")) { include("**/*.go") },
+        repoRoot.resolve("go.mod"),
+        repoRoot.resolve("go.sum"),
+        rootDir.resolve("scripts/host-jni.sh"),
+    )
+    outputs.dir(hostJniDir)
+    environment("JAVA_HOME", System.getProperty("java.home"))
+    commandLine(rootDir.resolve("scripts/host-jni.sh").path, hostJniDir.get().asFile.path)
+}
+
+// rc2 item 27 G: the iosfixture vault (a local git vault with a software-key
+// machine "laptop", internal/tools/iosfixture -target android) for the
+// instrumented RealCoreTest, zipped into the androidTest assets. The test
+// unpacks it on the emulator and opens its seeded app data (the repo already
+// added: the app's AddRepo accepts only github.com) through the real gomobile
+// Client. The Go tool writes the zip itself: a Gradle Zip task would drop the
+// seeded clone's .git (one of Gradle's default excludes).
+val fixtureRaw = layout.buildDirectory.dir("androidfixture/raw")
+val fixtureAssets = layout.buildDirectory.dir("generated/fixture-assets")
+val androidFixtureZip by tasks.registering(Exec::class) {
+    description = "Generates the fixture vault zip for the instrumented real-core test"
+    inputs.files(
+        fileTree(repoRoot.resolve("internal/tools/iosfixture")) { include("*.go") },
+        fileTree(repoRoot.resolve("pkg/mobile")) { include("*.go") },
+        repoRoot.resolve("go.mod"),
+        repoRoot.resolve("go.sum"),
+    )
+    outputs.dir(fixtureRaw)
+    outputs.file(fixtureAssets.map { it.file("fixture.zip") })
+    workingDir(repoRoot)
+    commandLine(
+        "go", "run", "./internal/tools/iosfixture", "-target", "android",
+        "-out", fixtureRaw.get().asFile.path,
+        "-zip", fixtureAssets.get().file("fixture.zip").asFile.path,
+    )
+}
+tasks.matching { it.name.endsWith("AndroidTestAssets") }.configureEach { dependsOn(androidFixtureZip) }
+
+// The in-app License screen shows the repo's LICENSE verbatim; copied on every build so it cannot drift.
+val copyLicenseAsset by tasks.registering(Copy::class) {
+    from(repoRoot.resolve("LICENSE"))
+    into(layout.buildDirectory.dir("generated/license-assets"))
+}
+tasks.named("preBuild") { dependsOn(copyLicenseAsset) }
+
+// The .aar check runs at build time, not configuration time, so tasks that do
+// not compile (clean, help, tasks) work without it.
+tasks.named("preBuild") {
+    doFirst {
+        if (!nvoltAar.isFile) {
+            throw GradleException(
+                "nvoltcore.aar not found at $nvoltAar: build it with " +
+                    "`gomobile bind -target android -androidapi 33 -o $nvoltAar ./pkg/mobile` " +
+                    "from the repo root, or pass -Pnvolt.aar=<path>",
+            )
+        }
+        // A stale .aar compiles fine but runs old Go code on the phone: warn.
+        val newer = fileTree(repoRoot.resolve("pkg/mobile")) {
+            include("*.go")
+            exclude("*_test.go")
+        }.files.filter { it.lastModified() > nvoltAar.lastModified() }
+        if (newer.isNotEmpty()) {
+            logger.warn(
+                "warning: nvoltcore.aar is older than ${newer.joinToString { it.name }}; rebuild it from the repo root: " +
+                    "gomobile bind -target android -androidapi 33 -o $nvoltAar ./pkg/mobile",
+            )
+        }
+    }
+}
+
+// Release builds must be signed with the nvolt key (see top of file), unless
+// -Pnvolt.unsigned=true asks for the unsigned CI artifact.
+tasks.matching { it.name == "preReleaseBuild" || it.name == "validateSigningRelease" }.configureEach {
+    doFirst {
+        if (!unsignedRelease && (releaseKeystorePath == null || releaseStorePassword == null)) {
+            throw GradleException("Release signing needs the key from nvolt project nvolt-android-signing: run scripts/android-release.sh")
+        }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(hostJni)
+    systemProperty("java.library.path", hostJniDir.get().asFile.path)
+}

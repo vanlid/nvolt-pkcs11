@@ -7,7 +7,6 @@ import (
 	"github.com/iluxav/nvolt/internal/config"
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/git"
-	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
@@ -21,10 +20,10 @@ var syncCmd = &cobra.Command{
 Use --rotate to generate a new master key and re-encrypt all secrets.
 
 Examples:
-  nvolt sync                    # Re-wrap existing keys for default environment
-  nvolt sync -e production      # Re-wrap keys for production environment
-  nvolt sync --rotate           # Rotate master key for default environment
-  nvolt sync -e prod --rotate   # Rotate master key for production environment`,
+  pqvolt sync                    # Re-wrap existing keys for default environment
+  pqvolt sync -e production      # Re-wrap keys for production environment
+  pqvolt sync --rotate           # Rotate master key for default environment
+  pqvolt sync -e prod --rotate   # Rotate master key for production environment`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		rotate, _ := cmd.Flags().GetBool("rotate")
 		environment, _ := cmd.Flags().GetString("env")
@@ -33,7 +32,7 @@ Examples:
 	},
 }
 
-func runSync(rotate bool, environment string, autoGrant bool) error {
+func runSync(rotate bool, environment string, autoGrant bool) (err error) {
 	// Ensure machine is initialized
 	if err := EnsureMachineInitialized(); err != nil {
 		return err
@@ -77,25 +76,64 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 	}
 
 	paths := vault.GetVaultPaths(vaultPath, project)
+	if err := vault.CoreVault(paths).CheckNoRotationLeftovers(); err != nil {
+		return err
+	}
+	if err := checkOwnPQPublished(paths); err != nil {
+		return err
+	}
 
 	var masterKey []byte
 
 	// Load this machine's decrypter once; reused by whichever branch below
 	// unwraps the existing master key (rotate re-encrypts, else re-wraps).
-	dec, closeDec, err := keyprovider.LoadDecrypter()
+	ck, closeDec, err := loadClassicalKey()
 	if err != nil {
 		return fmt.Errorf("failed to load machine key: %w", err)
 	}
 	defer func() { _ = closeDec() }()
+	pq, err := loadPQKey()
+	if err != nil {
+		return fmt.Errorf("failed to load machine pq key: %w", err)
+	}
+
+	// Refuse before anything changes: --rotate re-encrypts the secrets before
+	// wrapping, so a wrap refused afterwards (vault policy hybrid and a
+	// machine without pq, see `pqvolt machine upgrade`) would leave them under
+	// a key no machine holds.
+	if err := vault.PreflightWrapMasterKeyForMachines(paths, environment, machineInfo.ID, autoGrant); err != nil {
+		return fmt.Errorf("cannot wrap the master key, nothing changed: %w", err)
+	}
+
+	// Org vaults: any failure from here on (a write, the commit or the push)
+	// puts the repo back on its previous commit, like `pqvolt rotate`, and
+	// deletes the files created since (git.Checkpoint), so the new untracked
+	// wraps of machines granted by --auto-grant go too (rc2 item 25 E).
+	if vault.IsGlobalMode(vaultPath) {
+		repoPath := vault.GetRepoPathFromVault(vaultPath)
+		cp, herr := git.NewCheckpoint(repoPath)
+		if herr != nil {
+			return herr
+		}
+		defer func() {
+			if err == nil {
+				return
+			}
+			if rerr := cp.Rollback(); rerr != nil {
+				err = fmt.Errorf("%w (rollback failed: %v)", err, rerr)
+			}
+		}()
+	}
 
 	if rotate {
 		ui.Step("%s", fmt.Sprintf("Rotating master key for environment '%s'", ui.Cyan(environment)))
 
 		// Load existing master key first to re-encrypt secrets
-		oldMasterKey, err := vault.UnwrapMasterKey(paths, environment, dec)
+		oldMasterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)
 		if err != nil {
 			return fmt.Errorf("failed to unwrap old master key: %w", err)
 		}
+		defer crypto.ZeroBytes(oldMasterKey)
 
 		// Generate new master key
 		masterKey, err = crypto.GenerateAESKey()
@@ -103,9 +141,13 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 			return fmt.Errorf("failed to generate new master key: %w", err)
 		}
 
-		// Re-encrypt secrets in this environment with new key
-		if err := rotateSecretsEncryption(paths, environment, oldMasterKey, masterKey); err != nil {
-			return fmt.Errorf("failed to re-encrypt secrets: %w", err)
+		// Re-encrypt every secret and rewrap the new key for every machine
+		// that has access, all computed in memory before anything is written
+		// (shared with `pqvolt rotate`). Machines without access are offered
+		// the new key below, as before.
+		err = vault.CoreVault(paths).Rotate(environment, oldMasterKey, masterKey, machineInfo.ID)
+		if err != nil {
+			return fmt.Errorf("failed to rotate master key (nothing changed): %w", err)
 		}
 
 		ui.Success("Generated new master key and re-encrypted all secrets")
@@ -113,13 +155,14 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 		ui.Step("%s", fmt.Sprintf("Re-wrapping master key for environment '%s'", ui.Cyan(environment)))
 
 		// Load existing master key
-		masterKey, err = vault.UnwrapMasterKey(paths, environment, dec)
+		masterKey, err = vault.UnwrapMasterKey(paths, environment, ck, pq)
 		if err != nil {
 			return fmt.Errorf("failed to unwrap master key: %w", err)
 		}
 
 		ui.Success("Loaded existing master key")
 	}
+	defer func() { crypto.ZeroBytes(masterKey) }()
 
 	// Wrap master key for all machines
 	if autoGrant {
@@ -137,19 +180,6 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 		return fmt.Errorf("failed to list machines: %w", err)
 	}
 
-	ui.Success("%s", fmt.Sprintf("Master key wrapped for %d machine(s)", len(machines)))
-	for _, m := range machines {
-		ui.Substep(fmt.Sprintf("%s (%s)", ui.Cyan(m.ID), ui.Gray(m.Hostname)))
-	}
-
-	if rotate {
-		fmt.Println()
-		ui.Info(ui.Yellow("Note: ") + "The master key has been rotated. All machines can now decrypt secrets with the new key.")
-	} else {
-		fmt.Println()
-		ui.Info(ui.Yellow("Note: ") + "All machines now have access to decrypt secrets.")
-	}
-
 	// Auto-commit and push in global mode
 	if vault.IsGlobalMode(vaultPath) {
 		repoPath := vault.GetRepoPathFromVault(vaultPath)
@@ -163,61 +193,27 @@ func runSync(rotate bool, environment string, autoGrant bool) error {
 			commitMsg = "Re-wrap master key for all machines"
 		}
 
-		// Commit and push
-		if err := git.CommitAndPush(repoPath, commitMsg, ".nvolt"); err != nil {
-			return fmt.Errorf("failed to commit and push changes: %w", err)
+		// Commit the project dir and the root machines/ (no .nvolt in org
+		// vaults), like push and rotate.
+		if err := git.CommitAndPush(repoPath, commitMsg, project, vault.MachinesDir); err != nil {
+			return fmt.Errorf("failed to commit and push changes (local changes rolled back): %w", err)
 		}
 
 		ui.Success("Changes committed and pushed")
 	}
 
-	return nil
-}
-
-// rotateSecretsEncryption re-encrypts all secrets in a specific environment with a new master key
-func rotateSecretsEncryption(paths *vault.Paths, environment string, oldKey, newKey []byte) error {
-	// List all secrets in this environment
-	secretFiles, err := vault.ListFiles(paths.GetSecretsPath(environment))
-	if err != nil {
-		return fmt.Errorf("failed to list secrets: %w", err)
+	ui.Success("%s", fmt.Sprintf("Master key wrapped for %d machine(s)", len(machines)))
+	for _, m := range machines {
+		ui.Substep(fmt.Sprintf("%s (%s)", ui.Cyan(m.ID), ui.Gray(m.Hostname)))
 	}
 
-	if len(secretFiles) == 0 {
-		ui.Info(fmt.Sprintf("No secrets found in environment '%s' to re-encrypt", ui.Cyan(environment)))
-		return nil
+	if rotate {
+		fmt.Println()
+		ui.Info(ui.Yellow("Note: ") + "The master key has been rotated. All machines can now decrypt secrets with the new key.")
+	} else {
+		fmt.Println()
+		ui.Info(ui.Yellow("Note: ") + "All machines now have access to decrypt secrets.")
 	}
-
-	ui.Step("%s", fmt.Sprintf("Re-encrypting %d secret(s) in environment '%s'", len(secretFiles), ui.Cyan(environment)))
-
-	for _, secretFile := range secretFiles {
-		// Extract key name from filename
-		key := vault.GetSecretKeyFromFilename(secretFile)
-
-		// Load encrypted secret
-		encrypted, err := vault.LoadEncryptedSecret(paths, environment, key)
-		if err != nil {
-			return fmt.Errorf("failed to load secret %s: %w", key, err)
-		}
-
-		// Decrypt with old key
-		plaintext, err := vault.DecryptSecret(oldKey, encrypted)
-		if err != nil {
-			return fmt.Errorf("failed to decrypt secret %s with old key: %w", key, err)
-		}
-
-		// Re-encrypt with new key
-		newEncrypted, err := vault.EncryptSecret(newKey, plaintext)
-		if err != nil {
-			return fmt.Errorf("failed to encrypt secret %s with new key: %w", key, err)
-		}
-
-		// Save re-encrypted secret
-		if err := vault.SaveEncryptedSecret(paths, environment, key, newEncrypted); err != nil {
-			return fmt.Errorf("failed to save re-encrypted secret %s: %w", key, err)
-		}
-	}
-
-	ui.Success("%s", fmt.Sprintf("Re-encrypted %d secret(s)", len(secretFiles)))
 
 	return nil
 }

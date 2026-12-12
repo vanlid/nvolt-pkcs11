@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Mock pqvolt: `pqvolt run [-q] -p P [-p Q] -- cmd...` exports $MOCK_VAULT/<P>.env
+# (only for granted projects, i.e. files that exist) and runs cmd. Calls -> $MOCK_VAULT/calls.log.
+set -euo pipefail
+V=${MOCK_VAULT:?}
+printf '%s\n' "$*" >>"$V/calls.log"
+[ "${1:-}" = run ] || { echo "mock pqvolt: only run" >&2; exit 2; }
+shift
+while [ $# -gt 0 ]; do
+  case $1 in
+    -q) shift ;;
+    -p) [ -f "$V/$2.env" ] || { echo "Error: no access to project $2 (mock)" >&2; exit 1; }
+        set -a
+        # shellcheck source=/dev/null
+        . "$V/$2.env"
+        set +a; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+exec "$@"

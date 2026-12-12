@@ -1,0 +1,6 @@
+*
+!versions.env
+!signer.conf
+!known_hosts
+!bin/
+!local/pqvolt

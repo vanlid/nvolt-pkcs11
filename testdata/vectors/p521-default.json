@@ -1,0 +1,42 @@
+{
+  "schema": "nvolt-vector/1",
+  "test_only": true,
+  "name": "p521-default",
+  "description": "TEST ONLY — private keys are public. hybrid-v1 wrap, p521 classical key, org-vault context (project \"demo\", environment \"default\")",
+  "classical": {
+    "key_type": "p521",
+    "private_key_format": "p521-scalar-b64",
+    "private_key": "ABLcvehdCJbv7j7ZaC98JZcV/e7WrlW7uUZ6KQy1ssqxhFOSoSBw5LE0OQrCCBabqwfGwRoJm2STyoNOp86DOR8d",
+    "public_key_spki_b64": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBNo9cmEX+r1qWqgPqsa0l5X06vxx+xwDj9VuSCYOLcC0sgnIyiz5dj+18MXfPJH9duq0xPgImj7JNmaOQXgITlz4ABNldPWkSHRPuA2Q4l/9HG9z/NLVGfzNkVuTyBvPuVDM9YSt2xWNM0eovpj88Ud1hHkJYHR1oxd4Ruv+Za8IowNY="
+  },
+  "pq": {
+    "alg": "ml-kem-768",
+    "seed_b64": "Wx7QrZ0Ghgcs3z7vMkby3cpn3byvN3dE2O0dsC/VNqfYLZTQ/ec66xOJcBxcHsyWCV4kyQS4wvvtUkudPyGriw==",
+    "encapsulation_key_b64": "GMa57RknVuykZCOhjrA9E1J3evmoHRQUY1BmIQNl0JkdAZuwI5SlLdov8vVqHUUuWfkMieK3+rakKPIlQgoyzau7uOhWgIDLVvZIN/ZspjFxATRKGZBK5nI3hIZNNdGitwgZJ6or22xkjyR9bMV7JJzASQpXcyvNEfIdAWMP6CFuQhRQa6xU9tOkbwhee5EmbKuMq4Q0Byd+fcBCNtG3JrSA+VJT+vmjF1u9VvVq5OZqqpITtXslP2RIzxesmnwuu3skQoV2GxMevkDDZ6tyugqBPLM7jkuiZ2lghylYx8WhLpgnllu8oMF+NBfMoWuEjnsAYidCwJcRKJoiCqGWtVtAuXdINNOmIegxFqazPXGilSVq05GOJWCNxfRU5UMNGUKQjRwjwNVOK4XMcYsHffSEJ1ajygJEJWFVFEBLcriXuPrAgKeJ8LMdteoa0tRFj0snNBGyHHe4cqsUSfFhfsIJYOMAqmeJ2NgIu0UZfkGQROoBtkS2t8JHZYMcjYWmgxupSmFWpuiWGdArzgdtWvBJcTxsjOJyASeDM8aGP8PG+SFXNBvA72iBJvl92GuswHnI+vIV9NVSPyFMzSPNtxFfm6xZmpNFDiY47jBJWpeeKUu57+I8q2KxKhTEzaB6yaK0MZatOHYBc5JNWMYNe1cQ78GjPkZHDpQegedYTWeD8yvDa7vNA2RY9OYUD6o2SymJrCJ6GbWq0mvFCnUiaQzEvfq1kbpRZ4hpEFqyYrCaSeWLM2igOIgRIksxZGHNbamuHtJU99u5vBQs2RRrMPMxndJJCkgo9kZnT9lqM9ksodElItNDV9ltPFdKfrR8y9Rk6iSPIpUC+um++qCJyzAA6/Q6vxdrX2tQWesvWjk/WjFcRnXBIuWzNoWvE/YsSkWb1xytY5VXH+Yp0MJ+eSVnr1uPdfxXWVHA6enPZjLKHwuaSkgzuvdx6yEbJaPFnwYo1eGnmshM6bcPbLtxpEqRJ8mlRBoS/KSGFsqtPGI5nZBG+bhgo6RmWhY8OpOH4zhwWyUPHKcL3IUU4cNvTzSJ0NF4fNAoUEHGe6cAX7odfuhFk+c4Q1oN10MP7KSJJxVPmBmOOqYuRdOTKKJLNnBns7s7ltdgGdEGk5aCUZNbeHyooOXMcHEQeLqB7UpbMeMuDVLNQgilDiV6bzSJ5KaGACh0VZlsrAwdBxBxaBFJ1kGJBVge4NC/B0OjiFG/f7V2ZLKs0YC7f6saSKlTZRmz6Uw57GZ3k8FS5fUJ5DQbFbst74CVyjk/D7NfRvF8w8SKMtBJelQ1pPYBjwuszhpvwMBzYPBdkrVtFhhJjRyBWkg4Mwug10SXB3xVPctqEMYtl1cTEnvPFEs04ApJ1OoEzUrAgTsBf7Vh30G/4wkEXyCYVZhWUEdAoheaAVUVAfmt2jmaXXEuNaNNkUrEwVuzmnLLWKhsHaBJRrtKojAUbSZQLPk//QW3gEx/mqtMvquf76WbLpgHs1QrI2MkjZa4dho59vtTv6a58nhdiAAA+TRYomoDtFAa5iJuk8ywZAXfJG4J2LZcZPVZVxmDzMoMh7w3UqiF6CCjCxc44uU="
+  },
+  "context": {
+    "machine_id": "vector-p521",
+    "project": "demo",
+    "environment": "default"
+  },
+  "wrap_file": {
+    "version": 2,
+    "scheme": "hybrid-v1",
+    "machine_id": "vector-p521",
+    "classical": {
+      "alg": "p521-ecdh",
+      "public_key_fingerprint": "SHA256:5p+BX2x3VUEsunEswLKlsQnIRNKivt7s6Betsk5S1Uk=",
+      "ct": "BAHCOLyqHxxdB7nLvl0BYzJidDAGj0/gAl50Nu8KoV2elA8arErQMyvWiif1+hjj8OVPulUcrrGTMNDzpxESMADa1wAeNQ78TiUSyfAvgnJY6Y3sC8rZW9Mht7PJ5DsIt6Th1k15pAj7wg1frXFjvVWvenDzB+WU4qMGpEbf5TJOnBoA9A=="
+    },
+    "pq": {
+      "alg": "ml-kem-768",
+      "public_key_fingerprint": "SHA256:3xO8RTl4aptf0wO8pwQqIbfFCucJV+yV6k+C/rMqxCg=",
+      "ct": "ue5O0HMs9eJLgEOq+dOBIBWRz3f/UCvzTJKjZNJojGbp4EIrpYJYJFTpTqX8lgC1GVemlQqf+YMPkvSCQQSd5+oiyaUnUzJK65QqlFRVKJ7RlTmUCiQFnk+BjZF5Pccrnx75Tpv60sbsvRPUWGRW8wyrZ2S2IxnTsIGjpl7jXQiUFdRr1+qliwBTPnSOf7HZw9tlJ6meV64imHQ5+TqzJFrgc4PrfEH4K78gsrpbAE4tnpt32aAjxSn1cP/shIYhLdfqECH7qC+WYVEFuLOrZwI5dDKVoN36b7XAZOOrOAXuXu5oCX1pojheA4VHBwbTOm0n6Xok0weiEyOMI1TIsydJeu+aWA/5MMEqA+fNoGhePeTrEWBcroxYbmIZSdYEWzUXUwHrL0Y0AnWwveGEOjfTf9CIAjfActzjchABYrgOmeGS5DwKdPNRwlcyEj806d8dVGkiMKhlSE4tQCL8oewsJKKDJ8qPuJUwpvGkJiZmltoPmngqxkHeR/mGHI7CEBmvGywNIangvpKP955P3NWDhulX2G+reqhSmY/Jtft2g/7GuAJELRzMV1bB5zc+/oZhqGI0jOiEtaC9JVguMbZEsFnZPiIPtyAxY7LLlhZYP2bOQM07kEfXuudzI4L9dA/76+XzcgqUZpKNsakAopKwXubbIQFkNHWnOPIPvbKDwcvI1RPfjZtK9yM/oCEWNkECAXHTmQvbiKWAEcDs0mScjcye59BP/NI1URnIn61PlshHVENrD3kUERyGBf4uMf7p3exi5iXjCe0hZkvRlIif1mXICMYwGIl1CW5Q6Pepk/9KQVUKKd1hVp90Sa1HWHRvU3KitdAcQ7pf9CJD+piZn/Z39Jmnlwqy5rum1JOXSuytWnIxZ4YekK3vJIjNim2mYq2D7Pus5ka7TcEFyd0mEKHDCDqf1M4dH6IFVD5FKTPb13g806FJWspejxYHJZUARsNeqS9DungodKAFm2Z28QxxxbbMYo833PRJEOmlVAeBzMdFj7EEgtTIYE0rO81ikt4XUoSetA9R1x+WlfJa2A4k1ET9kJPiZ/O9KCTxTh+5/32CbyWWa1k/Wa0gsEYedX4fKGYWNzgB5Zp6+Je78TtwWYV+n0WuFVQhio7M8wBGjA9mCC5BD1vUvcMgOW1lClR9T66RQV+7dU43cSe+QPWVwH7np11y3DrhtaEPI5S18Mldnd7yyUAQ0jurlE7pPDDaD+efhh5ZbJ165ovqQPY0gzt0GFqV7eyUFwUp+dmfioApzU6ATEWyBtIBE3GhFrCaXsurF/RxnSdlKNH0VseqrKFrOWv2+YXZZZ/28+cUEGTJx8oDxqc1qXsxipif49qIKWbTku7e1KpqgQqoI/PD62SlDdCktP/Uzy/8ij9vNSf3/mhHIvJjiT+/RFesE8/8Bwa4N39xVN+d5C26PYOU9zQPT2kdj3eFApQ="
+    },
+    "nonce": "SD8Dd47BQIHwgPRY",
+    "wrapped_key": "GAorS8rOA/xl70qD7nipatEPrKy7F6TcPGIlp6neaMUOXG3NzYZOw4FqZqXeecom",
+    "granted_by": "genvectors",
+    "granted_at": "2026-12-04T00:00:00Z"
+  },
+  "expected_master_key": "N8yPk9Kmlu8/n13opaNu9mxOIlM7h9LaeT9TWxGx9aA="
+}

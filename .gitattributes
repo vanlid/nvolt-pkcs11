@@ -1,0 +1,6 @@
+# Test fixtures are compared byte for byte (golden files, the committed
+# test vectors): never convert their line endings. Hosted Windows runners
+# check out with core.autocrlf=true, which turned LF into CRLF and failed
+# TestRenderPKCS11ListGolden and TestCommittedVectorsMatchGeneratorFormat.
+testdata/** -text
+**/testdata/** -text

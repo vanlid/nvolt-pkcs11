@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
 )
 
 const (
@@ -74,7 +76,10 @@ func ensureDir(path string, perm fs.FileMode) error {
 	return nil
 }
 
-// WriteFileAtomic writes data to a file atomically using write-then-rename
+// WriteFileAtomic writes data to a file atomically and durably: a uniquely
+// named temp file next to it (written, fsynced), renamed over the target,
+// then the directory fsynced (best effort). A failure securely deletes the
+// temp file and leaves the old file in place.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
 	// Create parent directory if needed
 	dir := filepath.Dir(path)
@@ -82,15 +87,30 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 
-	// Write to temporary file with restrictive permissions
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, perm); err != nil {
-		return fmt.Errorf("failed to write temporary file: %w", err)
+	// Write to a unique temporary file (created 0600) and fsync it.
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary file: %w", err)
+	}
+	tmpPath := f.Name()
+	fail := func(what string, err error) error {
+		_ = f.Close()
+		SecureDeleteFile(tmpPath)
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if _, err := f.Write(data); err != nil {
+		return fail("failed to write temporary file", err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail("failed to sync temporary file", err)
+	}
+	if err := f.Close(); err != nil {
+		return fail("failed to close temporary file", err)
 	}
 
 	// Ensure correct permissions on temp file
 	if err := os.Chmod(tmpPath, perm); err != nil {
-		os.Remove(tmpPath) // Clean up on error
+		SecureDeleteFile(tmpPath)
 		return fmt.Errorf("failed to set permissions on temporary file: %w", err)
 	}
 
@@ -100,6 +120,7 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
 		SecureDeleteFile(tmpPath)
 		return fmt.Errorf("failed to rename temporary file: %w", err)
 	}
+	atomicfile.SyncDir(dir)
 
 	// Verify final file permissions
 	if err := verifyFilePermissions(path, perm); err != nil {

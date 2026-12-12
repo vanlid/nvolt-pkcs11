@@ -1,466 +1,664 @@
-# nvolt
+# pqvolt
+
+*pqvolt, based on nvolt by iluxav*
 
 <div align="center">
 
 ```
-   ███╗   ██╗██╗   ██╗ ██████╗ ██╗  ████████╗
-   ████╗  ██║██║   ██║██╔═══██╗██║  ╚══██╔══╝
-██╔██╗ ██║██║   ██║██║   ██║██║     ██║
-██║╚██╗██║╚██╗ ██╔╝██║   ██║██║     ██║
-██║ ╚████║ ╚████╔╝ ╚██████╔╝███████╗██║
-╚═╝  ╚═══╝  ╚═══╝   ╚═════╝ ╚══════╝╚═╝
+██████╗  ██████╗ ██╗   ██╗ ██████╗ ██╗  ████████╗
+██╔══██╗██╔═══██╗██║   ██║██╔═══██╗██║  ╚══██╔══╝
+██████╔╝██║   ██║██║   ██║██║   ██║██║     ██║   
+██╔═══╝ ██║▄▄ ██║╚██╗ ██╔╝██║   ██║██║     ██║   
+██║     ╚██████╔╝ ╚████╔╝ ╚██████╔╝███████╗██║   
+╚═╝      ╚══▀▀═╝   ╚═══╝   ╚═════╝ ╚══════╝╚═╝   
 ```
 
-**GitHub-native, Zero-Trust CLI for managing encrypted environment variables**
+**Git-native CLI for encrypted environment variables, with hardware keys and hybrid post-quantum key wrapping**
 
-[![Go Version](https://img.shields.io/github/go-mod/go-version/iluxav/nvolt)](https://golang.org/doc/devel/release.html)
-[![Release](https://img.shields.io/github/v/release/iluxav/nvolt)](https://github.com/iluxav/nvolt/releases)
-[![License](https://img.shields.io/github/license/iluxav/nvolt)](LICENSE)
-[![Go Report Card](https://goreportcard.com/badge/github.com/iluxav/nvolt)](https://goreportcard.com/report/github.com/iluxav/nvolt)
+[![Release](https://img.shields.io/github/v/release/pqvolt/pqvolt?include_prereleases)](https://github.com/pqvolt/pqvolt/releases)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20Commons%20Clause-blue)](LICENSE)
 
-[Website](https://nvolt.io) • [Documentation](https://nvolt.io/docs.html) • [Quick Start](#quick-start)
+[Documentation](https://pqvolt.github.io/pqvolt/docs.html) • [Releases](https://github.com/pqvolt/pqvolt/releases) • [Quick Start](#quick-start) • [Security](SECURITY.md)
 
 </div>
 
-**`nvolt`** is a cryptographically enforced secret manager built entirely around Git and local files. No server, no login, no organization model - just Git, encryption, and per-machine keypairs.
+> **pqvolt** (formerly nvolt-pkcs11) is an unofficial fork of [nvolt](https://github.com/iluxav/nvolt), maintained by
+> [vanlid](https://github.com/vanlid). It adds PKCS#11 hardware keys (TPM, YubiKey), EC/X25519 and SSH machine keys,
+> hybrid post-quantum key wrapping (classical + ML-KEM-768) and Android/iOS apps.
+> nvolt itself is created by [iluxav](https://github.com/iluxav) ([nvolt.io](https://nvolt.io)).
+> This fork is not affiliated with nvolt.io: please report problems with it
+> [here](https://github.com/pqvolt/pqvolt/issues), not upstream.
+>
+> The command is `pqvolt`; every install also provides `nvolt` as an alias, so existing
+> scripts and nvolt docs keep working. Vaults (`.nvolt/`, `~/.nvolt`) and `NVOLT_*`
+> environment variables are unchanged (`PQVOLT_*` is accepted as an alias and wins).
+
+**pqvolt** keeps secrets encrypted in a Git repository. There is no server and no login: each machine
+has its own key pair, every environment's master key is wrapped (encrypted) separately for each machine
+that may read it, and Git decides who can fetch the ciphertext. All encryption and decryption happens on
+the machine.
+
+## Contents
+
+- [Features](#features)
+- [Status](#status)
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [Security model](#security-model)
+- [Commands](#commands)
+- [Using a hardware key (PKCS#11)](#using-a-hardware-key-pkcs11)
+- [Using an SSH key](#using-an-ssh-key)
+- [Mobile apps](#mobile-apps)
+- [Migration notes (from p11/rc1)](#migration-notes-from-p11rc1)
+- [Environment variables](#environment-variables)
+- [Development](#development)
 
 ## Features
 
-- **Zero-Trust Architecture**: All encryption/decryption happens locally
-- **No Backend**: All data lives in Git repositories
-- **No Authentication**: Uses Git for access control
-- **Cryptographically Enforced**: Access control through wrapped keys
-- **Git-Native**: `.nvolt/` directories act as encrypted, committed `.env` replacements
-- **Hardware-Key Support**: Back a machine identity with a YubiKey or other PKCS#11 token - the private key never leaves the device
-- **$0/month**: Free forever, no usage limits
+From upstream nvolt:
 
-## Why nvolt?
+- **No backend**: vaults are plain files in Git (`.nvolt/` in a project, or a dedicated repo under `~/.nvolt/orgs/`).
+- **Per-machine, per-environment access**: secrets are encrypted with AES-256-GCM under an environment master key; each machine gets its own wrap of that key.
+- **`.env` workflow**: `push` from a `.env` file or `-k KEY=value`, `pull` as `.env`, `run` a command with the secrets in its environment.
 
-| Feature                | nvolt    | HashiCorp Vault     | Doppler | git-crypt   | SOPS        |
-| ---------------------- | -------- | ------------------- | ------- | ----------- | ----------- |
-| **Monthly Cost**       | **free** | $$$                 | $$      | free        | free        |
-| **Zero-Knowledge**     | ✅       | ⚠️ Self-hosted only | ❌      | ✅          | ✅          |
-| **No Backend**         | ✅       | ❌                  | ❌      | ✅          | ✅          |
-| **No Login/Auth**      | ✅       | ❌                  | ❌      | ✅          | ✅          |
-| **Per-Machine Access** | ✅       | ✅                  | ✅      | ⚠️ GPG only | ⚠️ GPG only |
-| **Environment-Based**  | ✅       | ✅                  | ✅      | ❌          | ❌          |
-| **Multi-Project**      | ✅       | ✅                  | ✅      | ⚠️ Limited  | ⚠️ Limited  |
+Added by pqvolt:
+
+- **Hybrid post-quantum wraps**: a machine with an ML-KEM-768 key gets a hybrid wrap (classical key agreement + ML-KEM-768, both needed to open it). ML-KEM is never forced by the key type: the [vault policy](#vault-policy) decides (`pqvolt vault policy --min-scheme v1|hybrid`).
+- **Machine key types**: RSA (2048-8192; new software keys are RSA-4096), EC P-256, P-384, P-521 and X25519.
+- **Hardware keys**: TPM (a built-in wolfPKCS11 TPM module on Linux/Windows, or tpm2-pkcs11), YubiKey PIV and other PKCS#11 tokens, the Mac's Secure Enclave, Android StrongBox. The private key stays on the device. See the [capability table](#key-sources-and-key-types).
+- **SSH keys as machine keys**: `--privkey ~/.ssh/id_ed25519` (or RSA/ECDSA) uses your SSH key in place, never copied or changed.
+- **Sealed ML-KEM seed**: the post-quantum secret is sealed by the TPM, the macOS keychain, a YubiKey (FIDO2: Windows, macOS, Linux) or the machine's key file.
+- **PIN checked by the TPM** (built-in module): a copy of the token store is useless on another computer.
+- **Revocation that rotates**: `machine rm` removes a machine and rotates the master key of every environment it could open.
+- **Local cleanup**: `machine forget` deletes old key material from this computer.
+- **Android and iOS apps**: read, add and grant secrets from a phone, with the key in StrongBox or the Secure Enclave.
+
+## Status
+
+pqvolt is a small, volunteer-run fork in active development. Releases are on
+[GitHub Releases](https://github.com/pqvolt/pqvolt/releases), built by the release workflow in three channels:
+
+| Channel | Tag | GitHub release | How to install |
+|---|---|---|---|
+| stable | `v<upstream X.Y.Z>.<N>-p11`, e.g. `v1.0.25.1-p11` | full release ("Latest") | default of `install.sh` |
+| release candidate | `v<upstream X.Y.Z>.<N>-rc<M>`, e.g. `v1.0.25.2-rc1` | prerelease | `PQVOLT_TAG=<tag>` |
+| dev | `dev` (rolling, re-pointed at each build; title `v….-dev.<n>.g<commit>`) | prerelease | `PQVOLT_TAG=dev` |
+
+This README describes the **v1.0.25.2 line (rc2)**: hybrid keys, EC/X25519/SSH keys, the TPM-sealed PIN, `machine forget`
+and the apps are in the v1.0.25.2 release candidates and dev builds. Until a v1.0.25.2 stable (`-p11`) release exists, the
+default install (latest stable) does not have them. Only the latest release gets security fixes (see [SECURITY.md](SECURITY.md)).
+
+Upstream nvolt continues at [iluxav/nvolt](https://github.com/iluxav/nvolt/releases).
 
 ## Installation
 
-### Quick Install (Recommended)
+### Install script
 
 ```bash
-# macOS and Linux (also works in Git Bash on Windows)
-curl -fsSL https://install.nvolt.io/latest/install.sh | bash
+# macOS and Linux (also Git Bash on Windows): latest stable (-p11) release
+curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 ```
 
-### Using Go
+The script picks the release asset for your OS and architecture, checks it against the release's `SHA256SUMS`,
+installs it as `pqvolt` in `/usr/local/bin` and adds `nvolt` as an alias (a symlink; a copy on Windows).
+
+- `PQVOLT_TAG=dev` installs the rolling dev build, `PQVOLT_TAG=<tag>` a specific release (e.g. a release candidate).
+- `PQVOLT_INSTALL_DIR=<dir>` installs somewhere else.
+- `NVOLT_TAG` / `NVOLT_INSTALL_DIR` are accepted too; `PQVOLT_*` wins.
+
+Every release also carries its own `install.sh`. To install a release candidate or dev build with the installer from that
+release:
 
 ```bash
-go install github.com/iluxav/nvolt/cmd/nvolt@latest
+curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh
 ```
 
-### From Source
+### Release assets
+
+Download from the [Releases](https://github.com/pqvolt/pqvolt/releases) page if you prefer:
+
+| Asset | What it is |
+|---|---|
+| `pqvolt-<os>-<arch>` (Windows: `pqvolt-windows-<arch>.exe`, also as `nvolt-windows-<arch>.exe`) | the default build: PKCS#11 (YubiKey/OpenSC, other modules) plus, on Linux and Windows, the **built-in TPM module**. macOS builds have no built-in TPM module. |
+| `pqvolt-linux-<arch>-no-pkcs11-static` | software keys only, fully static pure-Go binary (Alpine/scratch/musl containers). No PKCS#11. |
+| `pqvolt-linux-<arch>-tpm-static` | fully static, with wolfPKCS11 linked in (built-in TPM module). |
+| `wolfpkcs11-tpm-linux-<arch>.so`, `wolfpkcs11-tpm-windows-<arch>.dll` | the TPM module as a separate file (the default binary already embeds it). |
+| `pqvolt-android.apk`, `pqvolt-ios.ipa` | the [mobile apps](#mobile-apps) (the APK is signed after the release is published; until then only `pqvolt-android-unsigned.apk` is there). |
+
+`<os>` is `linux`, `darwin` or `windows`; `<arch>` is `amd64` or `arm64`. See
+[`build/pkcs11/README.md`](build/pkcs11/README.md#build-variants) for the full variant matrix.
+
+### Build from source
+
+The fork's features are not in the upstream module path, so `go install github.com/iluxav/nvolt/...@latest` fetches
+plain upstream nvolt. Build from a clone instead:
 
 ```bash
-git clone https://github.com/iluxav/nvolt.git
-cd nvolt
-make build
+git clone https://github.com/pqvolt/pqvolt.git
+cd pqvolt
+
+# PKCS#11 for external tokens/modules (YubiKey/OpenSC, tpm2-pkcs11, SoftHSM); cgo-free:
+go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt
+
+# Software keys only, fully static (matches pqvolt-linux-*-no-pkcs11-static):
+CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt
+
+# PKCS#11 + the bundled wolfPKCS11 TPM module (Linux/Windows):
+make install-embedded
+
+# Fully static, TPM-only binary (Linux/musl; needs prebuilt static archives, see build/pkcs11/README.md):
+make build-tpm
+
+# macOS Secure Enclave helper (needed for machine init --secure-enclave), placed next to pqvolt:
+make pqvolt-se
 ```
+
+`./cmd/nvolt` builds the same program under the alias name. A build **without** `-tags pkcs11` has a `pkcs11` command
+that only says "this pqvolt was not built with PKCS#11 support"; `init/join/machine init --pkcs11` need the tag too.
 
 ## Quick Start
 
-### Local Mode (Current Directory)
+### A vault in your project (local mode)
 
 ```bash
-# Initialize vault in current directory
-$ nvolt init
-✓ Machine keypair generated
-✓ Vault initialized at .nvolt/
-
-# Push secrets from .env file
-$ nvolt push -f .env
-✓ Encrypted 12 secrets
-✓ Secrets pushed to vault
-
-# Pull and view secrets
-$ nvolt pull
-API_KEY=abc123
-DB_PASSWORD=secret
-
-# Run a command with secrets loaded
-$ nvolt run npm start
-✓ Loaded 12 secrets
-🚀 Server running on port 3000
+pqvolt init                        # creates this machine's key (if none) and ./.nvolt/
+pqvolt push -f .env                # encrypt the .env file into the vault
+pqvolt pull                        # print the secrets as .env
+pqvolt run npm start               # run a command with the secrets in its environment
+git add .nvolt && git commit -m "secrets" && git push
 ```
 
-### Global Mode (Dedicated GitHub Repo)
+In local mode you commit and push `.nvolt/` yourself.
+
+### A dedicated vault repository (global mode)
 
 ```bash
-# Initialize with a GitHub repository
-nvolt init --repo org/secrets-repo
-
-# Push secrets to production environment
-nvolt push -f .env.production -e production
-
-# Pull secrets from production
-nvolt pull -e production
+pqvolt init --repo org/secrets-repo            # clones into ~/.nvolt/orgs/org/secrets-repo
+pqvolt push -f .env.production -e production
+pqvolt pull -e production
 ```
 
-## Use Cases
+Org vaults are committed and pushed by pqvolt.
 
-- 🚀 **Startups & Solo Developers**: No monthly costs, enterprise-grade security without the enterprise price tag
-- 👥 **Small Teams**: Securely share secrets across laptops and CI/CD using tools you already know
-- 🔒 **Security-Conscious Organizations**: Zero-Trust architecture with no single point of failure
-- 🤖 **CI/CD Pipelines**: Grant servers access to specific environments, secrets loaded at runtime
+### A second machine
+
+```bash
+# on the new machine
+pqvolt join org/secrets-repo
+# on a machine that already has access
+pqvolt machine grant <new-machine-id> -e production
+```
+
+### Hybrid (post-quantum) wraps
+
+```bash
+pqvolt machine upgrade                        # give this machine an ML-KEM-768 key, rewrap its own wraps as hybrid
+pqvolt vault policy --min-scheme hybrid       # optional: require hybrid wraps for everyone in this vault
+```
+
+### A hardware key instead of a key file
+
+```bash
+pqvolt pkcs11 list                                              # show the tokens and keys pqvolt can find
+pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11   # TPM: key on an empty token (default EC P-256)
+pqvolt init --pkcs11                                            # pick that key as this machine's identity
+```
+
+## Security model
+
+### What is encrypted, and how
+
+- Each **environment** has a random 32-byte master key; every secret is encrypted with AES-256-GCM under it.
+- The master key is **wrapped** once per machine that has access. Only a machine that can open its wrap can decrypt.
+- Wraps live in the vault (`wrapped_keys/<env>/<machine-id>`), machine public keys in `machines/<machine-id>.json`.
+
+### Wraps per scheme
+
+Each wrap uses one scheme, chosen per machine:
+
+| Scheme | Used for | Classical part | Post-quantum part |
+|---|---|---|---|
+| `v1` (upstream format) | RSA machine without an ML-KEM key | RSA-OAEP-SHA256 | none |
+| `classical-v1` | EC/X25519 machine without an ML-KEM key | `p256-ecdh`, `p384-ecdh`, `p521-ecdh` or `x25519` | none |
+| `hybrid-v1` | any machine with an ML-KEM-768 key | `rsa-oaep-sha256`, `p256-ecdh`, `p384-ecdh`, `p521-ecdh` or `x25519` | ML-KEM-768 |
+
+A `hybrid-v1` wrap derives its key-encryption key with HKDF-SHA256 from **both** shared secrets (the classical one and the
+ML-KEM one), bound to the machine ID, project and environment; the master key is then sealed with AES-256-GCM. Opening it
+needs the machine's classical private key **and** its ML-KEM secret. A wrap whose algorithm does not match the machine's
+key type is refused before any decryption.
+
+### Vault policy
+
+The key type never forces ML-KEM; the vault policy decides (`pqvolt vault policy`, stored in `policy.json` next to `machines/`):
+
+- **`v1`** (default): machines with an ML-KEM key get hybrid wraps, machines without one get `v1` (RSA) or `classical-v1` (EC/X25519) wraps.
+- **`hybrid`**: every wrap must be hybrid. Granting, pushing or syncing for a machine without an ML-KEM key is refused, and so is reading a `v1` or classical-only wrap. Setting it is refused while a machine with access has no ML-KEM key: run `pqvolt machine upgrade` on it first (or remove its access).
+
+### Sealers (where the ML-KEM secret lives)
+
+`pqvolt machine upgrade` creates the ML-KEM-768 key and seals its seed on the device (`~/.nvolt/pq/<machine-id>.sealed`):
+
+| Sealer | Where | Notes |
+|---|---|---|
+| `keychain` | macOS login keychain | Secure Enclave machines (`machine init --key-type p256 --secure-enclave`) |
+| `tpm` | AES-GCM key on the machine's PKCS#11 TPM token | key never leaves the TPM; Linux/Windows builds with PKCS#11 |
+| `fido2` | YubiKey FIDO2 hmac-secret (WebAuthn PRF): Windows WebAuthn, or libfido2 on macOS/Linux | needs the YubiKey and its FIDO2 PIN; macOS: `brew install libfido2`, Linux: `apt install libfido2-1` (also installs the udev rules) and the `pqvolt-linux-<arch>` binary (not `-no-pkcs11-static`). A seed sealed on one OS opens on the others |
+| `software` | AES-256-GCM keyed from the machine's key file | software-key and SSH-key-file machines only |
+
+`--sealer auto` (default) picks keychain for a Secure Enclave key, tpm for a wolfPKCS11/TPM module, fido2 for OpenSC
+(YubiKey), else software. A token that cannot hold AES-GCM keys (PIV/OpenPGP cards) gets fido2 (Windows, or macOS/Linux
+with libfido2, in a terminal, with exactly one FIDO2 key that has a PIN; otherwise the one-line note says why, e.g.
+what to install) or, with an SSH key file, software. An explicit `--sealer fido2` skips those checks. A PKCS#11 machine without any working sealer stays classical (`v1`/`classical-v1`): keep the vault
+policy at `v1` for it. The apps seal with the phone's hardware (StrongBox on Android, Secure Enclave/keychain on iOS).
+
+With `--publish-sealed`, the **sealed** seed (never the seed itself) is also stored in the vault, bound to the machine ID and
+ML-KEM key fingerprint, so the same hardware key can recover it on another computer or after losing `~/.nvolt`. It is on by
+default for fido2, opt-in for tpm and software, and not available for keychain. A copy in the vault is only as strong as
+its sealer.
+
+### Key sources and key types
+
+The hardware only limits which key types a machine can have (source: `internal/keyprovider/capabilities.go`):
+
+| Key source | Key types pqvolt uses | New keys |
+|---|---|---|
+| file key (software, or an SSH key file) | RSA 2048-8192, P-256, P-384, P-521, X25519 | RSA-4096 (`machine init`); other types come from an existing key (`--privkey`) |
+| TPM (built-in wolfPKCS11 module) | RSA, P-256, P-384 | `pkcs11 generate`: default P-256; rsa2048, rsa3072, rsa4096 (if the TPM reports it), p256, p384 |
+| YubiKey / OpenSC PIV | RSA, P-256, P-384 (Ed25519/X25519 need firmware 5.7+ and OpenSC support pqvolt does not rely on) | never generated by pqvolt: use `ykman`. ML-KEM seed: sealer `fido2` (the key's FIDO2 application) on Windows, macOS and Linux |
+| Secure Enclave (macOS) | P-256 | `machine init --key-type p256 --secure-enclave` |
+| Android StrongBox (app) | P-256 | created by the app on Join |
+| other PKCS#11 tokens (SoftHSM, HSMs, OpenPGP cards) | RSA, P-256, P-384, P-521, as the module allows | `pkcs11 generate`: default RSA-2048 |
+
+pqvolt never changes a key that is already there; it refuses, with the reason, what the hardware cannot do (e.g. P-521 or
+X25519 on a TPM). EC keys need a module that offers ECDH.
+
+### Protection levels
+
+`pqvolt pkcs11 list` and `pqvolt status` ("Protection:") show how a token key is protected:
+
+| Level | Meaning |
+|---|---|
+| `TPM-bound, PIN checked by TPM` | built-in TPM module (rc2) or tpm2-pkcs11: the TPM checks the PIN and counts wrong ones; a copy of the token store is useless elsewhere |
+| `TPM-bound key, PIN in software` | a built-in TPM token store from p11/rc1 that has not been [migrated](#migration-notes-from-p11rc1) yet |
+| `PIN in hardware` | YubiKey/PIV, the Secure Enclave, an HSM slot that reports itself as hardware |
+| `software token` | SoftHSM and similar: protected by file permissions |
+
+A file key (`~/.nvolt/private_key.pem`) is protected by file permissions and disk encryption only.
+
+**PIN modes** (`--pkcs11-pin-mode`): `prompt` (default, hidden input), `env` (`NVOLT_PKCS11_PIN`), `none`. With `none`, a
+TPM key is still bound to the machine, but anyone using the unlocked machine can use it; pqvolt prints one line saying so.
+
+### Compatibility with upstream nvolt
+
+pqvolt reads and writes the same vault layout. A vault with only RSA machines and `v1` wraps stays usable by upstream nvolt.
+The first hybrid or classical-only wrap, or the first non-RSA machine, writes `machines/!requires-nvolt-hybrid.json`: older
+nvolt/pqvolt builds then stop with an error instead of mis-reading the vault.
+
+### Known limits
+
+These are by design (also listed in [SECURITY.md](SECURITY.md)):
+
+- A **file key** machine is protected only by file permissions and disk encryption, as in upstream nvolt. Hardware key sources exist for that reason.
+- With **`pin_mode none`**, a hardware key is bound to the machine, but anyone using the unlocked machine can use it.
+- **Git history keeps old wraps**: secrets that existed before a key change stay readable to whoever could read them before. Removing a machine, rotating the ML-KEM key or changing a PIN does not reach into history; only `pqvolt rotate` protects future values.
+- The **TPM lockout** counter is TPM-wide: many wrong pqvolt PINs can also delay other TPM users such as Windows Hello.
+
+### Reporting vulnerabilities
+
+For this fork (pqvolt), report vulnerabilities privately through
+[GitHub's private vulnerability reporting](https://github.com/pqvolt/pqvolt/security/advisories/new),
+not upstream. See [SECURITY.md](SECURITY.md) for what to include, supported versions and scope.
 
 ## Commands
 
-### `nvolt init`
+Every command accepts the global flags `-v/--verbose`, `--debug`, `-q/--quiet`, `--no-color`, plus the
+[TPM token migration](#migration-notes-from-p11rc1) flags `--new-pin`, `--keep-pin`, `--keep-backup`, `--rotate-pq`.
+`pqvolt <command> --help` shows the full text. `-e/--env` defaults to `default`; `-p/--project` is auto-detected
+(`package.json`, `go.mod`, `Cargo.toml`, `pyproject.toml`, else the directory name).
 
-Initialize a new vault and generate machine keypair.
+### Vault and secrets
 
-```bash
-# Local mode (current directory)
-nvolt init
+| Command | What it does |
+|---|---|
+| `pqvolt init [--repo org/repo]` | create this machine's identity (if none) and a vault: `./.nvolt` or a cloned org repo in `~/.nvolt/orgs/` |
+| `pqvolt join [org/repo]` | register this machine in an existing vault; then someone with access runs `machine grant` |
+| `pqvolt push` | encrypt secrets into the vault: `-f .env`, `-k KEY=value` (repeatable), `-e`, `-p`, `--dry-run` |
+| `pqvolt pull` | decrypt and print as `.env`: `-e`, `-p` (repeatable, composes projects), `-w/--write` writes `.env` |
+| `pqvolt run [command]` | run a command with the secrets as environment variables: `-e`, `-p` (repeatable), `-c "cmd"` |
+| `pqvolt sync` | re-wrap keys for all machines in an environment: `-e`, `--rotate`, `--auto-grant` |
+| `pqvolt rotate` | new master key for an environment, re-encrypts its secrets, wraps for every machine with access: `-e`, `-p`, `--all-envs` |
+| `pqvolt status` | tree of vaults, projects, environments, machines; this machine's protection; pending rotations: `-p`, `-e` |
+| `pqvolt vault show` | machines, fingerprints, access, environments |
+| `pqvolt vault verify` | check encrypted files, wraps, machine fingerprints, `keyinfo.json` |
+| `pqvolt vault policy [--min-scheme v1\|hybrid]` | show or set the [vault policy](#vault-policy) |
+| `pqvolt version` | print the version (also `pqvolt --version`) |
 
-# Global mode (dedicated GitHub repo)
-nvolt init --repo org/secrets-repo
-```
-
-**Flags:**
-
-- `--repo` - GitHub repository URL for global vault
-- `--pkcs11` - Back this machine's identity with a PKCS#11 hardware token instead of a software keypair (see [Using a hardware key](#using-a-hardware-key-pkcs11))
-
----
-
-### `nvolt join`
-
-Join an existing vault and register this machine.
-
-```bash
-# Local mode (vault in current directory)
-nvolt join
-
-# Global mode (vault in GitHub repo)
-nvolt join org/secrets-repo
-# or
-nvolt join --repo org/secrets-repo
-```
-
-**Flags:**
-
-- `--repo` - GitHub repository URL for global vault
-- `--pkcs11` - Back this machine's identity with a PKCS#11 hardware token instead of a software keypair (see [Using a hardware key](#using-a-hardware-key-pkcs11))
-
-**Note:** After joining, you'll need someone with push access to grant your machine access to specific environments using `nvolt machine grant <your-machine-id>`.
-
----
-
-### `nvolt push`
-
-Encrypt and push secrets to the vault.
+`init`, `join` and `machine init` take `--pkcs11 [--pkcs11-module M] [--pkcs11-uri U] [--pkcs11-pin-mode prompt|env|none]`
+to use a key on a token. `init`/`join` take `--adopt-identity` to take over, without asking, the identity the local vault
+lists for this machine's key (the same hardware key on a new computer; only for a vault you trust).
 
 ```bash
-# From .env file
-nvolt push -f .env.production -e production
-
-# Set individual secrets with -k flag
-nvolt push -k API_KEY=abc123 -k DB_PASSWORD=secret
-
-# Multiple secrets with custom project name
-nvolt push -k API_KEY=abc123 -k DB_SECRET=xyz789 -p my-backend -e staging
+pqvolt push -f .env.production -e production
+pqvolt push -k API_KEY=abc123 -k DB_PASSWORD=secret -p my-backend -e staging
+pqvolt pull -p db-connections -p file-storage
+pqvolt run -e production ./app
+pqvolt rotate -p myapp --all-envs
+pqvolt vault policy --min-scheme hybrid
 ```
 
-**Flags:**
+### Machines
 
-- `-f, --file` - Path to .env file
-- `-k, --key` - Key=value pairs (can be specified multiple times)
-- `-e, --env` - Environment name (default: "default")
-- `-p, --project` - Project name (auto-detected if not specified)
+| Command | What it does |
+|---|---|
+| `pqvolt machine init` | create this machine's identity without touching a vault |
+| `pqvolt machine add <name>` | generate a key pair for CI or another device (prints the private key), or register an existing public key: `--pubkey pub.pem`, `--pkcs11 --pkcs11-uri U` (RSA) |
+| `pqvolt machine grant <machine-id>` | give a machine access to an environment: `-e`, `-p` |
+| `pqvolt machine list` | list machines with access |
+| `pqvolt machine rm <name>...` | remove machines and their wraps everywhere, then rotate each affected environment's master key: `--no-rotate`, `--force` |
+| `pqvolt machine upgrade` | give this machine an ML-KEM-768 key and rewrap its own wraps as hybrid: `--sealer`, `--publish-sealed`, `--rotate-pq`, `--republish-pq`, `--force` |
+| `pqvolt machine forget [<id>]` | delete what this computer holds of a machine identity's keys: `--retired`, `--force`, `--yes` |
+| `pqvolt rebind` | move this machine's identity between a key file and a token, same key: `--software [--privkey F]`, `--pkcs11 [--pkcs11-uri U]` |
 
----
-
-### `nvolt pull`
-
-Decrypt and retrieve secrets from the vault.
+**`machine init`** variants:
 
 ```bash
-# View secrets for default environment
-nvolt pull
-
-# View secrets for specific environment
-nvolt pull -e production
-
-# Write to .env file
-nvolt pull -e production > .env.local
+pqvolt machine init                                    # software RSA key (~/.nvolt/private_key.pem)
+pqvolt machine init --key-type p256 --secure-enclave   # macOS: P-256 in the Secure Enclave + ML-KEM seed in the keychain
+pqvolt machine init --privkey ~/.ssh/id_ed25519        # an existing SSH key, used in place
+pqvolt machine init --privkey key.pem                  # an existing RSA PEM key (copied to ~/.nvolt/private_key.pem)
+pqvolt machine init --pkcs11                           # the key already on a token (RSA or EC P-256/P-384)
 ```
 
-**Flags:**
+The Secure Enclave variant needs the `pqvolt-se` helper next to `pqvolt` (`make pqvolt-se`) and an unlocked login keychain;
+it creates a hybrid machine in one go. An existing identity is never replaced. Add the machine to a vault afterwards with
+`pqvolt init` / `pqvolt join` and ask a machine with access to grant it.
 
-- `-e, --env` - Environment name (default: "default")
-- `-p, --project` - Project name (auto-detected if not specified)
-
----
-
-### `nvolt run`
-
-Run a command with decrypted secrets loaded as environment variables.
+**`machine rm`** computes everything in memory first and writes nothing if a step fails; org vaults are committed and pushed
+once, and a failed push rolls back. It refuses to remove the current machine, the last machines that can open an
+environment (unless `--force`, which leaves that environment unreadable) and, without `--no-rotate`, an environment this
+machine cannot open. `--no-rotate` records a "rotation pending" entry that `pqvolt status` shows and `pqvolt rotate` clears.
 
 ```bash
-# Run development server
-nvolt run npm start
-
-# Run with specific environment
-nvolt run -e production npm start
-
-# Run arbitrary commands
-nvolt run python app.py
+pqvolt machine rm alice-laptop old-ci
+pqvolt machine rm --no-rotate alice-laptop
 ```
 
-**Flags:**
-
-- `-e, --env` - Environment name (default: "default")
-- `-c, --command` - Command to run
-
----
-
-### `nvolt machine add`
-
-Generate a new keypair for CI or another device.
+**`machine upgrade`** works on RSA machines, EC token machines and SSH-key-file machines (Secure Enclave machines get their
+ML-KEM key from `machine init`). It updates every org vault under `~/.nvolt/orgs/` that lists this machine and the project
+vault in the current directory; run it in other project directories too. Running it again is a no-op.
 
 ```bash
-nvolt machine add ci-server
-nvolt machine add alice-laptop
+pqvolt machine upgrade
+pqvolt machine upgrade --sealer software     # software-key machines only
+pqvolt machine upgrade --publish-sealed      # also publish a tpm/software sealed seed
+pqvolt machine upgrade --rotate-pq           # new ML-KEM key (and, for the tpm sealer, a new sealing key)
+pqvolt machine upgrade --republish-pq        # publish the current ML-KEM key in a vault that lists an older one
 ```
 
----
-
-### `nvolt machine grant`
-
-Grant a machine access to decrypt secrets in an environment.
+**`machine forget`** deletes, for one machine ID: its key pair and ML-KEM sealing keys on a TPM or SoftHSM-type token, its
+macOS keychain item and Secure Enclave key, `~/.nvolt/pq/<id>.sealed` (and `.prev`/`.new`), pqvolt's own
+`~/.nvolt/private_key.pem` copy, and `machine-info.json` if it is this computer's identity. Vaults are not changed.
+Never touched: YubiKey/PIV slots (only pqvolt's reference goes; manage the slot with `ykman`), an SSH key file used with
+`--privkey`, a FIDO2 credential, token store backups (listed; delete them yourself). It is refused while the machine is
+still in `./.nvolt` or an org vault under `~/.nvolt/orgs/` (local clones: `git pull` them if in doubt), unless `--force`.
+It lists what it deletes and asks for `yes`; `--yes` for scripts. `--retired` deletes only what the current identity no
+longer uses (the old backing after `rebind`, leftovers of a post-quantum key rotation); `rebind`, `machine upgrade --rotate-pq`
+and `machine rm` offer it when there is something to delete. Token copies left by rebinds made before rc2 were not recorded:
+delete them with the token's own tools.
 
 ```bash
-# Grant access to default environment
-nvolt machine grant ci-server
-
-# Grant access to specific environment
-nvolt machine grant ci-server -e production
-
-# Grant access with project and environment
-nvolt machine grant alice-laptop -p myproject -e staging
+pqvolt machine forget old-laptop-3f2a1b
+pqvolt machine forget --retired
+pqvolt machine forget ci-runner-9c1d --yes
 ```
 
-**Flags:**
+### PKCS#11 (builds with PKCS#11 support)
 
-- `-e, --env` - Environment name (default: "default")
-- `-p, --project` - Project name (auto-detected if not specified)
+| Command | What it does |
+|---|---|
+| `pqvolt pkcs11 list` | modules, tokens and keys (type, size, usable or why not, protection), with a hint to create a key where there is none: `--pkcs11-module` |
+| `pqvolt pkcs11 generate --token T` | generate a key pair on an **empty** token: `--key-type rsa2048\|rsa3072\|rsa4096\|p256\|p384\|p521`, `--id`, `--label`, `--pkcs11-module`, `--pkcs11-pin-mode` |
+| `pqvolt pkcs11 import --token T --privkey F` | import an RSA PEM key or an OpenSSH key (ssh-rsa 2048-4096, ecdsa P-256/P-384; P-521 if the token accepts it) onto a token; the file is never changed: `--id`, `--label`, `--pkcs11-module`, `--pkcs11-pin-mode` |
+| `pqvolt pkcs11 set-pin` | change a token's PIN (asks for the current and the new one): `--pkcs11-module`, `--token` (default: this machine's) |
 
----
-
-### `nvolt machine rm`
-
-Revoke machine access and re-wrap master keys.
+`generate` never adds to, overwrites or replaces keys: if the token already holds a key, nothing is created. It never
+generates on a PIV card (YubiKey): use `ykman` there. Without `--key-type` it makes EC P-256 where the token does ECDH (the
+TPM) and RSA-2048 elsewhere. `import` is refused by tokens that do not allow it (a YubiKey via OpenSC); ssh-ed25519 keys
+cannot go onto a token (use them as a [software identity](#using-an-ssh-key)).
 
 ```bash
-nvolt machine rm old-laptop
+pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
+pqvolt pkcs11 generate --pkcs11-module /usr/lib/softhsm/libsofthsm2.so --token my-token --key-type p384
+pqvolt pkcs11 import --token my-token --privkey ~/.ssh/id_ecdsa
+pqvolt pkcs11 set-pin
 ```
 
----
+### Mobile
 
-### `nvolt vault show`
-
-Display vault information and machine access.
+| Command | What it does |
+|---|---|
+| `pqvolt mobile link --repo <org/repo>` | print a QR code (and the link) for the apps' "Scan QR" button; `--with-token` also puts a GitHub token in it |
 
 ```bash
-nvolt vault show
+pqvolt mobile link --repo myorg/vault
+NVOLT_GITHUB_TOKEN=github_pat_... pqvolt mobile link --repo myorg/vault --with-token
 ```
 
----
-
-### `nvolt vault verify`
-
-Verify integrity of encrypted files and keys.
-
-```bash
-nvolt vault verify
-```
-
----
-
-### `nvolt sync`
-
-Re-wrap or rotate master keys.
-
-```bash
-# Re-wrap keys for all machines
-nvolt sync
-
-# Rotate master key
-nvolt sync --rotate
-```
-
-**Flags:**
-
-- `--rotate` - Rotate the master encryption key
-
----
-
-### `nvolt pkcs11`
-
-Discover and use RSA keys stored on a PKCS#11 hardware token (YubiKey, SoftHSM, etc.).
-
-```bash
-# List RSA keys visible on the token
-nvolt pkcs11 list
-
-# Enroll an on-card key as a *new* machine's identity (fresh init/join):
-# with no flags, this walks you through picking a token and key;
-# or name the key directly with --pkcs11-uri:
-nvolt init --pkcs11 --pkcs11-uri 'pkcs11:token=my-yubikey;id=%01;type=private'
-
-# Already have a machine? Swap its existing identity onto the same
-# key's hardware/software backing with `nvolt rebind` instead:
-nvolt rebind --pkcs11 --pkcs11-uri 'pkcs11:token=my-yubikey;id=%01;type=private'
-
-# Generate a new RSA keypair on the token (--id auto-assigns; --label defaults to nvolt)
-nvolt pkcs11 generate --token my-yubikey
-
-# Import an existing RSA private key (PKCS#1 or PKCS#8) onto the token
-nvolt pkcs11 import --token my-yubikey --privkey key.pem
-```
-
-**Flags:**
-
-- `--pkcs11-module` - Path to the PKCS#11 module (`.so` on Linux/macOS, `.dll` on Windows). Optional: nvolt autodetects common OpenSC/YubiKey locations, so you only need this (or `NVOLT_PKCS11_MODULE`) to override
-- `--pkcs11-uri` - PKCS#11 URI of the RSA key to enroll (required for `init/join --pkcs11` and `rebind --pkcs11` when not picked interactively)
-- `--pkcs11-pin-mode` - How to obtain the PIN: `prompt`, `env`, or `none` (default: `prompt`)
+Only `https://github.com` repositories are accepted. With `--with-token` the token comes from `NVOLT_GITHUB_TOKEN` or a
+hidden prompt, never from the command line, and the QR code then contains a secret: anyone who photographs it gets access
+to the repo. Show it only to your own phone. The app keeps using the token for Sync and Push, so do not delete it on
+GitHub while the app needs it: use a token made for that phone (fine-grained, this repo only, Contents read/write), and
+revoke it and link again if someone else may have seen the code.
 
 ## Using a hardware key (PKCS#11)
 
-nvolt can keep this machine's private key on a hardware token (like a YubiKey) instead of in a file. The key is created on the device and never leaves it — nvolt only sees the public key, and the token itself does the decryption.
-
-A typical setup looks like this:
+pqvolt can keep this machine's private key on a token instead of in a file. The key is created on the device (or imported
+onto it); pqvolt only reads the public key and asks the token to decrypt or do key agreement.
 
 ```bash
-nvolt pkcs11 list      # show the tokens and keys nvolt can find
-nvolt init --pkcs11    # pick one and make it this machine's identity
-nvolt push             # push/pull/run then work as usual — the token unwraps your secrets
+pqvolt pkcs11 list      # tokens and keys pqvolt can find
+pqvolt init --pkcs11    # pick one and make it this machine's identity (new machine)
+pqvolt push -f .env     # push/pull/run then work as usual; the token opens your wraps
 ```
 
-**Finding the module.** nvolt talks to the token through a PKCS#11 module — a `.so` file on Linux/macOS or a `.dll` on Windows, installed by OpenSC or your YubiKey software. nvolt checks the common install locations automatically, so you usually don't pass anything. If it can't find yours, point it at the file:
+Already have a machine? Move its identity onto the token (same key) with
+`pqvolt rebind --pkcs11 --pkcs11-uri 'pkcs11:token=<label>;id=%01;type=private'`, and back with `pqvolt rebind --software`.
 
-- Linux/macOS: `--pkcs11-module /path/to/opensc-pkcs11.so`
-- Windows: `--pkcs11-module "C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll"`
+**Finding the module.** pqvolt talks to the token through a PKCS#11 module (a `.so` on Linux/macOS, a `.dll` on Windows,
+installed by OpenSC or the vendor's software) and checks the common install locations. If it cannot find yours, pass
+`--pkcs11-module /path/to/opensc-pkcs11.so` (Windows: `"C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll"`)
+or set `NVOLT_PKCS11_MODULE`. Nothing shows up? Install OpenSC: `sudo apt install opensc pcscd` (Debian/Ubuntu),
+`brew install opensc` (macOS), `winget install OpenSC.OpenSC` (Windows). `pkcs11-tool --list-slots` (from OpenSC) confirms
+the card is seen at all.
 
-Or set `NVOLT_PKCS11_MODULE` once in your shell profile so you never type it again.
+### YubiKey (PIV)
 
-**Nothing shows up?** You need OpenSC (or your YubiKey vendor's tools) installed so a module exists on the machine:
+Create the key with `ykman` (pqvolt never generates on a PIV card, because a slot that looks empty may hold a key); the
+`pkcs11 list` hint shows the commands, e.g. `ykman piv keys generate --algorithm ECCP256 <slot> pub.pem` plus
+`ykman piv certificates generate --subject "CN=pqvolt" <slot> pub.pem`. RSA, P-256 and P-384 keys work. For the ML-KEM
+seal, `--sealer fido2` uses the YubiKey's FIDO2 application (Windows; macOS/Linux with libfido2). More detail:
+[`docs/pkcs11-yubikey-runbook.md`](docs/pkcs11-yubikey-runbook.md).
 
-- Linux (Debian/Ubuntu): `sudo apt install opensc pcscd` — `pcscd` is the service that lets the system see the card
-- macOS: `brew install opensc`
-- Windows: install OpenSC from its [releases page](https://github.com/OpenSC/OpenSC/releases), or run `winget install OpenSC.OpenSC`
+**Change the factory PIN, PUK and management key.** A new YubiKey's PIV application ships with well-known defaults. Change
+them once with `ykman piv access change-pin`, `ykman piv access change-puk` and
+`ykman piv access change-management-key --generate --protect`. That is the device owner's job: pqvolt never checks or
+changes them.
 
-Then plug in the token and run `nvolt pkcs11 list` again. (`pkcs11-tool --list-slots`, which comes with OpenSC, is a quick way to confirm the card is detected at all.)
+### The built-in TPM module (Linux, Windows)
 
-**Entering your PIN.** By default nvolt asks for the token PIN and hides it as you type. For automation, use `--pkcs11-pin-mode env` to read it from `NVOLT_PKCS11_PIN`, or `--pkcs11-pin-mode none` for tokens that don't require a PIN.
+The default Linux/Windows binary embeds a wolfPKCS11 module backed by the machine's TPM: no OpenSC or external module
+needed. Select it with `--pkcs11-module embedded`; its token label is `wolfPKCS11`, and a blank token is set up on the
+first `generate`/`import`. The token store is `~/.nvolt/pkcs11` (path at most 64 characters).
 
-## Security
+```bash
+pqvolt pkcs11 generate --pkcs11-module embedded --token wolfPKCS11
+pqvolt init --pkcs11 --pkcs11-module embedded --pkcs11-uri 'pkcs11:token=wolfPKCS11;id=%01;type=private'
+pqvolt machine upgrade          # hybrid, ML-KEM seed sealed by the TPM
+```
 
-nvolt uses industry-standard cryptography to protect your secrets:
+The token's storage key is a TPM-sealed object whose authorization is your PIN: the TPM checks the PIN and counts wrong
+ones toward its dictionary-attack lockout (TPM-wide; on Windows the OS sets the limits). The PIN does not cross the bus in
+clear. A copy of `~/.nvolt/pkcs11` is useless on another computer, even with the PIN. With `--pkcs11-pin-mode none` the
+token gets an empty PIN: still bound to this machine (protects against copying, not against someone using it). Change the
+PIN with `pqvolt pkcs11 set-pin`.
 
-- **Encryption**: AES-256-GCM for secret encryption
-- **Key Wrapping**: RSA-4096 for wrapping master keys
-- **Local-Only**: All cryptographic operations happen on your machine
-- **Audit Trail**: Every change is tracked in Git history
-- **Zero-Knowledge**: nvolt never sees your plaintext secrets
+### tpm2-pkcs11 instead (Linux)
 
-### Reporting Vulnerabilities
+The tpm2-software module also checks the PIN in the TPM. It needs a resource manager (`tpm2-abrmd` or `/dev/tpmrm0`) and a
+token made with `tpm2_ptool`; then use `--pkcs11-module /usr/lib/<triple>/libtpm2_pkcs11.so.1` with an RSA key
+(`--key-type rsa2048`). It has no AES-GCM and no ECDH, so EC keys and the tpm sealer do not work with it: such a machine
+stays classical unless it has another sealer. `TPM2_PKCS11_LOG_LEVEL=0` silences its "Mechanism not supported" lines.
 
-If you discover a security vulnerability, please email [security@nvolt.io](mailto:security@nvolt.io). We take security seriously and will respond promptly.
+## Using an SSH key
+
+An existing OpenSSH private key can be this machine's identity:
+
+```bash
+pqvolt machine init --privkey ~/.ssh/id_ed25519
+pqvolt join org/secrets-repo
+```
+
+- Supported: ssh-ed25519 (used as X25519), ssh-rsa 2048-8192, ecdsa-sha2-nistp256/384/521. FIDO2 keys (sk-*) are refused: they can only sign (use `machine upgrade --sealer fido2` for a security key).
+- The key file is referenced by path and read on every use; it is never copied, moved or changed. A passphrase-protected key asks for its passphrase once per command; `NVOLT_SSH_KEY_PASSPHRASE` supplies it in CI only (ignored on a terminal, never passed to commands started by `run`).
+- In a `v1` vault the machine gets a classical-only wrap; `pqvolt machine upgrade --sealer software` adds an ML-KEM key.
+- If the file moves: `pqvolt rebind --software --privkey <new path>`.
+- `pqvolt pkcs11 import --token T --privkey ~/.ssh/id_ecdsa` puts a **copy** of an RSA/ECDSA key on a token instead.
+
+## Mobile apps
+
+The Android and iOS apps open the same vaults from a phone. The phone is a machine of its own: its key is created in
+hardware on Join (Android StrongBox P-256; iOS Secure Enclave P-256) and its ML-KEM seed is sealed there; a fingerprint or
+Face ID/Touch ID unlocks it.
+
+- Add a vault repo by URL or by scanning the QR code from `pqvolt mobile link`; a GitHub token gives the app access to the repo.
+- Join, then have a machine with access grant the phone (`pqvolt machine grant <phone-id> -e <env>`).
+- Reveal, copy (cleared from the clipboard after 60 s), add, edit and delete secrets; push and sync.
+- Grant other machines, re-wrap a v1 wrap as hybrid, revoke machines (with or without rotation).
+
+Install: `pqvolt-android.apk` (needs a phone with StrongBox) and `pqvolt-ios.ipa` (sideload; needs Face ID or Touch ID)
+from the [Releases](https://github.com/pqvolt/pqvolt/releases) page.
+
+## Migration notes (from p11/rc1)
+
+- **Apps**: the apps were renamed to pqvolt (Android `dev.vanlid.pqvolt`, iOS `dev.vanlid.pqvolt`), so they install as new apps and cannot see the old app's keys. Remove the old phone machine with `pqvolt machine rm <old id>`, uninstall the old app, install pqvolt and join once.
+- **Binary name**: the command is `pqvolt`; `nvolt` keeps working as an alias. `PQVOLT_*` environment variables are accepted next to `NVOLT_*`.
+- **wolfPKCS11 2.2 token format**: the first use of the built-in TPM module copies the token store to `~/.nvolt/pkcs11.backup-wolfpkcs11-2.1-<date>` and prints one line. pqvolt/nvolt rc1 and older cannot use the token afterwards (to go back, restore that folder). A >= 2.2 module refuses a token store path over 64 characters: move the folder and point `NVOLT_CONFIG` or `WOLFPKCS11_TOKEN_PATH` at it.
+
+**TPM token store migration (built-in module).** The first rc2 command that logs into an older token store migrates it:
+
+1. It copies the store to `~/.nvolt/pkcs11.backup-pre-tpmseal-<date>`, re-keys it into the TPM-sealed scheme and prints one line.
+2. **New PIN**: with `pin_mode prompt` it offers a new PIN (Enter keeps the current one); `env`/`none` never ask (use `--new-pin` / `NVOLT_PKCS11_NEW_PIN`, or `pqvolt pkcs11 set-pin` later). A new PIN is recommended: copies of the token store made before the migration (File History, OneDrive, disk images) keep the old, weaker protection.
+3. **Backup**: the backup has the old protection and is deleted after the first successful vault decrypt (`--keep-backup` or `NVOLT_KEEP_TOKEN_BACKUP=1` keep it; on an SSD a deleted folder is not guaranteed to be erased physically).
+4. **Post-quantum key**: on a hybrid machine whose ML-KEM seed is sealed on the token, the migration also rotates the ML-KEM key (new sealing key and new key, published in `./.nvolt` and the org vaults under `~/.nvolt/orgs/`; `pin_mode prompt` asks, `env`/`none` need `--rotate-pq`). Other vaults keep the old key: run `pqvolt machine upgrade --republish-pq` there and ask a machine with access to `pqvolt machine grant <id> -e <env>`.
+
+Older pqvolt/nvolt binaries cannot use a migrated token. What a new PIN does **not** do: an old copy of the token store
+still opens with the OLD PIN on the same computer (same TPM), and holds the same TPM machine key (never rotated by the
+migration) and, without an ML-KEM rotation, the same sealing key. Only `pqvolt machine upgrade --rotate-pq` plus a new
+machine key (`pqvolt rebind`) and `pqvolt rotate` of the environments take that away; delete old copies of `~/.nvolt` where
+you can. Old wraps in vault git history still open for someone holding an old store copy and the old PIN: run
+`pqvolt rotate` in those environments to protect future values.
+
+Builds up to v1.0.25.2-rc1 failed TPM operations intermittently (`CKR_ENCRYPTED_DATA_INVALID`, `CKR_FUNCTION_FAILED`,
+`CKR_DEVICE_ERROR`): a bug in our code (calls into the module from varying OS threads), fixed in rc2. A failure that still
+occurs is a real TPM or token error.
+
+## Environment variables
+
+`PQVOLT_<X>` is accepted for every `NVOLT_<X>` and wins.
+
+| Variable | Use |
+|---|---|
+| `NVOLT_CONFIG` | config folder instead of `~/.nvolt` |
+| `NVOLT_PKCS11_MODULE` | default PKCS#11 module path |
+| `NVOLT_PKCS11_PIN` | token PIN with `--pkcs11-pin-mode env` |
+| `NVOLT_PKCS11_NEW_PIN` | new PIN for `pkcs11 set-pin` / the TPM migration in scripts |
+| `NVOLT_KEEP_TOKEN_BACKUP=1` | keep the pre-migration token store backup |
+| `NVOLT_ROTATE_PQ=1` | rotate the ML-KEM key during the TPM migration without asking |
+| `NVOLT_SSH_KEY_PASSPHRASE` | SSH key passphrase, CI only (ignored on a terminal) |
+| `NVOLT_GITHUB_TOKEN` | GitHub token for `mobile link --with-token` |
+| `NVOLT_SE_HELPER` | path to the `pqvolt-se` helper |
+| `WOLFPKCS11_TOKEN_PATH` | built-in TPM module token store (default `<config>/pkcs11`) |
+
+`pqvolt run` removes `NVOLT_SSH_KEY_PASSPHRASE` and `NVOLT_PKCS11_PIN` (and their `PQVOLT_` aliases) from the command's
+environment.
 
 ## Development
 
 ```bash
-# Install dependencies
-make deps
-
-# Format code
-make fmt
-
-# Run linter
-make lint
-
-# Run tests
-make test
-
-# Build binary
-make build
-
-# Run all checks
-make check
+make deps      # install dependencies
+make fmt       # format
+make lint      # lint
+make test      # tests
+make build     # bin/pqvolt + bin/nvolt alias symlink
+make check     # fmt + lint + test
 ```
 
-## Project Structure
-
 ```
-nvolt/
-├── cmd/nvolt/          # Main entry point
-├── internal/
-│   ├── cli/            # CLI commands
-│   ├── crypto/         # Cryptographic operations
-│   ├── vault/          # Vault management
-│   ├── keyprovider/    # Machine key source: software key or PKCS#11 token
-│   ├── pkcs11/         # PKCS#11 (Cryptoki) client — compiled under the `pkcs11` build tag
-│   ├── git/            # Git operations
-│   └── config/         # Configuration management
-└── pkg/
-    └── types/          # Shared types
+cmd/pqvolt/          main entry point (cmd/nvolt: same program, alias name)
+tools/pqvolt-se/     macOS Secure Enclave helper
+internal/cli/        CLI commands
+internal/vault/      vault management
+internal/keyprovider/ machine key sources: key file, SSH key, PKCS#11, Secure Enclave; capability table
+internal/pkcs11/     PKCS#11 (Cryptoki) client, compiled with the `pkcs11` build tag
+pkg/core/            hybrid wraps, key types, sealers, SSH key parsing (shared with the apps)
+pkg/mobile/          library for the Android/iOS apps (gomobile)
+mobile/android, mobile/ios   the apps
+build/pkcs11/        wolfPKCS11 TPM module build
 ```
-
-## Documentation
-
-- 📖 [Full Documentation](https://nvolt.io/docs.html) - Complete guide with examples
-- 📋 [TASKS.md](TASKS.md) - Development progress tracking
 
 ## Contributing
 
-Contributions are welcome! Here's how you can help:
+Contributions to this fork are welcome here; changes that belong in nvolt itself are best proposed to
+[upstream](https://github.com/iluxav/nvolt). Fork the repository, create a branch, run `make check`, and open a pull
+request. Please follow the existing style and add tests for new functionality.
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Make your changes
-4. Run `make check` to ensure tests pass
-5. Commit your changes (`git commit -m 'Add amazing feature'`)
-6. Push to the branch (`git push origin feature/amazing-feature`)
-7. Open a Pull Request
+### Hooks
 
-Please ensure your code follows the existing style and includes tests for new functionality.
+Run `scripts/setup-hooks.sh` once per clone (it sets `core.hooksPath=.githooks`). The pre-commit hook runs
+`scripts/check-build-tags.sh --staged`: it does nothing unless Go files are staged, otherwise it checks gofmt and runs
+`go vet` for every build-tag set the releases use (none, `pkcs11`, `pkcs11 tpm_embed`, the dev channel's extra dev tag
+combinations, on linux/darwin/windows; `tpm_static` only where the wolf static archives exist). CI runs the same
+script (`--all`) in the `build-tags` job.
+
+### Running only some CI jobs
+
+A manual run of `ci.yml` takes an input `only` (comma separated job groups, default `all` = the full matrix). For
+example `gh workflow run ci.yml --ref <branch> -f only=native-windows` or `-f only=fast,build-tags`. An unknown name fails
+the run.
+
+| group | jobs |
+| --- | --- |
+| `fast` | `checks`, `unit`, `softhsm` (what the single "Build, vet, and test" job was) |
+| `checks` | Checks (fixture tests, cgo-free builds, vet) |
+| `unit` | Go tests (software build, rest and 1/4 .. 4/4): every package but `internal/cli`, and `internal/cli` in 4 shards |
+| `softhsm` | Go tests (pkcs11 build, rest and 1/4 .. 4/4): the same split, `-tags pkcs11` against SoftHSM2 |
+| `build-tags` | Build tags (gofmt + vet per tag set) |
+| `native`, `native-windows`, `native-macos`, `native-linux-arm` | Go tests on that OS (rest and 1/3 .. 3/3) |
+| `swtpm`, `tpm2`, `tpm-probe` | TPM tests on swtpm, tpm2-pkcs11 module on swtpm, Windows TPM probe |
+| `android`, `android-emulator`, `ios`, `ios-ui` | the job of that name |
+| `go` | `fast`, `build-tags`, `native`, `swtpm`, `tpm2`, `tpm-probe` |
+| `mobile` | `android`, `android-emulator`, `ios`, `ios-ui` |
+
+`scripts/go-test-shard.sh` runs one of those parts locally too, e.g. `scripts/go-test-shard.sh 2/4 -vet=off` or
+`GO_TEST_TAGS=pkcs11 scripts/go-test-shard.sh rest -vet=off`.
 
 ## Links
 
+nvolt (upstream, by iluxav):
+
 - 🌐 [Website](https://nvolt.io)
-- 📖 [Documentation](https://nvolt.io/docs.html)
 - 💬 [Discussions](https://github.com/iluxav/nvolt/discussions)
-- 🐛 [Issue Tracker](https://github.com/iluxav/nvolt/issues)
-- 📦 [Releases](https://github.com/iluxav/nvolt/releases)
+- 📦 [Repository and releases](https://github.com/iluxav/nvolt)
 
-## Status
+This fork (pqvolt, by vanlid):
 
-nvolt is in **active development**. Current stable version: [v1.0.21](https://github.com/iluxav/nvolt/releases)
+- 📖 [Documentation](https://pqvolt.github.io/pqvolt/docs.html)
+- 🐛 [Issue Tracker](https://github.com/pqvolt/pqvolt/issues): problems with PKCS#11, hybrid keys or the apps go here
+- 🔒 [Security policy](SECURITY.md)
+- 📦 [Releases](https://github.com/pqvolt/pqvolt/releases)
 
 ## License
 
-MIT - see [LICENSE](LICENSE) file for details.
-
----
-
-<div align="center">
-
-**Built with ❤️ for developers who value security and simplicity**
-
-Star ⭐ this repo if you find nvolt useful!
-
-</div>
+MIT License with Commons Clause, see [LICENSE](LICENSE). Copyright (c) 2025 nvolt.io; the fork's
+changes are under the same license. The Commons Clause means you may not sell it, or a paid product or service whose value comes
+mainly from it.

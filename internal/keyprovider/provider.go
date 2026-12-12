@@ -3,7 +3,14 @@
 // or on a PKCS#11-backed hardware token (e.g. a YubiKey).
 package keyprovider
 
-import "crypto"
+import (
+	"crypto"
+	"errors"
+	"fmt"
+
+	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/types"
+)
 
 // sourcePKCS11 identifies a hardware-token-backed key source in machine.json's
 // key_source.source field (vs. the default software-file-backed source).
@@ -18,8 +25,25 @@ func LoadDecrypter() (crypto.Decrypter, func() error, error) {
 	}
 	switch src.Source {
 	case sourcePKCS11:
+		if mi, err := vault.LoadMachineInfo(); err == nil && isTokenECKeyType(mi.KeyType) {
+			// Never fall back to an RSA decrypter for an EC token machine.
+			return nil, nil, fmt.Errorf("this machine's key is an EC %s key on a PKCS#11 token, not an RSA decrypter (use LoadClassicalKey)", mi.KeyType)
+		}
 		return loadPKCS11Decrypter(&src) // Task 6
+	case types.KeySourceSecureEnclave:
+		// Never fall back to a software RSA key for a P-256 machine.
+		return nil, nil, errors.New("this machine's key is a P-256 Secure Enclave key, not an RSA decrypter (use LoadClassicalKey)")
 	default:
+		if vault.IsKeyFileRef(&src) {
+			k, err := loadThisMachineKeyFile()
+			if err != nil {
+				return nil, nil, err
+			}
+			if k.RSA() == nil {
+				return nil, nil, fmt.Errorf("this machine's key is a %s key file, not an RSA decrypter (use LoadClassicalKey)", k.KeyType)
+			}
+			return k.RSA(), func() error { return nil }, nil
+		}
 		return loadSoftwareDecrypter()
 	}
 }

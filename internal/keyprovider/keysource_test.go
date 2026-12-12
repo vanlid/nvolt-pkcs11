@@ -3,12 +3,13 @@ package keyprovider
 import (
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
 func TestLoadKeySourceDefaultsToSoftware(t *testing.T) {
-	t.Setenv("HOME", t.TempDir()) // no machine.json present
+	testhome.Set(t, t.TempDir()) // no machine.json present
 	src, err := loadKeySource()
 	if err != nil {
 		t.Fatal(err)
@@ -23,7 +24,7 @@ func TestLoadKeySourceDefaultsToSoftware(t *testing.T) {
 // what was saved, and that all sibling MachineInfo fields (PublicKey,
 // Fingerprint, Hostname, ID) survive the write untouched.
 func TestSaveKeySourceRoundTrip(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 
 	if _, err := vault.InitializeMachine(""); err != nil {
 		t.Fatalf("InitializeMachine() error = %v", err)

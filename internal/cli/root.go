@@ -1,7 +1,13 @@
 package cli
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
+	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/spf13/cobra"
 )
 
@@ -14,10 +20,12 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "nvolt",
-	Short: "nvolt - GitHub-native, Zero-Trust encrypted environment variable manager",
-	Long: `nvolt is a Zero-Trust CLI for managing encrypted environment variables
-without a centralized backend, login, or organization model.
+	Use:   "pqvolt",
+	Short: "pqvolt - GitHub-native, Zero-Trust encrypted environment variable manager (post-quantum hybrid)",
+	Long: `pqvolt is a Zero-Trust CLI for managing encrypted environment variables
+without a centralized backend, login, or organization model. It is based
+on nvolt by iluxav and reads and writes the same vaults (.nvolt/, ~/.nvolt);
+the nvolt command name is kept as an alias of pqvolt.
 
 All data lives in Git repositories, with encryption/decryption happening
 locally using per-machine keypairs. Access control is cryptographically
@@ -39,6 +47,30 @@ enforced through wrapped key files.`,
 		} else {
 			ui.SetLevel(ui.LevelInfo)
 		}
+
+		// The embedded wolfPKCS11 TPM module prints its device caps banner
+		// (manufacturer, firmware, FIPS/CC-EAL) on C_Initialize only when
+		// NVOLT_TPM_CAPS is set — build/pkcs11/build-module.sh gates the
+		// otherwise-unconditional upstream printf behind it. Surface that detail
+		// whenever the user asked for verbose/debug output. Only ever set it
+		// (never unset), and never override an operator-provided value.
+		if (debug || verbose) && os.Getenv("NVOLT_TPM_CAPS") == "" {
+			_ = os.Setenv("NVOLT_TPM_CAPS", "1")
+		}
+
+		// Point the embedded wolfPKCS11 module's filesystem token store at
+		// nvolt's own config dir (respecting NVOLT_CONFIG via GetHomePaths),
+		// unless the operator set WOLFPKCS11_TOKEN_PATH explicitly. Required on
+		// Windows: wolfPKCS11's built-in fallback getenv's a literal "%APPDIR%"
+		// (a cmd.exe expansion string, not a real variable name) which never
+		// resolves, so without this the store path is unset and C_Initialize
+		// can't create its token store. Only TPM-wrapped key blobs land here;
+		// the private keys never leave the TPM.
+		if os.Getenv("WOLFPKCS11_TOKEN_PATH") == "" {
+			if hp, err := vault.GetHomePaths(); err == nil {
+				_ = os.Setenv("WOLFPKCS11_TOKEN_PATH", filepath.Join(hp.Root, "pkcs11"))
+			}
+		}
 	},
 	Run: func(cmd *cobra.Command, args []string) {
 		// Show logo when running without subcommand
@@ -54,9 +86,23 @@ enforced through wrapped key files.`,
 // doesn't dump the full flag usage — that's only noise for errors like a wrong
 // PIN or an unsupported operation.
 func Execute() error {
+	applyEnvAliases()
+	// The FIDO2 PIN is asked once per command and kept in memory only for
+	// that command's own later assertions (rc2 finding 7 d).
+	defer keyprovider.ForgetFIDO2PIN()
 	rootCmd.SilenceErrors = true
 	rootCmd.SilenceUsage = true
-	return rootCmd.Execute()
+	return userError(rootCmd.Execute())
+}
+
+// userError shortens errors that have one fixed user-facing message: a
+// locked login keychain is reported with exactly that message (the wrapping
+// "failed to unwrap ... pq decapsulate ..." chain says nothing useful).
+func userError(err error) error {
+	if errors.Is(err, keyprovider.ErrKeychainLocked) {
+		return keyprovider.ErrKeychainLocked
+	}
+	return err
 }
 
 func init() {

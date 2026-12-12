@@ -13,6 +13,8 @@ import (
 	"github.com/iluxav/nvolt/internal/git"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/model"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/spf13/cobra"
 )
 
@@ -33,10 +35,10 @@ var statusCmd = &cobra.Command{
 The current project and environment are highlighted.
 
 Examples:
-  nvolt status
-  nvolt status -p myproject
-  nvolt status -e production
-  nvolt status -p myproject -e staging`,
+  pqvolt status
+  pqvolt status -p myproject
+  pqvolt status -e production
+  pqvolt status -p myproject -e staging`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runStatus()
 	},
@@ -68,7 +70,7 @@ func runStatus() error {
 	vaultPath, err := findVaultPath()
 	if err != nil {
 		fmt.Println(ui.Gray("No vault initialized"))
-		fmt.Println("\nRun 'nvolt init' to get started")
+		fmt.Println("\nRun 'pqvolt init' to get started")
 		return nil
 	}
 
@@ -92,7 +94,18 @@ func runStatus() error {
 		modeStr = "Global"
 	}
 	fmt.Printf("%s %s (%s)\n", labelStyle.Render("Store:"), valueStyle.Render(modeStr), valueStyle.Render(vaultPath))
-	fmt.Printf("%s %s\n\n", labelStyle.Render("Machine:"), valueStyle.Render(machineID))
+	fmt.Printf("%s %s\n", labelStyle.Render("Machine:"), valueStyle.Render(machineID))
+	if currentMachine != nil {
+		if p := machineKeyProtection(currentMachine.KeySource); p != "" {
+			fmt.Printf("%s %s\n", labelStyle.Render("Protection:"), valueStyle.Render(p))
+		}
+		if f := fido2PINStatus(currentMachine.KeySource); f != "" {
+			fmt.Printf("%s %s\n", labelStyle.Render("FIDO2 PIN:"), valueStyle.Render(f))
+		}
+	}
+	printPolicyStatus(vaultPath, isGlobal)
+	printRotationPending(vaultPath, isGlobal)
+	fmt.Println()
 
 	if isGlobal {
 		return displayGlobalStatus(vaultPath)
@@ -291,45 +304,21 @@ func displayMachineAccess(paths *vault.Paths, projectName string) error {
 		return nil
 	}
 
-	// Build machine access table
-	var rows [][]string
-
 	// Get all environments to check for wrapped keys
 	envDirs, err := vault.ListDirs(paths.Secrets)
 	if err != nil {
 		return err
 	}
+	envs := statusEnvNames(envDirs)
+	pv := loadProjectWraps(paths, envs)
 
+	var rows [][]string
 	for _, machine := range machines {
-		var accessibleEnvs []string
-
-		// Check each environment for this machine's wrapped key
-		for _, envDir := range envDirs {
-			envName := vault.GetDirName(envDir)
-
-			// Filter by environment if specified
-			if statusEnvironment != "" && envName != statusEnvironment {
-				continue
-			}
-
-			wrappedKeyPath := paths.GetWrappedKeyPath(envName, machine.ID)
-			if _, err := os.Stat(wrappedKeyPath); err == nil {
-				accessibleEnvs = append(accessibleEnvs, envName)
-			}
-		}
-
-		if len(accessibleEnvs) > 0 {
-			envList := strings.Join(accessibleEnvs, ", ")
-			rows = append(rows, []string{machine.ID, projectName, envList})
+		if row, ok := pv.accessRow(machine.ID, projectName, envs); ok {
+			rows = append(rows, row)
 		}
 	}
-
-	if len(rows) > 0 {
-		fmt.Println(headerStyle.Render("Machine Access"))
-		fmt.Println(renderTable([]string{"Machine ID", "Project", "Environments"}, rows))
-		fmt.Println()
-	}
-
+	printAccessTable(rows, envs)
 	return nil
 }
 
@@ -345,54 +334,212 @@ func displayGlobalMachineAccess(vaultPath string, projects []string) error {
 		return nil
 	}
 
-	// Build machine access table
+	// One column per environment name found in any shown project.
+	var shown []string
+	byProject := map[string]projectWraps{}
+	envSet := map[string]bool{}
+	for _, project := range projects {
+		// Filter by project if specified
+		if statusProject != "" && project != statusProject {
+			continue
+		}
+		paths := vault.GetVaultPaths(vaultPath, project)
+		envDirs, err := vault.ListDirs(paths.Secrets)
+		if err != nil {
+			continue
+		}
+		envs := statusEnvNames(envDirs)
+		shown = append(shown, project)
+		byProject[project] = loadProjectWraps(paths, envs)
+		for _, e := range envs {
+			envSet[e] = true
+		}
+	}
+	var allEnvs []string
+	for e := range envSet {
+		allEnvs = append(allEnvs, e)
+	}
+	sort.Strings(allEnvs)
+
 	var rows [][]string
-
 	for _, machine := range machines {
-		for _, project := range projects {
-			// Filter by project if specified
-			if statusProject != "" && project != statusProject {
-				continue
-			}
-
-			paths := vault.GetVaultPaths(vaultPath, project)
-			var accessibleEnvs []string
-
-			// Get all environments for this project
-			envDirs, err := vault.ListDirs(paths.Secrets)
-			if err != nil {
-				continue
-			}
-
-			// Check each environment for this machine's wrapped key
-			for _, envDir := range envDirs {
-				envName := vault.GetDirName(envDir)
-
-				// Filter by environment if specified
-				if statusEnvironment != "" && envName != statusEnvironment {
-					continue
-				}
-
-				wrappedKeyPath := paths.GetWrappedKeyPath(envName, machine.ID)
-				if _, err := os.Stat(wrappedKeyPath); err == nil {
-					accessibleEnvs = append(accessibleEnvs, envName)
-				}
-			}
-
-			if len(accessibleEnvs) > 0 {
-				envList := strings.Join(accessibleEnvs, ", ")
-				rows = append(rows, []string{machine.ID, project, envList})
+		for _, project := range shown {
+			if row, ok := byProject[project].accessRow(machine.ID, project, allEnvs); ok {
+				rows = append(rows, row)
 			}
 		}
 	}
-
-	if len(rows) > 0 {
-		fmt.Println(headerStyle.Render("Machine Access"))
-		fmt.Println(renderTable([]string{"Machine ID", "Project", "Environments"}, rows))
-		fmt.Println()
-	}
-
+	printAccessTable(rows, allEnvs)
 	return nil
+}
+
+// statusEnvNames returns the sorted environment names of envDirs that pass
+// the -e filter.
+func statusEnvNames(envDirs []string) []string {
+	var out []string
+	for _, d := range envDirs {
+		name := vault.GetDirName(d)
+		if statusEnvironment != "" && name != statusEnvironment {
+			continue
+		}
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// projectWraps holds the wrap schemes of one project: env -> machine ->
+// vaultops.WrapSchemeV1|Hybrid|Classical.
+// An env whose wrap files could not all be parsed is in unreadable; its
+// cells fall back to "?" for every machine that has a wrap file there.
+type projectWraps struct {
+	paths      *vault.Paths
+	versions   map[string]map[string]string
+	unreadable map[string]bool
+}
+
+func loadProjectWraps(paths *vault.Paths, envs []string) projectWraps {
+	pw := projectWraps{paths: paths, versions: map[string]map[string]string{}, unreadable: map[string]bool{}}
+	cv := vault.CoreVault(paths)
+	for _, env := range envs {
+		vers, err := cv.WrapSchemes(env)
+		if err != nil {
+			pw.unreadable[env] = true
+			continue
+		}
+		pw.versions[env] = vers
+	}
+	return pw
+}
+
+// cell is the access cell of machineID in env: "v1", "v2" (hybrid),
+// "classical" (classical-v1, no ML-KEM; rc2 item 25 F: it showed as "v2"),
+// "?" (wrap file present but unreadable) or "-" (no access).
+func (pw projectWraps) cell(env, machineID string) string {
+	if pw.unreadable[env] {
+		if vault.FileExists(pw.paths.GetWrappedKeyPath(env, machineID)) {
+			return "?"
+		}
+		return "-"
+	}
+	switch pw.versions[env][machineID] {
+	case vaultops.WrapSchemeV1:
+		return "v1"
+	case vaultops.WrapSchemeHybrid:
+		return "v2"
+	case vaultops.WrapSchemeClassical:
+		return "classical"
+	}
+	return "-"
+}
+
+// accessRow is machineID's row (machine, project, one cell per env); ok is
+// false when the machine has access to none of envs.
+func (pw projectWraps) accessRow(machineID, project string, envs []string) ([]string, bool) {
+	if pw.paths == nil {
+		return nil, false
+	}
+	row := []string{machineID, project}
+	has := false
+	for _, env := range envs {
+		c := pw.cell(env, machineID)
+		has = has || c != "-"
+		row = append(row, c)
+	}
+	return row, has
+}
+
+func printAccessTable(rows [][]string, envs []string) {
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Println(headerStyle.Render("Machine Access"))
+	fmt.Println(renderTable(append([]string{"Machine ID", "Project"}, envs...), rows))
+	fmt.Println()
+}
+
+// printPolicyStatus prints the vault policy and, under policy hybrid, how
+// many non-hybrid wraps (v1, and classical-v1 since rc2 item 25 F) remain
+// anywhere in the vault (all projects and envs, regardless of -p/-e: the
+// warning is about the vault, not the view). Such wraps are refused when
+// read under policy hybrid.
+func printPolicyStatus(vaultPath string, isGlobal bool) {
+	machines := vault.GetVaultPaths(vaultPath, "").Machines
+	pol, err := model.LoadPolicy(filepath.Dir(machines))
+	if err != nil {
+		fmt.Printf("%s %s\n", labelStyle.Render("Policy:"), ui.Red(err.Error()))
+		return
+	}
+	fmt.Printf("%s %s\n", labelStyle.Render("Policy:"), valueStyle.Render("min_scheme "+pol.MinScheme))
+	if pol.MinScheme != "hybrid" {
+		return
+	}
+	projects := []string{""}
+	if isGlobal {
+		projects = orgProjects(vaultPath)
+	}
+	n, nc, bad := 0, 0, 0
+	for _, project := range projects {
+		paths := vault.GetVaultPaths(vaultPath, project)
+		envDirs, _ := vault.ListDirs(paths.WrappedKeys)
+		for _, d := range envDirs {
+			vers, err := vault.CoreVault(paths).WrapSchemes(vault.GetDirName(d))
+			if err != nil {
+				bad++
+				continue
+			}
+			for _, v := range vers {
+				switch v {
+				case vaultops.WrapSchemeV1:
+					n++
+				case vaultops.WrapSchemeClassical:
+					nc++
+				}
+			}
+		}
+	}
+	if n > 0 {
+		fmt.Println(ui.Yellow(fmt.Sprintf("⚠ %d v1 wraps remain (policy hybrid)", n)))
+	}
+	if nc > 0 {
+		fmt.Println(ui.Yellow(fmt.Sprintf("⚠ %d classical-v1 wraps remain (policy hybrid)", nc)))
+	}
+	if bad > 0 {
+		fmt.Println(ui.Yellow(fmt.Sprintf("⚠ %d environment(s) have wrap files that do not parse (policy hybrid not checked there)", bad)))
+	}
+}
+
+// printRotationPending lists environments where machines were removed
+// without a key rotation (all projects and envs, regardless of -p/-e).
+func printRotationPending(vaultPath string, isGlobal bool) {
+	projects := []string{""}
+	if isGlobal {
+		projects = orgProjects(vaultPath)
+	}
+	for _, project := range projects {
+		pend, err := vault.CoreVault(vault.GetVaultPaths(vaultPath, project)).RotationPending()
+		if err != nil {
+			fmt.Printf("%s %s\n", labelStyle.Render("Rotation pending:"), ui.Red(err.Error()))
+			continue
+		}
+		envs := make([]string, 0, len(pend))
+		for env := range pend {
+			envs = append(envs, env)
+		}
+		sort.Strings(envs)
+		for _, env := range envs {
+			var who []string
+			for _, r := range pend[env] {
+				who = append(who, fmt.Sprintf("%s (%s by %s)", r.MachineID, r.RemovedAt.Format("2006-01-02"), r.RemovedBy))
+			}
+			label, flag := env, "-e "+env
+			if project != "" {
+				label, flag = project+"/"+env, "-p "+project+" -e "+env
+			}
+			fmt.Println(ui.Yellow(fmt.Sprintf("⚠ Rotation pending: %s: removed %s can still decrypt with the old key; run `pqvolt rotate %s`",
+				label, strings.Join(who, ", "), flag)))
+		}
+	}
 }
 
 func displayMachines(paths *vault.Paths) error {
