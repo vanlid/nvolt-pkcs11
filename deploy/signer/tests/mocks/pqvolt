@@ -12,7 +12,18 @@ shift
 while [ $# -gt 0 ]; do
   case $1 in
     -q) shift ;;
-    -p) [ -f "$V/$2.env" ] || { echo "Error: no access to project $2 (mock)" >&2; exit 1; }
+    -e) shift 2 ;;
+    -p) if [ "$2" = pqvolt-release-signing ]; then
+          # the release key vault project: the key file of the test (RKEY), base64
+          [ -f "${MOCK_RELEASE_KEY_FILE:-/nonexistent}" ] || { echo "Error: no access to project $2 (mock)" >&2; exit 1; }
+          RELEASE_SIGNING_KEY=$(base64 -w0 "$MOCK_RELEASE_KEY_FILE"); export RELEASE_SIGNING_KEY; shift 2; continue
+        fi
+        if [ "$2" = pqvolt-dev-signing ]; then
+          # the dev key vault project: the dev key file of the test (MOCK_DEV_KEY_FILE), base64
+          [ -f "${MOCK_DEV_KEY_FILE:-/nonexistent}" ] || { echo "Error: no access to project $2 (mock)" >&2; exit 1; }
+          DEV_SIGNING_KEY=$(base64 -w0 "$MOCK_DEV_KEY_FILE"); export DEV_SIGNING_KEY; shift 2; continue
+        fi
+        [ -f "$V/$2.env" ] || { echo "Error: no access to project $2 (mock)" >&2; exit 1; }
         set -a
         # shellcheck source=/dev/null
         . "$V/$2.env"

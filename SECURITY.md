@@ -100,10 +100,15 @@ file with its kind, sha256 and size. `pqvolt self-update` (and, next, the apps) 
   changed workflow cannot get other CLI binaries signed. What it does not protect against: the
   develop build itself, and the apps and `release.json` of an attested tag run (as for the APK);
   every signing sends the maintainer a push notification, which is the alarm for that case.
-- **The dev key** signs the rolling `dev` release in CI (GitHub secret `DEV_RELEASE_SIGNING_KEY`), with a
-  pqvolt built from source in the signing job (never a run artifact). Only
+- **The dev key** signs the rolling `dev` release's `release.json`. Like the release key it lives in the
+  vault (`vanlid/secrets`, project `pqvolt-dev-signing`) and is used only by the signer; no signing key is a
+  GitHub secret. CI publishes the dev release with an attested `release-unsigned.json` only; the signer
+  verifies it (attested at `refs/heads/develop` at the commit it names, that commit is develop's head or an
+  ancestor, every binary and module attested to develop at that commit) and then signs. Until it has,
+  `pqvolt-dev self-update` finds no signed `release.json` and refuses (fail closed). Only
   `pqvolt-dev` trusts it; `pqvolt` and `nvolt` never do, so a leaked dev key cannot reach a release
-  install.
+  install. The dev key was rotated in 25.3 (the old one existed only as a GitHub secret): the new key
+  replaces it with no dual-trust window, so dev installs need a one-time reinstall with `install.sh`.
 - **Rotation:** the trusted keys are a list in `pkg/core/release/keys.go`. A rotation release trusts
   the old and the new key and is signed with the old one; the release after it is signed with the new
   key and may drop the old one. A lost or compromised release key means: publish a release signed

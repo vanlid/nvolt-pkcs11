@@ -42,7 +42,8 @@
 # ubuntu-latest / windows-latest run on the PC labels instead, for the OS
 # families the dispatcher serves (PC_RUNNER_OS, e.g. linux or linux,windows).
 # Anything else keeps the GitHub-hosted labels. Env: PC_RUNNER, PC_RUNNER_SEEN,
-# PC_RUNNER_OS, HEAD_REPO (pull request head repo, empty otherwise), REPO, NOW
+# PC_RUNNER_OS, HEAD_REPO (pull request head repo, empty otherwise), ACTOR
+# (github.actor; dependabot[bot] counts like a fork), REPO, NOW
 # (tests only). Outputs linux_runner; native_os, probe_os, swtpm_runners use
 # the PC labels too.
 #
@@ -121,6 +122,9 @@ fresh() { # epoch seconds from a host's heartbeat variable: at most 15 min old (
 }
 own=false
 { [ -z "${HEAD_REPO:-}" ] || [ "${HEAD_REPO:-}" = "${REPO:-}" ]; } && own=true
+# Dependabot PRs (user ruling 2026-12-12: "Dependabot to hosted runners") run on
+# GitHub-hosted runners only, never on the Mac or the PC.
+[ "${ACTOR:-}" = "dependabot[bot]" ] && own=false
 lin=ubuntu-latest win=windows-latest mac=macos-latest
 if [ "${PC_RUNNER:-}" = on ] && [ "$own" = true ] && fresh "${PC_RUNNER_SEEN:-}"; then
 	case ",${PC_RUNNER_OS:-}," in *,linux,*) lin=vanlid-pc-linux ;; esac

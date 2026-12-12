@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# pqvolt-signer: signs attested release APKs and each release's release.json
-# (pull model; see ../README.md).
+# pqvolt-signer: signs attested release APKs and each release's release.json,
+# the tags' (release key) and the rolling dev release's (dev key); pull model,
+# see ../README.md.
 #
 #   signer.sh [--listen] the service: a full check at start, on every ntfy
 #                        trigger (coalesced: at most one per $TRIGGER_MIN_GAP s)
@@ -123,14 +124,23 @@ same_content() {
 
 # ---------------------------------------------------------------- one release
 release_main() {
-  # tag/w/sha are global on purpose: the EXIT trap and update_sums use them.
+  # tag/w/sha/is_dev/rel are global on purpose: the EXIT trap, update_sums and
+  # release_json_main use them.
   tag=$1
-  local rel got prerelease=""
+  local got prerelease=""
+  rel=""
   refuse() { alert "$tag" "pqvolt signer REFUSED $tag" "$1"; exit 3; }
   # Unexpected failure: alert once (from the main shell, not from a $(...)), exit 4.
   trap 'rc=$?; if [ "$BASH_SUBSHELL" -eq 0 ]; then alert "$tag" "pqvolt signer error ($tag)" "line $LINENO: $BASH_COMMAND (exit $rc), see container logs"; fi; exit 4' ERR
 
-  [[ $tag =~ $TAG_REGEX ]] || refuse "tag '$tag' does not match $TAG_REGEX"
+  # The rolling dev release (tag $DEV_TAG) is handled like a tag, with the dev
+  # invariants below; nothing else is: no other name, no regex shortcut.
+  is_dev=""
+  if [ "$tag" = "$DEV_TAG" ]; then
+    is_dev=1
+  else
+    [[ $tag =~ $TAG_REGEX ]] || refuse "tag '$tag' does not match $TAG_REGEX (or the dev release $DEV_TAG)"
+  fi
   umask 077
   mkdir -p "$STATE_DIR/done"
   w=$(mktemp -d "$WORK_DIR/release.XXXXXX")
@@ -139,15 +149,22 @@ release_main() {
   rel=$(gh api "repos/$REPO/releases/tags/$tag")
   [ "$(jq -r '.tag_name' <<<"$rel")" = "$tag" ] || refuse "GitHub returned a different release for $tag"
   [ "$(jq -r '.draft' <<<"$rel")" = false ] || { log "$tag: draft, skipped"; return 0; }
-  # rc releases are GitHub prereleases (v1.0.25.2-rc1) and are signed too.
-  if [ "$(jq -r '.prerelease' <<<"$rel")" = true ]; then prerelease=" (prerelease)"; fi
+  # rc releases are GitHub prereleases (v1.0.25.2-rc1) and are signed too. The
+  # dev release is always one: a full (non-pre) release named dev is not ours.
+  if [ "$(jq -r '.prerelease' <<<"$rel")" = true ]; then
+    prerelease=" (prerelease)"
+  elif [ -n "$is_dev" ]; then
+    refuse "the $tag release is not a prerelease; the rolling dev release always is"
+  fi
   has() { jq -e --arg n "$1" 'any(.assets[]; .name == $n)' <<<"$rel" >/dev/null; }
 
   # 1. the APK (when the release has one), 2. release.json (when release.yml
   # published release-unsigned.json): it lists the signed APK, so it is made
   # after step 1.
   signed_apk=""
-  if has "$UNSIGNED_ASSET"; then
+  if [ -n "$is_dev" ]; then
+    log "$tag: the dev release has no APK (the dev app is not built yet), release.json only"
+  elif has "$UNSIGNED_ASSET"; then
     apk_main
   else
     log "$tag: no $UNSIGNED_ASSET, no APK to sign"
@@ -277,19 +294,38 @@ apk_main() {
 #     build), checked like the tag's files.
 # Then the signed APK of step 1 is added (name, sha256, size) and the result is
 # published as $JSON_ASSET with $JSON_SIG_ASSET, signed with the release key
-# ($RELEASE_KEY, in the data volume; `pqvolt release-key sign --release
+# (the key is in the vault, project $RELEASE_KEY_PROJECT, read through
+# `pqvolt run` by bin/release-sign.sh: `pqvolt release-key sign --release
 # $tag`, which signs only a valid release.json for $tag). The key is used by a
 # process that sees neither the GitHub token nor the ntfy secrets. Signing is
 # deterministic, so a pass rebuilds both files from the attested input and
 # uploads only when the published ones differ (an earlier pass that died
 # between uploads, or a replaced file, is repaired; a repair is alerted). The
 # signature is uploaded before release.json.
+#
+# The rolling dev release (tag $DEV_TAG; user ruling 2026-12-11: all signing
+# keys in the vault, none in GitHub secrets) takes the same path with these
+# differences, and no others:
+#   - it must be a prerelease; there is no APK (step 1 is skipped);
+#   - $UNSIGNED_JSON_ASSET is attested at refs/heads/develop (the develop run
+#     that built it, not a tag ref), at the commit it names; its binaries and
+#     modules are attested at refs/heads/develop at that same commit (as H1);
+#   - the key is the dev key (vault project $DEV_KEY_PROJECT, variable
+#     DEV_SIGNING_KEY), trusted only by pqvolt-dev; `release-key sign
+#     --release dev` signs only a valid release.json for "dev".
+# Ruling: the dev commit must be develop's HEAD or an ancestor of it (the same
+# behind/identical compare as for tags), not only HEAD. A rolling release stays
+# published while develop moves on (docs-only pushes build nothing, and a
+# newer push needs minutes to rebuild); requiring HEAD would leave dev unsigned
+# in exactly those windows. An ancestor is still a commit that went through
+# develop and whose files are attested there; a commit off develop is refused.
+# Never twice for different content: GitHub release id -> sha256 of the
+# attested release-unsigned.json signed for it ($STATE_DIR/dev-signed/<id>).
+# Every new develop push re-creates the release (new id), so it is simply
+# signed again; the same release showing other content later is refused and
+# alerted (someone replaced a file in it), and nothing is signed.
 release_json_main() {
   has "$UNSIGNED_JSON_ASSET" || { log "$tag: no $UNSIGNED_JSON_ASSET (released before release.json signing), nothing to sign"; return 0; }
-  [ -f "$RELEASE_KEY" ] || {
-    alert "$tag" "pqvolt signer error ($tag)" "release key $RELEASE_KEY is missing; $JSON_ASSET not signed (see README, release key)"
-    exit 4
-  }
   mkdir -p "$w/rj" "$w/rjout" "$w/pub" "$w/bin"
   gh release download "$tag" -R "$REPO" -p "$UNSIGNED_JSON_ASSET" -D "$w/rj"
   local u="$w/rj/$UNSIGNED_JSON_ASSET" ush rel_in commit status
@@ -299,7 +335,13 @@ release_json_main() {
   [ "$rel_in" = "$tag" ] || refuse "$UNSIGNED_JSON_ASSET is for release '$rel_in', not $tag"
   commit=$(jq -r '.commit // ""' "$u")
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || refuse "$UNSIGNED_JSON_ASSET names no full commit ('$commit')"
-  verify_attested "$u" "$ush" "refs/tags/$tag" "$commit"
+  local uref="refs/tags/$tag" key_var=RELEASE_SIGNING_KEY key_project=$RELEASE_KEY_PROJECT key_env=$RELEASE_KEY_ENV keyname="release key"
+  if [ -n "$is_dev" ]; then
+    uref=refs/heads/develop key_var=DEV_SIGNING_KEY key_project=$DEV_KEY_PROJECT key_env=default keyname="dev key"
+    [[ $(jq -r '.channel // ""' "$u") = dev ]] || refuse "$UNSIGNED_JSON_ASSET of the dev release is not channel dev"
+  fi
+  verify_attested "$u" "$ush" "$uref" "$commit"
+  if [ -n "$is_dev" ]; then dev_check_unchanged "$ush"; fi
   status=$(gh api "repos/$REPO/compare/develop...$commit" | jq -r '.status // ""') ||
     refuse "cannot compare $commit with develop"
   case $status in
@@ -324,13 +366,17 @@ release_json_main() {
   done < <(jq -r '.assets[] | select(.kind == "cli" or .kind == "cli-alias" or .kind == "helper" or .kind == "module") | [.name, .sha256, (.size | tostring)] | @tsv' "$u")
   [ "$nb" -gt 0 ] || refuse "$UNSIGNED_JSON_ASSET lists no CLI binary or module"
   log "$tag: $nb binaries/modules are the develop build of $commit (attested)"
-  local add=()
-  if [ -n "$signed_apk" ]; then add=(--add "$signed_apk"); fi
+  local rc=0
   env -u GH_TOKEN -u GITHUB_TOKEN -u NTFY_TOPIC -u PQVOLT_SIGNER_TOPIC -u NTFY_AUTH \
-    pqvolt release-key sign --key "$RELEASE_KEY" --release "$tag" --from "$u" ${add[@]+"${add[@]}"} "$w/rjout/$JSON_ASSET" >/dev/null ||
-    refuse "pqvolt release-key sign refused $UNSIGNED_JSON_ASSET"
-  pqvolt release-key verify --key "$RELEASE_KEY" "$w/rjout/$JSON_ASSET" >/dev/null ||
-    refuse "the new $JSON_ASSET.sig does not verify"
+    pqvolt run -q -p "$key_project" -e "$key_env" -- "$BIN/release-sign.sh" "$key_var" "$tag" "$u" "$w/rjout/$JSON_ASSET" ${signed_apk:+"$signed_apk"} || rc=$?
+  case $rc in
+    0) ;;
+    10) refuse "pqvolt release-key sign refused $UNSIGNED_JSON_ASSET" ;;
+    11) refuse "the new $JSON_ASSET.sig does not verify" ;;
+    *)
+      alert "$tag" "pqvolt signer error ($tag)" "$keyname unavailable (vault project $key_project, exit $rc); $JSON_ASSET not signed (see README, signing keys)"
+      exit 4 ;;
+  esac
   local jsha; jsha=$(sha256 "$w/rjout/$JSON_ASSET")
 
   # Up to date already?
@@ -345,6 +391,7 @@ release_json_main() {
   done
   if [ -n "$same" ]; then
     log "$tag: $JSON_ASSET is signed and current ($jsha)"
+    if [ -n "$is_dev" ]; then dev_mark_signed "$ush"; fi
     return 0
   fi
   # The signature first: clients use a release only once release.json is
@@ -353,11 +400,32 @@ release_json_main() {
   gh release upload "$tag" "$w/rjout/$JSON_SIG_ASSET" -R "$REPO" --clobber
   gh release upload "$tag" "$w/rjout/$JSON_ASSET" -R "$REPO" --clobber
   log "$tag: uploaded $JSON_SIG_ASSET and $JSON_ASSET ($jsha)${signed_apk:+ (lists $SIGNED_ASSET)}"
+  if [ -n "$is_dev" ]; then dev_mark_signed "$ush"; fi
   if [ -n "$had" ]; then
     alert "$tag" "pqvolt signer: $tag release.json replaced" "a published $JSON_ASSET or $JSON_SIG_ASSET differed from what the signer signs and was replaced ($jsha); check the release"
   else
-    ntfy "pqvolt $tag release.json signed" default white_check_mark "pqvolt $tag$prerelease: $JSON_ASSET sha256 $jsha signed with the release key"
+    ntfy "pqvolt $tag release.json signed" default white_check_mark "pqvolt $tag$prerelease: $JSON_ASSET sha256 $jsha signed with the $keyname"
   fi
+}
+
+# dev_check_unchanged <sha256 of release-unsigned.json>: the dev release was
+# signed before (same GitHub release id) for other content: refuse, alert.
+# Fails closed when the id is missing.
+dev_check_unchanged() {
+  local id prev
+  id=$(jq -r '.id // ""' <<<"$rel"); [[ $id =~ ^[0-9]+$ ]] || refuse "the $tag release has no numeric id"
+  prev=$(cat "$STATE_DIR/dev-signed/$id" 2>/dev/null) || return 0
+  [ "$prev" = "$1" ] ||
+    refuse "the $tag release $id was signed for $prev and now holds $UNSIGNED_JSON_ASSET $1: a signed dev release changed; not signing it again (a new develop build is a new release and is signed normally)"
+}
+
+# dev_mark_signed <sha256 of release-unsigned.json>: remember it for this
+# release id (only the newest dev release is kept).
+dev_mark_signed() {
+  local id; id=$(jq -r '.id' <<<"$rel")
+  mkdir -p "$STATE_DIR/dev-signed"
+  find "$STATE_DIR/dev-signed" -type f ! -name "$id" -delete
+  printf '%s\n' "$1" >"$STATE_DIR/dev-signed/$id"
 }
 
 # mark_done: the done marker holds the signed APK's sha256 ($sha), which
@@ -409,8 +477,8 @@ pass_main() {
   local list tag unsigned signed ujson jsig work rc n=0 errors=0
   if ! list=$(gh api --paginate "repos/$REPO/releases?per_page=100" | jq -rs \
        --arg u "$UNSIGNED_ASSET" --arg s "$SIGNED_ASSET" --arg uj "$UNSIGNED_JSON_ASSET" --arg js "$JSON_SIG_ASSET" \
-       --arg j "$JSON_ASSET" '
-       add // [] | .[] | select(.draft | not) | select(.tag_name | startswith("v")) |
+       --arg j "$JSON_ASSET" --arg dev "$DEV_TAG" '
+       add // [] | .[] | select(.draft | not) | select(.tag_name | startswith("v") or . == $dev) |
        [.tag_name, (any(.assets[]; .name == $u)), (any(.assets[]; .name == $s)),
         (any(.assets[]; .name == $uj)), (any(.assets[]; .name == $js) and any(.assets[]; .name == $j))] | @tsv'); then
     alert "list" "pqvolt signer error" "listing releases of $REPO failed, see container logs"
@@ -419,6 +487,7 @@ pass_main() {
   while IFS=$'\t' read -r tag unsigned signed ujson jsig; do
     [ -n "$tag" ] || continue
     work=""
+    if [ "$tag" = "$DEV_TAG" ]; then unsigned=false; fi   # the dev release has no APK
     if [ "$unsigned" = true ]; then
       if [ "$signed" = true ] && [ -e "$STATE_DIR/done/$tag" ]; then
         if ! check_done "$tag"; then

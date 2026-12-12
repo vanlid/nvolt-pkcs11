@@ -56,10 +56,17 @@ signature (Ed25519 + ML-DSA-65, both must verify) over the exact bytes of the
 release's `release.json`, by the **release key**, whose public half is compiled
 into pqvolt (`pkg/core/release/keys.go`).
 
-- **Where the key lives:** `RELEASE_KEY` in `signer.conf`,
-  `/data/release-key/release.key` in the data volume `pqvolt-signer-data`, mode
-  0600, owned by the signer user. It is generated there (user step 10) and never
-  leaves it: not in GitHub, not in the repo, not in a vault, never printed.
+- **Where the key lives:** in the vault (user ruling 2026-12-11: all signing
+  keys in `vanlid/secrets`): project `pqvolt-release-signing`, environment
+  `default`, variable `RELEASE_SIGNING_KEY` (the key file, base64), granted to
+  the five machines (the signer, the PC's TPM and WSL key, the YubiKey, the
+  Mac). `RELEASE_KEY_PROJECT` in `signer.conf`. The signer reads it only while
+  it signs: `bin/release-sign.sh` runs inside `pqvolt run -p
+  pqvolt-release-signing`, writes the key to a 0600 file on the `/work` tmpfs
+  for the two pqvolt calls and deletes it. Never in GitHub, the repo or a log.
+  (Before 2026-12-12 the key was only in the data volume,
+  `/data/release-key/release.key`; that copy is kept until the vault path is
+  verified and then deleted by hand, user step 10.)
 - **When it signs:** in the same pass as the APK, after it. A tag's run of
   `release.yml` publishes `release-unsigned.json` (attested by the tag run, not
   in `SHA256SUMS`). For each release that has `release-unsigned.json` the signer:
@@ -78,7 +85,7 @@ into pqvolt (`pkg/core/release/keys.go`).
      gh's JSON). Any failure: REFUSED, nothing signed;
   2. adds the signed `pqvolt-android.apk` of step 1 (name, sha256, size; none
      when the release has no APK) and signs the result:
-     `pqvolt release-key sign --key $RELEASE_KEY --release <tag> --from release-unsigned.json
+     `pqvolt release-key sign --key <key file> --release <tag> --from release-unsigned.json
      --add pqvolt-android.apk release.json` (pqvolt signs only a valid
      `release.json` and writes it in `release-json.sh`'s exact layout), in a
      process without the GitHub token or the ntfy secrets;
@@ -95,8 +102,7 @@ into pqvolt (`pkg/core/release/keys.go`).
   an attestation (the attested input stays published next to it).
 - A release with `release-unsigned.json` but no `release.json.sig` is picked up
   by every pass; a missing key is an error alert (retried), nothing is signed.
-- The **dev** release is not signed here: CI signs it with the separate dev key
-  (secret `DEV_RELEASE_SIGNING_KEY`), which only `pqvolt-dev` trusts.
+- The **dev** release is signed here too (see "The rolling dev release" below).
 - **Needs** a pqvolt with `release-key` (1.0.25.3 or a dev build of it) in the
   image: `PQVOLT_URL`/`PQVOLT_SHA256` in `versions.env`.
 - **Trust:** the same as for the APK (see the threat notes): the signer signs
@@ -107,6 +113,44 @@ into pqvolt (`pkg/core/release/keys.go`).
   commit for every binary and module (step 1b). It would still sign the apps
   and release.json of such a tag, so an unexpected "signed" push is an
   incident.
+
+### The rolling dev release (25.3)
+
+User ruling (2026-12-11): all signing keys live in `vanlid/secrets`, no signing key in GitHub secrets, the
+signer signs dev builds too (its poll, like the APK). `pqvolt-dev` trusts only the dev key, `pqvolt` only the
+release key.
+
+- **Key:** vault project `pqvolt-dev-signing` (`DEV_KEY_PROJECT` in `signer.conf`), environment `default`,
+  variable `DEV_SIGNING_KEY` (the key file, base64), granted to the five machines including the signer. The
+  public half is `devKeys` in `pkg/core/release/keys.go`. `bin/release-sign.sh` is the same helper as for
+  the release key, told which variable to read; the dev key is only ever read for the release with tag `dev`.
+- **Flow:** a push to `develop` makes `release.yml` re-create the rolling `dev` prerelease (tag `dev`) with the
+  binaries and an attested `release-unsigned.json` (attested by that develop run, `refs/heads/develop`), and
+  no `release.json`. The job "Trigger the APK signer" posts "release dev ready" to the trigger topic (the
+  signer accepts any trigger text: it only starts a check). The signer's pass (same loop as the tags) does,
+  for the `dev` release: it must be a prerelease; `release-unsigned.json` is attested at `refs/heads/develop`
+  at the commit it names, channel `dev`, release `dev`; that commit is on develop (`behind` or `identical`);
+  every cli/cli-alias/helper/module it lists has the listed sha256/size and is attested at
+  `refs/heads/develop` at that commit; then it signs with the dev key, verifies, uploads
+  `release.json.sig` first, then `release.json`. No APK (the dev app is not built yet).
+- **Ruling: develop's head or an ancestor.** A rolling release stays published while develop moves on
+  (docs-only pushes build nothing, the next build takes minutes), so requiring the head would leave dev
+  unsigned in those windows. An ancestor is still a develop commit with attested files.
+- **Deterministic, never twice for different content:** a pass rebuilds the same bytes and uploads nothing when
+  the published pair matches. The state remembers, per GitHub release id, the sha256 of the
+  `release-unsigned.json` it signed (`/data/state/dev-signed/`, only the newest id). A new develop push
+  re-creates the release (new id) and is simply signed again; the same release showing other content later is
+  REFUSED and alerted, nothing is signed.
+- **Delay:** the signer signs within about a minute of the trigger (`TRIGGER_MIN_GAP`), at the latest at the
+  next daily check. Until it has, `pqvolt-dev self-update --check` finds no signed `release.json` for the
+  new dev release and refuses (fail closed); nothing breaks.
+- **Missing dev key or vault project:** error alert ("dev key unavailable"), nothing signed, retried after
+  `CHECK_RETRY`.
+- **User steps (once):** (1) the vault project `pqvolt-dev-signing` exists and is granted to the signer
+  (done 2026-12-12); (2) rebuild the signer image first, then merge the CI change (so no dev release is left
+  unsigned for long); (3) delete the GitHub secret `DEV_RELEASE_SIGNING_KEY` (the old dev key is no longer
+  trusted); (4) existing `pqvolt-dev` installs trust only the old dev key and need a one-time reinstall with
+  `install.sh`.
 
 ## Security model
 
@@ -378,18 +422,19 @@ one-off container with the same volume. It does not start the service.
    (it only causes a check, about a minute apart at most); the log shows
    `trigger: message ...` and `check (1 trigger message(s))`.
 
-10. **Release key** (once; before the first 1.0.25.3 release is tagged, because
-    the public key must be compiled into the binaries the tag promotes):
-    ```
-    docker compose run --rm signer pqvolt release-key generate --out /data/release-key/release.key
-    ```
-    It prints the public key as one Go line (`{Ed25519: "...", MLDSA65: "..."}, //
-    SHA256:...`). Paste that line into the release slot of
-    `pkg/core/release/keys.go` (`releaseKeys`), commit it, and let it reach
-    `develop` before the tag. `pqvolt release-key public --key
-    /data/release-key/release.key` prints it again. Back up the key only to
-    offline media you control; losing it means users reinstall with install.sh
-    (see SECURITY.md, rotation).
+10. **Release key** (the key exists; this is how it was moved, and how to rotate):
+    the key lives in the vault (see "Where the key lives"). To store a new one
+    (rotation): generate it on a trusted machine into a temp file,
+    `pqvolt release-key generate --out FILE`, put it in the vault WITHOUT
+    printing it (`printf 'RELEASE_SIGNING_KEY=%s\n' "$(base64 <FILE | tr -d '\n')"
+    >env; pqvolt push -p pqvolt-release-signing -f env`), grant the five
+    machines (`pqvolt machine grant <id> -p pqvolt-release-signing`), delete the
+    temp files, and paste the public key (`pqvolt release-key public --key FILE`
+    before deleting, one Go line) into `releaseKeys` of `pkg/core/release/keys.go`
+    next to the old one, so that a rotation release signed by the old key
+    reaches every install (see SECURITY.md, rotation). Deleting the old copy in
+    the data volume: `docker compose exec signer rm -rf /data/release-key`
+    (only after a release was signed from the vault).
 
 ### Operating it
 
