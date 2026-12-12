@@ -335,9 +335,9 @@ release_json_main() {
   [ "$rel_in" = "$tag" ] || refuse "$UNSIGNED_JSON_ASSET is for release '$rel_in', not $tag"
   commit=$(jq -r '.commit // ""' "$u")
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || refuse "$UNSIGNED_JSON_ASSET names no full commit ('$commit')"
-  local uref="refs/tags/$tag" key_var=RELEASE_SIGNING_KEY key_project=$RELEASE_KEY_PROJECT keyname="release key"
+  local uref="refs/tags/$tag" key_var=RELEASE_SIGNING_KEY key_project=$RELEASE_KEY_PROJECT key_env=$RELEASE_KEY_ENV keyname="release key"
   if [ -n "$is_dev" ]; then
-    uref=refs/heads/develop key_var=DEV_SIGNING_KEY key_project=$DEV_KEY_PROJECT keyname="dev key"
+    uref=refs/heads/develop key_var=DEV_SIGNING_KEY key_project=$DEV_KEY_PROJECT key_env=default keyname="dev key"
     [[ $(jq -r '.channel // ""' "$u") = dev ]] || refuse "$UNSIGNED_JSON_ASSET of the dev release is not channel dev"
   fi
   verify_attested "$u" "$ush" "$uref" "$commit"
@@ -368,7 +368,7 @@ release_json_main() {
   log "$tag: $nb binaries/modules are the develop build of $commit (attested)"
   local rc=0
   env -u GH_TOKEN -u GITHUB_TOKEN -u NTFY_TOPIC -u PQVOLT_SIGNER_TOPIC -u NTFY_AUTH \
-    pqvolt run -q -p "$key_project" -- "$BIN/release-sign.sh" "$key_var" "$tag" "$u" "$w/rjout/$JSON_ASSET" ${signed_apk:+"$signed_apk"} || rc=$?
+    pqvolt run -q -p "$key_project" -e "$key_env" -- "$BIN/release-sign.sh" "$key_var" "$tag" "$u" "$w/rjout/$JSON_ASSET" ${signed_apk:+"$signed_apk"} || rc=$?
   case $rc in
     0) ;;
     10) refuse "pqvolt release-key sign refused $UNSIGNED_JSON_ASSET" ;;
