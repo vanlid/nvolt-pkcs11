@@ -70,8 +70,8 @@ reset() {
   sed -e 's|^REPO=.*|REPO=test-org/test-repo|' \
       -e "s|^EXPECTED_CERT=.*|EXPECTED_CERT=$TEST_CERT|" \
       -e 's|^NTFY_SERVER=.*|NTFY_SERVER=https://ntfy.test|' \
-      -e "s|^RELEASE_KEY=.*|RELEASE_KEY=$T/release-key/release.key|" /etc/signer/signer.conf >"$SIGNER_CONF"
-  RKEY=$T/release-key/release.key
+      /etc/signer/signer.conf >"$SIGNER_CONF"
+  RKEY=$T/release-key/release.key; export MOCK_RELEASE_KEY_FILE=$RKEY
   printf 'GH_TOKEN=%s\nNTFY_TOPIC=%s\nPQVOLT_SIGNER_TOPIC=%s\n' "$TOKEN" "$TOPIC" "$TRIGGER" >"$MOCK_VAULT/pqvolt-signer.env"
   printf 'ANDROID_KEYSTORE_B64=%s\nANDROID_KEYSTORE_PASSWORD=testpass\n' "$(base64 -w0 "$KS")" \
     >"$MOCK_VAULT/nvolt-android-signing.env"
@@ -263,7 +263,7 @@ check "release-unsigned.json of another release: refused" bash -c 'test ! -e "$0
 reset   # no key generated
 mk_release v1.0.47; no_apk v1.0.47; mk_json v1.0.47 1.0.47
 run_once || true
-check "missing release key: error alert, nothing signed" bash -c 'test ! -e "$0/release.json" && grep -q "release key .* is missing" "$1"' "$(assets v1.0.47)" "$MOCK_CURL_LOG"
+check "missing release key: error alert, nothing signed" bash -c 'test ! -e "$0/release.json" && grep -q "release key unavailable" "$1"' "$(assets v1.0.47)" "$MOCK_CURL_LOG"
 
 echo "3f. build once, promote: the signer itself checks commit, develop and every binary (rc1 review H1)"
 # refused_json <tag> <what>: nothing signed, a refusal alert for <tag>

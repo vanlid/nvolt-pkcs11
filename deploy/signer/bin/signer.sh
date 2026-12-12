@@ -277,7 +277,8 @@ apk_main() {
 #     build), checked like the tag's files.
 # Then the signed APK of step 1 is added (name, sha256, size) and the result is
 # published as $JSON_ASSET with $JSON_SIG_ASSET, signed with the release key
-# ($RELEASE_KEY, in the data volume; `pqvolt release-key sign --release
+# (the key is in the vault, project $RELEASE_KEY_PROJECT, read through
+# `pqvolt run` by bin/release-sign.sh: `pqvolt release-key sign --release
 # $tag`, which signs only a valid release.json for $tag). The key is used by a
 # process that sees neither the GitHub token nor the ntfy secrets. Signing is
 # deterministic, so a pass rebuilds both files from the attested input and
@@ -286,10 +287,6 @@ apk_main() {
 # signature is uploaded before release.json.
 release_json_main() {
   has "$UNSIGNED_JSON_ASSET" || { log "$tag: no $UNSIGNED_JSON_ASSET (released before release.json signing), nothing to sign"; return 0; }
-  [ -f "$RELEASE_KEY" ] || {
-    alert "$tag" "pqvolt signer error ($tag)" "release key $RELEASE_KEY is missing; $JSON_ASSET not signed (see README, release key)"
-    exit 4
-  }
   mkdir -p "$w/rj" "$w/rjout" "$w/pub" "$w/bin"
   gh release download "$tag" -R "$REPO" -p "$UNSIGNED_JSON_ASSET" -D "$w/rj"
   local u="$w/rj/$UNSIGNED_JSON_ASSET" ush rel_in commit status
@@ -324,13 +321,17 @@ release_json_main() {
   done < <(jq -r '.assets[] | select(.kind == "cli" or .kind == "cli-alias" or .kind == "helper" or .kind == "module") | [.name, .sha256, (.size | tostring)] | @tsv' "$u")
   [ "$nb" -gt 0 ] || refuse "$UNSIGNED_JSON_ASSET lists no CLI binary or module"
   log "$tag: $nb binaries/modules are the develop build of $commit (attested)"
-  local add=()
-  if [ -n "$signed_apk" ]; then add=(--add "$signed_apk"); fi
+  local rc=0
   env -u GH_TOKEN -u GITHUB_TOKEN -u NTFY_TOPIC -u PQVOLT_SIGNER_TOPIC -u NTFY_AUTH \
-    pqvolt release-key sign --key "$RELEASE_KEY" --release "$tag" --from "$u" ${add[@]+"${add[@]}"} "$w/rjout/$JSON_ASSET" >/dev/null ||
-    refuse "pqvolt release-key sign refused $UNSIGNED_JSON_ASSET"
-  pqvolt release-key verify --key "$RELEASE_KEY" "$w/rjout/$JSON_ASSET" >/dev/null ||
-    refuse "the new $JSON_ASSET.sig does not verify"
+    pqvolt run -q -p "$RELEASE_KEY_PROJECT" -- "$BIN/release-sign.sh" "$tag" "$u" "$w/rjout/$JSON_ASSET" ${signed_apk:+"$signed_apk"} || rc=$?
+  case $rc in
+    0) ;;
+    10) refuse "pqvolt release-key sign refused $UNSIGNED_JSON_ASSET" ;;
+    11) refuse "the new $JSON_ASSET.sig does not verify" ;;
+    *)
+      alert "$tag" "pqvolt signer error ($tag)" "release key unavailable (vault project $RELEASE_KEY_PROJECT, exit $rc); $JSON_ASSET not signed (see README, release key)"
+      exit 4 ;;
+  esac
   local jsha; jsha=$(sha256 "$w/rjout/$JSON_ASSET")
 
   # Up to date already?
