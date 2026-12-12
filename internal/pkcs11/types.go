@@ -329,6 +329,11 @@ const (
 // ErrTokenRemoved marks a failure because the token was removed (or its
 // session died) during the run: CKR_DEVICE_REMOVED, CKR_TOKEN_NOT_PRESENT,
 // CKR_SESSION_CLOSED, CKR_SESSION_HANDLE_INVALID.
+// ErrEmptyCiphertext: an RSA decrypt was asked for an empty ciphertext (a
+// hostile or broken wrap file). Refused before C_DecryptInit; it used to
+// panic on &ct[0] (review rc1 L19).
+var ErrEmptyCiphertext = errors.New("pkcs11: empty ciphertext")
+
 var ErrTokenRemoved = errors.New("the token was removed or its session was lost during the operation: reconnect it and run the command again")
 
 // tokenGone reports the return codes that mean ErrTokenRemoved.

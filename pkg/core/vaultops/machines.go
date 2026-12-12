@@ -28,7 +28,9 @@ const (
 //
 // Org vaults: MachinesDir is machines/ at the repo root, WrappedKeysDir and
 // SecretsDir live under the project dir and Project is that dir's name.
-// Project (.nvolt) vaults: all three live under .nvolt/ and Project is "".
+// Project (.nvolt) vaults: all three live under .nvolt/.nvolt/ as the CLI
+// writes them (or .nvolt/, an older layout the apps still read; see
+// pkg/mobile projectRoot) and Project is "".
 // The policy file and the hybrid marker belong to MachinesDir's directory.
 type Vault struct{ MachinesDir, WrappedKeysDir, SecretsDir, Project string }
 
@@ -39,7 +41,7 @@ func (v Vault) wrapPath(env, machineID string) string {
 }
 
 // ListMachines returns the machines in MachinesDir, sorted by file name. The
-// hybrid marker and files that are not machines (unparsable or without an id)
+// hybrid and signed markers and files that are not machines (unparsable or without an id)
 // are skipped. A missing directory yields an empty list.
 func (v Vault) ListMachines() ([]*types.MachineInfo, error) {
 	entries, err := os.ReadDir(v.MachinesDir)
@@ -52,7 +54,7 @@ func (v Vault) ListMachines() ([]*types.MachineInfo, error) {
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var out []*types.MachineInfo
 	for _, e := range entries {
-		if e.IsDir() || model.IsMarker(e.Name()) {
+		if e.IsDir() || model.IsAnyMarker(e.Name()) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(v.MachinesDir, e.Name()))
@@ -100,6 +102,19 @@ func EnsureMarker(machinesDir string) error {
 	return writeAtomic(p, model.MarkerContent(isProjectVault(machinesDir)))
 }
 
+// EnsureSignedMarker writes both fail-closed markers into machinesDir if
+// absent: the hybrid marker first, then the signed marker (release 1.0.25.3).
+func EnsureSignedMarker(machinesDir string) error {
+	if err := EnsureMarker(machinesDir); err != nil {
+		return err
+	}
+	p := filepath.Join(machinesDir, model.SignedMarkerFileName)
+	if exists(p) {
+		return nil
+	}
+	return writeAtomic(p, model.SignedMarkerContent(isProjectVault(machinesDir)))
+}
+
 func isProjectVault(machinesDir string) bool {
 	return filepath.Base(filepath.Dir(filepath.Clean(machinesDir))) == ".nvolt"
 }
@@ -127,7 +142,7 @@ func (v Vault) AddMachine(m *types.MachineInfo) error {
 		return fmt.Errorf("add machine: invalid machine id %q", m.ID)
 	}
 	p := filepath.Join(v.MachinesDir, m.ID+".json")
-	if model.IsMarker(p) {
+	if model.IsAnyMarker(p) {
 		return fmt.Errorf("add machine: invalid machine id %q", m.ID)
 	}
 	if exists(p) {

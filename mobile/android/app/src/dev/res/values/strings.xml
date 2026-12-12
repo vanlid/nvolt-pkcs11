@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- D1: the dev family's own label (dev.vanlid.pqvolt.dev). -->
+<resources>
+    <string name="app_name">pqvolt dev</string>
+</resources>

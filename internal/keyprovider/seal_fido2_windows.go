@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -702,7 +703,18 @@ func NewFIDO2Sealer(machineID string) (seal.Sealer, error) {
 // --force` recovery must use NewFIDO2Sealer (a fresh non-resident
 // credential): after a YubiKey FIDO reset the old credential is gone and
 // Seal with it fails. A nil credID behaves as NewFIDO2Sealer.
+//
+// rc1 C4: with NVOLT_FIDO2_DIRECT=1 in an elevated process it is the direct
+// libfido2 sealer instead (same credentials, pqvolt asks the FIDO2 PIN); the
+// opt-in without elevation, or any other value, is refused.
 func NewFIDO2SealerWithCredential(machineID string, credID []byte) (seal.Sealer, error) {
+	path, err := windowsFIDO2PathHere()
+	if err != nil {
+		return nil, err
+	}
+	if path == fido2PathLibfido2 {
+		return newLibfido2Sealer(machineID, credID)
+	}
 	if err := checkWebAuthnAPIVersion(webAuthnAPIVersion()); err != nil {
 		return nil, err
 	}
@@ -713,11 +725,50 @@ func NewFIDO2SealerWithCredential(machineID string, credID []byte) (seal.Sealer,
 	return s, nil
 }
 
-// fido2Available reports whether the fido2 sealer can work here: on Windows
-// always (webauthn.dll; its API version is checked when the sealer is built,
-// as before rc2 item 29).
-func fido2Available() error { return nil }
+// windowsFIDO2PathHere applies the C4 policy (seal_fido2_winpolicy.go) to
+// this process: NVOLT_FIDO2_DIRECT and, only when that is set, the process
+// token's elevation.
+func windowsFIDO2PathHere() (fido2WinPath, error) {
+	return windowsFIDO2Path(os.Getenv(fido2DirectEnv), func() bool {
+		return windows.GetCurrentProcessToken().IsElevated()
+	})
+}
 
-// fido2AutoReady: --sealer auto may pick fido2 on Windows as before item 29
-// (the Windows Security dialog asks for the key and PIN, no terminal needed).
-func fido2AutoReady() error { return nil }
+// fido2Available reports whether the fido2 sealer can work here: on the
+// default webauthn.dll path always (its API version is checked when the
+// sealer is built, as before rc2 item 29); on the opt-in direct path when
+// libfido2 loads; a refused NVOLT_FIDO2_DIRECT setting is the error.
+func fido2Available() error {
+	path, err := windowsFIDO2PathHere()
+	if err != nil {
+		return err
+	}
+	if path == fido2PathLibfido2 {
+		return libfido2Available()
+	}
+	return nil
+}
+
+// fido2AutoReady: on the webauthn.dll path --sealer auto may pick fido2 as
+// before item 29 (the Windows Security dialog asks for the key and PIN, no
+// terminal needed); on the direct path the libfido2 rules apply (terminal,
+// exactly one key with a PIN).
+func fido2AutoReady() error {
+	path, err := windowsFIDO2PathHere()
+	if err != nil {
+		return err
+	}
+	if path == fido2PathLibfido2 {
+		return libfido2AutoReady()
+	}
+	return nil
+}
+
+// FIDO2PINAskedByWindows reports whether Windows, not pqvolt, asks for the
+// FIDO2 PIN (so the shared PIV/FIDO2 PIN setting cannot apply): true on the
+// default webauthn.dll path and when NVOLT_FIDO2_DIRECT is refused; false on
+// the opt-in direct libfido2 path, where pqvolt asks for it.
+func FIDO2PINAskedByWindows() bool {
+	path, err := windowsFIDO2PathHere()
+	return err != nil || path != fido2PathLibfido2
+}

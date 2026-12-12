@@ -99,8 +99,12 @@ func schemeForAlg(alg string) (scheme, bool) {
 	return scheme{}, false
 }
 
-func buildInfo(ctx Context, classicalCT, pqCT []byte) ([]byte, error) {
-	info := []byte(infoPrefix)
+// buildInfo is prefix || lp16(machine ID) || lp16(project) ||
+// lp16(environment) || lp16(classical_ct) || lp16(pq_ct). It is both the HKDF
+// info and the AES-GCM AAD. Master-key wraps use infoPrefix; other secrets
+// wrapped with the same combiner use their own prefix (signingseed.go).
+func buildInfo(prefix string, ctx Context, classicalCT, pqCT []byte) ([]byte, error) {
+	info := []byte(prefix)
 	for _, f := range [][]byte{[]byte(ctx.MachineID), []byte(ctx.Project), []byte(ctx.Environment), classicalCT, pqCT} {
 		if len(f) > 0xffff {
 			return nil, errors.New("hybrid: context field too long")
@@ -197,6 +201,11 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 	if len(masterKey) != MasterKeySize {
 		return nil, fmt.Errorf("hybrid: master key must be %d bytes, got %d", MasterKeySize, len(masterKey))
 	}
+	return wrapWith(infoPrefix, r, ctx, masterKey)
+}
+
+// wrapWith seals secret with the hybrid-v1 combiner under the given info prefix.
+func wrapWith(prefix string, r Recipient, ctx Context, secret []byte) (*Sealed, error) {
 	alg, c, classicalCT, err := encapClassical(r)
 	if err != nil {
 		return nil, err
@@ -208,7 +217,7 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 	}
 	ss, pqCT := ek.Encapsulate()
 	defer clear(ss)
-	info, err := buildInfo(ctx, classicalCT, pqCT)
+	info, err := buildInfo(prefix, ctx, classicalCT, pqCT)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +232,7 @@ func Wrap(r Recipient, ctx Context, masterKey []byte) (*Sealed, error) {
 	return &Sealed{
 		ClassicalAlg: alg, ClassicalCT: classicalCT,
 		PQAlg: AlgMLKEM, PQCT: pqCT,
-		Nonce: nonce, Ciphertext: aead.Seal(nil, nonce, masterKey, info),
+		Nonce: nonce, Ciphertext: aead.Seal(nil, nonce, secret, info),
 	}, nil
 }
 
@@ -255,6 +264,11 @@ func recoverClassical(s *Sealed, ck ClassicalKey) ([]byte, error) {
 
 // Unwrap recovers the master key. Algorithm fields are validated before use.
 func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
+	return unwrapWith(infoPrefix, s, ctx, ck, pq)
+}
+
+// unwrapWith opens a hybrid-v1 wrap made under the given info prefix.
+func unwrapWith(prefix string, s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
 	if s == nil {
 		return nil, errors.New("hybrid: nil sealed wrap")
 	}
@@ -277,7 +291,7 @@ func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
 		return nil, fmt.Errorf("hybrid: pq decapsulate: %w", err)
 	}
 	defer clear(ss)
-	info, err := buildInfo(ctx, s.ClassicalCT, s.PQCT)
+	info, err := buildInfo(prefix, ctx, s.ClassicalCT, s.PQCT)
 	if err != nil {
 		return nil, err
 	}
@@ -290,10 +304,14 @@ func Unwrap(s *Sealed, ctx Context, ck ClassicalKey, pq PQKey) ([]byte, error) {
 	}
 	mk, err := aead.Open(nil, s.Nonce, s.Ciphertext, info)
 	if err != nil {
-		return nil, errors.New("hybrid: authentication failed")
+		return nil, ErrAuthFailed
 	}
 	return mk, nil
 }
+
+// ErrAuthFailed: the keys opened the wrap's parts but the result does not
+// authenticate (the wrap was not made for these keys, or was changed).
+var ErrAuthFailed = errors.New("hybrid: authentication failed")
 
 type rsaKey struct{ priv *rsa.PrivateKey }
 

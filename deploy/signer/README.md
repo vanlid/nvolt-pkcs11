@@ -1,7 +1,8 @@
 # pqvolt-signer
 
 A small Docker Compose service on the Mac mini that signs the Android release
-APK. CI builds an **unsigned** `pqvolt-android-unsigned.apk` for every `v*` tag
+APK and, in the same pass, each release's `release.json` (see "release.json and
+the release key" below). CI builds an **unsigned** `pqvolt-android-unsigned.apk` for every `v*` tag
 and attests it. When the release is published, `release.yml` posts
 `release <tag> ready` to a private ntfy **trigger topic**; this service keeps a
 subscription to that topic open and then runs a check. It also runs a full
@@ -24,6 +25,17 @@ signed `pqvolt-android.apk`. For each one it:
 5. sends an ntfy push for each signing ("pqvolt vX signed" + sha256), each
    refusal and each error.
 
+The signed APK is then attested by GitHub, not by this service (25.3): the
+`attest-signed-apk` job of `release.yml` (GitHub-hosted, no key) waits for
+`pqvolt-android.apk` and its `SHA256SUMS` line, repeats checks 2-4 above
+(attestation of the unsigned APK, same entries, the certificate) with copies of
+this service's functions (`.github/scripts/signed-apk.sh`; its test fails when
+they drift), checks that `SHA256SUMS` differs from the attested one only in the
+signed APK's line, and attests `pqvolt-android.apk` and the final `SHA256SUMS`.
+Nothing about the signer changes: it still trusts only the unsigned APK's
+attestation, and it never sees that job. Keep `EXPECTED_CERT` (signer.conf) and
+the job's `EXPECTED_CERT` equal; the test checks it.
+
 The service writes its log to stdout (`docker compose logs`). It is idempotent:
 a signed release is skipped, and a pass that fails halfway is completed on the
 next check. A release that already has a signed APK (an earlier pass, or signed
@@ -35,6 +47,66 @@ sha256; every check compares it with the release's `SHA256SUMS` and checks the
 release again when they differ. Release candidates (`v1.0.25.2-rc1`, published as GitHub
 prereleases) are signed too. Drafts are skipped, and so are releases whose tag
 does not start with `v` (for example `dev`).
+
+## release.json and the release key (25.3, user ruling 3)
+
+User ruling (2026-12-11): "use our own hybrid signature". `pqvolt self-update`
+(and the apps) trust a release only through `release.json.sig`: a hybrid
+signature (Ed25519 + ML-DSA-65, both must verify) over the exact bytes of the
+release's `release.json`, by the **release key**, whose public half is compiled
+into pqvolt (`pkg/core/release/keys.go`).
+
+- **Where the key lives:** `RELEASE_KEY` in `signer.conf`,
+  `/data/release-key/release.key` in the data volume `pqvolt-signer-data`, mode
+  0600, owned by the signer user. It is generated there (user step 10) and never
+  leaves it: not in GitHub, not in the repo, not in a vault, never printed.
+- **When it signs:** in the same pass as the APK, after it. A tag's run of
+  `release.yml` publishes `release-unsigned.json` (attested by the tag run, not
+  in `SHA256SUMS`). For each release that has `release-unsigned.json` the signer:
+  1. verifies its attestation like the unsigned APK's (release workflow,
+     `refs/tags/<tag>`, GitHub-hosted runner, sha256) and also at the commit
+     its `commit` field names (`--source-digest`, `sourceRepositoryDigest`),
+     and that it names `<tag>`;
+  1b. enforces "build once, promote" itself, without trusting the tag's own
+     workflow for it (rc1 review H1): the commit must be on `develop`
+     (`gh api repos/<repo>/compare/develop...<commit>` is `behind` or
+     `identical`; a commit only on another branch, `dist` included, has no
+     develop build and is refused), and every `cli`, `cli-alias`, `helper`
+     (`pqvolt-se-darwin-<arch>`) and `module` file the release lists is downloaded, must have the listed sha256 and
+     size, and must be attested by the release workflow at
+     `refs/heads/develop` at that commit (GitHub-hosted, exact-match check on
+     gh's JSON). Any failure: REFUSED, nothing signed;
+  2. adds the signed `pqvolt-android.apk` of step 1 (name, sha256, size; none
+     when the release has no APK) and signs the result:
+     `pqvolt release-key sign --key $RELEASE_KEY --release <tag> --from release-unsigned.json
+     --add pqvolt-android.apk release.json` (pqvolt signs only a valid
+     `release.json` and writes it in `release-json.sh`'s exact layout), in a
+     process without the GitHub token or the ntfy secrets;
+  3. checks the new signature (`pqvolt release-key verify --key`) and uploads
+     `release.json.sig`, then `release.json` (clients skip a release without
+     `release.json`, so none sees one without its signature) when the published
+     ones differ.
+     Signing is deterministic: a later pass rebuilds the same bytes, so a pass
+     that died between the uploads is completed, and a replaced file is put back
+     (alert "release.json replaced"). Neither file is listed in `SHA256SUMS`
+     (the attest-signed-apk job's `SHA256SUMS` check is unchanged).
+  The final `release.json` therefore supersedes `release-unsigned.json`: it is
+  the same content plus the signed APK, protected by the release key instead of
+  an attestation (the attested input stays published next to it).
+- A release with `release-unsigned.json` but no `release.json.sig` is picked up
+  by every pass; a missing key is an error alert (retried), nothing is signed.
+- The **dev** release is not signed here: CI signs it with the separate dev key
+  (secret `DEV_RELEASE_SIGNING_KEY`), which only `pqvolt-dev` trusts.
+- **Needs** a pqvolt with `release-key` (1.0.25.3 or a dev build of it) in the
+  image: `PQVOLT_URL`/`PQVOLT_SHA256` in `versions.env`.
+- **Trust:** the same as for the APK (see the threat notes): the signer signs
+  what an attested tag run produced, and pushes "release.json signed" for each.
+  A GitHub compromise alone cannot make self-update install anything (no
+  signature). A pushed tag with a changed workflow can no longer get other
+  binaries signed: the signer itself requires the develop build of a develop
+  commit for every binary and module (step 1b). It would still sign the apps
+  and release.json of such a tag, so an unexpected "signed" push is an
+  incident.
 
 ## Security model
 
@@ -92,7 +164,9 @@ does not start with `v` (for example `dev`).
   `release.yml` (or what it builds) and push a `v*` tag, the signer will sign
   what that tag produces. This is mitigated by: only tags are accepted (no
   branches or PRs), the attestation is bound to the tag's ref and to the release
-  workflow, and you get an ntfy push on every signing. **If a signing push comes
+  workflow, the CLI binaries and modules must be the develop build of a
+  develop commit (checked by the signer, not by the tag's workflow), and you
+  get an ntfy push on every signing. **If a signing push comes
   for a release you didn't make, treat it as an incident** (see "On an alert").
   Tag protection rules / rulesets on `v*` make this stronger.
 - The GitHub token can write release assets of this one repo (contents
@@ -157,7 +231,7 @@ the placeholder pin, then runs `tests/run-tests.sh` inside the image with a
 read-only root fs. The tests use real apksigner, zipalign, keytool, jq and
 flock, a throwaway keystore generated by the test, a tiny fake unsigned APK
 (`tests/fixtures/`), and PATH shims for `gh`, `curl` and `pqvolt`. There is no
-network access and no real release or vault. Covered: happy path, idempotency,
+network access and no real release or vault. Covered: happy path, idempotency, release.json (rebuilt with the signed APK, signed with a test release key by the real pqvolt, repaired when lost or replaced, refused when unattested or for another tag, error without a key), build once, promote (commit not on develop, attestation at another commit or of another workflow, a CLI binary not attested by develop, swapped, missing or listed under another kind: all refused),
 already-signed releases, an APK from another release signed with the right
 key (refused), SHA256SUMS drift on done releases, SHA256SUMS repair, failed attestation, attestation for
 the wrong ref, bad tag, checksum mismatch, wrong certificate, one bad release
@@ -303,6 +377,19 @@ one-off container with the same volume. It does not start the service.
    To test the trigger without a release, post anything to the trigger topic
    (it only causes a check, about a minute apart at most); the log shows
    `trigger: message ...` and `check (1 trigger message(s))`.
+
+10. **Release key** (once; before the first 1.0.25.3 release is tagged, because
+    the public key must be compiled into the binaries the tag promotes):
+    ```
+    docker compose run --rm signer pqvolt release-key generate --out /data/release-key/release.key
+    ```
+    It prints the public key as one Go line (`{Ed25519: "...", MLDSA65: "..."}, //
+    SHA256:...`). Paste that line into the release slot of
+    `pkg/core/release/keys.go` (`releaseKeys`), commit it, and let it reach
+    `develop` before the tag. `pqvolt release-key public --key
+    /data/release-key/release.key` prints it again. Back up the key only to
+    offline media you control; losing it means users reinstall with install.sh
+    (see SECURITY.md, rotation).
 
 ### Operating it
 

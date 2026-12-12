@@ -41,6 +41,29 @@ struct SettingsView: View {
                     .accessibilityIdentifier("tokenStatus")
             }
             Section {
+                if model.hostTokens.isEmpty {
+                    Text("No tokens for other git hosts. Adding a repo on another host asks for its token.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.hostTokens) { entry in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(entry.host)
+                            Text("user \(entry.username)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Remove", role: .destructive) { Task { await model.removeHostToken(entry.host) } }
+                            .disabled(model.isBusy)
+                            .accessibilityIdentifier("removeHostToken-\(entry.host)")
+                    }
+                }
+            } header: {
+                Text("Other git hosts")
+            } footer: {
+                Text("Each token is sent only to its own host over https. Removing a token keeps the repos "
+                    + "(public repos still sync).")
+            }
+            Section {
                 Button {
                     model.startScan()
                 } label: {
@@ -54,6 +77,7 @@ struct SettingsView: View {
                 Text("Reads the code from `pqvolt mobile link --repo <owner/repo> [--with-token]`. "
                     + "You confirm the repo, and whether a token is stored, before anything is saved.")
             }
+            AppLockSection()
             Section("About") {
                 Text(verbatim: About.attribution)
                     .accessibilityIdentifier("aboutAttribution")
@@ -65,6 +89,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("licenseLink")
                 LabeledContent("Version", value: Self.version)
             }
+            UpdateSection()
         }
         .navigationTitle("Settings")
         .onChange(of: model.privacyEpoch) { token = "" }
@@ -75,5 +100,27 @@ struct SettingsView: View {
         let short = info["CFBundleShortVersionString"] as? String ?? "?"
         let build = info["CFBundleVersion"] as? String ?? "?"
         return "\(short) (\(build))"
+    }
+}
+
+/// Settings > Lock app with Face ID (rc1 A11): off by default; turning it on
+/// asks once first.
+struct AppLockSection: View {
+    @Environment(AppLock.self) private var appLock
+
+    var body: some View {
+        Section {
+            Toggle(AppLockText.toggle, isOn: Binding(get: { appLock.enabled },
+                                                     set: { on in Task { await appLock.setEnabled(on) } }))
+                .disabled(appLock.prompting)
+                .accessibilityIdentifier("appLockToggle")
+            if let msg = appLock.settingMessage {
+                Text(msg).foregroundStyle(.red).accessibilityIdentifier("appLockMessage")
+            }
+        } header: {
+            Text("App lock")
+        } footer: {
+            Text(AppLockText.footer)
+        }
     }
 }

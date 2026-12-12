@@ -27,7 +27,9 @@ section=$(awk '
 ' "$notes" | tr -d '\r')
 
 # No CVE id anywhere in the section -> not security-relevant for our purposes.
-if ! printf '%s\n' "$section" | grep -Eq 'CVE-[0-9]{4}-[0-9]{4,}'; then
+# Here-string, not a pipe: with pipefail, grep -q exiting at the first match
+# can fail the writer (SIGPIPE) and turn a match into "no CVE".
+if ! grep -Eq 'CVE-[0-9]{4}-[0-9]{4,}' <<<"$section"; then
   exit 0
 fi
 

@@ -4,16 +4,18 @@
 # Fail-closed gate of release.yml's github-release job (rc2 item 25 A).
 # DIR is what actions/download-artifact wrote (one sub-folder per artifact,
 # binaries/<name>/<name>) or an already flattened folder; files are found by
-# name at any depth. VERSION is the release version (the tag, or the dev
-# version v<X.Y.Z>.<N>-dev.<n>.g<sha>).
+# name at any depth. VERSION is the release (release.yml's version output:
+# the tag, or dev for the rolling dev release).
 #
 # Required, every channel (tag AND dev):
 #   - the 6 primary PKCS#11 binaries (build variant 1):
 #       pqvolt-{linux,windows,darwin}-{amd64,arm64}  (windows: .exe)
 #   - the 4 standalone wolfPKCS11 TPM modules (one per TPM target):
 #       wolfpkcs11-tpm-linux-{amd64,arm64}.so, wolfpkcs11-tpm-windows-{amd64,arm64}.dll
-# Required on the dev channel only (VERSION contains "-dev", the same test the
-# build job uses to build them):
+#   - the 2 macOS Secure Enclave helpers pqvolt-se-darwin-{amd64,arm64}
+#     (install.sh and self-update put them next to pqvolt on macOS)
+# Required on the dev release only (VERSION = dev, the same test the build
+# job uses to build them; a tag drops them when it promotes the develop build):
 #   - the 4 debug modules wolfpkcs11-tpm-<target>-debug.{so,dll}
 #
 # Every required file must exist exactly once and be non-empty. Exit 0 when
@@ -40,6 +42,8 @@ required=(
   pqvolt-windows-arm64.exe
   pqvolt-darwin-amd64
   pqvolt-darwin-arm64
+  pqvolt-se-darwin-amd64
+  pqvolt-se-darwin-arm64
   wolfpkcs11-tpm-linux-amd64.so
   wolfpkcs11-tpm-linux-arm64.so
   wolfpkcs11-tpm-windows-amd64.dll
@@ -47,7 +51,7 @@ required=(
 )
 channel=tag
 case "$version" in
-  *-dev*)
+  dev)
     channel=dev
     required+=(
       wolfpkcs11-tpm-linux-amd64-debug.so

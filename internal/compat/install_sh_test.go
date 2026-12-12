@@ -32,6 +32,9 @@ esac`
 
 // runInstallSh runs install.sh against fake uname/curl: curl serves files
 // from a fake release dir (asset + SHA256SUMS) and logs the URLs it fetched.
+// Test-only env entries (not passed on): PATH_PREFIX=<dir>, EXTRA_ASSET=<name>
+// (one more release file, listed in SHA256SUMS), EXTRA_BADSUM=<name> (one
+// more release file whose SHA256SUMS line is wrong).
 func runInstallSh(t *testing.T, unameS, unameM, asset string, env ...string) (installDir, curlLog, out string, err error) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -54,6 +57,21 @@ func runInstallSh(t *testing.T, unameS, unameM, asset string, env ...string) (in
 	// A same-prefix asset in SHA256SUMS must not confuse the checksum step.
 	other := []byte("other")
 	sums := fmt.Sprintf("%x  %s\n%x  %s-tpm-static\n", sha256.Sum256(payload), asset, sha256.Sum256(other), asset)
+	for _, e := range env {
+		k, name, _ := strings.Cut(e, "=")
+		if k != "EXTRA_ASSET" && k != "EXTRA_BADSUM" {
+			continue
+		}
+		body := []byte("#!/bin/sh\necho fake-" + name + "\n")
+		if err := os.WriteFile(filepath.Join(rel, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(body)
+		if k == "EXTRA_BADSUM" {
+			sum = sha256.Sum256(other)
+		}
+		sums += fmt.Sprintf("%x  %s\n", sum, name)
+	}
 	if err := os.WriteFile(filepath.Join(rel, "SHA256SUMS"), []byte(sums), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -78,13 +96,26 @@ if [ -n "$w" ]; then printf 404; exit 0; fi
 exit 22
 `, fakeCurlArgs, curlLog, rel))
 
+	// PATH_PREFIX=<dir> (test-only, not passed on) puts <dir> first in PATH.
+	path := bin + string(os.PathListSeparator) + "/usr/bin:/bin:/usr/sbin:/sbin"
+	var rest []string
+	for _, e := range env {
+		if p, ok := strings.CutPrefix(e, "PATH_PREFIX="); ok {
+			path = p + string(os.PathListSeparator) + path
+			continue
+		}
+		if strings.HasPrefix(e, "EXTRA_ASSET=") || strings.HasPrefix(e, "EXTRA_BADSUM=") {
+			continue
+		}
+		rest = append(rest, e)
+	}
 	cmd := exec.Command("sh", filepath.Join(repoRoot(t), "install.sh"))
 	cmd.Dir = root // never the source tree
 	cmd.Env = append([]string{
-		"PATH=" + bin + string(os.PathListSeparator) + "/usr/bin:/bin:/usr/sbin:/sbin",
+		"PATH=" + path,
 		"HOME=" + root,
 		"PQVOLT_INSTALL_DIR=" + installDir,
-	}, env...)
+	}, rest...)
 	b, err := cmd.CombinedOutput()
 	return installDir, curlLog, string(b), err
 }
@@ -131,7 +162,7 @@ func TestInstallShReplacesOldNvoltBinaryWithAlias(t *testing.T) {
 }
 
 func TestInstallShWindowsCopiesNvoltExe(t *testing.T) {
-	dir, logPath, out, err := runInstallSh(t, "MINGW64_NT-10.0", "x86_64", "pqvolt-windows-amd64.exe", "PQVOLT_TAG=dev", "NVOLT_TAG=v0-ignored")
+	dir, logPath, out, err := runInstallSh(t, "MINGW64_NT-10.0", "x86_64", "pqvolt-windows-amd64.exe", "PQVOLT_TAG=v1.0.25.3-rc1", "NVOLT_TAG=dev")
 	if err != nil {
 		t.Fatalf("install.sh: %v\n%s", err, out)
 	}
@@ -147,8 +178,30 @@ func TestInstallShWindowsCopiesNvoltExe(t *testing.T) {
 		t.Error("nvolt.exe differs from pqvolt.exe")
 	}
 	log, _ := os.ReadFile(logPath)
-	if !strings.Contains(string(log), "/releases/download/dev/pqvolt-windows-amd64.exe\n") {
-		t.Errorf("downloaded %q, want the dev tag (PQVOLT_TAG wins over NVOLT_TAG)", log)
+	if !strings.Contains(string(log), "/releases/download/v1.0.25.3-rc1/pqvolt-windows-amd64.exe\n") {
+		t.Errorf("downloaded %q, want the rc tag (PQVOLT_TAG wins over NVOLT_TAG)", log)
+	}
+}
+
+// The dev build is installed as pqvolt-dev (its self-update follows dev),
+// without the nvolt alias, and never over a release install.
+func TestInstallShDevInstallsPqvoltDev(t *testing.T) {
+	for _, tc := range []struct{ uname, arch, asset, exe string }{
+		{"Linux", "x86_64", "pqvolt-linux-amd64", ""},
+		{"MINGW64_NT-10.0", "x86_64", "pqvolt-windows-amd64.exe", ".exe"},
+	} {
+		dir, _, out, err := runInstallSh(t, tc.uname, tc.arch, tc.asset, "PQVOLT_TAG=dev")
+		if err != nil {
+			t.Fatalf("install.sh: %v\n%s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "pqvolt-dev"+tc.exe)); err != nil {
+			t.Fatalf("pqvolt-dev%s not installed: %v\n%s", tc.exe, err, out)
+		}
+		for _, n := range []string{"pqvolt" + tc.exe, "nvolt" + tc.exe} {
+			if _, err := os.Lstat(filepath.Join(dir, n)); err == nil {
+				t.Errorf("dev install created %s", n)
+			}
+		}
 	}
 }
 
@@ -219,5 +272,100 @@ func TestInstallShFallsBackToNvoltAsset(t *testing.T) {
 	want := "/releases/download/v1.0.24-p11/pqvolt-linux-amd64\n" + "https://github.com/pqvolt/pqvolt/releases/download/v1.0.24-p11/nvolt-linux-amd64\n"
 	if !strings.Contains(string(log), want) {
 		t.Errorf("download order %q, want pqvolt then nvolt", log)
+	}
+}
+
+// The closing "Version:" line must come from the binary just installed, not
+// from an older pqvolt that comes first in PATH (found with 1.0.25.2: it
+// printed the old rc2 version). The installer also warns about the older one.
+func TestInstallShVersionFromInstalledBinary(t *testing.T) {
+	old := t.TempDir()
+	if err := os.WriteFile(filepath.Join(old, "pqvolt"), []byte("#!/bin/sh\necho old-pqvolt\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, out, err := runInstallSh(t, "Linux", "x86_64", "pqvolt-linux-amd64", "PATH_PREFIX="+old)
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Version: fake-pqvolt") || strings.Contains(out, "Version: old-pqvolt") {
+		t.Errorf("version line not from the installed binary:\n%s", out)
+	}
+	if !strings.Contains(out, "Another pqvolt comes first in PATH: "+filepath.Join(old, "pqvolt")) {
+		t.Errorf("no warning about the older pqvolt first in PATH:\n%s", out)
+	}
+}
+
+// Installed into a dir that is on PATH: no warning, the usual hint.
+func TestInstallShInstallDirOnPath(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, out, err := runInstallSh(t, "Linux", "x86_64", "pqvolt-linux-amd64", "PQVOLT_INSTALL_DIR="+dir, "PATH_PREFIX="+dir)
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Version: fake-pqvolt") || !strings.Contains(out, "Get started by running") || strings.Contains(out, "WARN") {
+		t.Errorf("unexpected output for an install dir on PATH:\n%s", out)
+	}
+}
+
+// U16: on macOS the Secure Enclave helper pqvolt-se-darwin-<arch> is
+// installed as pqvolt-se next to pqvolt (checksum-verified, fail closed); a
+// release without it installs pqvolt only, with a note; Linux never fetches it.
+func TestInstallShMacInstallsSEHelper(t *testing.T) {
+	dir, logPath, out, err := runInstallSh(t, "Darwin", "arm64", "pqvolt-darwin-arm64", "EXTRA_ASSET=pqvolt-se-darwin-arm64")
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "pqvolt-se"))
+	if err != nil || !strings.Contains(string(b), "fake-pqvolt-se-darwin-arm64") {
+		t.Fatalf("pqvolt-se not installed from pqvolt-se-darwin-arm64: %v\n%s", err, out)
+	}
+	if st, _ := os.Stat(filepath.Join(dir, "pqvolt-se")); st.Mode().Perm() != 0o755 {
+		t.Errorf("pqvolt-se mode = %v", st.Mode())
+	}
+	log, _ := os.ReadFile(logPath)
+	if strings.Count(string(log), "/SHA256SUMS\n") != 1 {
+		t.Errorf("SHA256SUMS fetched %d times, want once:\n%s", strings.Count(string(log), "/SHA256SUMS\n"), log)
+	}
+
+	// Older release: no helper asset.
+	dir, _, out, err = runInstallSh(t, "Darwin", "x86_64", "pqvolt-darwin-amd64")
+	if err != nil {
+		t.Fatalf("install.sh without a helper asset: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pqvolt")); err != nil {
+		t.Fatalf("pqvolt not installed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "pqvolt-se")); err == nil {
+		t.Error("pqvolt-se installed although the release has none")
+	}
+	if !strings.Contains(out, "pqvolt-se-darwin-amd64 not found in this release") {
+		t.Errorf("no note about the missing helper:\n%s", out)
+	}
+
+	// Linux: never asked for.
+	_, logPath, out, err = runInstallSh(t, "Linux", "x86_64", "pqvolt-linux-amd64", "EXTRA_ASSET=pqvolt-se-darwin-amd64")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if log, _ := os.ReadFile(logPath); strings.Contains(string(log), "pqvolt-se") {
+		t.Errorf("Linux install fetched the helper:\n%s", log)
+	}
+}
+
+// A helper whose checksum does not match stops the install before anything
+// is installed (pqvolt included).
+func TestInstallShMacRefusesABadSEHelper(t *testing.T) {
+	dir, _, out, err := runInstallSh(t, "Darwin", "arm64", "pqvolt-darwin-arm64", "EXTRA_BADSUM=pqvolt-se-darwin-arm64")
+	if err == nil || !strings.Contains(out, "Checksum verification failed") {
+		t.Fatalf("bad helper checksum accepted: %v\n%s", err, out)
+	}
+	for _, n := range []string{"pqvolt", "pqvolt-se", "nvolt"} {
+		if _, err := os.Lstat(filepath.Join(dir, n)); err == nil {
+			t.Errorf("%s installed although the helper failed its checksum", n)
+		}
 	}
 }

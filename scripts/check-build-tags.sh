@@ -6,8 +6,9 @@
 #             gofmt on the staged .go files (index content), then the vets.
 #   --all     gofmt on every tracked .go file, then the vets.
 #
-# The vets cover every tag set the releases build (release.yml matrix `tags:`,
-# plus the dev channel's extra nvolt_dev tag). Each cgo-free set is vetted for
+# The vets cover every tag set the releases build (release.yml matrix `tags:`;
+# dev and release binaries are the same build; every set carries
+# nethttpomithttp2, user ruling 4 2026-12-11). Each cgo-free set is vetted for
 # linux, darwin and windows with CGO_ENABLED=0; tpm_static (cgo, linux) needs
 # the wolf static archives + headers (internal/pkcs11/dist/static, produced by
 # build/pkcs11/build-module.sh) and a C compiler, and is skipped with a note
@@ -69,9 +70,11 @@ if [ -f internal/pkcs11/embed_on.go ] && [ ! -f internal/pkcs11/dist/module.bin 
 	overlay="-overlay=$tmp/overlay.json"
 fi
 
-# Tag sets of the releases: none | pkcs11 | pkcs11 tpm_embed, each also with the
-# dev channel's nvolt_dev. (tpm_static is handled separately below.)
-tagsets=("" "pkcs11" "pkcs11 tpm_embed" "nvolt_dev pkcs11" "nvolt_dev pkcs11 tpm_embed")
+# Tag sets of the releases: none | pkcs11 | pkcs11 tpm_embed, each with
+# nethttpomithttp2. (tpm_static is handled separately below.) The untagged
+# build (go install without tags) is compiled and vetted by go test ./....
+h2=nethttpomithttp2
+tagsets=("$h2" "pkcs11 $h2" "pkcs11 tpm_embed $h2")
 oses="linux darwin windows"
 
 # run_vet <index> <label> <goos> <cgo> <tags>
@@ -98,7 +101,7 @@ done
 # tpm_static: cgo, linux only; the wolf archives/headers and a C compiler must exist.
 if [ "$(go env GOOS)" = linux ]; then
 	if [ -f internal/pkcs11/dist/static/include/wolfpkcs11/pkcs11.h ] && command -v "${CC:-cc}" >/dev/null 2>&1; then
-		for ts in "tpm_static" "nvolt_dev tpm_static"; do
+		for ts in "tpm_static netgo osusergo $h2"; do
 			labels[n]="linux tags=[$ts] cgo"
 			run_vet "$n" "${labels[n]}" linux 1 "$ts" &
 			n=$((n + 1))
@@ -124,7 +127,7 @@ while [ "$i" -lt "$n" ]; do
 	i=$((i + 1))
 done
 if [ -n "$static_skip" ]; then
-	echo "skip go vet tags=[tpm_static] and [nvolt_dev tpm_static]: skipped ($static_skip)"
+	echo "skip go vet tags=[tpm_static netgo osusergo $h2]: skipped ($static_skip)"
 fi
 
 echo "build-tags check: $([ $status = 0 ] && echo passed || echo FAILED) in $(($(date +%s) - start)) s"

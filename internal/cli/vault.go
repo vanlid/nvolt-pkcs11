@@ -5,8 +5,11 @@ import (
 	"os"
 	"time"
 
+	"github.com/iluxav/nvolt/internal/git"
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/spf13/cobra"
 )
 
@@ -35,9 +38,23 @@ This checks:
 - All encrypted files are readable
 - Wrapped keys are valid
 - Machine public keys match fingerprints
-- keyinfo.json structure is valid`,
+- keyinfo.json structure is valid
+
+In a signed vault it checks every signature and lists every file that does
+not verify (exit status non-zero), pending members and secrets encrypted
+with an older master key (a branch that added a secret merged after another
+branch rotated), with the machines that held that key.
+
+--fix (signed vaults) repairs those secrets: this machine's own wrap of the
+environment is read from the git history (only versions whose signatures
+verify), the old key is recovered with this machine's keys, and each secret
+is re-encrypted with the current key and signed. It asks first (--yes does
+not). Org vaults are committed and pushed; project vaults are left for you
+to commit. Only a machine that held the old key can repair.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runVaultVerify()
+		fix, _ := cmd.Flags().GetBool("fix")
+		yes, _ := cmd.Flags().GetBool("yes")
+		return runVaultVerify(fix, yes)
 	},
 }
 
@@ -57,6 +74,29 @@ func runVaultShow() error {
 
 	// Show vault location
 	ui.PrintKeyValue("Vault Location", ui.Gray(vaultPath))
+
+	// Signed vault (release 1.0.25.3): its ID and every machine's status.
+	sc, err := openSigned(vaultPath, "")
+	if err != nil {
+		return err
+	}
+	status := map[string]string{}
+	if sc != nil {
+		defer sc.close()
+		fmt.Printf("Vault: signed, ID %s (%s)\n", sign.ShortVaultID(sc.sv.VaultID), sc.sv.VaultID)
+		ms, err := sc.sv.Machines()
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			status[m.Info.ID] = machineStatusLabel(m)
+		}
+		if err := sc.sv.Commit(sc.trustPath); err != nil {
+			return err
+		}
+	} else {
+		fmt.Println("Vault: unsigned")
+	}
 	fmt.Println()
 
 	// Get current machine info
@@ -67,7 +107,9 @@ func runVaultShow() error {
 		ui.Section("Current Machine:")
 		ui.PrintKeyValue("  ID", ui.Cyan(currentMachineInfo.ID))
 		ui.PrintKeyValue("  Hostname", currentMachineInfo.Hostname)
+		ui.PrintKeyValue("  Protection", keyprovider.FormatTags(keyprovider.MachineTags(currentMachineInfo, "")))
 		ui.PrintKeyValue("  Fingerprint", ui.Gray(currentMachineInfo.Fingerprint))
+		ui.PrintKeyValue("  Machine code", ownCodeLabel(currentMachineInfo, sc != nil))
 		fmt.Println()
 	}
 
@@ -97,7 +139,12 @@ func runVaultShow() error {
 			fmt.Println()
 			ui.Info(fmt.Sprintf("  Machine: %s", ui.Cyan(m.ID)))
 			ui.PrintKeyValue("    Hostname", m.Hostname)
+			ui.PrintKeyValue("    Protection", keyprovider.FormatTags(keyprovider.MachineTags(m, "")))
 			ui.PrintKeyValue("    Fingerprint", ui.Gray(m.Fingerprint))
+			ui.PrintKeyValue("    Machine code", machineCodeLabelFor(m, sc != nil))
+			if st, ok := status[m.ID]; ok {
+				ui.PrintKeyValue("    Status", st)
+			}
 			ui.PrintKeyValue("    Created", ui.Gray(m.CreatedAt.Format(time.RFC3339)))
 			if m.Description != "" {
 				ui.PrintKeyValue("    Description", m.Description)
@@ -148,11 +195,36 @@ func runVaultShow() error {
 	return nil
 }
 
-func runVaultVerify() error {
+func runVaultVerify(fix, yes bool) error {
 	// Find vault path
 	vaultPath, err := findVaultPath()
 	if err != nil {
 		return err
+	}
+
+	// Signed vault (release 1.0.25.3): every signature; --fix repairs
+	// stale-key secrets from git history.
+	if fix && vault.IsGlobalMode(vaultPath) {
+		ui.Step("Pulling latest changes from repository")
+		if err := git.SafePull(vault.GetRepoPathFromVault(vaultPath)); err != nil {
+			return fmt.Errorf("failed to pull latest changes: %w", err)
+		}
+	}
+	if fix {
+		if err := checkProjectHistory(vaultPath); err != nil {
+			return err
+		}
+	}
+	sc, err := openSigned(vaultPath, "")
+	if err != nil {
+		return err
+	}
+	if sc != nil {
+		defer sc.close()
+		return verifySigned(sc, fix, yes)
+	}
+	if fix {
+		return fmt.Errorf("--fix repairs signed vaults only; this vault is not signed")
 	}
 
 	// Machines live at the vault root. Org vaults keep secrets and wraps per
@@ -403,7 +475,10 @@ func runVaultVerify() error {
 }
 
 func init() {
+	vaultVerifyCmd.Flags().Bool("fix", false, "Signed vaults: repair secrets encrypted with an older key from git history")
+	vaultVerifyCmd.Flags().Bool("yes", false, "With --fix: repair without asking")
 	vaultCmd.AddCommand(vaultShowCmd)
 	vaultCmd.AddCommand(vaultVerifyCmd)
+	vaultCmd.AddCommand(vaultAcceptRewriteCmd)
 	rootCmd.AddCommand(vaultCmd)
 }

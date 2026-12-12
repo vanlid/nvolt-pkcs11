@@ -377,8 +377,9 @@ In a v1 vault such a machine is granted without ML-KEM (classical only);
 'pqvolt machine upgrade' adds an ML-KEM key (--sealer software works).
 If the key file moves: pqvolt rebind --software --privkey <new path>.
 
-The Secure Enclave variant needs the pqvolt-se helper next to pqvolt (make
-pqvolt-se; an installed nvolt-se also works) and an unlocked login keychain.
+The Secure Enclave variant needs the pqvolt-se helper next to pqvolt
+(install.sh installs it on macOS; from source: make pqvolt-se;
+an installed nvolt-se also works) and an unlocked login keychain.
 It creates a hybrid machine in one go (key_type p256, pq_sealer keychain);
 no 'pqvolt machine upgrade' needed.
 Add it to a vault afterwards with 'pqvolt init' / 'pqvolt init --repo org/repo'

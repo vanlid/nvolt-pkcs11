@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/iluxav/nvolt/internal/config"
 	"github.com/iluxav/nvolt/internal/git"
+	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/model"
@@ -30,7 +32,8 @@ var statusCmd = &cobra.Command{
 - Mode (local or global)
 - Organizations and projects
 - Environments and secrets
-- Registered machines
+- Registered machines, with short protection tags ([sw], [tpm], [tpm, sw-pin],
+  [hw], [p11], pq:<sealer>; README "Protection tags")
 
 The current project and environment are highlighted.
 
@@ -76,6 +79,9 @@ func runStatus() error {
 
 	mode := vault.GetVaultMode(vaultPath)
 	isGlobal := mode == vault.ModeGlobal
+	if err := checkDowngrade(vaultPath); err != nil {
+		return err
+	}
 
 	// Get current machine info
 	currentMachine, err := vault.LoadMachineInfo()
@@ -94,10 +100,23 @@ func runStatus() error {
 		modeStr = "Global"
 	}
 	fmt.Printf("%s %s (%s)\n", labelStyle.Render("Store:"), valueStyle.Render(modeStr), valueStyle.Render(vaultPath))
-	fmt.Printf("%s %s\n", labelStyle.Render("Machine:"), valueStyle.Render(machineID))
+	// The current machine's tags: from its token when it can be read (the
+	// level behind the Protection sentence), else from its record.
+	var currentTags string
+	var protection string
 	if currentMachine != nil {
-		if p := machineKeyProtection(currentMachine.KeySource); p != "" {
-			fmt.Printf("%s %s\n", labelStyle.Render("Protection:"), valueStyle.Render(p))
+		var level keyprovider.ProtectionLevel
+		protection, level = machineKeyProtection(currentMachine.KeySource)
+		currentTags = keyprovider.FormatTags(keyprovider.MachineTags(currentMachine, level))
+	}
+	machineLine := valueStyle.Render(machineID)
+	if currentTags != "" {
+		machineLine += " " + valueStyle.Render(currentTags)
+	}
+	fmt.Printf("%s %s\n", labelStyle.Render("Machine:"), machineLine)
+	if currentMachine != nil {
+		if protection != "" {
+			fmt.Printf("%s %s\n", labelStyle.Render("Protection:"), valueStyle.Render(protection))
 		}
 		if f := fido2PINStatus(currentMachine.KeySource); f != "" {
 			fmt.Printf("%s %s\n", labelStyle.Render("FIDO2 PIN:"), valueStyle.Render(f))
@@ -108,12 +127,12 @@ func runStatus() error {
 	fmt.Println()
 
 	if isGlobal {
-		return displayGlobalStatus(vaultPath)
+		return displayGlobalStatus(vaultPath, currentTags)
 	}
-	return displayLocalStatus(vaultPath)
+	return displayLocalStatus(vaultPath, currentTags)
 }
 
-func displayLocalStatus(vaultPath string) error {
+func displayLocalStatus(vaultPath, currentTags string) error {
 	paths := vault.GetVaultPaths(vaultPath, "")
 
 	// Get project name
@@ -191,10 +210,10 @@ func displayLocalStatus(vaultPath string) error {
 		return err
 	}
 
-	return displayMachines(paths)
+	return displayMachines(paths, currentTags)
 }
 
-func displayGlobalStatus(vaultPath string) error {
+func displayGlobalStatus(vaultPath, currentTags string) error {
 	// List all projects in the global vault
 	entries, err := os.ReadDir(vaultPath)
 	if err != nil {
@@ -290,7 +309,7 @@ func displayGlobalStatus(vaultPath string) error {
 
 	// Show machines using the root-level machines directory
 	paths := vault.GetVaultPaths(vaultPath, "")
-	return displayMachines(paths)
+	return displayMachines(paths, currentTags)
 }
 
 func displayMachineAccess(paths *vault.Paths, projectName string) error {
@@ -401,7 +420,12 @@ type projectWraps struct {
 func loadProjectWraps(paths *vault.Paths, envs []string) projectWraps {
 	pw := projectWraps{paths: paths, versions: map[string]map[string]string{}, unreadable: map[string]bool{}}
 	cv := vault.CoreVault(paths)
+	signed := vaultops.IsSigned(cv)
 	for _, env := range envs {
+		if signed {
+			pw.versions[env] = signedWrapCells(paths, env)
+			continue
+		}
 		vers, err := cv.WrapSchemes(env)
 		if err != nil {
 			pw.unreadable[env] = true
@@ -429,8 +453,42 @@ func (pw projectWraps) cell(env, machineID string) string {
 		return "v2"
 	case vaultops.WrapSchemeClassical:
 		return "classical"
+	case wrapSchemeSigned:
+		return "v3"
+	case wrapSchemeOther:
+		return "?"
 	}
 	return "-"
+}
+
+// Signed vaults (release 1.0.25.3): their wraps are version 3, shown as
+// "v3" (signatures are checked by pull and vault verify, not here).
+const (
+	wrapSchemeSigned = "signed-v3"
+	wrapSchemeOther  = "other"
+)
+
+// signedWrapCells maps each wrap file of env to wrapSchemeSigned (version 3)
+// or wrapSchemeOther.
+func signedWrapCells(paths *vault.Paths, env string) map[string]string {
+	out := map[string]string{}
+	ents, _ := os.ReadDir(paths.GetWrappedKeysEnvPath(env))
+	for _, e := range ents {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if e.IsDir() || !ok || id == "" {
+			continue
+		}
+		var head struct {
+			Version int `json:"version"`
+		}
+		b, err := os.ReadFile(filepath.Join(paths.GetWrappedKeysEnvPath(env), e.Name()))
+		if err == nil && json.Unmarshal(b, &head) == nil && head.Version == 3 {
+			out[id] = wrapSchemeSigned
+		} else {
+			out[id] = wrapSchemeOther
+		}
+	}
+	return out
 }
 
 // accessRow is machineID's row (machine, project, one cell per env); ok is
@@ -468,6 +526,12 @@ func printPolicyStatus(vaultPath string, isGlobal bool) {
 	pol, err := model.LoadPolicy(filepath.Dir(machines))
 	if err != nil {
 		fmt.Printf("%s %s\n", labelStyle.Render("Policy:"), ui.Red(err.Error()))
+		return
+	}
+	if isSignedVault(vaultPath) {
+		// Signed vaults keep min_scheme hybrid; their version-3 wraps are
+		// all hybrid (checked by pull and vault verify).
+		fmt.Printf("%s %s\n", labelStyle.Render("Policy:"), valueStyle.Render("min_scheme "+pol.MinScheme+", signed"))
 		return
 	}
 	fmt.Printf("%s %s\n", labelStyle.Render("Policy:"), valueStyle.Render("min_scheme "+pol.MinScheme))
@@ -516,6 +580,10 @@ func printRotationPending(vaultPath string, isGlobal bool) {
 	if isGlobal {
 		projects = orgProjects(vaultPath)
 	}
+	if isSignedVault(vaultPath) {
+		printSignedRotationPending(vaultPath, projects)
+		return
+	}
 	for _, project := range projects {
 		pend, err := vault.CoreVault(vault.GetVaultPaths(vaultPath, project)).RotationPending()
 		if err != nil {
@@ -542,7 +610,50 @@ func printRotationPending(vaultPath string, isGlobal bool) {
 	}
 }
 
-func displayMachines(paths *vault.Paths) error {
+// printSignedRotationPending is printRotationPending for a signed vault:
+// the verified rotation-pending/<env>.json of every environment.
+func printSignedRotationPending(vaultPath string, projects []string) {
+	for _, project := range projects {
+		sc, err := openSigned(vaultPath, project)
+		if err != nil || sc == nil {
+			if err != nil {
+				fmt.Printf("%s %s\n", labelStyle.Render("Rotation pending:"), ui.Red(err.Error()))
+			}
+			continue
+		}
+		dir := filepath.Join(filepath.Dir(sc.sv.SecretsDir), model.PendingDir)
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			env, ok := strings.CutSuffix(e.Name(), ".json")
+			if !ok || e.IsDir() {
+				continue
+			}
+			pend, err := sc.sv.RotationPending(env)
+			label, flag := env, "-e "+env
+			if project != "" {
+				label, flag = project+"/"+env, "-p "+project+" -e "+env
+			}
+			if err != nil {
+				fmt.Printf("%s %s: %s\n", labelStyle.Render("Rotation pending:"), label, ui.Red(err.Error()))
+				continue
+			}
+			var who []string
+			for _, r := range pend {
+				who = append(who, fmt.Sprintf("%s (%s by %s)", r.MachineID, r.RemovedAt.Format("2006-01-02"), r.RemovedBy))
+			}
+			if len(who) > 0 {
+				fmt.Println(ui.Yellow(fmt.Sprintf("⚠ Rotation pending: %s: removed %s can still decrypt with the old key; run `pqvolt rotate %s`",
+					label, strings.Join(who, ", "), flag)))
+			}
+		}
+		sc.close()
+	}
+}
+
+// displayMachines prints the Registered Machines table with each machine's
+// protection tags (the current machine's are currentTags, read from its
+// token when possible; the others' come from their vault records).
+func displayMachines(paths *vault.Paths, currentTags string) error {
 	machines, err := vault.ListMachines(paths)
 	if err != nil {
 		return err
@@ -577,17 +688,21 @@ func displayMachines(paths *vault.Paths) error {
 
 		machineDisplay := m.ID
 		statusDisplay := "registered"
+		tags := keyprovider.FormatTags(keyprovider.MachineTags(m, ""))
 
 		if isCurrent {
 			statusDisplay = "current"
+			if currentTags != "" {
+				tags = currentTags
+			}
 		}
 
-		rows = append(rows, []string{machineDisplay, statusDisplay})
+		rows = append(rows, []string{machineDisplay, statusDisplay, tags})
 	}
 
 	// Render table
 	fmt.Println(headerStyle.Render("Registered Machines"))
-	fmt.Println(renderTable([]string{"Machine ID", "Status"}, rows))
+	fmt.Println(renderTable([]string{"Machine ID", "Status", "Protection"}, rows))
 
 	return nil
 }

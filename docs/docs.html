@@ -144,7 +144,7 @@
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh</code>
                 </div>
-                <p>It downloads the release asset for your OS and architecture from GitHub Releases, checks it against the release's <code>SHA256SUMS</code>, installs <code>pqvolt</code> in <code>/usr/local/bin</code> and adds <code>nvolt</code> as an alias (a symlink; a copy on Windows). <code>PQVOLT_TAG=dev</code> or <code>PQVOLT_TAG=&lt;tag&gt;</code> picks another release, <code>PQVOLT_INSTALL_DIR</code> another directory (<code>NVOLT_TAG</code>/<code>NVOLT_INSTALL_DIR</code> work too).</p>
+                <p>It downloads the release asset for your OS and architecture from GitHub Releases, checks it against the release's <code>SHA256SUMS</code>, installs <code>pqvolt</code> in <code>/usr/local/bin</code> and adds <code>nvolt</code> as an alias (a symlink; a copy on Windows); on macOS it also installs <code>pqvolt-se</code>, the Secure Enclave helper, next to <code>pqvolt</code> (same checksum check; releases before 1.0.25.3-rc1 have none). It then prints the installed binary's version and warns when another <code>pqvolt</code> comes first in your <code>PATH</code>. Release assets carry GitHub build attestations (<a href="https://github.com/pqvolt/pqvolt/blob/dist/SECURITY.md#verifying-a-release">verifying a release</a>). <code>PQVOLT_TAG=dev</code> installs the dev build as <code>pqvolt-dev</code> (no <code>nvolt</code> alias), <code>PQVOLT_TAG=&lt;tag&gt;</code> picks another release, <code>PQVOLT_INSTALL_DIR</code> another directory (<code>NVOLT_TAG</code>/<code>NVOLT_INSTALL_DIR</code> work too).</p>
 
                 <h3>Release candidates and dev builds</h3>
                 <p>Every release carries its own <code>install.sh</code>:</p>
@@ -153,11 +153,16 @@
                     <code>curl -fsSL https://github.com/pqvolt/pqvolt/releases/download/dev/install.sh | PQVOLT_TAG=dev sh</code>
                 </div>
 
+                <h3>Updating</h3>
+                <p><code>pqvolt self-update --check</code> shows what would be pulled (exit 0 = up to date, 10 = update available); <code>pqvolt self-update</code> pulls it and replaces the binary. Every build is made once on <code>develop</code> and release candidates and stable releases publish the same bytes, so <code>pqvolt --version</code> shows the build (<code>v1.0.25.3 (build 1234, gabc1234)</code>), not a channel. Installed as <code>pqvolt</code> (or <code>nvolt</code>) it follows stable releases, or release candidates too after <code>pqvolt self-update --channel rc</code> (saved per machine); installed as <code>pqvolt-dev</code> (<code>PQVOLT_TAG=dev</code> with <code>install.sh</code>) it follows the dev builds. Only a strictly higher build, never a downgrade, never across families.</p>
+                <p>Each release's <code>release.json</code> (the build, and every file with its sha256 and size) is trusted only with <code>release.json.sig</code>, a hybrid signature (Ed25519 + ML-DSA-65, both must verify) by pqvolt's release key, which lives on the maintainer's signing machine, not on GitHub (<code>pqvolt-dev</code> trusts only the dev key). The public keys are compiled into pqvolt. The signature is checked before anything in <code>release.json</code> is used, then the binary's size and sha256; a missing or bad signature stops the update. Only when you run it, no background checks. It replaces what the release installed next to the binary and nothing else: on macOS <code>pqvolt-se</code> when it is there as a file (the release's helper, verified against the same signed <code>release.json</code>), on Windows the <code>nvolt.exe</code> copy only when it is byte-identical to the binary (another <code>nvolt.exe</code> is left alone, with a note); the <code>nvolt</code> symlink on Linux and macOS needs nothing. All files are verified first and replaced together; if one fails, the others are put back. The install directory must be writable (<code>sudo</code> for <code>/usr/local/bin</code>). Releases before 1.0.25.3 have no <code>release.json</code>: install those with <code>install.sh</code>. Binaries also carry GitHub attestations of the develop run that built them (<a href="https://github.com/pqvolt/pqvolt/blob/dist/SECURITY.md#verifying-a-release">verifying a release</a>).</p>
+
                 <h3>Which binary</h3>
                 <ul>
                     <li><code>pqvolt-&lt;os&gt;-&lt;arch&gt;</code> (Windows: <code>.exe</code>, also published as <code>nvolt-windows-&lt;arch&gt;.exe</code>): the default build, with PKCS#11 and, on Linux and Windows, the built-in TPM module.</li>
                     <li><code>pqvolt-linux-&lt;arch&gt;-no-pkcs11-static</code>: software keys only, fully static (containers).</li>
                     <li><code>pqvolt-linux-&lt;arch&gt;-tpm-static</code>: fully static with wolfPKCS11 linked in.</li>
+                    <li><code>pqvolt-se-darwin-&lt;arch&gt;</code>: the macOS Secure Enclave helper for <code>machine init --secure-enclave</code>, installed as <code>pqvolt-se</code> next to <code>pqvolt</code> (<code>install.sh</code> does this).</li>
                     <li><code>pqvolt-android.apk</code>, <code>pqvolt-ios.ipa</code>: the <a href="#apps">mobile apps</a>.</li>
                 </ul>
 
@@ -166,8 +171,8 @@
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>git clone https://github.com/pqvolt/pqvolt.git
 cd pqvolt
-go install -tags pkcs11 ./cmd/pqvolt ./cmd/nvolt   # PKCS#11 for external modules
-# CGO_ENABLED=0 go install ./cmd/pqvolt ./cmd/nvolt   # software keys only, static
+go install -tags "pkcs11 nethttpomithttp2" ./cmd/pqvolt ./cmd/nvolt   # PKCS#11 for external modules
+# CGO_ENABLED=0 go install -tags nethttpomithttp2 ./cmd/pqvolt ./cmd/nvolt   # software keys only, static
 # make install-embedded                             # PKCS#11 + built-in TPM module (Linux/Windows)
 # make pqvolt-se                                    # macOS Secure Enclave helper</code>
                 </div>
@@ -300,13 +305,17 @@ pqvolt machine init --pkcs11                           # the key already on a to
 pqvolt machine add alice-laptop --pubkey alice-pub.pem</code>
                 </div>
 
-                <h3>machine grant / list</h3>
+                <h3>machine grant / list / show</h3>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>pqvolt machine grant ci-server -e production
 pqvolt machine grant alice-laptop -p myproject -e staging
-pqvolt machine list</code>
+pqvolt machine grant ci-server -e production --fingerprint RVYK-WSBT-DU02-5QDS-7K3M
+pqvolt machine list
+pqvolt machine show --qr</code>
                 </div>
+                <p><code>machine grant</code> prints the machine's <strong>machine code</strong> and asks "Does the device show this code? [y/N]". On that device, <code>pqvolt machine show</code> prints its own code (the apps: repo screen &gt; This device's code). Grant only when they are equal: anyone who can push to the vault repo can add a machine record; the code ties it to the device in front of you. It is one fingerprint over both public keys (classical and ML-KEM; classical only without ML-KEM), shown by <code>machine list</code>, <code>vault show</code> and the apps' Grant screens. <code>--fingerprint &lt;code&gt;</code> is for scripts: compared instead of asked, a mismatch grants nothing. Without it only <code>y</code>/<code>yes</code> grants; a stdin with nothing to read refuses. In a signed vault the code also covers the machine's signing key (the key a vouch pins; label <code>nvolt/machine-fingerprint/v2</code>), and a vouch or re-admission needs the code confirmed on a terminal or <code>--fingerprint</code>: <code>--yes</code> and a piped <code>y</code> never vouch.</p>
+                <p><code>machine show --qr</code> prints the machine QR, <code>nvolt://machine?id=&lt;id&gt;&amp;fp=&lt;code&gt;[&amp;vault=&lt;id&gt;]</code> (<code>vault</code> reserved for signed vaults): no keys, nothing secret. An app scans it with "Approve by scan" and offers Grant only when the vault record's code matches. Git stays the transport: <code>join</code> writes the machine record, <code>grant</code> the wraps.</p>
                 <p>A machine with an ML-KEM key gets a hybrid wrap; one without gets a classical wrap, unless the <a href="#policy">vault policy</a> is <code>hybrid</code> (then it is refused).</p>
 
                 <h3>machine rm</h3>
@@ -319,7 +328,7 @@ pqvolt machine rm --no-rotate alice-laptop
 pqvolt machine rm --force last-ci   # retires environments only it can open</code>
                 </div>
                 <ul>
-                    <li>Refused: the current machine; the last machines that can open an environment (unless <code>--force</code>, which makes that environment's secrets unreadable); without <code>--no-rotate</code>, an environment this machine cannot open.</li>
+                    <li>Refused: the current machine; the last machines that can open an environment (unless <code>--force</code>, which makes that environment's secrets unreadable); with or without <code>--no-rotate</code>, a machine that holds an environment this machine cannot open (remove it from a machine with access to every environment it is in; the apps follow the same rule).</li>
                     <li><code>--no-rotate</code> records a "rotation pending" entry (<code>.rotation-pending.json</code>), shown by <code>pqvolt status</code> and cleared by <code>pqvolt rotate</code>.</li>
                 </ul>
             </section>
@@ -377,9 +386,9 @@ pqvolt rebind --software --privkey ~/.ssh/id_ed25519   # also: re-point a moved 
                 <h2>pqvolt vault / status</h2>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
-                    <code>pqvolt status                    # vaults, projects, environments, machines, protection, pending rotations
+                    <code>pqvolt status                    # vaults, projects, environments, machines with protection tags, pending rotations
 pqvolt status -p myproject -e staging
-pqvolt vault show                # machines, fingerprints, access, environments
+pqvolt vault show                # machines, protection tags, fingerprints, access, environments
 pqvolt vault verify              # encrypted files, wraps, fingerprints, keyinfo.json
 pqvolt vault policy              # show the policy
 pqvolt vault policy --min-scheme hybrid</code>
@@ -395,7 +404,7 @@ pqvolt vault policy --min-scheme hybrid</code>
 pqvolt rotate -e production
 pqvolt rotate -p myapp --all-envs</code>
                 </div>
-                <p><code>sync</code> re-wraps the keys for all machines in an environment; <code>--rotate</code> rotates the master key, <code>--auto-grant</code> grants all machines without asking.</p>
+                <p><code>sync</code> re-wraps the keys for all machines in an environment; <code>--rotate</code> rotates the master key, <code>--auto-grant</code> grants all machines without asking (in a signed vault only members; a new environment for a pending member or a non-member needs <code>machine grant</code>).</p>
                 <div class="code-block">
                     <button class="copy-btn" onclick="copyCode(this)">Copy</button>
                     <code>pqvolt sync -e production
@@ -441,6 +450,7 @@ NVOLT_GITHUB_TOKEN=github_pat_... pqvolt mobile link --repo myorg/vault --with-t
                 <div class="warning-box">
                     <strong>--with-token:</strong> the QR code then contains a GitHub token (from <code>NVOLT_GITHUB_TOKEN</code> or a hidden prompt, never the command line). Anyone who photographs it gets access to the repo. Show it only to your own phone. The app keeps using the token for Sync and Push, so do not delete it on GitHub while the app needs it: use a token made for that phone (fine-grained, this repo only, Contents read/write), and revoke it and link again if someone else may have seen the code.
                 </div>
+                <p>The apps show the same QR code for a GitHub repo they already have (repo screen &gt; Show QR), so another device can add it without a computer. Link format: <code>nvolt://add?repo=&lt;repo&gt;[&amp;vault=&lt;id&gt;][&amp;token=&lt;token&gt;]</code>; <code>vault</code> is the vault ID of a signed vault: the scanning app checks the repo is that vault and trusts it without asking (an app puts it in its own repo's QR only once it trusts the vault).</p>
             </section>
 
             <!-- Keys -->
@@ -514,8 +524,15 @@ pqvolt join org/secrets-repo</code>
                 <p>The Android and iOS apps open the same vaults. The phone is a machine of its own: its key is created in hardware on Join (Android StrongBox P-256, iOS Secure Enclave P-256), its ML-KEM seed is sealed there, and a fingerprint or Face ID/Touch ID unlocks it.</p>
                 <ul>
                     <li>Add a vault repo by URL or by scanning the QR code from <code>pqvolt mobile link</code>; a GitHub token gives the app access.</li>
-                    <li>Join, then grant the phone from a machine with access: <code>pqvolt machine grant &lt;phone-id&gt; -e &lt;env&gt;</code>.</li>
-                    <li>Reveal, copy (cleared after 60 s), add, edit and delete secrets; push and sync; grant, re-wrap as hybrid, revoke.</li>
+                    <li>Join, then grant the phone from a machine with access: <code>pqvolt machine grant &lt;phone-id&gt; -e &lt;env&gt;</code>, comparing the machine code it prints with the phone's (repo screen &gt; This phone's code / This iPhone's code; one fingerprint or Face ID to read the phone's keys).</li>
+                    <li>Grant screen: every machine shows its machine code. Tap one: "Scan device QR" (its machine QR; Grant only when the code matches the vault's record, a mismatch offers only Close) or "Codes match, grant" after comparing by eye (no camera, SSH-only server). "Approve by scan" scans first and looks the machine up. Phone approves tablet without a computer: old device shows the repo QR, the new one scans it and joins, then shows its machine QR, the old one scans it and grants.</li>
+                    <li>Reveal, copy (cleared after 60 s), add, edit and delete secrets; push and sync; grant, re-wrap as hybrid, revoke. Edit (while a value is revealed) copies it into "New value"; that draft is cleared when the value hides (30 s, Hide, Lock, leaving).</li>
+                    <li>Show QR (repo screen, GitHub repos): the <code>pqvolt mobile link</code> QR code, for adding the repo on another device. Repo only by default; "Include this phone's token" (off whenever the screen opens) asks for a fresh fingerprint or Face ID, then adds the app's GitHub token, with the <code>--with-token</code> warning. Host tokens never go into a QR.</li>
+                    <li>New project (repo screen, org vaults) and New environment: like the first <code>pqvolt push -p &lt;new&gt; -e &lt;new&gt;</code>, a new key wrapped for this device only (one fingerprint or Face ID checks that the device's record holds its own keys), named by the CLI's rules, pushed at once. Grant other machines afterwards.</li>
+                    <li>Rotate key (key list, and "Rotate key now" on a "Rotation pending" banner): <code>pqvolt rotate -e</code> for that environment, pushed at once.</li>
+                    <li>Machines (repo screen) &gt; Remove: <code>pqvolt machine rm</code> for one machine (record and every wrap, listed in the confirmation), rotating each affected key once by default, or recording "rotation pending" (in an unsigned vault that still asks for one fingerprint or Face ID: the device's keys, as for Revoke). Refused for the device itself and for the last machine that can open an environment.</li>
+                    <li>Import .env (paste; read as <code>pqvolt push -f</code> reads it: comments, <code>export</code>, quotes; Check lists the key names first) and Copy as .env (asks first; the <code>pqvolt pull -w</code> text on the clipboard, cleared after 60 s, never on screen; no share sheet).</li>
+                    <li>Signed vaults (1.0.25.3): the repo screen shows "Signed vault &lt;short ID&gt;" (tap: vault ID and members) or "Unsigned vault". A QR code with the vault ID adds and trusts the vault; added by URL, or switched to signed on a computer, the app shows the vault ID (short form large, full ID small) and the members with their signing keys to compare with <code>pqvolt vault show</code>, and asks once ("Trust this vault"). Files that do not verify are listed as "Unverified" and cannot be revealed, copied or edited. Granting a machine that is not a member yet shows its machine code (it covers the signing key, so a matching scan of the device's machine QR checks it too) and its signing, device and PQ key fingerprints, and asks before it vouches; machines waiting after a switch get "Vouch" (compare the code); the core writes the vouch only if the machine file still has the confirmed code; re-admission stays on a computer. This device's code screen warns in red (nobody may vouch for it) when the vault's record carries another signing key, none, or one the device does not hold. New environment, Rotate key, Remove machine and .env import/export sign their changes like the CLI. "Forget trust for this vault" (confirmed first) is <code>pqvolt vault forget-trust</code>. Unlock stays one fingerprint or Face ID. Show QR draws no code while the vault cannot be checked (e.g. a vault ID mismatch), and a scanned token is stored only after its repo was added. A repo whose clone holds a symbolic link, or whose pinned vault changed its layout in git, is refused with the reason: remove it and add it again.</li>
                 </ul>
                 <p>Install <code>pqvolt-android.apk</code> (needs StrongBox) or <code>pqvolt-ios.ipa</code> (sideload; needs Face ID or Touch ID) from <a href="https://github.com/pqvolt/pqvolt/releases">Releases</a>.</p>
             </section>
@@ -579,6 +596,20 @@ pqvolt vault policy --min-scheme v1</code>
                     </tbody>
                 </table>
                 <p>A file key (<code>~/.nvolt/private_key.pem</code>) is protected by file permissions and disk encryption only. With <code>pin_mode none</code> pqvolt prints one line saying what that means for the token in use.</p>
+                <h3>Protection tags</h3>
+                <p><code>pqvolt status</code> (this machine and the Registered Machines table), <code>machine list</code>, <code>vault show</code> and <code>pkcs11 list</code> (per token) also show short tags, e.g. <code>[hw, pq:fido2]</code> for a YubiKey machine with a FIDO2-sealed ML-KEM key:</p>
+                <table>
+                    <thead><tr><th>Tag</th><th>Meaning</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>sw</code></td><td>software key: a file key (<code>private_key.pem</code>, an SSH key file) or a software token</td></tr>
+                        <tr><td><code>tpm</code></td><td>TPM-bound key, PIN checked by the TPM</td></tr>
+                        <tr><td><code>tpm, sw-pin</code></td><td>TPM-bound key, PIN checked in software (a p11/rc1 store not yet migrated)</td></tr>
+                        <tr><td><code>hw</code></td><td>PIN in hardware: YubiKey/PIV, Secure Enclave (Mac, iPhone/iPad), Android StrongBox, an HSM slot</td></tr>
+                        <tr><td><code>p11</code></td><td>another machine's PKCS#11 token whose kind its vault record does not tell</td></tr>
+                        <tr><td><code>pq:&lt;sealer&gt;</code></td><td>hybrid machine (ML-KEM key), seed sealed by <code>sw</code>, <code>keychain</code>, <code>tpm</code>, <code>fido2</code> or <code>strongbox</code> (Android); no <code>pq</code> tag: classical only</td></tr>
+                    </tbody>
+                </table>
+                <p>This machine's tags in <code>status</code> come from its token. Other machines' tags come from their vault record (the module name), so there <code>tpm</code> only says "TPM-bound": where the PIN is checked shows on that machine's own <code>status</code>. The apps show the same tags on their Machines and Access rows and under "This device's code": a phone reads <code>[hw, pq:keychain]</code> (iPhone, iPad) or <code>[hw, pq:strongbox]</code> (Android).</p>
             </section>
 
             <section id="known-limits">
@@ -589,6 +620,7 @@ pqvolt vault policy --min-scheme v1</code>
                     <li>With <strong><code>pin_mode none</code></strong>, a hardware key is bound to the machine, but anyone using the unlocked machine can use it.</li>
                     <li><strong>Git history keeps old wraps</strong>: secrets that existed before a key change stay readable to whoever could read them before. Only <code>pqvolt rotate</code> protects future values.</li>
                     <li>The <strong>TPM lockout</strong> counter is TPM-wide: many wrong pqvolt PINs can also delay other TPM users such as Windows Hello.</li>
+                    <li>A <strong>signed vault</strong> is trusted as found on a machine's first contact: a removal record deleted before a new machine's first clone is unknown to that machine. Check the member list first contact shows against a machine you trust, and add devices from a member's QR code or with <code>--vault-id</code>.</li>
                 </ul>
                 <p>Report vulnerabilities privately through <a href="https://github.com/pqvolt/pqvolt/security/advisories/new">GitHub's private vulnerability reporting</a>.</p>
             </section>
@@ -672,6 +704,8 @@ git push</code>
 ├── secrets/&lt;env&gt;/
 ├── wrapped_keys/&lt;env&gt;/&lt;machine-id&gt;.json
 └── policy.json                 (if a policy was set)
+                                (the apps also read and write an older layout
+                                 with these directly in my-project/.nvolt/)
 
 ~/.nvolt/
 ├── machines/machine-info.json  (this machine's identity)

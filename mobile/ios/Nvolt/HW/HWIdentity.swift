@@ -69,7 +69,10 @@ public enum HWIdentity {
             throw .unavailable(err?.localizedDescription ?? "Face ID is not available")
         }
         do {
-            _ = try await ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            // N8: the prompt's `.inactive` keeps the app's typed drafts.
+            _ = try await BiometricPrompt.showing {
+                try await ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            }
         } catch {
             let hw = HWError.classify(error, machineID: "")
             throw hw.offersRejoin ? .other(error.localizedDescription) : hw

@@ -33,12 +33,12 @@ func TestPolicySetRefusesWhenV1MachinesHaveAccess(t *testing.T) {
 	f := newLocalUpgradeFixture(t)             // self + other, both v1 with access to default + prod
 	noAccess := addTestMachine(t, f, "idle-1") // registered, no wraps: does not block
 
-	out, err := captureStdout(func() error { return runVaultPolicy("", false) })
+	out, err := captureStdout(func() error { return runVaultPolicy("", false, false, false) })
 	if err != nil || !strings.Contains(out, "min_scheme: v1") {
 		t.Fatalf("print policy: %v\n%s", err, out)
 	}
 
-	out, err = captureStdout(func() error { return runVaultPolicy("hybrid", true) })
+	out, err = captureStdout(func() error { return runVaultPolicy("hybrid", true, false, false) })
 	if err == nil {
 		t.Fatalf("hybrid must be refused while pq-less machines have access\n%s", out)
 	}
@@ -61,7 +61,7 @@ func TestPolicySetRefusesWhenV1MachinesHaveAccess(t *testing.T) {
 	if out, err := upgrade(t, "software", false); err != nil {
 		t.Fatalf("upgrade: %v\n%s", err, out)
 	}
-	_, err = captureStdout(func() error { return runVaultPolicy("hybrid", true) })
+	_, err = captureStdout(func() error { return runVaultPolicy("hybrid", true, false, false) })
 	if err == nil || !strings.Contains(err.Error(), f.other.ID) || strings.Contains(err.Error(), f.self.ID) {
 		t.Fatalf("want refusal naming only %s, got %v", f.other.ID, err)
 	}
@@ -70,7 +70,7 @@ func TestPolicySetRefusesWhenV1MachinesHaveAccess(t *testing.T) {
 	// although other's wraps are still v1 (rewrapped on the next push/sync).
 	other := &testMachine{info: f.other}
 	givePQ(t, f, other)
-	if out, err := captureStdout(func() error { return runVaultPolicy("hybrid", true) }); err != nil {
+	if out, err := captureStdout(func() error { return runVaultPolicy("hybrid", true, false, false) }); err != nil {
 		t.Fatalf("set hybrid: %v\n%s", err, out)
 	}
 	if got := loadPolicy(t, f); got != "hybrid" {
@@ -79,15 +79,15 @@ func TestPolicySetRefusesWhenV1MachinesHaveAccess(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(vault.GetVaultPaths(f.vaultPath, "").Machines, model.MarkerFileName)); err != nil {
 		t.Fatalf("hybrid policy without the marker: %v", err)
 	}
-	out, err = captureStdout(func() error { return runVaultPolicy("", false) })
+	out, err = captureStdout(func() error { return runVaultPolicy("", false, false, false) })
 	if err != nil || !strings.Contains(out, "min_scheme: hybrid") {
 		t.Fatalf("print policy: %v\n%s", err, out)
 	}
 
-	if _, err := captureStdout(func() error { return runVaultPolicy("bogus", true) }); err == nil {
+	if _, err := captureStdout(func() error { return runVaultPolicy("bogus", true, false, false) }); err == nil {
 		t.Fatal("unknown scheme must be refused")
 	}
-	if out, err := captureStdout(func() error { return runVaultPolicy("v1", true) }); err != nil {
+	if out, err := captureStdout(func() error { return runVaultPolicy("v1", true, false, false) }); err != nil {
 		t.Fatalf("set v1: %v\n%s", err, out)
 	}
 	if got := loadPolicy(t, f); got != "v1" {
@@ -106,7 +106,7 @@ func TestPolicySetOrgVaultPushes(t *testing.T) {
 	gitRun(t, f.vaultPath, "commit", "-m", "other upgraded")
 	gitRun(t, f.vaultPath, "push", "origin", "HEAD")
 
-	if out, err := captureStdout(func() error { return runVaultPolicy("hybrid", true) }); err != nil {
+	if out, err := captureStdout(func() error { return runVaultPolicy("hybrid", true, false, false) }); err != nil {
 		t.Fatalf("set hybrid: %v\n%s", err, out)
 	}
 	if st := gitRun(t, f.vaultPath, "status", "--porcelain"); st != "" {
@@ -136,7 +136,7 @@ func TestPolicySetPushRejectedRollsBack(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := captureStdout(func() error { return runVaultPolicy("hybrid", true) }); err == nil {
+	if _, err := captureStdout(func() error { return runVaultPolicy("hybrid", true, false, false) }); err == nil {
 		t.Fatal("want an error when the push is rejected")
 	}
 	if got := gitRun(t, f.vaultPath, "rev-parse", "HEAD"); got != head {
@@ -172,7 +172,7 @@ func TestPolicySetRefusesClassicalOnlyECMachine(t *testing.T) {
 	if err := cv.WrapFor(m, "default", mk, f.self.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = captureStdout(func() error { return runVaultPolicy("hybrid", true) })
+	_, err = captureStdout(func() error { return runVaultPolicy("hybrid", true, false, false) })
 	if err == nil || !strings.Contains(err.Error(), "tpm-ec-1 (access: default)") {
 		t.Fatalf("want refusal naming the classical EC machine, got %v", err)
 	}

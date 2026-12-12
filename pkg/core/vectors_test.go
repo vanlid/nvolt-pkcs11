@@ -5,8 +5,10 @@ import (
 	"crypto/ecdh"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,5 +190,121 @@ func TestVectors(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// TestMachineCodeVectors checks testdata/vectors/machine-code: the machine
+// code (hybrid.MachineCode, label nvolt/machine-fingerprint/v1) of every
+// vector's keys. The file lives in a subdirectory so TestVectors' count of
+// wrap vectors stays 13.
+func TestMachineCodeVectors(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "vectors", "machine-code", "machine-codes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Schema string `json:"schema"`
+		Label  string `json:"label"`
+		Codes  []struct {
+			Vector string `json:"vector"`
+			Code   string `json:"code"`
+		} `json:"codes"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Schema != "nvolt-machine-code/1" || f.Label != hybrid.MachineFingerprintLabel {
+		t.Fatalf("schema %q label %q", f.Schema, f.Label)
+	}
+	if len(f.Codes) != 13 {
+		t.Fatalf("want a code for each of the 13 vectors, have %d", len(f.Codes))
+	}
+	for _, c := range f.Codes {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "vectors", c.Vector))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v vector
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		der, err := base64.StdEncoding.DecodeString(v.Classical.PublicKeySPKI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if v.PQ.EncapsulationKey == "" {
+			got, err = hybrid.MachineCode(der, "", nil)
+		} else {
+			ek, derr := base64.StdEncoding.DecodeString(v.PQ.EncapsulationKey)
+			if derr != nil {
+				t.Fatal(derr)
+			}
+			got, err = hybrid.MachineCode(der, v.PQ.Alg, ek)
+		}
+		if err != nil || got != c.Code {
+			t.Errorf("%s: code %q (%v), want %q", c.Vector, got, err, c.Code)
+		}
+	}
+}
+
+// TestMachineCodeV2Vectors checks testdata/vectors/machine-code/
+// machine-codes-v2.json (review 25.4 A2): the v2 machine code
+// (hybrid.MachineCodeV2, label nvolt/machine-fingerprint/v2) of every hybrid
+// vector's keys with a test signing key derived from the listed seed.
+func TestMachineCodeV2Vectors(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "vectors", "machine-code", "machine-codes-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Schema string `json:"schema"`
+		Label  string `json:"label"`
+		Codes  []struct {
+			Vector  string `json:"vector"`
+			Seed    string `json:"signing_seed_hex"`
+			FP      string `json:"signing_fp"`
+			Ed25519 string `json:"signing_ed25519_b64"`
+			MLDSA65 string `json:"signing_mldsa65_b64"`
+			Code    string `json:"code"`
+		} `json:"codes"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Schema != "nvolt-machine-code/2" || f.Label != hybrid.MachineFingerprintLabelV2 {
+		t.Fatalf("schema %q label %q", f.Schema, f.Label)
+	}
+	if len(f.Codes) != 9 {
+		t.Fatalf("want a code for each of the 9 hybrid vectors, have %d", len(f.Codes))
+	}
+	for _, c := range f.Codes {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "vectors", c.Vector))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v vector
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		der, _ := base64.StdEncoding.DecodeString(v.Classical.PublicKeySPKI)
+		ek, _ := base64.StdEncoding.DecodeString(v.PQ.EncapsulationKey)
+		seed, _ := hex.DecodeString(c.Seed)
+		k, err := sign.NewKeyFromSeed(seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := k.Public()
+		if p.Fingerprint() != c.FP || base64.StdEncoding.EncodeToString(p.Ed25519) != c.Ed25519 || base64.StdEncoding.EncodeToString(p.MLDSA65) != c.MLDSA65 {
+			t.Fatalf("%s: signing key does not derive from the seed", c.Vector)
+		}
+		got, err := hybrid.MachineCodeV2(der, v.PQ.Alg, ek, p.Ed25519, p.MLDSA65)
+		if err != nil || got != c.Code {
+			t.Errorf("%s: code %q (%v), want %q", c.Vector, got, err, c.Code)
+		}
+		v1, _ := hybrid.MachineCode(der, v.PQ.Alg, ek)
+		if v1 == got {
+			t.Errorf("%s: v2 code equals the v1 code", c.Vector)
+		}
 	}
 }

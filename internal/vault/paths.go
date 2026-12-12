@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/iluxav/nvolt/pkg/types"
 )
 
@@ -101,6 +102,16 @@ func GetHomePaths() (*HomePaths, error) {
 	}, nil
 }
 
+// TrustPath is this machine's trust file of a signed vault's location
+// (trust.LocationKey): <nvolt root>/trust/<trust.FileName(location)>.
+func TrustPath(location string) (string, error) {
+	hp, err := GetHomePaths()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(hp.Root, "trust", trust.FileName(location)), nil
+}
+
 // GetVaultPaths returns the vault directory paths using unified prefix logic
 // For local mode: vaultRoot = ./.nvolt, projectName is ignored
 //   - machine_prefix = ".nvolt"
@@ -119,7 +130,8 @@ func GetVaultPaths(vaultRoot, projectName string) *Paths {
 	var machinePrefix, secretPrefix, keysPrefix string
 
 	if mode == ModeLocal {
-		// Local mode: everything under .nvolt/
+		// Local mode: everything under <vaultRoot>/.nvolt/, so a project
+		// vault is <repo>/.nvolt/.nvolt/ (upstream nvolt layout, kept: 25.3)
 		machinePrefix = NvoltDir
 		secretPrefix = NvoltDir
 		keysPrefix = NvoltDir

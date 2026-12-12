@@ -27,12 +27,17 @@ Makefile :: nvolt-alias :: make target for the alias symlink
 Makefile :: nvolt-se :: old make target name of the SE helper (alias target)
 Makefile :: \./cmd/nvolt :: cmd/nvolt builds the alias binary (go install keeps working)
 SECURITY.md :: its `nvolt` alias :: scope covers the alias binary
+SECURITY.md :: alias copies `nvolt-windows- :: the Windows nvolt-*.exe release asset copies verify with the pqvolt-* attestation
 docs/pkcs11-yubikey-runbook.md :: command name `nvolt` is an alias :: runbook names the alias once
-.github/workflows/release.yml :: upload/nvolt- :: Windows nvolt-*.exe alias copies of the release assets
 
 # --- Names on disk, on tokens, in key stores (pinned by internal/compat) ---------------
 pkg/core/hybrid/hybrid.go :: "nvolt/wrap/v2" :: HKDF info label (crypto domain separator)
 pkg/core/hybrid/classical.go :: "nvolt/wrap/classical-v1" :: HKDF info label (crypto domain separator)
+pkg/core/hybrid/machinefp.go :: "nvolt/machine-fingerprint/v1" :: machine code hash label (crypto domain separator; every machine code shown depends on it)
+README.md :: "nvolt/machine-fingerprint/v1" :: the README spells out the machine code definition (same label)
+pkg/core/hybrid/machinefp.go :: "nvolt/machine-fingerprint/v2" :: signed-vault machine code hash label (review 25.4; crypto domain separator, like v1)
+README.md :: `nvolt/machine-fingerprint/v2` :: the README spells out the v2 machine code label (same label)
+docs/docs.html :: <code>nvolt/machine-fingerprint/v2</code> :: docs name the v2 machine code label (same label)
 pkg/core/seal/software.go :: "nvolt/seal/software[-a-z]*" :: HKDF info labels of the software sealer
 pkg/core/seal/bound.go :: "nvolt/seal/bind/v1" :: seal binding label (crypto domain separator)
 internal/keyprovider/seal_pkcs11_seam.go :: "nvolt-pq-seal-" :: PKCS#11 sealing-key label on existing tokens
@@ -72,7 +77,6 @@ deploy/signer/bin/signer.sh :: /data/nvolt :: the signer's config dir in its dat
 deploy/signer/Dockerfile :: /data/nvolt :: the signer's config dir in its data volume
 
 # --- Workflows: build tags, Gradle properties, temp paths (not shown to users) ---------
-.github/workflows/*.yml :: nvolt_dev :: Go build tag of the developer-only commands
 .github/workflows/*.yml :: nvoltcore\.aar :: gomobile output file name read by Gradle
 .github/workflows/ci.yml :: NvoltCore\.xcframework :: gomobile output name the Xcode project links (scripts/ios-build.sh, mobile/ios/project.yml)
 .github/workflows/*.yml :: -Pnvolt\.[a-z]+ :: Gradle properties of mobile/android (nvolt.aar, nvolt.unsigned)
@@ -114,3 +118,13 @@ deploy/signer/versions.env :: nvolt-linux-amd64-no-pkcs11-static :: KEEP: the pi
 internal/keyprovider/seal_fido2_ctap.go :: nvolt/fido2/user\| :: KEEP: crypto label, byte-compatible with the Windows path (pinned)
 internal/keyprovider/seal_fido2_ctap.go :: MakeCredential\(rpID, "nvolt" :: KEEP: FIDO2 credential user name, stored with existing credentials (ruling 28)
 internal/testhome/testhome.go :: nvolt-testhome-guard- :: KEEP: test temp directory prefix, not user-facing
+internal/cli/self_update.go :: \(and the nvolt alias\) :: install.sh's nvolt alias follows releases like pqvolt
+internal/selfupdate/decide.go :: NameAlias   = "nvolt" :: the alias install name self-update recognises
+README.md :: `nvolt\.exe( self-update)?` :: KEEP: file name of the Windows alias copy next to pqvolt.exe, which self-update also replaces (U16)
+SECURITY.md :: `nvolt\.exe` copy :: KEEP: file name of the Windows alias copy self-update also replaces (U16)
+docs/docs.html :: <code>nvolt\.exe</code> :: KEEP: file name of the Windows alias copy self-update also replaces (U16)
+internal/cli/self_update.go :: nvolt\.exe :: KEEP: file name of the Windows alias copy self-update also replaces (U16)
+internal/cli/self_update.go :: The nvolt alias on Linux and macOS :: KEEP: names the alias symlink install.sh makes (U16)
+SECURITY.md :: `pqvolt` and `nvolt` never do :: KEEP: names the alias install name that never trusts the dev key
+install.sh :: no nvolt alias :: KEEP: says that the dev install has no nvolt alias
+pkg/core/release/manifest.go :: nvolt-windows :: KEEP: asset name of the alias binary in release.json

@@ -3,6 +3,7 @@ package dev.vanlid.pqvolt.hw
 import android.os.Handler
 import android.os.Looper
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -34,11 +35,39 @@ class Biometric(
     private val timeoutSeconds: Long = 120,
 ) : CipherAuthenticator {
 
-    override fun authorize(cipher: Cipher, title: String): Cipher {
+    override fun authorize(cipher: Cipher, title: String): Cipher =
+        prompt(title, BiometricPrompt.CryptoObject(cipher)) { it.cryptoObject?.cipher }
+
+    /**
+     * A fresh BIOMETRIC_STRONG confirmation without a key operation: the same
+     * prompt, for what would read the stored GitHub token out of the app (Show
+     * QR with the token). Blocks (never on the main thread); throws
+     * [BiometricFailure] on cancel or failure.
+     */
+    fun confirm(title: String) {
+        prompt(title, null) { Unit }
+    }
+
+    /**
+     * The app lock (rc1 A11): the same prompt, with the system's own screen-lock (PIN/pattern/password)
+     * fallback, so a phone whose fingerprints are gone or locked out never locks the user out of the app. It
+     * guards no key: vault unlocks stay BIOMETRIC_STRONG with a CryptoObject. Blocks (never on the main
+     * thread); throws [BiometricFailure] on cancel or failure.
+     */
+    fun confirmDeviceOwner(title: String) {
+        prompt(title, null, deviceCredential = true) { Unit }
+    }
+
+    private fun <T : Any> prompt(
+        title: String,
+        crypto: BiometricPrompt.CryptoObject?,
+        deviceCredential: Boolean = false,
+        onSuccess: (BiometricPrompt.AuthenticationResult) -> T?,
+    ): T {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "biometric prompt requested on the main thread: call the pqvolt Client off the main thread"
         }
-        val result = CompletableFuture<Cipher>()
+        val result = CompletableFuture<T>()
         val main = Handler(Looper.getMainLooper())
         val prompt = AtomicReference<BiometricPrompt?>(null)
         main.post {
@@ -55,7 +84,7 @@ class Biometric(
                 }
                 val callback = object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
-                        val c = r.cryptoObject?.cipher
+                        val c = onSuccess(r)
                         if (c == null) {
                             result.completeExceptionally(BiometricFailure(BiometricFailure.Kind.FAILED))
                         } else {
@@ -70,12 +99,19 @@ class Biometric(
                 }
                 val info = BiometricPrompt.PromptInfo.Builder()
                     .setTitle(title)
-                    .setAllowedAuthenticators(BIOMETRIC_STRONG)
-                    .setNegativeButtonText("Cancel")
+                    .apply {
+                        if (deviceCredential) {
+                            // No negative button with DEVICE_CREDENTIAL: the system shows "Use PIN" instead.
+                            setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
+                        } else {
+                            setAllowedAuthenticators(BIOMETRIC_STRONG)
+                            setNegativeButtonText("Cancel")
+                        }
+                    }
                     .build()
                 prompt.set(
                     BiometricPrompt(activity, activity.mainExecutor, callback).also {
-                        it.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+                        if (crypto != null) it.authenticate(info, crypto) else it.authenticate(info)
                     },
                 )
             } catch (e: Exception) {

@@ -209,16 +209,17 @@ func currentMachinePKCS11Key() *currentPKCS11Key {
 // machineKeyProtection is the protection level of this machine's PKCS#11 key
 // (rc2 item 24 D) for `pqvolt status`: the token's level plus the key's
 // origin when it was imported, read without login. "" for a non-PKCS#11
-// machine; a short reason when the token cannot be read.
-func machineKeyProtection(ks *types.KeySource) string {
+// machine; a short reason when the token cannot be read. The level is ""
+// unless the token was read (`status` then tags from the record).
+func machineKeyProtection(ks *types.KeySource) (string, keyprovider.ProtectionLevel) {
 	if ks == nil || ks.Source != "pkcs11" {
-		return ""
+		return "", ""
 	}
 	level, attrs, err := keySourceProtection(ks)
 	if err != nil {
-		return "unknown (" + err.Error() + ")"
+		return "unknown (" + err.Error() + ")", ""
 	}
-	return keyprovider.ProtectionSummary(level, attrs)
+	return keyprovider.ProtectionSummary(level, attrs), level
 }
 
 // keySourceProtection reads the protection level of ks's token and the key's

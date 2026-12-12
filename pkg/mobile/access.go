@@ -35,12 +35,15 @@ type accessJSON struct {
 	CanGrant     bool   `json:"can_grant"`
 	CanRewrap    bool   `json:"can_rewrap"`
 	Reason       string `json:"reason"`
+	// MemberStatus is the machine's status in a signed vault (member,
+	// pending, not-member, removed, unverified); absent in unsigned vaults.
+	MemberStatus string `json:"member_status,omitempty"`
 }
 
 // ListAccess returns, for the Grant screen, a JSON array with one entry per
 // registered machine of the repo:
 //
-//		{"id","hostname","key_type","has_pq",   (as ListMachines)
+//		{"id","hostname","key_type","has_pq","code",   (as ListMachines)
 //		 "has_access","wrap_scheme","classical_alg","can_grant","can_rewrap","reason"}
 //
 //	  - has_access: the machine has a wrap file in project/environment (wrap
@@ -62,6 +65,14 @@ type accessJSON struct {
 // Order: machines without access that can be granted, then the others
 // without access, then the granted ones; by id within each group. Needs no
 // Unlock (nothing is decrypted).
+//
+// Signed vault: every machine file is listed with "member_status" (member,
+// pending, not-member, removed, unverified; absent in unsigned vaults);
+// wrap_scheme is "v3"; can_grant is false for removed and unverified
+// machines (a not-member can be granted with GrantSigned after GrantInfo:
+// the grant vouches for it); a wrap that does not verify or holds an older
+// key is listed as access with the reason, and can_rewrap is true for a
+// member or pending member (Rewrap writes a current, signed wrap).
 func (c *Client) ListAccess(repoID, project, environment string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -69,36 +80,17 @@ func (c *Client) ListAccess(repoID, project, environment string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	ms, err := v.ListMachines()
+	sr, err := c.signedFor(repoID, project)
 	if err != nil {
 		return "", err
 	}
-	out := []accessJSON{}
-	for _, m := range ms {
-		kt := m.KeyType
-		if kt == "" {
-			kt = "rsa"
+	var out []accessJSON
+	if sr != nil {
+		if out, err = signedAccess(sr.sv, environment); err != nil {
+			return "", err
 		}
-		a := accessJSON{machineJSON: machineJSON{ID: m.ID, Hostname: m.Hostname, KeyType: kt, HasPQ: m.PQ != nil}}
-		a.ClassicalAlg, _ = keytype.SchemeFor(kt)
-		scheme, ok, perr := wrapScheme(v, environment, m.ID)
-		if perr != nil && !ok {
-			return "", perr // unreadable (not just unparsable)
-		}
-		check := v.CheckWrappable(m)
-		switch {
-		case ok:
-			a.HasAccess, a.WrapScheme, a.Reason = true, scheme, reasonHasAccess
-			if perr != nil {
-				a.Reason += " (wrap file does not parse: " + perr.Error() + ")"
-			}
-			a.CanRewrap = (scheme == schemeV1 || scheme == schemeClassical) && m.PQ != nil && check == nil
-		case check == nil:
-			a.CanGrant = true
-		default:
-			a.Reason = check.Error()
-		}
-		out = append(out, a)
+	} else if out, err = unsignedAccess(v, environment); err != nil {
+		return "", err
 	}
 	rank := func(a accessJSON) int {
 		switch {
@@ -116,6 +108,38 @@ func (c *Client) ListAccess(repoID, project, environment string) (string, error)
 		return out[i].ID < out[j].ID
 	})
 	return jsonString(out)
+}
+
+// unsignedAccess is ListAccess's entries for an unsigned vault.
+func unsignedAccess(v vaultops.Vault, environment string) ([]accessJSON, error) {
+	ms, err := v.ListMachines()
+	if err != nil {
+		return nil, err
+	}
+	out := []accessJSON{}
+	for _, m := range ms {
+		a := accessJSON{machineJSON: newMachineJSON(m, false)}
+		a.ClassicalAlg, _ = keytype.SchemeFor(a.KeyType)
+		scheme, ok, perr := wrapScheme(v, environment, m.ID)
+		if perr != nil && !ok {
+			return nil, perr // unreadable (not just unparsable)
+		}
+		check := v.CheckWrappable(m)
+		switch {
+		case ok:
+			a.HasAccess, a.WrapScheme, a.Reason = true, scheme, reasonHasAccess
+			if perr != nil {
+				a.Reason += " (wrap file does not parse: " + perr.Error() + ")"
+			}
+			a.CanRewrap = (scheme == schemeV1 || scheme == schemeClassical) && m.PQ != nil && check == nil
+		case check == nil:
+			a.CanGrant = true
+		default:
+			a.Reason = check.Error()
+		}
+		out = append(out, a)
+	}
+	return out, nil
 }
 
 // wrapScheme reads machineID's wrap file in env. ok reports whether the file
@@ -147,6 +171,10 @@ func wrapScheme(v vaultops.Vault, env, machineID string) (scheme string, ok bool
 // Grant), one whose wrap is already v2 (or does not parse), and one without a
 // pq block or that the vault preflight refuses. No other wrap is touched.
 // (Grant stays a no-op for a machine that already has access.)
+//
+// Signed vault: replaces a member's or pending member's wrap that does not
+// verify, holds an older key or was made for its previous keys with a
+// current signed wrap (see rewrapSigned); a current wrap is refused.
 func (c *Client) Rewrap(repoID, project, environment, machineID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -156,6 +184,13 @@ func (c *Client) Rewrap(repoID, project, environment, machineID string) error {
 	v, _, err := c.envVault(repoID, project, environment)
 	if err != nil {
 		return err
+	}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return err
+	}
+	if sr != nil {
+		return c.rewrapSigned(sr, repoID, project, environment, machineID)
 	}
 	mk, grantedBy, err := c.masterKey(repoID, project, environment)
 	if err != nil {

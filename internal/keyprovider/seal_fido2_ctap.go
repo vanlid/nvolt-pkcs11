@@ -456,6 +456,16 @@ const libfido2EnvPath = "LIBFIDO2_PATH"
 func libfido2Candidates(goos, env string) ([]string, error) {
 	var names, dirs []string
 	switch goos {
+	case "windows":
+		// Only the opt-in direct path (C4) loads libfido2 on Windows, from
+		// LIBFIDO2_PATH alone: no default folder, and never a bare name
+		// (LoadLibrary would search the current directory and PATH, in an
+		// elevated process).
+		names = []string{"fido2.dll"}
+		if env == "" {
+			return nil, fmt.Errorf("%s is not set (on Windows %s=1 needs it: the absolute path of fido2.dll, "+
+				"or of its folder; there is no default search)", libfido2EnvPath, fido2DirectEnv)
+		}
 	case "darwin":
 		names = []string{"libfido2.1.dylib", "libfido2.dylib"}
 		dirs = []string{"/opt/homebrew/lib", "/usr/local/lib", "/opt/local/lib"}
@@ -498,6 +508,9 @@ func libfido2InstallHint(goos string) string {
 	switch goos {
 	case "darwin":
 		return "install it with `brew install libfido2`, or set LIBFIDO2_PATH to libfido2.dylib"
+	case "windows":
+		return "download the Windows build from Yubico (developers.yubico.com/libfido2) and set LIBFIDO2_PATH " +
+			"to the absolute path of fido2.dll (or its folder), or unset NVOLT_FIDO2_DIRECT to use Windows WebAuthn"
 	case "linux":
 		return "install it with `apt install libfido2-1` (Debian/Ubuntu; also installs the udev rules " +
 			"70-u2f.rules a non-root user needs for the key) or `dnf install libfido2` (Fedora), " +
@@ -533,6 +546,8 @@ func fido2OSName(goos string) string {
 		return "Mac"
 	case "linux":
 		return "Linux machine"
+	case "windows":
+		return "Windows machine (NVOLT_FIDO2_DIRECT=1)"
 	}
 	return goos + " machine"
 }

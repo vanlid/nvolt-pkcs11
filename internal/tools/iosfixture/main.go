@@ -9,6 +9,21 @@
 //	                        already added (repos.json + the clone, repo ID
 //	                        owner_vault): the apps' on-device tests copy it
 //	                        and open it with the real Go client
+//	<out>/owner/rewrite.git bare repo: the same vault, whose history was
+//	                        rewritten (force push) after <out>/appdata-rewrite
+//	                        pulled it: that clone's first Sync refuses
+//	                        ("history rewritten"), the S0 Review rewrite UI tests
+//	<out>/appdata-rewrite/  a pkg/mobile data directory with rewrite.git added
+//	<out>/owner/signed.git  bare repo: a SIGNED org vault (1.0.25.3) created by
+//	                        "laptop" (genesis, member with a signing key wrapped
+//	                        to its software keys), demo/default with one secret
+//	                        and a second machine "joiner" that joined but is
+//	                        not a member yet (its signed machine file only):
+//	                        granting it vouches, with its machine code
+//	                        (review 25.4: v2, covering its signing key)
+//	<out>/appdata-signed/   a pkg/mobile data directory with signed.git added
+//	                        but its vault ID NOT pinned: the app shows the
+//	                        trust sheet first (S5 real-core UI tests)
 //	<out>/fixture.json      what the Swift test needs to play the laptop
 //
 // The apps' AddRepo accepts only https://github.com repos (rc2 decision), so
@@ -49,13 +64,17 @@ import (
 
 	git "github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"github.com/iluxav/nvolt/internal/mobiletest"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/hybrid"
+	"github.com/iluxav/nvolt/pkg/core/members"
 	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/seal"
+	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/trust"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/mobile"
 	"github.com/iluxav/nvolt/pkg/types"
@@ -76,14 +95,40 @@ type Fixture struct {
 	Environment      string `json:"environment"`
 	Key              string `json:"key"`
 	Expected         string `json:"expected"`
+	// The rewritten-history vault (S0): its repo URL, ID and app data, the
+	// branch, and the commit Review rewrite lists as dropped ("<7 hex> <subject>").
+	RewriteRepoURL string `json:"rewrite_repo_url"`
+	RewriteRepoID  string `json:"rewrite_repo_id"`
+	RewriteAppData string `json:"rewrite_app_data"`
+	RewriteBranch  string `json:"rewrite_branch"`
+	RewriteDropped string `json:"rewrite_dropped"`
+	// The signed vault (25.4): its repo URL, ID and app data (not pinned),
+	// its vault ID and the 20-character short form the trust sheet shows.
+	SignedRepoURL string `json:"signed_repo_url"`
+	SignedRepoID  string `json:"signed_repo_id"`
+	SignedAppData string `json:"signed_app_data"`
+	SignedVaultID string `json:"signed_vault_id"`
+	SignedShort   string `json:"signed_short"`
+	// A machine of the signed vault that joined but is not a member yet
+	// (review 25.4): the first grant vouches for it and needs this code,
+	// its v2 machine code, which the apps' vouch dialog shows.
+	SignedJoinerID   string `json:"signed_joiner_id"`
+	SignedJoinerCode string `json:"signed_joiner_code"`
 }
 
 const (
 	laptopID    = "laptop"
+	joinerID    = "joiner"
 	project     = "demo"
 	environment = "default"
 	secretKey   = "API_KEY"
 	appDataDir  = "appdata"
+	// rewriteAppDataDir holds the clone of rewrite.git made before its rewrite.
+	rewriteAppDataDir = "appdata-rewrite"
+	// signedAppDataDir holds the clone of signed.git (vault ID not pinned).
+	signedAppDataDir = "appdata-signed"
+	// droppedSubject is the commit the rewrite removes from the remote.
+	droppedSubject = "fixture: the commit the rewrite drops"
 )
 
 // fakeSealer is the identity sealer the Swift FakeSealer mirrors.
@@ -255,6 +300,37 @@ func runFor(out string, forSimulator bool) error {
 	if err != nil {
 		return fmt.Errorf("seed app data: %w", err)
 	}
+	rwBare := filepath.Join(out, "owner", "rewrite.git")
+	rwURL := "file://" + rwBare
+	rw, err := makeRewrittenRepo(rwBare, filepath.Join(out, ".seed-rewrite"), rwURL,
+		filepath.Join(out, rewriteAppDataDir), func(dir string) error { return seedVault(dir, m, expected) })
+	if err != nil {
+		return fmt.Errorf("rewritten vault: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join(out, ".seed-rewrite")); err != nil {
+		return err
+	}
+	signedBare := filepath.Join(out, "owner", "signed.git")
+	signedURL := "file://" + signedBare
+	var vaultID, joinerCode string
+	if err := makeRepo(signedBare, filepath.Join(out, ".seed-signed"), signedURL, func(dir string) error {
+		var err error
+		if vaultID, err = seedSignedVault(dir, m, expected); err != nil {
+			return err
+		}
+		joinerCode, err = addJoiner(dir, vaultID)
+		return err
+	}); err != nil {
+		return fmt.Errorf("signed vault: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join(out, ".seed-signed")); err != nil {
+		return err
+	}
+	// AddRepo, not AddRepoWithVault: nothing is pinned, the app asks.
+	signedID, err := mobile.NewClient(filepath.Join(out, signedAppDataDir), "").AddRepo(signedURL)
+	if err != nil {
+		return fmt.Errorf("seed signed app data: %w", err)
+	}
 
 	fx := Fixture{
 		TestOnly:         true,
@@ -270,6 +346,18 @@ func runFor(out string, forSimulator bool) error {
 		Environment:      environment,
 		Key:              secretKey,
 		Expected:         expected,
+		RewriteRepoURL:   rwURL,
+		RewriteRepoID:    rw.repoID,
+		RewriteAppData:   rewriteAppDataDir,
+		RewriteBranch:    rw.branch,
+		RewriteDropped:   rw.dropped,
+		SignedRepoURL:    signedURL,
+		SignedRepoID:     signedID,
+		SignedAppData:    signedAppDataDir,
+		SignedVaultID:    vaultID,
+		SignedShort:      sign.ShortVaultID(vaultID),
+		SignedJoinerID:   joinerID,
+		SignedJoinerCode: joinerCode,
 	}
 	b, err := json.MarshalIndent(&fx, "", "  ")
 	if err != nil {
@@ -312,6 +400,182 @@ func seedVault(dir string, m *types.MachineInfo, value string) error {
 		return err
 	}
 	return vault.SaveEncryptedSecret(&vault.Paths{Secrets: v.SecretsDir}, environment, secretKey, es)
+}
+
+// seedSignedVault writes a signed org vault (project "demo") into dir, as
+// `pqvolt init` does on a 1.0.25.3 laptop: m (a copy) gets a signing key
+// wrapped to its own classical and ML-KEM keys, the genesis makes it the
+// first member, then env "default" gets a key (m's wrap) and
+// secretKey=value, all signed. It returns the vault ID.
+func seedSignedVault(dir string, laptop *types.MachineInfo, value string) (string, error) {
+	m := *laptop
+	seed, err := sign.GenerateSeed()
+	if err != nil {
+		return "", err
+	}
+	defer clear(seed)
+	if m.Signing, err = members.NewSigningInfo(&m, seed); err != nil {
+		return "", err
+	}
+	key, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		return "", err
+	}
+	defer key.Wipe()
+	v := vaultops.Vault{
+		MachinesDir:    filepath.Join(dir, "machines"),
+		WrappedKeysDir: filepath.Join(dir, project, "wrapped_keys"),
+		SecretsDir:     filepath.Join(dir, project, "secrets"),
+		Project:        project,
+	}
+	if err := os.MkdirAll(v.MachinesDir, 0o755); err != nil {
+		return "", err
+	}
+	by := vaultops.Signer{MachineID: m.ID, Key: key}
+	id, ch, err := vaultops.InitSigned(v, members.LayoutOrg, &m, by)
+	if err != nil {
+		return "", err
+	}
+	if err := vaultops.Apply(ch); err != nil {
+		return "", err
+	}
+	tr := trust.New("iosfixture")
+	if err := tr.Pin(id); err != nil {
+		return "", err
+	}
+	open := func() (*vaultops.Signed, error) { return vaultops.OpenSigned(v, tr) }
+	mk := randBytes(32)
+	defer clear(mk)
+	sv, err := open()
+	if err != nil {
+		return "", err
+	}
+	ws, err := sv.CreateEnv(environment, mk, by, nil)
+	if err != nil {
+		return "", err
+	}
+	if err := vaultops.Apply(vaultops.Changes{Writes: ws}); err != nil {
+		return "", err
+	}
+	if sv, err = open(); err != nil {
+		return "", err
+	}
+	w, err := sv.PutSecret(environment, secretKey, value, mk, by)
+	if err != nil {
+		return "", err
+	}
+	if err := vaultops.Apply(vaultops.Changes{Writes: []vaultops.SignedWrite{w}}); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// addJoiner writes the signed machine file of joinerID into the signed vault
+// at dir, as Join does on a new device (software P-256 + ML-KEM keys, a new
+// signing key; not a member: nobody vouched yet). It returns the machine's
+// v2 code (review 25.4), the code its device would show.
+func addJoiner(dir, vaultID string) (string, error) {
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	der, err := x509.MarshalPKIXPublicKey(priv.PublicKey())
+	if err != nil {
+		return "", err
+	}
+	kseed, err := hybrid.GenerateMLKEMSeed()
+	if err != nil {
+		return "", err
+	}
+	defer clear(kseed)
+	_, ek, err := hybrid.NewMLKEMKeyFromSeed(kseed)
+	if err != nil {
+		return "", err
+	}
+	m := &types.MachineInfo{
+		ID: joinerID, Hostname: "joiner", Description: "Machine: joiner", KeyType: "p256",
+		CreatedAt:   time.Now().UTC(),
+		PublicKey:   string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+		Fingerprint: hybrid.Fingerprint(der),
+		PQ: &types.PQInfo{Alg: model.AlgMLKEM, PublicKey: base64.StdEncoding.EncodeToString(ek),
+			Fingerprint: hybrid.Fingerprint(ek), Sealer: fakeSealer{}.Name()},
+	}
+	seed, err := sign.GenerateSeed()
+	if err != nil {
+		return "", err
+	}
+	defer clear(seed)
+	if m.Signing, err = members.NewSigningInfo(m, seed); err != nil {
+		return "", err
+	}
+	key, err := sign.NewKeyFromSeed(seed)
+	if err != nil {
+		return "", err
+	}
+	defer key.Wipe()
+	if err := vault.PublishMachineSigned(&vault.Paths{Machines: filepath.Join(dir, "machines")}, m, key, vaultID); err != nil {
+		return "", err
+	}
+	return vaultops.ApprovalCode(m, true)
+}
+
+type rewrittenRepo struct{ repoID, branch, dropped string }
+
+// makeRewrittenRepo makes a vault whose remote history is rewritten after a
+// clone pulled it: commit A (the vault, by makeRepo), commit B on top, pushed;
+// dataDir adds the repo (its clone has B); then the remote is force-pushed to
+// A + C. The clone's next Sync refuses (history rewritten) and RewriteStatus
+// lists B as dropped. The vault files stay as in A, so the laptop still opens
+// it after Accept rewritten history.
+func makeRewrittenRepo(bare, work, url, dataDir string, fill func(dir string) error) (rewrittenRepo, error) {
+	var rw rewrittenRepo
+	if err := makeRepo(bare, work, url, fill); err != nil {
+		return rw, err
+	}
+	r, err := git.PlainOpen(work)
+	if err != nil {
+		return rw, err
+	}
+	wt, err := r.Worktree()
+	if err != nil {
+		return rw, err
+	}
+	base, err := r.Head()
+	if err != nil {
+		return rw, err
+	}
+	commit := func(file, msg string) (plumbing.Hash, error) {
+		if err := os.WriteFile(filepath.Join(work, file), []byte(msg+"\n"), 0o644); err != nil {
+			return plumbing.ZeroHash, err
+		}
+		if _, err := wt.Add(file); err != nil {
+			return plumbing.ZeroHash, err
+		}
+		sig := &object.Signature{Name: "iosfixture", Email: "iosfixture@localhost", When: time.Now()}
+		return wt.Commit(msg, &git.CommitOptions{Author: sig})
+	}
+	dropped, err := commit("NOTES.md", droppedSubject)
+	if err != nil {
+		return rw, err
+	}
+	if err := r.Push(&git.PushOptions{RemoteName: "origin"}); err != nil {
+		return rw, err
+	}
+	if rw.repoID, err = mobile.NewClient(dataDir, "").AddRepo(url); err != nil {
+		return rw, fmt.Errorf("add before the rewrite: %w", err)
+	}
+	if err := wt.Reset(&git.ResetOptions{Commit: base.Hash(), Mode: git.HardReset}); err != nil {
+		return rw, err
+	}
+	if _, err := commit("REWRITE.md", "fixture: rewritten history"); err != nil {
+		return rw, err
+	}
+	if err := r.Push(&git.PushOptions{RemoteName: "origin", Force: true}); err != nil {
+		return rw, fmt.Errorf("force push: %w", err)
+	}
+	rw.branch = base.Name().Short()
+	rw.dropped = dropped.String()[:7] + " " + droppedSubject
+	return rw, nil
 }
 
 // makeRepo creates the bare repo at bare holding one commit of the files

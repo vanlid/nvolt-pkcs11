@@ -3,7 +3,6 @@ package mobile
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,9 +12,11 @@ import (
 	git "github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 )
 
 const remoteName = "origin"
@@ -25,25 +26,12 @@ const remoteName = "origin"
 // nothing is force-pushed.
 var errSyncConflict = errors.New("sync conflict")
 
-// auth sends the token only to https://github.com: never in cleartext, never
-// to another host.
-func (c *Client) auth(raw string) transport.AuthMethod {
-	if c.token == "" {
-		return nil
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "github.com") {
-		return nil
-	}
-	return &githttp.BasicAuth{Username: "x-access-token", Password: c.token}
-}
-
 func (c *Client) clone(repoURL, dir string) error {
 	_, err := git.PlainClone(dir, false, &git.CloneOptions{URL: repoURL, Auth: c.auth(repoURL)})
 	if err != nil {
-		return fmt.Errorf("clone %s: %w", repoURL, gitErr(err, false))
+		return fmt.Errorf("clone %s: %w", repoURL, gitErr(err, false, c.tokenLabel(repoURL)))
 	}
-	return nil
+	return checkVaultArea(dir)
 }
 
 // Sync fetches the remote and fast-forwards the clone. Local edits not yet
@@ -70,24 +58,38 @@ func (c *Client) DiscardLocal(repoID string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.fetch(g); err != nil {
-		return err
-	}
-	target, err := g.r.Reference(g.remoteRef(), true)
-	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		target, err = g.r.Head()
-	}
+	rem, err := c.checkedFetch(g)
 	if err != nil {
 		return err
 	}
-	if err := g.wt.Reset(&git.ResetOptions{Commit: target.Hash(), Mode: git.HardReset}); err != nil {
+	var target plumbing.Hash
+	if rem != nil {
+		target = rem.Hash
+	} else {
+		head, err := g.r.Head()
+		if err != nil {
+			return err
+		}
+		target = head.Hash()
+	}
+	if err := g.wt.Reset(&git.ResetOptions{Commit: target, Mode: git.HardReset}); err != nil {
 		return err
 	}
 	if err := g.wt.Clean(&git.CleanOptions{Dir: true}); err != nil {
 		return err
 	}
+	if err := checkVaultArea(c.repoDir(r.ID)); err != nil {
+		c.dropRepoKeys(r.ID)
+		return err
+	}
 	c.dropRepoKeys(r.ID)
-	return nil
+	if rem != nil {
+		if err := setSeen(g, rem.Hash); err != nil {
+			return err
+		}
+	}
+	// what the new tree teaches the trust store (review 25.4 C-L4)
+	return c.syncTrust(r.ID)
 }
 
 // Push commits every local change (Put/Delete/Grant) with message and pushes
@@ -146,7 +148,7 @@ func (g *gitRepo) remoteRef() plumbing.ReferenceName {
 func (c *Client) fetch(g *gitRepo) error {
 	err := g.r.Fetch(&git.FetchOptions{RemoteName: remoteName, Auth: c.auth(g.url)})
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
-		return fmt.Errorf("fetch: %w", gitErr(err, false))
+		return fmt.Errorf("fetch: %w", gitErr(err, false, c.tokenLabel(g.url)))
 	}
 	return nil
 }
@@ -202,12 +204,18 @@ func changedPaths(a, b *object.Commit) (all, existed map[string]bool, err error)
 
 // fileAt returns the content of p in commit c (ok=false if absent).
 func fileAt(c *object.Commit, p string) (data []byte, mode os.FileMode, ok bool, err error) {
+	if err := checkRepoPath(p); err != nil {
+		return nil, 0, false, err
+	}
 	f, err := c.File(p)
 	if errors.Is(err, object.ErrFileNotFound) {
 		return nil, 0, false, nil
 	}
 	if err != nil {
 		return nil, 0, false, err
+	}
+	if f.Mode == filemode.Symlink || f.Mode == filemode.Submodule {
+		return nil, 0, false, linkErr(p)
 	}
 	s, err := f.Contents()
 	if err != nil {
@@ -237,15 +245,32 @@ func sameAsCommit(dir, p string, c *object.Commit) (bool, error) {
 	return ok && string(got) == string(want), nil
 }
 
+// Vault path areas (vaultPath).
+const (
+	areaSecrets     = "secrets"
+	areaWrappedKeys = "wrapped_keys"
+	// signed vaults (release 1.0.25.3): per-environment key info and
+	// rotation-pending files, <project>/keyinfo/<env>.json and
+	// <project>/rotation-pending/<env>.json
+	areaKeyInfo = "keyinfo"
+	areaPending = "rotation-pending"
+)
+
 // vaultPath splits a repo-relative path inside a vault into project, area
-// ("secrets" or "wrapped_keys") and environment. Project vault paths
-// (".nvolt/...") have project "".
+// (secrets, wrapped_keys, and in signed vaults keyinfo, rotation-pending)
+// and environment. Project vault paths (".nvolt/.nvolt/..." as the CLI
+// writes them, or ".nvolt/...") have project "".
 func vaultPath(p string) (project, area, env string, ok bool) {
 	s := strings.Split(p, "/")
-	if len(s) < 4 {
-		return "", "", "", false
+	if len(s) > 1 && s[0] == ".nvolt" && s[1] == ".nvolt" {
+		s = s[1:]
 	}
-	if s[1] != "secrets" && s[1] != "wrapped_keys" {
+	switch {
+	case len(s) >= 4 && (s[1] == areaSecrets || s[1] == areaWrappedKeys):
+		area, env = s[1], s[2]
+	case len(s) == 3 && (s[1] == areaKeyInfo || s[1] == areaPending) && strings.HasSuffix(s[2], ".json"):
+		area, env = s[1], strings.TrimSuffix(s[2], ".json")
+	default:
 		return "", "", "", false
 	}
 	project = s[0]
@@ -254,7 +279,7 @@ func vaultPath(p string) (project, area, env string, ok bool) {
 	} else if strings.HasPrefix(project, ".") {
 		return "", "", "", false
 	}
-	return project, s[1], s[2], true
+	return project, area, env, true
 }
 
 // sync is Sync on one repo (caller holds c.mu). Afterwards HEAD is the remote
@@ -277,32 +302,138 @@ func (c *Client) sync(repoID string) error {
 
 // syncPull is sync that also returns the commits it fast-forwarded over
 // (reachable from the remote head but not from HEAD), the remote head first;
-// empty when HEAD already had everything the remote has.
+// empty when HEAD already had everything the remote has. After the pull it
+// updates the trust store of a signed vault (syncTrust).
 func (c *Client) syncPull(repoID string) ([]*object.Commit, error) {
+	pulled, err := c.syncPullGit(repoID)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.syncTrust(repoID); err != nil {
+		return nil, err
+	}
+	return pulled, nil
+}
+
+// syncTrust runs after every successful pull (files are in the worktree;
+// git cannot refuse them, but nothing unverified is ever used):
+//
+//   - unsigned vault: nothing, unless this device pinned the location as a
+//     signed vault (vaultops.CheckNotDowngraded: refused, keys dropped);
+//   - signed vault not pinned yet (another machine switched it to signed, or
+//     the repo was added without the QR vault ID): every unlocked key of the
+//     repo is dropped and the "confirm the vault ID first" error returned;
+//     VaultStatus then shows the trust sheet (switched when added unsigned);
+//   - signed vault: membership is resolved with the remembered removals and
+//     the trust store updated (Signed.Commit: keys learnt, accepted removals
+//     remembered even if a later history drops their files), and every
+//     environment's key chain is checked against it: a fork or re-created
+//     environment drops the repo's keys and fails with ErrEnvFork. Files that
+//     do not verify are not an error here: the operation that needs one
+//     fails with its path.
+func (c *Client) syncTrust(repoID string) error {
+	r, err := c.findRepo(repoID)
+	if err != nil {
+		return err
+	}
+	v, err := c.signedViewEntry(r, "")
+	if err != nil {
+		return err
+	}
+	tr, tp, err := c.loadTrust(r)
+	if err != nil {
+		return err
+	}
+	if !vaultops.IsSigned(v) {
+		if err := vaultops.CheckNotDowngraded(v, tr); err != nil {
+			c.dropRepoKeys(repoID)
+			return err
+		}
+		return nil
+	}
+	sv, err := vaultops.OpenSigned(v, tr)
+	var np *vaultops.NotPinnedError
+	if errors.As(err, &np) {
+		c.dropRepoKeys(repoID)
+		return &confirmFirstError{np: np}
+	}
+	if err != nil {
+		c.dropRepoKeys(repoID)
+		return err
+	}
+	// every project's environments (an org vault: one Signed per project,
+	// sharing the trust store)
+	views := []*vaultops.Signed{sv}
+	if dir := c.repoDir(r.ID); detectKind(dir) == kindOrg {
+		ps, err := orgProjects(dir)
+		if err != nil {
+			return err
+		}
+		for _, p := range ps {
+			if p == sv.Project {
+				continue
+			}
+			pv, _, err := c.vaultForEntry(r, p)
+			if err != nil {
+				return err
+			}
+			o, err := vaultops.OpenSigned(pv, tr)
+			if err != nil {
+				return err
+			}
+			views = append(views, o)
+		}
+	}
+	for _, s := range views {
+		var envs []string
+		files, err := os.ReadDir(filepath.Join(filepath.Dir(s.SecretsDir), areaKeyInfo))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		for _, f := range files {
+			if env, ok := strings.CutSuffix(f.Name(), ".json"); ok && !f.IsDir() {
+				envs = append(envs, env)
+			}
+		}
+		for _, env := range envs {
+			if _, err := s.EnvState(env); errors.Is(err, vaultops.ErrEnvFork) {
+				c.dropRepoKeys(repoID)
+				return err
+			}
+		}
+	}
+	return sv.Commit(tp)
+}
+
+// syncPullGit is syncPull's git part.
+func (c *Client) syncPullGit(repoID string) (pulledOut []*object.Commit, err error) {
 	dir := c.repoDir(repoID)
 	g, err := c.open(dir)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.fetch(g); err != nil {
+	if err := checkVaultArea(dir); err != nil {
 		return nil, err
 	}
-	remRef, err := g.r.Reference(g.remoteRef(), true)
-	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return nil, nil // remote branch does not exist (yet)
-	}
+	rootBefore := projectRoot(dir) // before the remote's files are written
+	remC, err := c.checkedFetch(g)
 	if err != nil {
 		return nil, err
 	}
+	if remC == nil {
+		return nil, nil // remote branch does not exist (yet)
+	}
+	// every successful return records the remote head as seen
+	defer func() {
+		if err == nil {
+			err = setSeen(g, remC.Hash)
+		}
+	}()
 	headRef, err := g.r.Head()
 	if err != nil {
 		return nil, err
 	}
 	headC, err := g.r.CommitObject(headRef.Hash())
-	if err != nil {
-		return nil, err
-	}
-	remC, err := g.r.CommitObject(remRef.Hash())
 	if err != nil {
 		return nil, err
 	}
@@ -340,11 +471,12 @@ func (c *Client) syncPull(repoID string) ([]*object.Commit, error) {
 	}
 
 	// master key rotation on the remote: an existing wrap file rewritten in
-	// place (grants add files, revocations delete them)
+	// place (grants add files, revocations delete them), or a signed vault's
+	// keyinfo/<env>.json rewritten (a new key)
 	type envKey struct{ project, env string }
 	rotated := map[envKey]bool{}
 	for p := range remoteExisted {
-		if proj, area, env, ok := vaultPath(p); ok && area == "wrapped_keys" {
+		if proj, area, env, ok := vaultPath(p); ok && (area == areaWrappedKeys || area == areaKeyInfo) {
 			rotated[envKey{proj, env}] = true
 		}
 	}
@@ -387,7 +519,10 @@ func (c *Client) syncPull(repoID string) ([]*object.Commit, error) {
 		if local[p] {
 			continue // same content on both sides (checked above)
 		}
-		full := filepath.Join(dir, filepath.FromSlash(p))
+		full, err := safeRepoPath(dir, p)
+		if err != nil {
+			return nil, err
+		}
 		data, mode, ok, err := fileAt(remC, p)
 		if err != nil {
 			return nil, err
@@ -407,6 +542,11 @@ func (c *Client) syncPull(repoID string) ([]*object.Commit, error) {
 	}
 	if err := g.wt.Reset(&git.ResetOptions{Commit: remC.Hash, Mode: git.MixedReset}); err != nil {
 		return nil, fmt.Errorf("fast-forward: %w", err)
+	}
+	// the remote added or removed .nvolt/.nvolt/: a project vault's content
+	// root moved, so keys unlocked from the old one must not be used on it
+	if detectKind(dir) == kindProject && projectRoot(dir) != rootBefore {
+		c.dropRepoKeys(repoID)
 	}
 	return pulled, nil
 }
@@ -479,29 +619,44 @@ func (c *Client) push(repoID, message string, paths []string) error {
 		RefSpecs:   []gitconfig.RefSpec{gitconfig.RefSpec(g.branch.String() + ":" + g.branch.String())},
 	})
 	if err == nil || errors.Is(err, git.NoErrAlreadyUpToDate) {
+		// our own push is accepted history: the mark follows it
+		if h, herr := g.r.Head(); herr == nil {
+			_ = setSeen(g, h.Hash())
+		}
 		return nil
 	}
 	if rerr := g.wt.Reset(&git.ResetOptions{Commit: headRef.Hash(), Mode: git.MixedReset}); rerr != nil {
-		return fmt.Errorf("push: %w (and undoing the local commit failed: %v)", gitErr(err, true), rerr)
+		return fmt.Errorf("push: %w (and undoing the local commit failed: %v)", gitErr(err, true, c.tokenLabel(g.url)), rerr)
 	}
-	return fmt.Errorf("push: %w", gitErr(err, true))
+	return fmt.Errorf("push: %w", gitErr(err, true, c.tokenLabel(g.url)))
 }
 
-// gitErr turns transport errors into messages the app can show.
-func gitErr(err error, writing bool) error {
+// gitErr turns transport errors into messages the app can show. label names
+// the token used ("GitHub token" or "token for <host>", Client.tokenLabel);
+// the GitHub texts are the ones the apps match (VaultErrorText.token).
+func gitErr(err error, writing bool, label string) error {
 	msg := err.Error()
+	github := label == "GitHub token"
 	switch {
 	case errors.Is(err, transport.ErrAuthenticationRequired) && !writing:
-		return fmt.Errorf("GitHub token missing or invalid: %w", err)
+		return fmt.Errorf("%s missing or invalid: %w", label, err)
 	case errors.Is(err, transport.ErrAuthenticationRequired), errors.Is(err, transport.ErrAuthorizationFailed),
 		strings.Contains(msg, "403"):
 		// writing: the fetch in the same Push already worked with this token
-		if writing {
+		switch {
+		case writing && github:
 			return fmt.Errorf("the GitHub token needs contents: write on this repo: %w", err)
+		case writing:
+			return fmt.Errorf("the %s needs write access to this repo: %w", label, err)
+		case github:
+			return fmt.Errorf("the GitHub token has no access to this repo (needs contents: read/write): %w", err)
 		}
-		return fmt.Errorf("the GitHub token has no access to this repo (needs contents: read/write): %w", err)
-	case errors.Is(err, transport.ErrRepositoryNotFound):
+		return fmt.Errorf("the %s has no access to this repo (needs read/write access): %w", label, err)
+	case errors.Is(err, transport.ErrRepositoryNotFound) && github:
 		return fmt.Errorf("repository not found or the token cannot see it: %w", err)
+	case errors.Is(err, transport.ErrRepositoryNotFound):
+		// names the host's token: the apps' GitHub-token hint must not match
+		return fmt.Errorf("repository not found or the %s cannot see it: %w", label, err)
 	case errors.Is(err, git.ErrNonFastForwardUpdate), errors.Is(err, git.ErrForceNeeded),
 		strings.Contains(msg, "non-fast-forward"), strings.Contains(msg, "fetch first"):
 		return fmt.Errorf("%w: the remote changed meanwhile, sync and push again: %v", errSyncConflict, err)

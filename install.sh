@@ -8,9 +8,17 @@ set -e
 #
 # Usage: curl -fsSL https://raw.githubusercontent.com/pqvolt/pqvolt/dist/install.sh | sh
 #   PQVOLT_TAG=dev  ->  install the rolling development build instead of the
-#                       latest stable (-p11) release (NVOLT_TAG is accepted too).
+#                       latest stable release (NVOLT_TAG is accepted too). It is
+#                       installed as pqvolt-dev, without the nvolt alias:
+#                       `pqvolt-dev self-update` follows the dev builds, while
+#                       pqvolt (and nvolt) follow releases. The install name is
+#                       what self-update goes by.
 #   PQVOLT_INSTALL_DIR=<dir>  ->  install somewhere other than /usr/local/bin
 #                       (NVOLT_INSTALL_DIR is accepted too).
+# macOS: also installs pqvolt-se, the Secure Enclave helper (release asset
+# pqvolt-se-darwin-<arch>, checksum-verified like pqvolt), next to pqvolt,
+# where pqvolt looks for it. `pqvolt self-update` replaces it there too. A
+# release without it (before 1.0.25.3-rc1) installs pqvolt only, with a note.
 # PQVOLT_* wins over NVOLT_* when both are set.
 
 REPO="pqvolt/pqvolt"
@@ -23,8 +31,15 @@ else
     BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 fi
 INSTALL_DIR="${PQVOLT_INSTALL_DIR:-${NVOLT_INSTALL_DIR:-/usr/local/bin}}"
-BINARY_NAME="pqvolt"
-ALIAS_NAME="nvolt"
+BINARY_NAME="pqvolt"  # release asset base name
+SE_HELPER="pqvolt-se" # macOS Secure Enclave helper: install name; asset pqvolt-se-darwin-<arch>
+ALIAS_NAME="nvolt"    # alias install name, and the asset name before the rename
+INSTALL_NAME="pqvolt" # installed as
+MAKE_ALIAS=1
+if [ "$TAG" = "dev" ]; then
+    INSTALL_NAME="pqvolt-dev"
+    MAKE_ALIAS=0
+fi
 
 # Colors for output
 RED='\033[0;31m'
@@ -78,9 +93,11 @@ asset_name() {
     echo "$name"
 }
 
+# Downloads are https only (also after redirects) and fail closed: a curl or
+# wget error (404, TLS, a connection cut halfway) is a failed download.
 fetch() {
     if command -v curl > /dev/null 2>&1; then
-        curl -fsSL "$1" -o "$2"
+        curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$1" -o "$2"
     elif command -v wget > /dev/null 2>&1; then
         wget -q "$1" -O "$2"
     else
@@ -91,9 +108,19 @@ fetch() {
 # http_get URL FILE: download URL to FILE and print the HTTP status code
 # ("000" when the request itself failed). wget cannot report the code, so
 # any server error is reported as 404 there (it only enables the fallback).
+# A transfer that curl reports as failed (exit status other than 0, e.g. 18
+# for a body shorter than its Content-Length) is "000" whatever the status
+# line said, so a truncated download is never installed.
 http_get() {
     if command -v curl > /dev/null 2>&1; then
-        curl -sSL -o "$2" -w '%{http_code}' "$1" || true
+        local code rc
+        rc=0
+        code=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSL -o "$2" -w '%{http_code}' "$1") || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            echo "000"
+        else
+            echo "$code"
+        fi
     elif command -v wget > /dev/null 2>&1; then
         if wget -q "$1" -O "$2"; then
             echo "200"
@@ -135,14 +162,18 @@ download_binary() {
     error "Failed to download binary: no pqvolt or nvolt asset for ${1}-${2} in this release"
 }
 
-# Verify checksum (optional, if SHA256SUMS is available)
+# Verify the binary against the release's SHA256SUMS. Fails closed: no
+# SHA256SUMS, no line for the asset, no sha256 tool or a mismatch all stop the
+# install (a truncated download fails here too).
 verify_checksum() {
     local binary_file="$1"
 
-    fetch "${BASE_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS" 2>/dev/null || {
-        warn "Could not download checksums file, skipping verification"
-        return 0
-    }
+    # One SHA256SUMS per install (pqvolt and pqvolt-se are checked against
+    # the same one).
+    if [ ! -f "${TMP_DIR}/SHA256SUMS" ]; then
+        fetch "${BASE_URL}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS" 2>/dev/null ||
+            { rm -f "${TMP_DIR}/SHA256SUMS"; error "Could not download SHA256SUMS: the download cannot be verified, not installing"; }
+    fi
 
     # Exact file-name match: a prefix match would also pick up the
     # -tpm-static / -no-pkcs11-static lines for the same os/arch.
@@ -159,8 +190,35 @@ verify_checksum() {
         info "Verifying checksum..."
         (cd "$TMP_DIR" && echo "$line" | shasum -a 256 -c - >&2) || error "Checksum verification failed"
     else
-        warn "sha256sum/shasum not found, skipping checksum verification"
+        error "sha256sum/shasum not found: cannot verify the download, not installing"
     fi
+}
+
+# download_se_helper ARCH (macOS): download pqvolt-se-darwin-ARCH into
+# $TMP_DIR and set SE_ASSET to its name, or to "" when the release has none
+# (a release before 1.0.25.3-rc1). Any other failure stops the install.
+download_se_helper() {
+    local name url code
+    name="${SE_HELPER}-darwin-$1"
+    url="${BASE_URL}/${name}"
+    info "Downloading ${url}..."
+    code=$(http_get "$url" "${TMP_DIR}/${name}")
+    case "$code" in
+        200) SE_ASSET="$name" ;;
+        404)
+            rm -f "${TMP_DIR}/${name}"
+            SE_ASSET=""
+            warn "${name} not found in this release: installing pqvolt without the Secure Enclave helper (build it with make pqvolt-se for --secure-enclave)"
+            ;;
+        *) error "Failed to download ${url} (HTTP ${code})" ;;
+    esac
+}
+
+# install_se_helper SRC: install the verified helper as INSTALL_DIR/pqvolt-se
+# (replacing an older one there).
+install_se_helper() {
+    as_installer install -m 0755 "$1" "${INSTALL_DIR}/${SE_HELPER}" || error "Failed to install ${SE_HELPER}"
+    info "Installed ${INSTALL_DIR}/${SE_HELPER} (Secure Enclave helper)"
 }
 
 # Run a command, with sudo when INSTALL_DIR is not writable.
@@ -174,11 +232,11 @@ as_installer() {
     fi
 }
 
-# Install binary + the nvolt alias
+# Install binary (as INSTALL_NAME) + the nvolt alias (not for pqvolt-dev)
 install_binary() {
     local src="$1"
     local os="$2"
-    local name="$BINARY_NAME"
+    local name="$INSTALL_NAME"
     local alias="$ALIAS_NAME"
     if [ "$os" = "windows" ]; then
         name="${name}.exe"
@@ -191,10 +249,15 @@ install_binary() {
     else
         info "Installing to ${install_path}..."
     fi
-    as_installer mv "$src" "$install_path" || error "Failed to install binary"
-    as_installer chmod +x "$install_path" || error "Failed to make binary executable"
+    # install(1), not mv: with sudo the binary is then owned by root, not by
+    # the user who downloaded it (user-level malware could replace it).
+    as_installer install -m 0755 "$src" "$install_path" || error "Failed to install binary"
 
     # `nvolt` alias. Replaces an older nvolt binary at the same place.
+    if [ "$MAKE_ALIAS" != 1 ]; then
+        info "Installed as ${name} (dev build; no nvolt alias)"
+        return 0
+    fi
     if [ "$os" = "windows" ]; then
         # Symlinks need admin/developer mode on Windows: use a copy.
         as_installer cp -f "$install_path" "${INSTALL_DIR}/${alias}" || error "Failed to create the nvolt alias"
@@ -218,16 +281,40 @@ main() {
 
     download_binary "$OS" "$ARCH"
     verify_checksum "$ASSET"
+    # Both files are downloaded and verified before anything is installed.
+    SE_ASSET=""
+    if [ "$OS" = "darwin" ]; then
+        download_se_helper "$ARCH"
+        if [ -n "$SE_ASSET" ]; then
+            verify_checksum "$SE_ASSET"
+        fi
+    fi
     install_binary "${TMP_DIR}/${ASSET}" "$OS"
+    if [ -n "$SE_ASSET" ]; then
+        install_se_helper "${TMP_DIR}/${SE_ASSET}"
+    fi
 
-    # Verify installation
-    if command -v pqvolt > /dev/null 2>&1; then
+    # Verify installation. The version comes from the binary just installed,
+    # not from the first pqvolt on PATH (that can be an older install).
+    local installed="${INSTALL_DIR}/${INSTALL_NAME}"
+    if [ "$OS" = "windows" ]; then
+        installed="${installed}.exe"
+    fi
+    if [ "$MAKE_ALIAS" = 1 ]; then
         info "pqvolt installed successfully (nvolt works too)!"
-        info "Version: $(pqvolt --version 2>&1 || echo 'unknown')"
-        info ""
-        info "Get started by running: pqvolt --help"
     else
-        warn "pqvolt installed but not found in PATH. You may need to add ${INSTALL_DIR} to your PATH"
+        info "${INSTALL_NAME} installed successfully!"
+    fi
+    info "Version: $("$installed" --version 2>&1 || echo 'unknown')"
+    local on_path
+    on_path=$(command -v "$INSTALL_NAME" 2> /dev/null || true)
+    if [ -z "$on_path" ]; then
+        warn "${INSTALL_NAME} installed but not found in PATH. You may need to add ${INSTALL_DIR} to your PATH"
+    elif [ "$(cd "$(dirname "$on_path")" && pwd -P)" != "$(cd "$INSTALL_DIR" && pwd -P)" ]; then
+        warn "Another ${INSTALL_NAME} comes first in PATH: ${on_path}. Run ${installed}, or put ${INSTALL_DIR} before it in PATH"
+    else
+        info ""
+        info "Get started by running: ${INSTALL_NAME} --help"
     fi
 }
 

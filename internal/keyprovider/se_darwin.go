@@ -34,7 +34,7 @@ var seHelperNames = []string{seHelperName, seHelperLegacyName}
 // PQVOLT_SE_HELPER is accepted too (applied to this name at CLI startup).
 const seHelperEnv = "NVOLT_SE_HELPER"
 
-const seBuildHint = "build it with `make pqvolt-se` and install bin/pqvolt-se next to the pqvolt binary"
+const seBuildHint = "install.sh installs it next to pqvolt on macOS (reinstall with it), or build it with `make pqvolt-se` and install bin/pqvolt-se next to the pqvolt binary"
 
 // NewSecureEnclaveKey creates a P-256 key-agreement key in the Secure Enclave,
 // writes its opaque blob (CryptoKit dataRepresentation, usable only by this

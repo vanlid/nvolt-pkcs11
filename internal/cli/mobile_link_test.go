@@ -6,7 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iluxav/nvolt/internal/testhome"
+	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/link"
+	"github.com/iluxav/nvolt/pkg/core/sign"
+	"github.com/iluxav/nvolt/pkg/core/trust"
+	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/iluxav/nvolt/pkg/mobile"
 	"github.com/spf13/pflag"
 	"rsc.io/qr"
@@ -78,7 +83,7 @@ func noToken() (string, error) { return "", errors.New("must not be called") }
 func TestMobileLinkNoToken(t *testing.T) {
 	for _, plain := range []bool{false, true} {
 		var buf bytes.Buffer
-		if err := runMobileLink(&buf, "org/repo", false, plain, noToken); err != nil {
+		if err := runMobileLink(&buf, "org/repo", "", false, plain, noToken); err != nil {
 			t.Fatal(err)
 		}
 		out := buf.String()
@@ -103,7 +108,7 @@ func TestMobileLinkNoToken(t *testing.T) {
 func TestMobileLinkWithToken(t *testing.T) {
 	var buf bytes.Buffer
 	read := func() (string, error) { return linkTestToken, nil }
-	if err := runMobileLink(&buf, "https://github.com/org/repo.git", true, false, read); err != nil {
+	if err := runMobileLink(&buf, "https://github.com/org/repo.git", "", true, false, read); err != nil {
 		t.Fatal(err)
 	}
 	out := buf.String()
@@ -130,7 +135,7 @@ func TestMobileLinkRefuses(t *testing.T) {
 	for _, repo := range []string{"", "http://github.com/org/repo", "https://gitlab.com/org/repo",
 		"https://user@github.com/org/repo", "git@github.com:org/repo.git", "org", "org/repo/x"} {
 		var buf bytes.Buffer
-		if err := runMobileLink(&buf, repo, false, false, noToken); err == nil {
+		if err := runMobileLink(&buf, repo, "", false, false, noToken); err == nil {
 			t.Errorf("repo %q accepted:\n%s", repo, buf.String())
 		}
 		if strings.ContainsAny(buf.String(), "█▀▄") {
@@ -141,7 +146,7 @@ func TestMobileLinkRefuses(t *testing.T) {
 	for _, tok := range []string{"", "bad token!"} {
 		var buf bytes.Buffer
 		read := func() (string, error) { return tok, nil }
-		err := runMobileLink(&buf, "org/repo", true, false, read)
+		err := runMobileLink(&buf, "org/repo", "", true, false, read)
 		if err == nil || (tok != "" && strings.Contains(err.Error(), tok)) {
 			t.Errorf("token %q: err = %v", tok, err)
 		}
@@ -149,9 +154,10 @@ func TestMobileLinkRefuses(t *testing.T) {
 }
 
 func TestMobileLinkTokenSource(t *testing.T) {
-	// No flag can carry the token in argv.
+	// No flag can carry the token in argv (--vault-id carries a vault ID,
+	// checked by sign.CheckVaultID: no token can pass it).
 	mobileLinkCmd.Flags().VisitAll(func(f *pflag.Flag) {
-		if f.Name != "repo" && f.Name != "with-token" {
+		if f.Name != "repo" && f.Name != "with-token" && f.Name != "vault-id" {
 			t.Errorf("unexpected flag --%s", f.Name)
 		}
 	})
@@ -179,7 +185,7 @@ func TestMobileLinkTokenSource(t *testing.T) {
 func TestMobileLinkWarningKeepsToken(t *testing.T) {
 	var buf bytes.Buffer
 	read := func() (string, error) { return linkTestToken, nil }
-	if err := runMobileLink(&buf, "org/repo", true, true, read); err != nil {
+	if err := runMobileLink(&buf, "org/repo", "", true, true, read); err != nil {
 		t.Fatal(err)
 	}
 	if out := buf.String(); strings.Contains(out, "delete the token") {
@@ -187,5 +193,78 @@ func TestMobileLinkWarningKeepsToken(t *testing.T) {
 	}
 	if strings.Contains(mobileLinkCmd.Long, "delete the token afterwards") {
 		t.Fatalf("help text still says to delete the token afterwards")
+	}
+}
+
+// The CLI and the apps' "Show QR" encode the same link: runMobileLink's QR is
+// exactly mobile.BuildLink's output, with and without the token.
+func TestMobileLinkMatchesAppBuilder(t *testing.T) {
+	testhome.Set(t, t.TempDir()) // no pinned vault ID: no vault parameter
+	for _, withToken := range []bool{false, true} {
+		var buf bytes.Buffer
+		read := func() (string, error) { return linkTestToken, nil }
+		if err := runMobileLink(&buf, "https://github.com/org/repo.git", "", withToken, true, read); err != nil {
+			t.Fatal(err)
+		}
+		tok := ""
+		if withToken {
+			tok = linkTestToken
+		}
+		app, err := mobile.BuildLink("https://github.com/org/repo", tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkQR(t, buf.String(), app, true)
+	}
+}
+
+func TestMobileLinkIncludesPinnedVaultID(t *testing.T) {
+	testhome.Set(t, t.TempDir())
+	id := otherVaultID(t)
+	// pinned for the org vault cloned from that repo (ssh remote)
+	loc := trust.LocationKey("git@github.com:org/repo.git", "", "/x")
+	if loc != trust.LocationKey("https://github.com/org/repo", "", "") {
+		t.Fatalf("ssh and https remotes name different locations: %s", loc)
+	}
+	tp, _ := vault.TrustPath(loc)
+	tr := trust.New(loc)
+	if err := tr.Pin(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Save(tp); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := runMobileLink(&buf, "org/repo", "", false, true, noToken); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	uri := "nvolt://add?repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo&vault=" + id
+	if !strings.Contains(out, uri) || !strings.Contains(out, "Vault ID: "+sign.ShortVaultID(id)) {
+		t.Fatalf("output:\n%s", out)
+	}
+	checkQR(t, out, uri, true)
+	// a different --vault-id than the pinned one is refused
+	buf.Reset()
+	if err := runMobileLink(&buf, "org/repo", otherVaultID(t), false, true, noToken); !errors.Is(err, vaultops.ErrVaultIDMismatch) {
+		t.Fatalf("mismatching --vault-id: %v", err)
+	}
+}
+
+func TestMobileLinkUnsignedNoVault(t *testing.T) {
+	testhome.Set(t, t.TempDir())
+	var buf bytes.Buffer
+	if err := runMobileLink(&buf, "org/repo", "", false, true, noToken); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if strings.Contains(out, "&vault=") || !strings.Contains(out, "Vault ID not included (vault unknown here or unsigned): the app will show the vault ID and ask.") {
+		t.Fatalf("output:\n%s", out)
+	}
+	// an explicit --vault-id without a pin is used as given
+	id := otherVaultID(t)
+	buf.Reset()
+	if err := runMobileLink(&buf, "org/repo", id, false, true, noToken); err != nil || !strings.Contains(buf.String(), "&vault="+id) {
+		t.Fatalf("--vault-id: %v\n%s", err, buf.String())
 	}
 }

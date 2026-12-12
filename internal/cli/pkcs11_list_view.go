@@ -151,7 +151,8 @@ func renderToken(w io.Writer, m moduleView, tok pkcs11.TokenListing, v pkcs11Lis
 		marker = "   <- used by this machine"
 	}
 	fmt.Fprintf(w, "  Token: %s%s\n", tok.Label, marker)
-	fmt.Fprintf(w, "    Protection: %s\n", keyprovider.TokenProtection(m.Path, tok, m.Kind == moduleTPM))
+	level := keyprovider.TokenProtection(m.Path, tok, m.Kind == moduleTPM)
+	fmt.Fprintf(w, "    Protection: %s %s\n", keyprovider.FormatTags(keyprovider.ProtectionTags(level)), level)
 
 	usable := 0
 	for _, k := range tok.Keys {

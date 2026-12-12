@@ -128,7 +128,8 @@ func finishMigrationBackupAt(store string, keep bool, out io.Writer) error {
 	}
 	for _, d := range dirs {
 		// Only ever delete what this mechanism created next to the store.
-		if !strings.HasPrefix(d, store+".backup-") {
+		// Clean first: "<store>.backup-x/../.." has the prefix (review rc1 L23).
+		if c := filepath.Clean(d); c != d || filepath.Dir(c) != filepath.Dir(store) || !strings.HasPrefix(c, store+".backup-") {
 			return fmt.Errorf("refusing to delete %s: not a backup of %s", d, store)
 		}
 		if err := os.RemoveAll(d); err != nil {

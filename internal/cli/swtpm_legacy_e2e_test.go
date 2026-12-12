@@ -105,7 +105,8 @@ func TestSwtpmCLILegacyHybridMigration(t *testing.T) {
 	enroll := []string{"--pkcs11", "--pkcs11-module", "embedded", "--pkcs11-uri", uri, "--pkcs11-pin-mode", "env"}
 	run(binRC1, homeA, vault1, "", nil, "pkcs11", "generate", "--pkcs11-module", "embedded", "--token", "wolfPKCS11",
 		"--label", "nvolt-lhm", "--id", "63", "--bits", "2048", "--pkcs11-pin-mode", "env")
-	run(binRC1, homeA, vault1, "", nil, append([]string{"init"}, enroll...)...)
+	// rc1-era vaults are unsigned (binRC1 is today's code with the rc1 module).
+	run(binRC1, homeA, vault1, "", nil, append([]string{"init", "--unsigned"}, enroll...)...)
 	run(binRC1, homeA, vault1, "", nil, "push", "-k", "MIG_A=one")
 	run(binRC1, homeA, vault1, "", nil, "machine", "upgrade", "--sealer", "tpm")
 	run(binRC1, homeA, vault1, "", nil, "push", "-k", "MIG_B=two")
@@ -116,7 +117,7 @@ func TestSwtpmCLILegacyHybridMigration(t *testing.T) {
 	}
 	run(binNew, homeB, vault1, "", nil, "join")
 	run(binRC1, homeA, vault1, "y\n", nil, "machine", "grant", miB.ID, "-e", "default")
-	run(binNew, homeB, vault2, "", nil, "init")
+	run(binNew, homeB, vault2, "", nil, "init", "--unsigned")
 	run(binNew, homeB, vault2, "", nil, "push", "-k", "MIG_A=v2")
 	run(binRC1, homeA, vault2, "", nil, "join")
 	run(binNew, homeB, vault2, "y\n", nil, "machine", "grant", miA.ID, "-e", "default")

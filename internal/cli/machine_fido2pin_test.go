@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 
@@ -40,7 +39,7 @@ func localFIDO2PIN(t *testing.T) string {
 }
 
 func TestSetFIDO2PIN(t *testing.T) {
-	skipOnWindowsSharedPIN(t)
+	pqvoltAsksFIDO2PIN(t)
 	fido2PINHome(t, &types.KeySource{Source: "pkcs11", Module: "/opensc.so", PinMode: "prompt", PQSealer: keyprovider.SealerFIDO2})
 	if err := runSetFIDO2PIN("same"); err != nil {
 		t.Fatal(err)
@@ -64,7 +63,7 @@ func TestSetFIDO2PIN(t *testing.T) {
 }
 
 func TestSetFIDO2PINRefusals(t *testing.T) {
-	skipOnWindowsSharedPIN(t)
+	pqvoltAsksFIDO2PIN(t)
 	fido2PINHome(t, &types.KeySource{Source: "pkcs11", PinMode: "none", PQSealer: keyprovider.SealerFIDO2})
 	if err := runSetFIDO2PIN("same"); err == nil || !strings.Contains(err.Error(), "pin_mode none") {
 		t.Fatalf("pin_mode none: %v", err)
@@ -77,19 +76,19 @@ func TestSetFIDO2PINRefusals(t *testing.T) {
 		t.Fatalf("refused command wrote %q", got)
 	}
 
-	old := fido2PINGOOS
-	t.Cleanup(func() { fido2PINGOOS = old })
-	fido2PINGOOS = "windows"
+	old := fido2PINByWindows
+	t.Cleanup(func() { fido2PINByWindows = old })
+	fido2PINByWindows = func() bool { return true }
 	fido2PINHome(t, &types.KeySource{Source: "pkcs11", PinMode: "prompt", PQSealer: keyprovider.SealerFIDO2})
-	if err := runSetFIDO2PIN("same"); err == nil || !strings.Contains(err.Error(), "Windows") {
+	if err := runSetFIDO2PIN("same"); err == nil || !strings.Contains(err.Error(), "Windows") || !strings.Contains(err.Error(), "NVOLT_FIDO2_DIRECT=1") {
 		t.Fatalf("windows: %v", err)
 	}
 }
 
 func TestFIDO2PINStatus(t *testing.T) {
-	old := fido2PINGOOS
-	t.Cleanup(func() { fido2PINGOOS = old })
-	fido2PINGOOS = "darwin"
+	old := fido2PINByWindows
+	t.Cleanup(func() { fido2PINByWindows = old })
+	fido2PINByWindows = func() bool { return false }
 	yk := func(v, mode string) *types.KeySource {
 		return &types.KeySource{Source: "pkcs11", PinMode: mode, PQSealer: keyprovider.SealerFIDO2, FIDO2PIN: v}
 	}
@@ -111,7 +110,7 @@ func TestFIDO2PINStatus(t *testing.T) {
 			t.Fatalf("%+v: %q, want %q", c.src, got, c.want)
 		}
 	}
-	fido2PINGOOS = "windows"
+	fido2PINByWindows = func() bool { return true }
 	if got := fido2PINStatus(yk(types.FIDO2PINSameAsPKCS11, "prompt")); !strings.Contains(got, "Windows") {
 		t.Fatalf("windows: %q", got)
 	}
@@ -146,12 +145,12 @@ func TestFIDO2PINStaysOutOfVault(t *testing.T) {
 	}
 }
 
-// skipOnWindowsSharedPIN: the shared PIV/FIDO2 PIN flag exists only on the
-// libfido2 path (Mac/Linux); on Windows the Windows Security dialog asks for
-// the FIDO2 PIN and pqvolt never sees it.
-func skipOnWindowsSharedPIN(t *testing.T) {
+// pqvoltAsksFIDO2PIN runs the test as on the libfido2 path (macOS/Linux, or
+// Windows with NVOLT_FIDO2_DIRECT=1 elevated), where the shared-PIN setting
+// applies, on every OS.
+func pqvoltAsksFIDO2PIN(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("shared PIV/FIDO2 PIN is Mac/Linux only (Windows asks for the FIDO2 PIN itself)")
-	}
+	old := fido2PINByWindows
+	t.Cleanup(func() { fido2PINByWindows = old })
+	fido2PINByWindows = func() bool { return false }
 }

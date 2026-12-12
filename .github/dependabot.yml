@@ -1,0 +1,45 @@
+# Dependabot version updates (25.3 item d, ledger "25.3 items: wolf security
+# tracking and dependency updates", 2026-12-10). Weekly, one grouped PR per
+# ecosystem, into develop ("rc on develop, stable on dist").
+#
+# Not here, on purpose:
+#   - Go modules: govulncheck.yml (vulnerabilities) + eol-watch.yml (lag).
+#   - wolfSSL/wolfTPM/wolfPKCS11: track-releases.yml (pins in
+#     build/pkcs11/versions.env, with a security flag from the release notes).
+#   - Toolchains (Go, Gradle wrapper, Kotlin, NDK): eol-watch.yml.
+# Workflow actions stay pinned to full commit SHAs; Dependabot keeps the SHA
+# form and updates the "# vX.Y.Z" comment with it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # "/" = .github/workflows; the composite actions live in .github/actions/*.
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "06:41"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: gradle
+    directory: /mobile/android
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "06:41"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build(android)
+    groups:
+      android-gradle:
+        patterns: ["*"]

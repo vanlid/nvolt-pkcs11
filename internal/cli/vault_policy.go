@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -10,11 +11,13 @@ import (
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
 	"github.com/iluxav/nvolt/pkg/core/model"
+	"github.com/iluxav/nvolt/pkg/core/sign"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 	"github.com/spf13/cobra"
 )
 
 var vaultPolicyMinScheme string
+var vaultPolicySigned, vaultPolicyYes bool
 
 var vaultPolicyCmd = &cobra.Command{
 	Use:   "policy",
@@ -33,20 +36,50 @@ has no pq key: run 'pqvolt machine upgrade' on it first (or remove its access).
 The policy is stored in policy.json next to machines/ (org vault: repo root;
 project vault: .nvolt/) and is committed and pushed in org vaults.
 
+--signed switches an existing vault to signed changes (release 1.0.25.3,
+one way): a new vault ID and genesis list every current machine (this one
+as a member, the others as pending members until a member vouches for them
+with 'pqvolt machine vouch'), and every file is re-signed by this machine.
+Every machine needs a pq key, and this machine needs access to every
+environment (of every project in an org vault), or nothing is changed.
+Afterwards pqvolt before 1.0.25.3 and upstream nvolt can no longer write to
+the vault; the other machines show the vault ID and the member list on
+their next command and ask once. A signed vault keeps min_scheme hybrid.
+
 Examples:
   pqvolt vault policy
   pqvolt vault policy --min-scheme hybrid
-  pqvolt vault policy --min-scheme v1`,
+  pqvolt vault policy --min-scheme v1
+  pqvolt vault policy --signed`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runVaultPolicy(vaultPolicyMinScheme, cmd.Flags().Changed("min-scheme"))
+		return runVaultPolicy(vaultPolicyMinScheme, cmd.Flags().Changed("min-scheme"), vaultPolicySigned, vaultPolicyYes)
 	},
 }
 
-// runVaultPolicy prints the policy (set false) or sets min_scheme to scheme.
-func runVaultPolicy(scheme string, set bool) (err error) {
+// errAlreadySigned: --signed on a signed vault.
+var errAlreadySigned = errors.New("the vault is already signed (the switch is one-way)")
+
+// errSignedNeedsHybrid: --min-scheme v1 on a signed vault.
+var errSignedNeedsHybrid = errors.New("signed vaults require min_scheme hybrid")
+
+// runVaultPolicy prints the policy (set false) or sets min_scheme to scheme;
+// signed switches the vault to signed changes (one way; yes: no question).
+func runVaultPolicy(scheme string, set, signed, yes bool) (err error) {
 	vaultPath, err := findVaultPath()
 	if err != nil {
+		return err
+	}
+	if signed {
+		if set {
+			return errors.New("use either --signed or --min-scheme")
+		}
+		return runVaultOptIn(vaultPath, yes)
+	}
+	if isSignedVault(vaultPath) {
+		return signedPolicy(vaultPath, scheme, set)
+	}
+	if err := checkDowngrade(vaultPath); err != nil {
 		return err
 	}
 	global := vault.IsGlobalMode(vaultPath)
@@ -78,6 +111,9 @@ func runVaultPolicy(scheme string, set bool) (err error) {
 		}
 	}
 
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
+	}
 	cur, err := model.LoadPolicy(dir)
 	if err != nil {
 		return err
@@ -185,7 +221,45 @@ func checkAllAccessHasPQ(vaultPath string, global bool, mp *vault.Paths) error {
 	return nil
 }
 
+// signedPolicy is `vault policy` on a signed vault: show it (verified),
+// or refuse a change (min_scheme hybrid and signed are fixed).
+func signedPolicy(vaultPath, scheme string, set bool) error {
+	if set && scheme != "hybrid" {
+		if scheme != "v1" {
+			return fmt.Errorf("unknown --min-scheme %q (want v1 or hybrid)", scheme)
+		}
+		return errSignedNeedsHybrid
+	}
+	if vault.IsGlobalMode(vaultPath) {
+		if err := git.SafePull(vault.GetRepoPathFromVault(vaultPath)); err != nil {
+			return fmt.Errorf("failed to pull latest changes: %w", err)
+		}
+	}
+	if err := checkProjectHistory(vaultPath); err != nil {
+		return err
+	}
+	sc, err := openSigned(vaultPath, "")
+	if err != nil {
+		return err
+	}
+	defer sc.close()
+	pp := filepath.Join(sc.sv.Root, model.PolicyFileName)
+	if err := sc.sv.VerifyFile(pp); err != nil {
+		return err
+	}
+	if set {
+		ui.Success("Vault policy is already min_scheme hybrid; nothing to do")
+		return nil
+	}
+	fmt.Println("min_scheme: hybrid")
+	fmt.Printf("signed: true (vault ID %s)\n", sign.ShortVaultID(sc.sv.VaultID))
+	ui.Info(ui.Gray(pp))
+	return sc.sv.Commit(sc.trustPath)
+}
+
 func init() {
 	vaultPolicyCmd.Flags().StringVar(&vaultPolicyMinScheme, "min-scheme", "", "Set the minimum wrap scheme: v1|hybrid")
+	vaultPolicyCmd.Flags().BoolVar(&vaultPolicySigned, "signed", false, "Switch the vault to signed changes (one way; asks first)")
+	vaultPolicyCmd.Flags().BoolVar(&vaultPolicyYes, "yes", false, "With --signed: switch without asking")
 	vaultCmd.AddCommand(vaultPolicyCmd)
 }

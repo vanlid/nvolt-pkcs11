@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/iluxav/nvolt/internal/crypto"
 	"github.com/iluxav/nvolt/internal/git"
 	"github.com/iluxav/nvolt/internal/ui"
 	"github.com/iluxav/nvolt/internal/vault"
+	"github.com/iluxav/nvolt/pkg/core/atomicfile"
+	"github.com/iluxav/nvolt/pkg/core/dotenv"
 	"github.com/spf13/cobra"
 )
 
@@ -69,6 +70,18 @@ func runPull(environment string, projects []string, write bool) error {
 		ui.Success("Repository up to date")
 	}
 
+	for _, p := range projectsToLoad {
+		if err := checkProjectHistory(p.VaultPath); err != nil {
+			return err
+		}
+	}
+
+	// Signed vaults (and the downgrade check of unsigned ones) first.
+	signedCtxs, err := openSignedProjects(projectsToLoad)
+	if err != nil {
+		return err
+	}
+
 	// Load this machine's decrypter ONCE for the whole pull: for a PKCS#11
 	// machine this opens a single token session (one PIN entry) reused across
 	// every project's unwrap, rather than one session per project.
@@ -84,9 +97,28 @@ func runPull(environment string, projects []string, write bool) error {
 
 	// Load and merge secrets from all projects
 	allSecrets := make(map[string]string)
-	for _, projectInfo := range projectsToLoad {
+	for i, projectInfo := range projectsToLoad {
 		ui.Info(fmt.Sprintf("  Loading secrets from project: %s", ui.Cyan(projectInfo.DisplayName)))
 		paths := vault.GetVaultPaths(projectInfo.VaultPath, projectInfo.ProjectName)
+
+		if sc := signedCtxs[i]; sc != nil {
+			// Signed vault: every file used is verified (spec 6); a
+			// secret that does not verify fails the pull.
+			got, err := signedSecrets(sc, environment, ck, pq)
+			if err != nil {
+				if skipLocalLayer(projectInfo, projects, err) {
+					continue
+				}
+				return fmt.Errorf("project '%s': %w", projectInfo.DisplayName, err)
+			}
+			if len(got) == 0 {
+				ui.Warning("%s", fmt.Sprintf("No secrets found for project '%s' in environment '%s'", projectInfo.DisplayName, environment))
+			}
+			for k, v := range got {
+				allSecrets[k] = v
+			}
+			continue
+		}
 
 		// Unwrap master key for this project
 		masterKey, err := vault.UnwrapMasterKey(paths, environment, ck, pq)
@@ -152,8 +184,19 @@ func runPull(environment string, projects []string, write bool) error {
 
 	ui.Success("%s", fmt.Sprintf("Decrypted %d secrets from environment '%s'", len(allSecrets), ui.Cyan(environment)))
 
-	// Format output
-	output := vault.FormatEnvOutput(allSecrets)
+	// Key names that are no .env key name (a hostile or old file name such
+	// as "X$(cmd)") are left out with a warning, never written (review rc1
+	// M7). Values are single-quoted by the shared formatter: safe to source.
+	for k := range allSecrets {
+		if !dotenv.ValidKey(k) {
+			ui.Warning("%s", fmt.Sprintf("Skipping secret %q: not a valid .env key name (letters, digits, '_', '.', '-')", k))
+			delete(allSecrets, k)
+		}
+	}
+	output, err := vault.FormatEnvOutput(allSecrets)
+	if err != nil {
+		return err
+	}
 
 	if write {
 		// Write to .env file
@@ -161,29 +204,38 @@ func runPull(environment string, projects []string, write bool) error {
 		if environment != "default" {
 			envFile = fmt.Sprintf(".env.%s", environment)
 		}
-
-		err := os.WriteFile(envFile, []byte(output), 0644)
-		if err != nil {
-			return fmt.Errorf("failed to write .env file: %w", err)
+		if err := writeEnvFile(envFile, output); err != nil {
+			return err
 		}
-
 		ui.Success("%s", fmt.Sprintf("Written to %s", ui.Cyan(envFile)))
 	} else {
-		// Print to stdout
+		// Print to stdout, in the same format as --write.
 		ui.Section("Secrets:")
-
-		// Sort keys for consistent output
-		keys := make([]string, 0, len(allSecrets))
-		for k := range allSecrets {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		for _, key := range keys {
-			fmt.Printf("%s=%s\n", key, allSecrets[key])
-		}
+		fmt.Print(output)
 	}
 
+	return nil
+}
+
+// writeEnvFile writes the pulled secrets to envFile with mode 0600. A
+// symbolic link (or anything but a regular file) there is refused: a cloned
+// repo could ship .env as a link to a tracked or world-readable file. The
+// file is replaced atomically, so an existing file's looser mode does not
+// stay (review rc1 M10).
+func writeEnvFile(envFile, output string) error {
+	if fi, err := os.Lstat(envFile); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symbolic link: not writing secrets through it (remove the link first)", envFile)
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file: not writing secrets there", envFile)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("failed to check %s: %w", envFile, err)
+	}
+	if err := atomicfile.Write(envFile, []byte(output), 0o600, 0o700); err != nil {
+		return fmt.Errorf("failed to write .env file: %w", err)
+	}
 	return nil
 }
 

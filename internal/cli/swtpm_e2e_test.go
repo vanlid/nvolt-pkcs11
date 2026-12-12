@@ -75,7 +75,7 @@ func TestSwtpmCLIEndToEnd(t *testing.T) {
 	run("pkcs11", "generate", "--pkcs11-module", mod, "--token", token, "--label", "nvolt-e2e",
 		"--id", id, "--bits", "2048", "--pkcs11-pin-mode", "env")
 	enroll := []string{"--pkcs11", "--pkcs11-module", mod, "--pkcs11-uri", uri, "--pkcs11-pin-mode", "env"}
-	run(append([]string{"init"}, enroll...)...)
+	run(append([]string{"init", "--unsigned"}, enroll...)...)
 	run(append([]string{"join"}, enroll...)...)
 	run("push", "-k", "SWTPM_FOO=bar", "-k", "SWTPM_BAZ=qux")
 	run("machine", "upgrade", "--sealer", "tpm")

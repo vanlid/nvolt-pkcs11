@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/iluxav/nvolt/pkg/core/model"
 	"github.com/iluxav/nvolt/pkg/core/vaultops"
 )
 
@@ -29,7 +30,8 @@ import (
 //
 // The environment must be unlocked (the rotation needs the key; the
 // pending entry names this device's machine as remover), so apps ask for
-// one biometric, call Revoke, then Push. Refused, writing nothing: this
+// one biometric, call Revoke, then Push. In a signed vault the changes are
+// signed (see revokeSigned). Refused, writing nothing: this
 // device's own machine, a machine without access to the environment, a
 // removal that would leave no registered machine with access, an empty or
 // malformed list.
@@ -59,6 +61,10 @@ func (c *Client) Revoke(repoID, project, environment, machineIDsJSON string, rot
 	if err != nil {
 		return err
 	}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return err
+	}
 	mk, self, err := c.masterKey(repoID, project, environment)
 	if err != nil {
 		return err
@@ -77,6 +83,9 @@ func (c *Client) Revoke(repoID, project, environment, machineIDsJSON string, rot
 			return fmt.Errorf("revoke: machine %s has no access to %s", id, environment)
 		}
 		wraps = append(wraps, p)
+	}
+	if sr != nil {
+		return c.revokeSigned(sr, repoID, project, environment, uniq, wraps, mk, rotate)
 	}
 	holders, err := v.HoldersAfter(environment, uniq)
 	if err != nil {
@@ -116,8 +125,63 @@ func (c *Client) Revoke(repoID, project, environment, machineIDsJSON string, rot
 		clear(newKey)
 		return err
 	}
-	if err := c.storeKey(epoch, repoID, project, environment, self, newKey); err != nil {
+	if err := c.storeKey(epoch, repoID, project, environment, self, newKey, nil); err != nil {
 		c.dropKey(repoID, project, environment) // the old key opens nothing now
+	}
+	return nil
+}
+
+// revokeSigned is Revoke in a signed vault (caller holds c.mu; mk is the
+// unlocked key, the caller clears it). rotate=true: Signed.PrepareRevoke
+// (new key wrapped for every remaining member holding a verified wrap of
+// the current key, after CheckTarget; the handover signed by the old
+// environment key; their wrap files deleted), and the environment stays
+// unlocked with the new key and the same signing key. rotate=false: their
+// wrap files are deleted and the removal recorded in the signed
+// rotation-pending/<env>.json (Signed.PendingWrite, needs the current key).
+func (c *Client) revokeSigned(sr *signedRepo, repoID, project, env string, ids, wraps []string, mk []byte, rotate bool) error {
+	by, err := c.writeSigner(sr, repoID, project, env)
+	if err != nil {
+		return err
+	}
+	if !rotate {
+		now := time.Now().UTC().Truncate(time.Second)
+		var add []model.PendingEntry
+		for _, id := range ids {
+			add = append(add, model.PendingEntry{MachineID: id, RemovedAt: now, RemovedBy: by.MachineID})
+		}
+		w, err := sr.sv.PendingWrite(env, mk, by, add)
+		if err != nil {
+			return err
+		}
+		if err := vaultops.Apply(vaultops.Changes{Remove: wraps, Writes: []vaultops.SignedWrite{w}}); err != nil {
+			return err
+		}
+		return sr.commit()
+	}
+	epoch := c.lockEpoch()
+	newKey := make([]byte, 32)
+	if _, err := rand.Read(newKey); err != nil {
+		return err
+	}
+	p, err := sr.sv.PrepareRevoke(env, mk, newKey, by, ids)
+	if err != nil {
+		clear(newKey)
+		return err
+	}
+	if err := vaultops.Apply(vaultops.Changes{Rotations: []*vaultops.RotatePlan{p}}); err != nil {
+		clear(newKey)
+		return err
+	}
+	if err := c.storeKey(epoch, repoID, project, env, by.MachineID, newKey, by.Key); err != nil {
+		c.dropKey(repoID, project, env) // the old key opens nothing now
+		return nil
+	}
+	// the trust store learns the new key (the handover just written)
+	if again, err := c.signedFor(repoID, project); err == nil && again != nil {
+		if _, err := again.sv.EnvState(env); err == nil {
+			_ = again.commit()
+		}
 	}
 	return nil
 }
@@ -132,7 +196,9 @@ type removalJSON struct {
 // "removed_at" (RFC 3339), "removed_by"}]}: the machines removed from
 // environment without a key rotation since its last rotation, oldest first.
 // They can still decrypt its secrets with the old key; Revoke with
-// rotate=true (or `nvolt rotate`) clears the entry. Needs no Unlock.
+// rotate=true (or `nvolt rotate`) clears the entry. Needs no Unlock. In a
+// signed vault it reads the verified rotation-pending/<env>.json (a file
+// that does not verify is an error, never an empty list).
 func (c *Client) RotationPending(repoID, project, environment string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -140,14 +206,30 @@ func (c *Client) RotationPending(repoID, project, environment string) (string, e
 	if err != nil {
 		return "", err
 	}
-	pend, err := v.RotationPending()
-	if err != nil {
-		return "", err
-	}
 	out := struct {
 		Pending bool          `json:"pending"`
 		Removed []removalJSON `json:"removed"`
 	}{Removed: []removalJSON{}}
+	sr, err := c.signedFor(repoID, project)
+	if err != nil {
+		return "", err
+	}
+	if sr != nil {
+		entries, err := sr.sv.RotationPending(environment)
+		if err != nil {
+			return "", err
+		}
+		for _, r := range entries {
+			out.Removed = append(out.Removed, removalJSON{MachineID: r.MachineID,
+				RemovedAt: r.RemovedAt.UTC().Format(time.RFC3339), RemovedBy: r.RemovedBy})
+		}
+		out.Pending = len(out.Removed) > 0
+		return jsonString(out)
+	}
+	pend, err := v.RotationPending()
+	if err != nil {
+		return "", err
+	}
 	for _, r := range pend[environment] {
 		out.Removed = append(out.Removed, removalJSON{MachineID: r.MachineID,
 			RemovedAt: r.RemovedAt.UTC().Format(time.RFC3339), RemovedBy: r.RemovedBy})

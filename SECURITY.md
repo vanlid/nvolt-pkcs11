@@ -32,6 +32,113 @@ applies, a CVE. Reporters are credited in the advisory unless they prefer not to
 Only the **latest release** gets security fixes. Release candidates and `dev` builds are for testing
 and are fixed by the next build.
 
+## Verifying a release
+
+### Build once, promote
+
+From 1.0.25.3 every CLI binary, standalone TPM module (`wolfpkcs11-tpm-*`) and macOS Secure Enclave
+helper (`pqvolt-se-darwin-*`, from 1.0.25.3-rc1) is built **once**, by
+`.github/workflows/release.yml` on a push to `develop`, on GitHub-hosted runners. A release candidate
+(`v<base>-rc<N>`) or a stable release (`v<base>`) builds no CLI: its run fetches the develop build of
+the **same commit**, checks each file's develop attestation (`gh attestation verify --source-ref
+refs/heads/develop --source-digest <commit> --deny-self-hosted-runners`, sha256 = attested subject),
+smoke-tests it again and publishes those identical bytes. So a binary shows its build, not a channel:
+`pqvolt --version` prints `v1.0.25.3 (build <N>, g<commit>)`, the same in dev, rc and stable.
+
+### Attestations
+
+Every asset carries a GitHub artifact attestation (SLSA build provenance, signed through Sigstore):
+
+- CLI binaries, TPM modules and the Secure Enclave helpers: attested by the **develop run** that built
+  them;
+- `pqvolt-android-unsigned.apk`, `pqvolt-ios.ipa`, `SHA256SUMS` and `release-unsigned.json`: attested
+  by the release's own **tag run** (the apps are built per tag). `pqvolt-ios.ipa` may be built on the
+  project's own Mac runner (verify that one without `--deny-self-hosted-runners`).
+
+`SHA256SUMS` lists every asset (also `install.sh` and the NOTICE), so a checksum match against an
+attested `SHA256SUMS` covers the files that have no attestation of their own. Check a download with
+the GitHub CLI:
+
+```bash
+# a CLI binary or TPM module (built on develop at the release's commit)
+gh attestation verify pqvolt-linux-amd64 --repo pqvolt/pqvolt \
+  --signer-workflow pqvolt/pqvolt/.github/workflows/release.yml \
+  --source-ref refs/heads/develop --source-digest <commit> --deny-self-hosted-runners
+# an app file, SHA256SUMS or release-unsigned.json (built by the tag run)
+gh attestation verify SHA256SUMS --repo pqvolt/pqvolt \
+  --signer-workflow pqvolt/pqvolt/.github/workflows/release.yml \
+  --source-ref refs/tags/<tag> --deny-self-hosted-runners
+```
+
+`<commit>` is the release's commit (`git rev-list -n1 <tag>`, or `commit` in its `release.json`).
+Releases up to 1.0.25.2 were built per tag: verify those with `--source-ref refs/tags/<tag>`.
+
+The signed `pqvolt-android.apk` is signed with our APK key on our own machine (`deploy/signer`), not
+on GitHub. After the signer has uploaded it, a release.yml job without any key checks that it holds
+exactly the attested unsigned APK's files and carries our certificate
+(`c5b2c963c131ca64970578faa16302b930cd10a95d91ce0910fb88aa2b9ff65a`), then attests it and the final
+`SHA256SUMS` (which now lists the signed APK). That attestation says GitHub's release workflow checked
+it, not that GitHub signed it. `SHA256SUMS` therefore has two attested versions per release: the one
+published first and the one with the signed APK's line.
+
+### release.json and the release key (what `pqvolt self-update` trusts)
+
+Each release publishes `release.json`: the release, its build (base, build number, commit) and every
+file with its kind, sha256 and size. `pqvolt self-update` (and, next, the apps) trust it **only** with
+`release.json.sig`, a hybrid signature (Ed25519 **and** ML-DSA-65, both must verify; label
+`pqvolt/release-json/v1`) by a key compiled into pqvolt. Attestations are not used by self-update.
+
+- **The release key** signs the `release.json` of every release candidate and stable release. It is
+  generated on, and never leaves, the signer machine (`deploy/signer`, in its Docker data volume):
+  not in GitHub, not in the repository. The signer takes the tag run's attested `release-unsigned.json`,
+  checks its attestation (at the commit it names), checks itself that this commit is on `develop` and
+  that every CLI binary, Secure Enclave helper and module it lists is the attested develop build of
+  that commit, adds the
+  signed APK (name, sha256, size), publishes the result as `release.json` and signs it. What it
+  protects: someone who controls the GitHub repository or its releases alone cannot make
+  `pqvolt self-update` install anything, because they cannot sign a `release.json`, and a tag with a
+  changed workflow cannot get other CLI binaries signed. What it does not protect against: the
+  develop build itself, and the apps and `release.json` of an attested tag run (as for the APK);
+  every signing sends the maintainer a push notification, which is the alarm for that case.
+- **The dev key** signs the rolling `dev` release in CI (GitHub secret `DEV_RELEASE_SIGNING_KEY`), with a
+  pqvolt built from source in the signing job (never a run artifact). Only
+  `pqvolt-dev` trusts it; `pqvolt` and `nvolt` never do, so a leaked dev key cannot reach a release
+  install.
+- **Rotation:** the trusted keys are a list in `pkg/core/release/keys.go`. A rotation release trusts
+  the old and the new key and is signed with the old one; the release after it is signed with the new
+  key and may drop the old one. A lost or compromised release key means: publish a release signed
+  with the old key that trusts only a new one if the old key is still yours, otherwise users reinstall
+  with `install.sh` (self-update refuses everything not signed by a key it trusts).
+
+self-update verifies the signature **before** it reads `release.json`, then that it is for the
+release it was downloaded from and of a channel the binary follows, takes only a strictly higher
+build, and checks the downloaded binary's size and sha256 against it. It replaces only what the
+release installed next to the binary: on macOS `pqvolt-se` (when it is there as a file; the release's
+`pqvolt-se-darwin-<arch>`, size and sha256 from the same signed `release.json`), on Windows the
+`nvolt.exe` copy (only when it is byte-identical to the binary being replaced; it gets the same
+verified bytes). All files are verified before any is replaced, and replaced all or nothing. Releases are read newest first:
+a missing or bad signature on the newest release stops the update (nothing older is tried); an older
+release that does not verify, below one that did (a rotated-out key), is only listed as skipped. A
+release without `release.json` yet is skipped (the signer uploads `release.json.sig` first). Check a signature yourself with a pqvolt binary:
+
+```bash
+pqvolt release-key verify --family release release.json   # pqvolt-dev releases: --family dev
+```
+
+`pqvolt-se-darwin-*` is ad-hoc signed (no Apple developer signature or notarization; none is needed:
+its Secure Enclave keys live in a blob file pqvolt keeps, and the keychain item is written by pqvolt
+through `/usr/bin/security`). Its integrity comes from the attestation, `SHA256SUMS` and the signed
+`release.json`, like every other asset.
+
+The build toolchain and sources are pinned: the wolfSSL/wolfTPM/wolfPKCS11 sources by tag **and**
+commit (`build/pkcs11/versions.env`; the build refuses a clone at another commit), the llvm-mingw
+toolchain of the windows-arm64 module by sha256 (`release.yml`), and every GitHub Action by commit.
+
+The Windows alias copies `nvolt-windows-*.exe` are byte-identical to `pqvolt-windows-*.exe` and verify
+with that attestation (verification is by digest). Releases before 1.0.25.3 attest only the
+CLI binaries and the app files, have no `release.json`, and rc2 and older are attested to
+`vanlid/nvolt-pkcs11`, the repository's old name.
+
 ## Scope
 
 In scope: this repository: the `pqvolt` CLI (and its `nvolt` alias), the vault format and hybrid

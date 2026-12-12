@@ -214,7 +214,8 @@ func TestMachineRmRefusalsWriteNothing(t *testing.T) {
 		{[]string{"solo"}, true, "no machine holding"},
 		{[]string{"solo"}, false, "no machine holding"},
 		{[]string{"t1", "t2"}, true, "no machine holding"},
-		{[]string{"t1"}, false, "cannot rotate"},
+		{[]string{"t1"}, false, "no access to theirs"},
+		{[]string{"t1"}, true, "no access to theirs"}, // Q15: --no-rotate too
 		{[]string{"nobody"}, false, "no machine found"},
 	} {
 		out, err := machineRm(t, tc.noRotate, tc.names...)
@@ -237,10 +238,6 @@ func TestMachineRmRefusalsWriteNothing(t *testing.T) {
 	}
 	if !vault.FileExists(vault.GetVaultPaths(f.vaultPath, "").GetMachineInfoPath("other-1")) {
 		t.Fatal("aborted rm removed the machine")
-	}
-	// --no-rotate where this machine cannot rotate is fine
-	if out, err := machineRm(t, true, "t1"); err != nil {
-		t.Fatalf("rm --no-rotate t1: %v\n%s", err, out)
 	}
 }
 

@@ -81,7 +81,7 @@ func TestJoinPendingKnownKeyRefusedLeavesNothing(t *testing.T) {
 	p := pendingFor(t, a.victim.PublicKey, a.victim.Fingerprint)
 	newID := p.defaultID()
 
-	out, err := captureStdout(func() error { return initLocalModeFor(p) })
+	out, err := captureStdout(func() error { return initLocalModeFor(p, initOpts{}) })
 	if err == nil {
 		t.Fatalf("adopted although the sealed seed does not unseal:\n%s", out)
 	}
@@ -108,7 +108,7 @@ func TestJoinPendingKnownKeyAdoptsOnlyThatID(t *testing.T) {
 	p := pendingFor(t, a.victim.PublicKey, a.victim.Fingerprint)
 	newID := p.defaultID()
 
-	out, err := captureStdout(func() error { return initLocalModeFor(p) })
+	out, err := captureStdout(func() error { return initLocalModeFor(p, initOpts{}) })
 	if err != nil {
 		t.Fatalf("adoption: %v\n%s", err, out)
 	}
@@ -148,7 +148,7 @@ func TestJoinPendingUnknownKeyCreatesIdentity(t *testing.T) {
 	fp, _ := nvcrypto.GenerateFingerprint(&priv.PublicKey)
 	p := pendingFor(t, string(pub), fp)
 
-	out, err := captureStdout(func() error { return initLocalModeFor(p) })
+	out, err := captureStdout(func() error { return initLocalModeFor(p, initOpts{}) })
 	if err != nil {
 		t.Fatalf("join with a new key: %v\n%s", err, out)
 	}
@@ -174,7 +174,7 @@ func TestJoinGlobalPendingKnownKeyRefusedLeavesNothing(t *testing.T) {
 	t.Chdir(t.TempDir())
 	p := pendingFor(t, a.victim.PublicKey, a.victim.Fingerprint)
 
-	out, err := captureStdout(func() error { return initGlobalMode("acme/vault", p) })
+	out, err := captureStdout(func() error { return initGlobalMode("acme/vault", p, initOpts{}) })
 	if err == nil || !strings.Contains(err.Error(), "not adopting it (nothing changed)") {
 		t.Fatalf("want a refused adoption: %v\n%s", err, out)
 	}
@@ -186,7 +186,7 @@ func TestJoinGlobalPendingKnownKeyRefusedLeavesNothing(t *testing.T) {
 	// The retry (the right security key) starts clean and adopts.
 	useAuthenticator(t, a.auth)
 	p = pendingFor(t, a.victim.PublicKey, a.victim.Fingerprint)
-	out, err = captureStdout(func() error { return initGlobalMode("acme/vault", p) })
+	out, err = captureStdout(func() error { return initGlobalMode("acme/vault", p, initOpts{}) })
 	if err != nil || !strings.Contains(out, "using that identity") {
 		t.Fatalf("retry: %v\n%s", err, out)
 	}
@@ -209,7 +209,7 @@ func bareVaultWithMachine(t *testing.T, m *types.MachineInfo) string {
 	bare := filepath.Join(tmp, "vault.git")
 	work := filepath.Join(tmp, "work")
 	gitCfg := filepath.Join(tmp, "gitconfig")
-	cfg := fmt.Sprintf("[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n"+
+	cfg := fmt.Sprintf("[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n\tautoDetach = false\n[receive]\n\tautogc = false\n[maintenance]\n\tauto = false\n\tautoDetach = false\n"+
 		"[url %q]\n\tinsteadOf = git@github.com:acme/vault.git\n", bare)
 	if err := os.WriteFile(gitCfg, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)

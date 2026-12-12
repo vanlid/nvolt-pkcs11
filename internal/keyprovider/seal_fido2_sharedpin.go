@@ -1,7 +1,7 @@
 package keyprovider
 
 // The shared PIV/FIDO2 PIN setting (rc2 UX3-a), libfido2 path (macOS,
-// Linux): on a PKCS#11 (YubiKey PIV) machine whose key_source.fido2_pin is
+// Linux, and Windows with NVOLT_FIDO2_DIRECT=1 elevated, rc1 C4): on a PKCS#11 (YubiKey PIV) machine whose key_source.fido2_pin is
 // same-as-pkcs11, the PIN the PKCS#11 token accepted in this command (typed,
 // or NVOLT_PKCS11_PIN) is passed to the FIDO2 key once instead of asking.
 //
@@ -17,12 +17,12 @@ package keyprovider
 //     asked once (then "ask" or same-as-pkcs11 is stored), at the first FIDO2
 //     PIN prompt of a PKCS#11 machine after its PIV PIN was accepted, only on
 //     a terminal; Enter means no. Unknown values are treated as "ask".
-//   - Windows never uses it: webauthn.dll's Security dialog asks for the
-//     FIDO2 PIN and pqvolt never sees it.
+//   - Windows' default webauthn.dll path never uses it: its Security dialog
+//     asks for the FIDO2 PIN and pqvolt never sees it (only libfido2Device
+//     calls candidate).
 
 import (
 	"fmt"
-	"runtime"
 	"sync"
 
 	"github.com/iluxav/nvolt/internal/pinentry"
@@ -68,7 +68,7 @@ func (s *sharedPINPolicy) reset() {
 func (s *sharedPINPolicy) candidate(notify func(string)) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.used || runtime.GOOS == "windows" {
+	if s.used {
 		return nil
 	}
 	pin := s.pkcs11PIN()

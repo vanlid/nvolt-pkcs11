@@ -46,7 +46,7 @@ final class LifecycleTests: XCTestCase {
     private var envB: EnvRef { EnvRef(repo: repo, project: "demo", env: "prod") }
 
     private func makeModel(_ fake: FakeVaultClient) -> AppModel {
-        AppModel(tokens: MemoryTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+        AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
                  device: .current, biometry: AvailableBiometry()) { _ in fake }
     }
 
@@ -145,4 +145,109 @@ final class LifecycleTests: XCTestCase {
             XCTAssertFalse(model.isUnlocked(envA), "\(phase)")
         }
     }
+
+    /// N8 (review 25.4): the `.inactive` caused by our own Face ID prompt
+    /// keeps typed drafts (no privacy-epoch bump); it still re-locks other
+    /// environments. Any other `.inactive` (app switcher) still drops drafts.
+    func testOwnFaceIDPromptKeepsDrafts() async {
+        let fake = FakeVaultClient()
+        let model = makeModel(fake)
+        await model.unlock(envA)
+        let gate = Gate()
+        fake.unlockGate = { await BiometricPrompt.showing { await gate.pass() } }
+        let unlockB = Task { await model.unlock(envB) }
+        await gate.waitEntered()            // our prompt is up
+        XCTAssertTrue(BiometricPrompt.isShowing)
+        let epoch = model.privacyEpoch
+        model.scenePhaseChanged(.inactive)
+        XCTAssertEqual(model.privacyEpoch, epoch, "drafts survive our own prompt")
+        XCTAssertFalse(model.isUnlocked(envA), "other environments are still locked again")
+        await gate.open()
+        await unlockB.value
+        XCTAssertFalse(BiometricPrompt.isShowing)
+        XCTAssertTrue(model.isUnlocked(envB))
+        model.scenePhaseChanged(.active)
+        model.scenePhaseChanged(.inactive)  // app switcher: no prompt up
+        XCTAssertEqual(model.privacyEpoch, epoch + 1)
+    }
+
+    /// Going to the background while our prompt is up still drops drafts.
+    func testBackgroundDuringOwnPromptDropsDrafts() async {
+        let model = makeModel(FakeVaultClient())
+        let epoch = model.privacyEpoch
+        await BiometricPrompt.showing { @MainActor in model.scenePhaseChanged(.background) }
+        XCTAssertEqual(model.privacyEpoch, epoch + 1)
+    }
+
+    // MARK: - Token read at launch while the device is locked
+
+    /// iOS may launch (prewarm) the app before the device is unlocked: the
+    /// Keychain token (`WhenUnlocked`) can't be read then. Coming to the
+    /// foreground reads it again and gives the client the token.
+    /// Locked reads either fail (errSecInteractionNotAllowed: "could not be
+    /// read" banner) or look like no token at all (not found, no banner);
+    /// both recover.
+    func testActiveReloadsTokenUnreadableAtLaunch() {
+        for throwsWhenLocked in [true, false] {
+            checkReload(throwsWhenLocked: throwsWhenLocked)
+        }
+    }
+
+    private func checkReload(throwsWhenLocked: Bool) {
+        let tokens = LockedTokenStore(token: "ghp_test", throwsWhenLocked: throwsWhenLocked)
+        var clientTokens: [String] = []
+        let fake = FakeVaultClient()
+        let model = AppModel(tokens: tokens, hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore(FakeVaultClient.seededIdentities),
+                             device: .current, biometry: AvailableBiometry()) { t in
+            clientTokens.append(t)
+            return fake
+        }
+        XCTAssertFalse(model.hasToken)
+        XCTAssertEqual(model.message?.kind, throwsWhenLocked ? .token : nil)
+
+        model.scenePhaseChanged(.active) // still locked: nothing changes
+        XCTAssertFalse(model.hasToken)
+        XCTAssertEqual(clientTokens, [""])
+
+        tokens.locked = false
+        model.scenePhaseChanged(.active)
+        XCTAssertTrue(model.hasToken)
+        XCTAssertEqual(clientTokens, ["", "ghp_test"])
+        XCTAssertNil(model.message, "the stale 'could not be read' banner goes")
+
+        model.scenePhaseChanged(.active) // token in place: no new client
+        XCTAssertEqual(clientTokens, ["", "ghp_test"])
+    }
+
+    /// No token stored at all: becoming active never makes a new client.
+    func testActiveWithoutStoredTokenKeepsClient() {
+        var made = 0
+        let model = AppModel(tokens: MemoryTokenStore(), hostTokens: MemoryHostTokenStore(), identityStore: MemoryIdentityStore([:]),
+                             device: .current, biometry: AvailableBiometry()) { _ in
+            made += 1
+            return FakeVaultClient()
+        }
+        model.scenePhaseChanged(.active)
+        XCTAssertFalse(model.hasToken)
+        XCTAssertEqual(made, 1)
+    }
+}
+
+/// A Keychain whose `WhenUnlocked` items can't be read until `locked` is false.
+private final class LockedTokenStore: TokenStore, @unchecked Sendable {
+    // @unchecked Sendable: only used on the main actor in these tests.
+    var locked = true
+    private let token: String
+    private let throwsWhenLocked: Bool
+    init(token: String, throwsWhenLocked: Bool) {
+        self.token = token
+        self.throwsWhenLocked = throwsWhenLocked
+    }
+    func load() throws -> String? {
+        guard locked else { return token }
+        if throwsWhenLocked { throw VaultError(HWError.message(errSecInteractionNotAllowed)) }
+        return nil
+    }
+    func save(_ token: String) throws {}
+    func clear() throws {}
 }

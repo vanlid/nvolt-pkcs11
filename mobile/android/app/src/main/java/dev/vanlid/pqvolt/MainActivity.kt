@@ -32,6 +32,14 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         app.host = WeakReference(this)
+        app.state.onStart()
+    }
+
+    /** Resumed: a prompt can be shown now (the app lock's one automatic prompt, rc1 A11). */
+    override fun onResume() {
+        super.onResume()
+        app.host = WeakReference(this)
+        app.state.appLock.onResume()
     }
 
     /** A copied secret whose 60 s ran out in the background is checked (and cleared if still ours) now. */

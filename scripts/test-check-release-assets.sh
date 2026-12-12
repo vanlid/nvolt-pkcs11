@@ -13,7 +13,8 @@ pass=0
 fail=0
 
 primary=(pqvolt-linux-amd64 pqvolt-linux-arm64 pqvolt-windows-amd64.exe
-  pqvolt-windows-arm64.exe pqvolt-darwin-amd64 pqvolt-darwin-arm64)
+  pqvolt-windows-arm64.exe pqvolt-darwin-amd64 pqvolt-darwin-arm64
+  pqvolt-se-darwin-amd64 pqvolt-se-darwin-arm64)
 modules=(wolfpkcs11-tpm-linux-amd64.so wolfpkcs11-tpm-linux-arm64.so
   wolfpkcs11-tpm-windows-amd64.dll wolfpkcs11-tpm-windows-arm64.dll)
 debug=(wolfpkcs11-tpm-linux-amd64-debug.so wolfpkcs11-tpm-linux-arm64-debug.so
@@ -49,7 +50,7 @@ expect() {
 }
 
 TAG=v1.0.25.2-rc2
-DEV=v1.0.25.2-dev.201.gabcdef0
+DEV=dev
 
 d=$(mkfix tag-full "${primary[@]}" "${modules[@]}" "${extras[@]}")
 expect 0 "tag: all primary binaries + modules" "$d" "$TAG"
@@ -65,6 +66,9 @@ expect 1 "dev: debug modules missing" "$d" "$DEV"
 
 d=$(mkfix tag-no-winarm "${primary[@]:0:3}" "${primary[@]:4}" "${modules[@]}")
 expect 1 "tag: pqvolt-windows-arm64.exe missing" "$d" "$TAG"
+
+d=$(mkfix tag-no-se "${primary[@]:0:7}" "${modules[@]}")
+expect 1 "tag: pqvolt-se-darwin-arm64 missing" "$d" "$TAG"
 
 d=$(mkfix tag-no-module "${primary[@]}" "${modules[@]:0:3}")
 expect 1 "tag: wolfpkcs11-tpm-windows-arm64.dll missing" "$d" "$TAG"

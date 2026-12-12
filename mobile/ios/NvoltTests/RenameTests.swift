@@ -16,8 +16,8 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(info("CFBundleDisplayName"), "pqvolt")
         XCTAssertEqual(info("CFBundleName"), "pqvolt")
         XCTAssertEqual(info("CFBundleExecutable"), "pqvolt")
-        XCTAssertEqual(info("CFBundleShortVersionString"), "1.0.25.2")
-        XCTAssertEqual(info("CFBundleVersion"), "1002503")
+        XCTAssertEqual(info("CFBundleShortVersionString"), "1.0.25.3")
+        XCTAssertEqual(info("CFBundleVersion"), "1002504")
         XCTAssertEqual(Brand.name, "pqvolt")
     }
 

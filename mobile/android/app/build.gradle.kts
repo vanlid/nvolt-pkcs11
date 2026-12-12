@@ -24,12 +24,31 @@ val releaseKeystorePath: String? = System.getenv("NVOLT_KEYSTORE_FILE")
 val releaseStorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")
 val releaseKeyAlias: String = System.getenv("ANDROID_KEY_ALIAS") ?: "nvolt"
 
+// Dev family (D1, ledger "Post-rc2: dev builds get their own signing key + app ID"): the `dev` build type is
+// its own app, dev.vanlid.pqvolt.dev "pqvolt dev" (own icon with a DEV badge, DEV marker in the app), installable
+// next to the release app and never an update of it. It is signed ONLY with the dev key, from its own
+// environment variables (never the release key's); where that key lives is still open (checklist D3), so
+// nothing creates it here. `-Pnvolt.unsigned=true` builds it unsigned, like the release variant.
+val devKeystorePath: String? = System.getenv("NVOLT_DEV_KEYSTORE_FILE")
+val devStorePassword: String? = System.getenv("ANDROID_DEV_KEYSTORE_PASSWORD")
+val devKeyAlias: String = System.getenv("ANDROID_DEV_KEY_ALIAS") ?: "pqvolt-dev"
+
 // CI release builds (rc2 item 23 A): `-Pnvolt.unsigned=true` builds the release
 // variant with NO signing config, so AGP writes app-release-unsigned.apk and the
 // keystore env is ignored even if set. The signer (deploy/signer) zipaligns and
 // signs that file later with the nvolt-android-signing key. Opt-in only: a plain
 // assembleRelease without the keystore env still fails (see the check below).
 val unsignedRelease: Boolean = (findProperty("nvolt.unsigned") as String?)?.toBoolean() ?: false
+
+// Build identity for app updates (rc3 item 1): N = the commit count of the built commit (as the
+// CLI's release.yml stamps it) and the full commit. Defaults: a local build (0, ""), which cannot
+// check for updates. CI passes -Ppqvolt.buildNumber / -Ppqvolt.buildCommit.
+val pqvoltBuildNumber: String = ((findProperty("pqvolt.buildNumber") as String?) ?: "0").also {
+    require(Regex("^[0-9]+$").matches(it)) { "pqvolt.buildNumber must be decimal: $it" }
+}
+val pqvoltBuildCommit: String = ((findProperty("pqvolt.buildCommit") as String?) ?: "").also {
+    require(Regex("^([0-9a-f]{7,40})?$").matches(it)) { "pqvolt.buildCommit must be hex: $it" }
+}
 
 android {
     namespace = "dev.vanlid.pqvolt"
@@ -41,9 +60,17 @@ android {
         applicationId = "dev.vanlid.pqvolt"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1002503
-        versionName = "1.0.25.2"
+        versionCode = 1002504
+        versionName = "1.0.25.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // App updates (rc3 item 1): the family this app updates within (release = stable/rc; a dev
+        // variant sets "dev") and the build identity Go compares, fed by CI (the ONE place:
+        // -Ppqvolt.buildNumber=<N> -Ppqvolt.buildCommit=<full sha>; see pqvoltBuildNumber below).
+        buildConfigField("String", "UPDATE_FAMILY", "\"release\"")
+        buildConfigField("String", "PQVOLT_BUILD_NUMBER", "\"$pqvoltBuildNumber\"")
+        buildConfigField("String", "PQVOLT_BUILD_COMMIT", "\"$pqvoltBuildCommit\"")
+        // D1: true only in the dev family (title-bar DEV marker, About).
+        buildConfigField("boolean", "DEV_FAMILY", "false")
     }
 
     signingConfigs {
@@ -52,6 +79,12 @@ android {
             storePassword = releaseStorePassword
             keyAlias = releaseKeyAlias
             keyPassword = releaseStorePassword
+        }
+        create("dev") {
+            if (devKeystorePath != null) storeFile = file(devKeystorePath)
+            storePassword = devStorePassword
+            keyAlias = devKeyAlias
+            keyPassword = devStorePassword
         }
     }
 
@@ -63,6 +96,17 @@ android {
             signingConfig = if (unsignedRelease) null else signingConfigs.getByName("release")
             // The Pixel is arm64; debug keeps every ABI (emulators).
             ndk { abiFilters += "arm64-v8a" }
+        }
+        // D1: the dev family, built like release (not debuggable, arm64) under its own app ID, label, icon
+        // (src/dev/res) and key. `./gradlew assembleDev` -> app-dev.apk (app-dev-unsigned.apk with -Pnvolt.unsigned=true).
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            buildConfigField("boolean", "DEV_FAMILY", "true")
+            buildConfigField("String", "UPDATE_FAMILY", "\"dev\"")
+            signingConfig = if (unsignedRelease) null else signingConfigs.getByName("dev")
+            matchingFallbacks += "release"
         }
     }
 
@@ -221,6 +265,23 @@ tasks.matching { it.name == "preReleaseBuild" || it.name == "validateSigningRele
     doFirst {
         if (!unsignedRelease && (releaseKeystorePath == null || releaseStorePassword == null)) {
             throw GradleException("Release signing needs the key from nvolt project nvolt-android-signing: run scripts/android-release.sh")
+        }
+    }
+}
+
+// Dev builds (D1) are signed only with the dev key (NVOLT_DEV_KEYSTORE_FILE, ANDROID_DEV_KEYSTORE_PASSWORD,
+// ANDROID_DEV_KEY_ALIAS), never with the release key, unless -Pnvolt.unsigned=true asks for an unsigned APK.
+tasks.matching { it.name == "preDevBuild" || it.name == "validateSigningDev" }.configureEach {
+    doFirst {
+        if (unsignedRelease) return@doFirst
+        if (devKeystorePath == null || devStorePassword == null) {
+            throw GradleException(
+                "Dev signing needs the dev key: set NVOLT_DEV_KEYSTORE_FILE and ANDROID_DEV_KEYSTORE_PASSWORD " +
+                    "(ANDROID_DEV_KEY_ALIAS, default pqvolt-dev), or build unsigned with -Pnvolt.unsigned=true",
+            )
+        }
+        if (releaseKeystorePath != null && file(devKeystorePath).canonicalPath == file(releaseKeystorePath).canonicalPath) {
+            throw GradleException("Dev signing refused: NVOLT_DEV_KEYSTORE_FILE is the release keystore")
         }
     }
 }

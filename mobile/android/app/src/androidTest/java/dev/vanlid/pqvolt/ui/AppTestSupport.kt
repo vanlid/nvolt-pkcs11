@@ -96,6 +96,7 @@ class SoftwareDevice(scalar: ByteArray, private val der: ByteArray) : Device {
     override val name = "Emulator"
     override fun publicDer(): ByteArray = der
     override fun hasSealer(machineId: String) = true
+    override fun deleteSealer(machineId: String) = Unit
 
     override fun classicalKey(): ClassicalKey = object : ClassicalKey {
         override fun keyType(): String = "p256"
@@ -112,4 +113,7 @@ class SoftwareDevice(scalar: ByteArray, private val der: ByteArray) : Device {
         override fun seal(seed: ByteArray): ByteArray = seed.copyOf()
         override fun unseal(blob: ByteArray): ByteArray = blob.copyOf()
     }
+
+    /** No fingerprint on the emulator: the confirmation succeeds. */
+    override fun confirmUser(title: String) = Unit
 }

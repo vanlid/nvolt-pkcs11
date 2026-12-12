@@ -38,6 +38,17 @@ private struct LinkConfirmView: View {
                     .font(.callout.monospaced())
                     .accessibilityIdentifier("linkRepo")
             }
+            if let vaultID = link.vaultID {
+                Section {
+                    Text(vaultID)
+                        .font(.caption.monospaced())
+                        .accessibilityIdentifier("linkVaultID")
+                } header: {
+                    Text("Signed vault")
+                } footer: {
+                    Text("Adding checks that the repository is this vault and trusts it from then on.")
+                }
+            }
             Section {
                 if link.hasToken {
                     Text("token (hidden) will be stored")

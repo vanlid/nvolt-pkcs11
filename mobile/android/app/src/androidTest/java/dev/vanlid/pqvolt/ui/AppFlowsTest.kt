@@ -3,6 +3,12 @@ package dev.vanlid.pqvolt.ui
 import android.content.ClipData
 import android.content.ClipDescription
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -49,10 +55,11 @@ class AppFlowsTest {
         client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true}]"""
     }
 
+    private lateinit var state: AppState
+
     private fun launch() {
-        scenario = AppUnderTest.launch(
-            AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids),
-        )
+        state = AppState(clientFactory = { client }, device = FakeDevice(), blobs = blobs, tokens = MemTokenStore(), ids = ids, hostTokens = MemHostTokenStore())
+        scenario = AppUnderTest.launch(state)
     }
 
     /**
@@ -249,5 +256,145 @@ class AppFlowsTest {
         rule.clickText("API_KEY")
         reveal()
         assertEquals(2, client.calls.count { it == "unlock" })
+    }
+
+    // --- 25.3: Edit and Show QR -----------------------------------------------------
+
+    /** Edit fills New value; Hide drops that draft; so does going to the background. */
+    @Test
+    fun editDraftDroppedOnHideAndBackground() {
+        joined()
+        launch()
+        openSecret()
+        reveal()
+        rule.clickText("Edit")
+        rule.waitUntil(WAIT_MS) { state.editFilled }
+        val drops = state.editDrops
+        rule.clickText("Hide")
+        rule.waitUntil(WAIT_MS) { !state.editFilled && state.editDrops == drops + 1 }
+        rule.waitGone("Edit")
+
+        reveal()
+        rule.clickText("Edit")
+        rule.waitUntil(WAIT_MS) { state.editFilled }
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        rule.waitUntil(WAIT_MS) { !state.editFilled }
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        rule.waitGone("s3cret-value")
+    }
+
+    /** Show QR draws Go BuildLink's link: repo only, the token only when switched on, off again on reopen. */
+    @Test
+    fun showQrUsesGoLinkAndTokenResets() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("Show QR")
+        rule.waitUntil(WAIT_MS) { state.qrLink != null }
+        assertEquals(GoNaming.repoLink("https://github.com/acme/vault", null), state.qrLink)
+        rule.onNodeWithTag(INCLUDE_TOKEN_TAG).performScrollTo().performClick()
+        rule.waitUntil(WAIT_MS) { state.qrIncludeToken }
+        assertEquals(GoNaming.repoLink("https://github.com/acme/vault", "github_pat_x"), state.qrLink)
+        rule.clickText("Back")
+        rule.clickText("Show QR")
+        rule.waitUntil(WAIT_MS) { state.qrLink != null }
+        assertTrue("off again on reopen", !state.qrIncludeToken)
+        assertEquals(GoNaming.repoLink("https://github.com/acme/vault", null), state.qrLink)
+    }
+
+    // --- 25.3: machine QR for approving -------------------------------------------
+
+    /**
+     * Approve by scan with the REAL Go parser (GoNaming.parseMachineLink): the camera
+     * cannot run here, so the decoded text goes straight into the scan seam
+     * (AppState.onMachineScanned, what the scanner calls). A match offers Grant.
+     */
+    @Test
+    fun approveByScanMatchGrants() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("web")
+        rule.clickText("prod")
+        rule.clickText("Grant access")
+        rule.waitText("code $LAPTOP_CODE", substring = true)
+        rule.runOnIdle { state.onMachineScanned(LAPTOP_OTHER_CODE_QR) }
+        rule.waitText("The codes differ", substring = true)
+        rule.clickText("Close")
+        rule.runOnIdle { state.onMachineScanned(LAPTOP_QR) }
+        rule.waitText("Match: the scanned code equals the vault's record.")
+        rule.clickText("Grant")
+        rule.waitText("Granted laptop", substring = true)
+        assertEquals(listOf("grant:laptop"), client.calls.filter { it.startsWith("grant:") })
+    }
+
+    /** This phone's code: the QR and the code from OwnMachine, with the fake device's sealer. */
+    @Test
+    fun ownMachineQrShown() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("This phone's code")
+        rule.waitText(PHONE_CODE)
+        rule.onNodeWithTag(MACHINE_QR_TAG).assertExists()
+        assertTrue("ownMachine:$MACHINE" in client.calls)
+    }
+
+    // --- 25.3: app gaps (new project / environment, remove machine, .env) ----------
+
+    /** New project: the saved name is Go's (NormalizeProjectName via gomobile); created, pushed, key list opens. */
+    @Test
+    fun newProjectUsesGoNameAndOpensKeys() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("New project")
+        rule.onNode(hasSetTextAction() and hasText("Project name")).performTextInput("My App")
+        rule.waitText("Saved as ${GoNaming.projectName("My App")}")
+        rule.clickText("Create project")
+        rule.waitText("Created my-app/default with a new key for this phone only; pushed")
+        assertTrue("createEnvironment:my-app/default:$MACHINE" in client.calls)
+        rule.waitText("Unlocked")
+    }
+
+    /** Remove machine: the confirmation names the environments, rotation on by default. */
+    @Test
+    fun removeMachineWithRotation() {
+        joined()
+        client.machines = """[{"id":"$MACHINE","hostname":"Pixel","key_type":"p256","has_pq":true},""" +
+            """{"id":"laptop","hostname":"mac","key_type":"rsa","has_pq":true}]"""
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("Machines")
+        rule.clickText("Remove laptop")
+        rule.waitText("web/prod")
+        rule.waitText("rotated once", substring = true)
+        rule.clickText("Remove")
+        rule.waitText("Removed laptop and rotated the key of web/prod; pushed")
+        assertTrue("removeMachine:laptop:rotate=true:self=$MACHINE" in client.calls)
+    }
+
+    /** Import .env: masked field, Check lists names only, Import writes them. */
+    @Test
+    fun importDotEnvChecksThenImports() {
+        joined()
+        launch()
+        rule.clickText("acme_vault")
+        rule.waitText("Joined as $MACHINE")
+        rule.clickText("web")
+        rule.clickText("prod")
+        rule.clickText("Import .env")
+        rule.onNode(hasSetTextAction() and hasText(".env text")).performTextInput("export NEW_ONE=x\nAPI_KEY=y")
+        rule.clickText("Check")
+        rule.waitText("New: NEW_ONE")
+        rule.waitText("Replaces: API_KEY")
+        rule.clickText("Import 2 secret(s)")
+        rule.waitText("Imported 2 secret(s) into web/prod locally, not pushed yet")
+        rule.waitText("NEW_ONE")
     }
 }

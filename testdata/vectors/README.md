@@ -35,6 +35,11 @@ classical-only vectors (item 20F: `scheme` `classical-v1`, no ML-KEM part; the
 vector has no `pq` object). `pkg/mobile` `RunVectors` returns `ok 13` on the full directory. Re-running the
 generator keeps existing files and only writes missing ones.
 
+Signed-vault vectors (release 1.0.25.3, schema `pqvolt-signed-vector/1`: hybrid
+signatures, environment key, vault ID, canonical JSON, signed files, self-wrapped
+signing seeds) live in the subdirectory `signed/` with their own README. Nothing
+that globs `testdata/vectors/*.json` sees them, so the 13-file set above is unchanged.
+
 ## Fields
 
 All binary values are standard base64 (RFC 4648, with padding) unless noted.
@@ -93,3 +98,42 @@ A vault with policy `hybrid` never writes these files.
 Opening with a different `project`, `environment` or `machine_id` must fail (context binding);
 the Go test checks all three.
 Go reference: `vaultops.Vault.Unwrap` and `hybrid.Unwrap`.
+
+## Machine codes (`machine-code/machine-codes.json`, schema `nvolt-machine-code/1`)
+
+The combined machine fingerprint (25.3, machine QR for approving) of each
+vector's keys, in its short form. It lives in a subdirectory so the wrap-vector
+count above stays 13. To compute one:
+
+1. `msg = "nvolt/machine-fingerprint/v1"` followed by, for each of the classical
+   public key (SPKI DER, `classical.public_key_spki_b64`), the pq algorithm
+   (`"ml-kem-768"`) and the pq public key (`pq.encapsulation_key_b64`, 1184 bytes):
+   a uint16 big-endian length, then the bytes. A classical-only machine has an
+   empty algorithm and an empty pq key (two zero lengths).
+2. `fp = SHA-256(msg)`.
+3. The code is the first 100 bits of `fp` (most significant bit first) as 20
+   Crockford base32 characters (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`), in five
+   dash-separated groups of four: `PX2W-YMBW-CDFX-KMH8-YBF0`.
+
+Go reference: `hybrid.MachineFingerprint`, `hybrid.MachineCode`; from a
+machine record: `vaultops.MachineCode`. Checked by `pkg/core` `TestMachineCodeVectors`.
+
+## Machine codes v2 (`machine-code/machine-codes-v2.json`, schema `nvolt-machine-code/2`)
+
+Signed vaults (review 25.4): approving a machine by its code also approves the
+signing key a vouch pins, so the code of a machine record with a signing block
+covers its signing public keys too. Unsigned vaults and machines without a
+signing block keep the v1 code above. Each hybrid vector gets a test signing key:
+`signing_seed_hex = SHA-256("nvolt test machine-code v2 signing seed/" + vector)`,
+the Ed25519 and ML-DSA-65 public keys derived from it as in `signed/` (both listed,
+base64). To compute the code:
+
+1. `msg = "nvolt/machine-fingerprint/v2"` followed by, for each of the classical
+   public key (SPKI DER), the pq algorithm (`"ml-kem-768"`), the pq public key,
+   the Ed25519 signing public key (32 bytes) and the ML-DSA-65 signing public key
+   (1952 bytes): a uint16 big-endian length, then the bytes.
+2. `fp = SHA-256(msg)`; the code is formed from `fp` as for v1.
+
+Go reference: `hybrid.MachineCodeV2`; from a machine record: `vaultops.MachineCodeV2`
+(`vaultops.ApprovalCode` picks v1 or v2). Checked by `pkg/core` `TestMachineCodeV2Vectors`;
+one code was cross-checked with an independent Python implementation.

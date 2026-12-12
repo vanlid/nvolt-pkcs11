@@ -2,15 +2,22 @@
 # Renders mobile/design/pqvolt-icon.svg (the single icon source shared with
 # Android) into the iOS asset catalog: one 1024x1024 universal AppIcon PNG,
 # opaque (no alpha). Re-run after changing the SVG and commit the PNG.
+# `render-ios-icon.sh dev` renders pqvolt-icon-dev.svg into AppIcon-Dev (the
+# dev family's icon, D2; build configuration Dev).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT="$HERE/../ios/Nvolt/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+case "${1:-}" in
+"") SVG="$HERE/pqvolt-icon.svg" SET=AppIcon ;;
+dev) SVG="$HERE/pqvolt-icon-dev.svg" SET=AppIcon-Dev ;;
+*) echo "usage: $0 [dev]" >&2; exit 2 ;;
+esac
+OUT="$HERE/../ios/Nvolt/Resources/Assets.xcassets/$SET.appiconset/$SET-1024.png"
 mkdir -p "$(dirname "$OUT")"
 # AppKit's SVG renderer ignores paint-order, so draw the outlined bolt twice
 # (dark stroke first, then the fill) in a temporary copy of the SVG.
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-python3 - "$HERE/pqvolt-icon.svg" "$TMP/icon.svg" <<'PY'
+python3 - "$SVG" "$TMP/icon.svg" <<'PY'
 import re, sys
 s = open(sys.argv[1]).read()
 def split(m):

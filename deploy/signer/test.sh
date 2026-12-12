@@ -10,7 +10,7 @@ IMAGE=pqvolt-signer:test
 
 echo "== build local pqvolt (linux/amd64, static)"
 mkdir -p local
-(cd ../.. && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o deploy/signer/local/pqvolt ./cmd/pqvolt)
+(cd ../.. && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -tags nethttpomithttp2 -o deploy/signer/local/pqvolt ./cmd/pqvolt)
 
 echo "== check: the release build refuses the pqvolt placeholder"
 if grep -q '^PQVOLT_SHA256=PLACEHOLDER' versions.env; then
@@ -39,6 +39,13 @@ if command -v actionlint >/dev/null; then
   actionlint ../../.github/workflows/release.yml && echo "  ok   actionlint release.yml"
 else
   echo "  skip (actionlint not installed: brew install actionlint)"
+fi
+
+echo "== lint: signer scripts and test mocks (shellcheck, warnings and errors)"
+if command -v shellcheck >/dev/null; then
+  shellcheck -x -S warning bin/*.sh tests/mocks/* tests/run-tests.sh && echo "  ok   shellcheck"
+else
+  echo "  skip (shellcheck not installed: brew install shellcheck)"
 fi
 
 echo "== test suite (read-only root fs, tmpfs work dir, tests + release.yml mounted read-only)"

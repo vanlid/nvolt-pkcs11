@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"runtime"
 
 	"github.com/iluxav/nvolt/internal/keyprovider"
 	"github.com/iluxav/nvolt/internal/ui"
@@ -16,8 +15,10 @@ import (
 // PIN setting, key_source.fido2_pin in this computer's machine-info.json.
 // The fido2 sealer's side is keyprovider's seal_fido2_sharedpin.go.
 
-// fido2PINGOOS is runtime.GOOS (a test seam).
-var fido2PINGOOS = runtime.GOOS
+// fido2PINByWindows is keyprovider.FIDO2PINAskedByWindows (a test seam):
+// true on Windows' default webauthn.dll path, false on macOS/Linux and on
+// Windows with NVOLT_FIDO2_DIRECT=1 in an elevated process (rc1 C4).
+var fido2PINByWindows = keyprovider.FIDO2PINAskedByWindows
 
 var machineSetFIDO2PINCmd = &cobra.Command{
 	Use:   "set-fido2-pin same|ask",
@@ -41,8 +42,10 @@ The first FIDO2 PIN prompt on such a machine asks once, on a terminal, "Is
 your FIDO2 PIN the same as the PIV PIN? [y/N]"; this command changes the
 answer later. 'pqvolt status' shows the setting.
 
-Windows: not available. Windows asks for the FIDO2 PIN in its own Windows
-Security dialog and pqvolt never sees it, so the setting is ignored there.`,
+Windows: not available on the default path. Windows asks for the FIDO2 PIN
+in its own Windows Security dialog and pqvolt never sees it, so the setting
+is ignored there. It works with direct libfido2 (NVOLT_FIDO2_DIRECT=1 in an
+elevated process), where pqvolt asks for the FIDO2 PIN itself.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runSetFIDO2PIN(args[0])
@@ -63,8 +66,9 @@ func runSetFIDO2PIN(arg string) error {
 	default:
 		return fmt.Errorf("set-fido2-pin takes same or ask, not %q", arg)
 	}
-	if fido2PINGOOS == "windows" {
-		return errors.New("not available on Windows: the Windows Security dialog asks for the FIDO2 PIN and pqvolt never sees it")
+	if fido2PINByWindows() {
+		return errors.New("not available on Windows with Windows WebAuthn: the Windows Security dialog asks for the FIDO2 PIN " +
+			"and pqvolt never sees it (it works with direct libfido2: NVOLT_FIDO2_DIRECT=1 in an elevated process)")
 	}
 	mi, err := vault.LoadMachineInfo()
 	if err != nil {
@@ -102,7 +106,7 @@ func fido2PINStatus(src *types.KeySource) string {
 	if src == nil || src.Source != "pkcs11" || src.PQSealer != keyprovider.SealerFIDO2 {
 		return ""
 	}
-	if fido2PINGOOS == "windows" {
+	if fido2PINByWindows() {
 		return "asked by Windows (Windows Security dialog)"
 	}
 	if src.FIDO2PIN == types.FIDO2PINSameAsPKCS11 {

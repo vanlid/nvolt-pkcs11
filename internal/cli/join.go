@@ -48,13 +48,14 @@ access to specific environments using:
 		}
 
 		// Call the same init logic
-		return runInit(repo, opts)
+		return runInit(repo, opts, initOptsFromFlags(cmd))
 	},
 }
 
 func init() {
 	joinCmd.Flags().StringP("repo", "r", "", "Git repository URL (org/repo format)")
 	addAdoptIdentityFlag(joinCmd)
+	addSignedInitFlags(joinCmd)
 	addPKCS11EnrollFlags(joinCmd)
 	rootCmd.AddCommand(joinCmd)
 }
